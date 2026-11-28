@@ -16,6 +16,7 @@
 #include <stb_image_write.h>
 
 #include <algorithm>
+#include <cctype>
 #include <ctime>
 #include <iostream>
 #include <string>
@@ -289,6 +290,42 @@ static void resizeCallback(GLFWwindow* window, int width, int height) {
         state->height = height;
 
         glViewport(0, 0, width, height);
+    }
+}
+
+/// Checks whether a file path ends with the .xyz extension case-insensitively.
+static bool hasXyzExtension(const std::string& path) {
+    if (path.size() < 4) return false;
+
+    std::string ext = path.substr(path.size() - 4);
+
+    for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+
+    return ext == ".xyz";
+}
+
+/// Handles OS file drag-and-drop events onto the viewport window to load XYZ structures or trajectories.
+static void dropCallback(GLFWwindow* window, int path_count, const char* paths[]) {
+    auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window));
+
+    if (!state || path_count <= 0 || !paths) return;
+
+    for (int i = 0; i < path_count; ++i) {
+        if (!paths[i]) continue;
+
+        std::string path(paths[i]);
+
+        if (hasXyzExtension(path)) {
+            if (state->loadTrajectory(path)) {
+                state->gui.closeDialog(); state->updateTitle(window);
+            }
+
+            return;
+        }
+    }
+
+    if (paths[0]) {
+        std::cerr << "DROPPED FILE '" << paths[0] << "' IS NOT AN XYZ STRUCTURE FILE" << std::endl;
     }
 }
 
@@ -601,6 +638,7 @@ extern "C" {
                   << "  F2                    PERIODIC TABLE / ADD ATOM\n"
                   << "  F12                   QUICK SCREENSHOT\n"
                   << "  Ctrl+O                OPEN FILE DIALOG\n"
+                  << "  Drag & Drop           LOAD XYZ STRUCTURE / TRAJECTORY\n"
                   << "  Ctrl+S                SAVE GEOMETRY DIALOG\n"
                   << "  Ctrl+Shift+S          SAVE TRAJECTORY DIALOG\n"
                   << "  Shift+S               SAVE SCREENSHOT DIALOG\n"
@@ -623,6 +661,8 @@ extern "C" {
         glfwSetScrollCallback(ctx.window, scrollCallback);
 
         glfwSetFramebufferSizeCallback(ctx.window, resizeCallback);
+
+        glfwSetDropCallback(ctx.window, dropCallback);
 
         glfwSetKeyCallback(ctx.window, keyCallback);
 
