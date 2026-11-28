@@ -15,7 +15,8 @@ enum class FileDialogKind {
 /// Manages Dear ImGui context lifecycle, HUD overlay rendering, and user parameter bindings for molecular viewing.
 class ViewerGui {
 public:
-    bool show_ptable = false;
+    bool show_controls = false;
+    bool show_ptable   = false;
 
     /// Constructs an uninitialized viewer GUI manager.
     ViewerGui() = default;
@@ -34,9 +35,6 @@ public:
 
     /// Dispatches generated ImGui geometry draw commands to the active OpenGL rasterizer.
     void draw();
-
-    /// Inverts the graphical user interface control panel visibility flag.
-    void toggleVisible() { show_controls = !show_controls; }
 
     /// Toggles a modal file selection dialog of the given kind.
     void toggleDialog(FileDialogKind kind);
@@ -66,8 +64,7 @@ public:
     bool wantsTextInput() const;
 
 private:
-    bool initialized   = false;
-    bool show_controls = false;
+    bool initialized = false;
 
     /// Constructs parameter tuning and camera optics control panels.
     void renderControls(ViewerState& state);

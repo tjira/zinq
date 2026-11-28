@@ -116,7 +116,7 @@ struct SelectedOutline {
 };
 
 /// Handles mouse button press and release events for camera interaction and atom selection.
-static void mouseButtonCallback(GLFWwindow* window, int button, int action, int) {
+static void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods) {
     auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window));
 
     if (!state) return;
@@ -144,8 +144,22 @@ static void mouseButtonCallback(GLFWwindow* window, int button, int action, int)
                 else {
                     int picked = state->pickAtom(static_cast<float>(rx), static_cast<float>(ry));
 
-                    if (picked >= 0) {
-                        state->toggleAtomSelection(picked);
+                    if ((mods & GLFW_MOD_SHIFT) != 0) {
+                        if (picked >= 0) state->toggleAtomSelection(picked);
+                    }
+
+                    else if (picked >= 0) {
+                        if (state->selected_atoms.size() == 1 && state->selected_atoms[0] == picked) {
+                            state->clearSelection();
+                        }
+
+                        else {
+                            state->selected_atoms = { picked };
+                        }
+                    }
+
+                    else {
+                        state->clearSelection();
                     }
                 }
             }
@@ -243,9 +257,7 @@ static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
         return;
     }
 
-    bool shift = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
-
-    if (state->mouse.dragging_middle || (state->mouse.dragging_left && shift)) {
+    if (state->mouse.dragging_middle) {
         state->camera.roll(dx);
     }
 
@@ -280,15 +292,19 @@ static void resizeCallback(GLFWwindow* window, int width, int height) {
 }
 
 /// Handles keyboard input events for trajectory playback and rendering mode.
-static void keyCallback(GLFWwindow* window, int key, int, int action, int) {
+static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) {
     auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window));
 
     if (!state || (action != GLFW_PRESS && action != GLFW_REPEAT)) return;
 
     if (action == GLFW_REPEAT && key != GLFW_KEY_LEFT && key != GLFW_KEY_RIGHT) return;
 
+    bool ctrl  = (mods & GLFW_MOD_CONTROL) != 0;
+    bool shift = (mods & GLFW_MOD_SHIFT)   != 0;
+    bool alt   = (mods & GLFW_MOD_ALT)     != 0;
+
     if (key == GLFW_KEY_F1) {
-        state->gui.toggleVisible(); return;
+        state->gui.show_controls = !state->gui.show_controls; return;
     }
 
     if (key == GLFW_KEY_F2) {
@@ -308,17 +324,33 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int) {
             state->add_mode = false; return;
         }
 
-        glfwSetWindowShouldClose(window, GLFW_TRUE); return;
+        if (!state->selected_atoms.empty()) {
+            state->clearSelection(); return;
+        }
+
+        if (state->gui.show_controls) {
+            state->gui.show_controls = false; return;
+        }
+
+        return;
     }
 
     if (state->gui.wantsTextInput()) return;
 
-    if (key == GLFW_KEY_O) {
+    if (key == GLFW_KEY_O && ctrl && !shift && !alt) {
         state->gui.toggleDialog(FileDialogKind::Open); return;
     }
 
-    if (key == GLFW_KEY_S) {
+    if (key == GLFW_KEY_S && ctrl && !alt) {
+        state->gui.toggleDialog(shift ? FileDialogKind::SaveTrajectory : FileDialogKind::SaveGeometry); return;
+    }
+
+    if (key == GLFW_KEY_S && !ctrl && shift && !alt) {
         state->gui.toggleDialog(FileDialogKind::Screenshot); return;
+    }
+
+    if (key == GLFW_KEY_Q && ctrl && !shift && !alt) {
+        glfwSetWindowShouldClose(window, GLFW_TRUE); return;
     }
 
     if (key == GLFW_KEY_F12) {
@@ -333,7 +365,7 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int) {
         state->pending_screenshot_path = time_buf; return;
     }
 
-    if (state->gui.wantsCaptureKeyboard()) return;
+    if (state->gui.wantsCaptureKeyboard() || ctrl || alt) return;
 
     switch (key) {
         case GLFW_KEY_SPACE:
@@ -361,6 +393,7 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int) {
         case GLFW_KEY_C:
             state->clearSelection(); break;
         case GLFW_KEY_DELETE:
+        case GLFW_KEY_BACKSPACE:
             state->deleteSelectedAtoms(); break;
         default:
             break;
@@ -532,8 +565,10 @@ extern "C" {
         std::cout << "\nCONTROLS:\n"
                   << "  Left Drag             ORBIT ROTATION\n"
                   << "  Left Drag (Selected)  MOVE SELECTED ATOMS\n"
+                  << "  Middle Drag           ROLL CAMERA\n"
                   << "  Right Drag            PAN TRANSLATION\n"
-                  << "  Left Click            PICK ATOM / TOGGLE SELECTION\n"
+                  << "  Left Click            SELECT ATOM / CLEAR ON EMPTY\n"
+                  << "  Shift + Left Click    TOGGLE MULTI-SELECTION\n"
                   << "  Scroll Wheel          SMOOTH ZOOM\n"
                   << "  Space                 PLAY / PAUSE TRAJECTORY\n"
                   << "  Left Arrow            PREVIOUS FRAME\n"
@@ -545,14 +580,17 @@ extern "C" {
                   << "  P                     TOGGLE PROJECTION\n"
                   << "  B                     TOGGLE BACKGROUND\n"
                   << "  C                     CLEAR ATOM SELECTION\n"
-                  << "  Delete                DELETE SELECTED ATOMS\n"
+                  << "  Delete / Backspace    DELETE SELECTED ATOMS\n"
                   << "  F1                    TOGGLE GUI OVERLAY\n"
                   << "  F2                    PERIODIC TABLE / ADD ATOM\n"
                   << "  F12                   QUICK SCREENSHOT\n"
-                  << "  O                     OPEN FILE DIALOG\n"
-                  << "  S                     SAVE SCREENSHOT DIALOG\n"
+                  << "  Ctrl+O                OPEN FILE DIALOG\n"
+                  << "  Ctrl+S                SAVE GEOMETRY DIALOG\n"
+                  << "  Ctrl+Shift+S          SAVE TRAJECTORY DIALOG\n"
+                  << "  Shift+S               SAVE SCREENSHOT DIALOG\n"
                   << "  Tab                   CYCLE STYLE\n"
-                  << "  Esc                   QUIT VIEWER"
+                  << "  Esc                   CLOSE OVERLAY / CLEAR SELECTION\n"
+                  << "  Ctrl+Q                QUIT VIEWER"
         << std::endl;
 
         glfwGetFramebufferSize(ctx.window, &state.width, &state.height);

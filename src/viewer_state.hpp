@@ -340,8 +340,6 @@ struct ViewerState {
         for (size_t i = 0; i < atoms.size(); ++i) {
             const auto& atom = atoms[i];
 
-            if (atom.is_dummy) continue;
-
             float t = 0.0f; float r = atom.radius * effective_scale;
 
             if (ray.intersectSphere(atom.position, r, t) && t < min_dist) {

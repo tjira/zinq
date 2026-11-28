@@ -132,7 +132,7 @@ void ViewerGui::renderControls(ViewerState& state) {
     ImGui::SetNextWindowSize(ImVec2(380, 560), ImGuiCond_FirstUseEver);
 
     if (ImGui::Begin("Molecular Viewer Controls", &show_controls)) {
-        if (ImGui::Button("Open Molecule / Trajectory (O)", ImVec2(-1.0f, 0.0f))) {
+        if (ImGui::Button("Open Molecule / Trajectory (Ctrl+O)", ImVec2(-1.0f, 0.0f))) {
             openDialog(FileDialogKind::Open);
         }
 
@@ -144,13 +144,13 @@ void ViewerGui::renderControls(ViewerState& state) {
 
         float btn_w = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
 
-        if (ImGui::Button("Save Geometry", ImVec2(btn_w, 0.0f))) {
+        if (ImGui::Button("Save Geometry (Ctrl+S)", ImVec2(btn_w, 0.0f))) {
             openDialog(FileDialogKind::SaveGeometry);
         }
 
         ImGui::SameLine();
 
-        if (ImGui::Button("Save Trajectory", ImVec2(btn_w, 0.0f))) {
+        if (ImGui::Button("Save Trajectory (Ctrl+Shift+S)", ImVec2(btn_w, 0.0f))) {
             openDialog(FileDialogKind::SaveTrajectory);
         }
 
@@ -243,7 +243,7 @@ void ViewerGui::renderControls(ViewerState& state) {
 
             if (ImGui::SliderInt("Cylinder Sectors", &state.cylinder_sectors, 4, 48)) state.mesh_dirty = true;
 
-            if (ImGui::Button("Save Screenshot (S)")) {
+            if (ImGui::Button("Save Screenshot (Shift+S)")) {
                 openDialog(FileDialogKind::Screenshot);
             }
         }
@@ -486,16 +486,12 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
 
         ImGui::PopStyleVar();
 
-        ImGui::Spacing();
+        if (state.add_mode) {
+            ImGui::Spacing();
 
-        if (ImGui::Button("Dummy Atom (El)")) {
-            state.active_element = "El"; state.add_mode = true; show_ptable = false;
-        }
-
-        ImGui::SameLine();
-
-        if (state.add_mode && ImGui::Button("Exit Add Mode (Esc)")) {
-            state.add_mode = false; show_ptable = false;
+            if (ImGui::Button("Exit Add Mode (Esc)")) {
+                state.add_mode = false; show_ptable = false;
+            }
         }
     }
 

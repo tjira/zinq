@@ -26,9 +26,7 @@ Geometry Geometry::Load(std::istream& is, int natoms) {
 
         const AtomInfo& info = get_atom_info(symbol);
 
-        bool dummy = (symbol == "El" || symbol == "el");
-
-        geom.atoms.push_back({ vec3(x, y, z), info.color, kAtomSizeFactor * info.radius, info.covalent, symbol, dummy });
+        geom.atoms.push_back({ vec3(x, y, z), info.color, kAtomSizeFactor * info.radius, info.covalent, symbol });
     }
 
     return geom;
@@ -36,17 +34,15 @@ Geometry Geometry::Load(std::istream& is, int natoms) {
 
 /// Calculates the geometric centroid of all atoms in the geometry.
 vec3 Geometry::getCenter() const {
+    if (atoms.empty()) return vec3(0.0f);
+
     vec3 center(0.0f);
 
-    float count = 0.0f;
-
     for (const auto& atom : atoms) {
-        if (!atom.is_dummy) {
-            center += atom.position; count += 1.0f;
-        }
+        center += atom.position;
     }
 
-    return count > 0.0f ? center / count : vec3(0.0f);
+    return center / static_cast<float>(atoms.size());
 }
 
 /// Translates all atom positions by a spatial offset vector.
@@ -75,9 +71,7 @@ void Geometry::moveAtoms(const std::vector<int>& indices, const vec3& offset) {
 int Geometry::addAtom(const std::string& symbol, const vec3& position) {
     const AtomInfo& info = get_atom_info(symbol);
 
-    bool dummy = (symbol == "El" || symbol == "el");
-
-    atoms.push_back({ position, info.color, kAtomSizeFactor * info.radius, info.covalent, symbol, dummy });
+    atoms.push_back({ position, info.color, kAtomSizeFactor * info.radius, info.covalent, symbol });
 
     instances_dirty = true;
 
@@ -138,11 +132,7 @@ void Geometry::rebind(float factor, float bond_size) {
     bonds.reserve(n * 2);
 
     for (size_t i = 0; i < n; ++i) {
-        if (atoms[i].is_dummy) continue;
-
         for (size_t j = i + 1; j < n; ++j) {
-            if (atoms[j].is_dummy) continue;
-
             vec3 pi = atoms[i].position;
             vec3 pj = atoms[j].position;
 
@@ -347,9 +337,7 @@ float Trajectory::getMaxRadius() const {
 
     for (const auto& geom : geoms) {
         for (const auto& atom : geom.getAtoms()) {
-            if (!atom.is_dummy) {
-                max_r = std::max(max_r, length(atom.position));
-            }
+            max_r = std::max(max_r, length(atom.position));
         }
     }
 

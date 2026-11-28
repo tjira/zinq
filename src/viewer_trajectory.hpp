@@ -19,8 +19,6 @@ public:
         float covalent = 75.0f;
 
         std::string symbol = "X";
-
-        bool is_dummy = false;
     };
 
     /// Constructs a default empty molecular geometry structure.

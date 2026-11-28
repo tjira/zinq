@@ -123,8 +123,7 @@ const AtomInfo kPeriodicTable[118] = {
     { "Og", 118, 6, 17, 157, 157, { 1.00f, 0.30f, 0.30f }, 294.000 }
 };
 
-static constexpr AtomInfo kDummyAtom   = { "El", 0, -1, -1, 20, 20, { 0.26f, 0.62f, 0.69f },  0.000 };
-static constexpr AtomInfo kDefaultAtom = { "X",  0, -1, -1, 60, 75, { 0.85f, 0.40f, 0.85f }, 12.000 };
+static constexpr AtomInfo kDefaultAtom = { "X", 0, -1, -1, 60, 75, { 0.85f, 0.40f, 0.85f }, 12.000 };
 
 /// Retrieves element properties by chemical symbol or atomic number with a fallback for unknown elements.
 const AtomInfo& get_atom_info(const std::string& symbol) {
@@ -155,8 +154,6 @@ const AtomInfo& get_atom_info(const std::string& symbol) {
     for (size_t i = 1; i < norm.size(); ++i) {
         norm[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(norm[i])));
     }
-
-    if (norm == "El") return kDummyAtom;
 
     for (const auto& info : kPeriodicTable) {
         if (norm == info.symbol) return info;
