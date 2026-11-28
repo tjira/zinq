@@ -10,9 +10,9 @@ struct Vertex {
     vec3 position; vec3 normal = vec3(0.0f);
 };
 
-/// Per-instance model transformation matrix and RGB color for instanced mesh rendering.
+/// Per-instance model transformation matrix and endpoint RGB colors for instanced mesh rendering.
 struct InstanceData {
-    mat4 model; vec3 color;
+    mat4 model; vec3 color; vec3 color_end;
 };
 
 /// 3D polygonal mesh and GPU vertex buffer container supporting procedural primitives and instanced rendering.

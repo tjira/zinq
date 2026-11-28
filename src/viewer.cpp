@@ -26,7 +26,8 @@ static const std::string vertex_shader_src = R"(
 layout(location = 0) in vec3 i_position;
 layout(location = 1) in vec3   i_normal;
 layout(location = 2) in mat4    i_model;
-layout(location = 6) in vec3    i_color;
+layout(location = 6) in vec3  i_color_a;
+layout(location = 7) in vec3  i_color_b;
 
 uniform mat4  u_view;
 uniform mat4  u_proj;
@@ -42,7 +43,7 @@ void main() {
 
     v_normal = mat3(i_model) * i_normal;
 
-    v_color = i_color;
+    v_color = mix(i_color_a, i_color_b, clamp(i_position.y * 0.5 + 0.5, 0.0, 1.0));
 
     gl_Position = u_proj * u_view * world_pos;
 }
@@ -388,12 +389,23 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
             state->camera.toggleProjection(); break;
         case GLFW_KEY_B:
             state->toggleBackground(); break;
+        case GLFW_KEY_G:
+            state->gradient_bonds = !state->gradient_bonds; break;
         case GLFW_KEY_TAB:
-            state->style = static_cast<ViewStyle>((static_cast<int>(state->style) + 1) % 3); break;
+            if (shift) {
+                state->bond_style = static_cast<BondStyle>((static_cast<int>(state->bond_style) + 1) % 3);
+
+                state->trajectory.rebind(state->binding_factor, state->bond_radius, state->bond_style);
+            }
+
+            else {
+                state->style = static_cast<ViewStyle>((static_cast<int>(state->style) + 1) % 4);
+            }
+
+            break;
         case GLFW_KEY_C:
             state->clearSelection(); break;
-        case GLFW_KEY_DELETE:
-        case GLFW_KEY_BACKSPACE:
+        case GLFW_KEY_DELETE: case GLFW_KEY_BACKSPACE:
             state->deleteSelectedAtoms(); break;
         default:
             break;
@@ -455,7 +467,7 @@ static void setUniforms(const Shader& shader, const ViewerState& state) {
 }
 
 /// Renders highlighted outline halos around selected atoms using depth-tested and back-to-front ordered stencil passes.
-static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outline_shader, const ViewerState& state, float atom_scale) {
+static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outline_shader, const ViewerState& state) {
     if (state.selected_atoms.empty()) return;
 
     const Geometry* geom = state.trajectory.currentGeometry();
@@ -476,11 +488,14 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
 
             mat4 m = translate(mat4(1.0f), a.position);
 
-            float r = a.radius * atom_scale, outline_r = r * 1.07f + 0.02f;
+            float r = state.getAtomRenderRadius(a), outline_r = r * 1.07f + 0.02f;
 
             float depth = dot(a.position - eye, f);
 
-            items.push_back({ depth, { scale(m, vec3(r)), vec3(1.0f) }, { scale(m, vec3(outline_r)), state.outline_color } });
+            InstanceData mask    = { scale(m, vec3(r)),         vec3(1.0f),          vec3(1.0f)          };
+            InstanceData outline = { scale(m, vec3(outline_r)), state.outline_color, state.outline_color };
+
+            items.push_back({ depth, mask, outline });
         }
     }
 
@@ -579,6 +594,7 @@ extern "C" {
                   << "  R                     RESET CAMERA VIEW\n"
                   << "  P                     TOGGLE PROJECTION\n"
                   << "  B                     TOGGLE BACKGROUND\n"
+                  << "  G                     TOGGLE GRADIENT BONDS\n"
                   << "  C                     CLEAR ATOM SELECTION\n"
                   << "  Delete / Backspace    DELETE SELECTED ATOMS\n"
                   << "  F1                    TOGGLE GUI OVERLAY\n"
@@ -588,7 +604,8 @@ extern "C" {
                   << "  Ctrl+S                SAVE GEOMETRY DIALOG\n"
                   << "  Ctrl+Shift+S          SAVE TRAJECTORY DIALOG\n"
                   << "  Shift+S               SAVE SCREENSHOT DIALOG\n"
-                  << "  Tab                   CYCLE STYLE\n"
+                  << "  Tab                   CYCLE DISPLAY STYLE\n"
+                  << "  Shift+Tab             CYCLE BOND STYLE\n"
                   << "  Esc                   CLOSE OVERLAY / CLEAR SELECTION\n"
                   << "  Ctrl+Q                QUIT VIEWER"
         << std::endl;
@@ -646,19 +663,15 @@ extern "C" {
                 glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
             }
 
-            if (state.style == ViewStyle::BallAndStick || state.style == ViewStyle::SpaceFilling) {
+            else {
                 glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
             }
 
             setUniforms(shader, state);
 
-            float atom_scale = state.getEffectiveAtomScale();
+            state.trajectory.render(sphere_mesh, cylinder_mesh, state.getRenderParams());
 
-            bool show_bonds = (state.style != ViewStyle::SpaceFilling);
-
-            state.trajectory.render(sphere_mesh, cylinder_mesh, atom_scale, show_bonds, state.bond_color);
-
-            renderSelectionOutlines(sphere_mesh, outline_shader, state, atom_scale);
+            renderSelectionOutlines(sphere_mesh, outline_shader, state);
 
             if (!state.pending_screenshot_path.empty()) {
                 int fb_w = 0, fb_h = 0;

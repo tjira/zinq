@@ -5,9 +5,275 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <queue>
 #include <sstream>
+#include <utility>
 
 static constexpr float kAtomSizeFactor = 0.007f;
+
+using BondAdjacency = std::vector<std::vector<std::pair<size_t, size_t>>>;
+
+/// Stores covalent bond endpoint indices, interatomic vector, distance, and perceived bond order.
+struct CovalentBond {
+    size_t i; size_t j; float dist; vec3 vec; int order;
+};
+
+/// Stores per-atom pi-bond unsaturation demand and geometric maximum bond order capacity.
+struct AtomValenceState {
+    int unsat = 0; int max_bo = 1; bool terminal_o_only = false;
+};
+
+/// Bundles atomic coordinates, covalent bonds, and adjacency lists for bond-order assignment.
+struct BondGraph {
+    const std::vector<Geometry::Atom>& atoms; std::vector<CovalentBond>& bonds; BondAdjacency adj;
+};
+
+/// Computes the 3D rotation matrix aligning the cylinder Y-axis with the normalized bond vector.
+static mat4 computeBondRotation(const vec3& v_norm) {
+    vec3 up(0.0f, 1.0f, 0.0f); vec3 cr = cross(up, v_norm);
+
+    float cr_len = length(cr);
+
+    if (cr_len > 1e-6f) {
+        return rotate(mat4(1.0f), std::atan2(cr_len, dot(up, v_norm)), cr / cr_len);
+    }
+
+    if (v_norm.y < 0.0f) {
+        return rotate(mat4(1.0f), static_cast<float>(M_PI), vec3(1.0f, 0.0f, 0.0f));
+    }
+
+    return mat4(1.0f);
+}
+
+/// Evaluates atomic pi-unsaturation demand and hybridization bond-order ceiling from coordination geometry.
+static AtomValenceState classifyAtomValence(const std::vector<Geometry::Atom>& atoms, const BondAdjacency& adj, size_t a) {
+    const std::string& sym = atoms[a].symbol; const auto& nbs = adj[a]; size_t deg = nbs.size();
+
+    if (sym == "C" || sym == "Si" || sym == "Ge") {
+        if (deg == 3) {
+            vec3 p = atoms[a].position;
+
+            vec3 p0 = atoms[nbs[0].first].position, p1 = atoms[nbs[1].first].position, p2 = atoms[nbs[2].first].position;
+
+            float angle_sum = computeAngle(p0, p, p1) + computeAngle(p1, p, p2) + computeAngle(p2, p, p0);
+
+            return (angle_sum > 6.07f) ? AtomValenceState{ 1, 2, false } : AtomValenceState{};
+        }
+
+        if (deg == 2) {
+            float theta = computeAngle(atoms[nbs[0].first].position, atoms[a].position, atoms[nbs[1].first].position);
+
+            return (theta > 2.70f) ? AtomValenceState{ 2, 3, false } : AtomValenceState{ 1, 2, false };
+        }
+
+        if (deg == 1) return { 2, 3, false };
+
+        return {};
+    }
+
+    if (sym == "N" || sym == "P" || sym == "As") {
+        if (deg == 3) {
+            for (const auto& nb : nbs) {
+                if (atoms[nb.first].symbol == "O" && adj[nb.first].size() == 1) return { 1, 2, true };
+            }
+
+            return {};
+        }
+
+        if (deg == 4 && (sym == "P" || sym == "As")) return { 1, 2, true };
+
+        if (deg == 2) {
+            float theta = computeAngle(atoms[nbs[0].first].position, atoms[a].position, atoms[nbs[1].first].position);
+
+            return (theta > 2.70f) ? AtomValenceState{ 2, 3, false } : AtomValenceState{ 1, 2, false };
+        }
+
+        if (deg == 1) return { 2, 3, false };
+
+        return {};
+    }
+
+    if (sym == "O" || sym == "S" || sym == "Se") {
+        if (deg == 1) return { 1, 2, false };
+
+        if ((deg == 3 || deg == 4) && (sym == "S" || sym == "Se")) {
+            return { static_cast<int>(deg) - 2, 2, true };
+        }
+
+        return {};
+    }
+
+    return {};
+}
+
+/// Checks whether a covalent bond may adopt multiple-bond order based on valence state and interatomic distance ratio.
+static bool isBondEligibleForPromotion(const BondGraph& g, const std::vector<AtomValenceState>& val, size_t b_idx, float& out_ratio, int& out_max_bo) {
+    const auto& bond = g.bonds[b_idx];
+
+    if (g.atoms[bond.i].symbol == "H" || g.atoms[bond.j].symbol == "H") return false;
+
+    if (val[bond.i].unsat <= 0 || val[bond.j].unsat <= 0) return false;
+
+    if (val[bond.i].terminal_o_only && (g.atoms[bond.j].symbol != "O" || g.adj[bond.j].size() != 1)) return false;
+    if (val[bond.j].terminal_o_only && (g.atoms[bond.i].symbol != "O" || g.adj[bond.i].size() != 1)) return false;
+
+    float r_sum = 0.01f * (g.atoms[bond.i].covalent + g.atoms[bond.j].covalent);
+
+    out_ratio = r_sum > 1e-4f ? bond.dist / r_sum : 1.0f;
+
+    if (out_ratio > 0.965f) return false;
+
+    out_max_bo = std::min(val[bond.i].max_bo, val[bond.j].max_bo);
+
+    if (out_max_bo >= 3 && out_ratio >= 0.85f) out_max_bo = 2;
+
+    return out_max_bo >= 2;
+}
+
+/// Runs alternating-path BFS from an unsaturated atom to assign remaining conjugated or aromatic double bonds.
+static bool augmentDoubleBondMatching(size_t start, BondGraph& g, const std::vector<int>& edge_max_bo, std::vector<AtomValenceState>& val) {
+    size_t n = g.adj.size();
+
+    std::vector<std::pair<size_t, size_t>> parent0(n, { n, n }), parent1(n, { n, n });
+
+    std::vector<bool> vis0(n, false), vis1(n, false);
+
+    std::queue<std::pair<size_t, int>> q;
+
+    q.push({ start, 0 }); vis0[start] = true;
+
+    while (!q.empty()) {
+        auto [u, parity] = q.front(); q.pop();
+
+        for (const auto& [v, e] : g.adj[u]) {
+            if (edge_max_bo[e] < 2) continue;
+
+            if (parity == 0 && g.bonds[e].order == 1) {
+                if (val[v].unsat > 0 && v != start) {
+                    g.bonds[e].order = 2;
+
+                    size_t cur_u = u; int cur_par = 0;
+
+                    while (cur_u != start || cur_par != 0) {
+                        auto [pu, pe] = (cur_par == 1) ? parent1[cur_u] : parent0[cur_u];
+
+                        g.bonds[pe].order = (cur_par == 1) ? 2 : 1;
+
+                        cur_u = pu; cur_par = 1 - cur_par;
+                    }
+
+                    val[start].unsat--; val[v].unsat--;
+
+                    return true;
+                }
+
+                if (!vis1[v]) {
+                    vis1[v] = true; parent1[v] = { u, e }; q.push({ v, 1 });
+                }
+            }
+
+            else if (parity == 1 && g.bonds[e].order == 2) {
+                if (!vis0[v]) {
+                    vis0[v] = true; parent0[v] = { u, e }; q.push({ v, 0 });
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
+/// Assigns chemically consistent single, double, and triple bond orders via hybridization, distance, and Kekule matching.
+static void perceiveBondOrders(const std::vector<Geometry::Atom>& atoms, std::vector<CovalentBond>& bonds) {
+    size_t n = atoms.size(), m = bonds.size();
+
+    BondGraph g{ atoms, bonds, BondAdjacency(n) };
+
+    for (size_t e = 0; e < m; ++e) {
+        g.adj[bonds[e].i].push_back({ bonds[e].j, e });
+        g.adj[bonds[e].j].push_back({ bonds[e].i, e });
+    }
+
+    std::vector<AtomValenceState> val(n);
+
+    for (size_t a = 0; a < n; ++a) val[a] = classifyAtomValence(atoms, g.adj, a);
+
+    struct Candidate { float ratio; size_t idx; int max_bo; };
+
+    std::vector<Candidate> candidates; std::vector<int> edge_max_bo(m, 1);
+
+    for (size_t e = 0; e < m; ++e) {
+        float ratio = 1.0f; int max_bo = 1;
+
+        if (isBondEligibleForPromotion(g, val, e, ratio, max_bo)) {
+            candidates.push_back({ ratio, e, max_bo }); edge_max_bo[e] = max_bo;
+        }
+    }
+
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.ratio < b.ratio; });
+
+    for (const auto& c : candidates) {
+        auto& b = bonds[c.idx];
+
+        bool is_co = g.adj[b.i].size() == 1 && g.adj[b.j].size() == 1 && atoms[b.i].symbol != atoms[b.j].symbol;
+
+        if (is_co && (atoms[b.i].symbol == "O" || atoms[b.j].symbol == "O") && c.ratio < 0.85f) {
+            b.order = 3; val[b.i].unsat = 0; val[b.j].unsat = 0; continue;
+        }
+
+        if (c.max_bo >= 3 && c.ratio < 0.85f && val[b.i].unsat >= 2 && val[b.j].unsat >= 2) {
+            b.order = 3; val[b.i].unsat -= 2; val[b.j].unsat -= 2;
+        }
+    }
+
+    for (const auto& c : candidates) {
+        auto& b = bonds[c.idx];
+
+        if (b.order == 1 && c.max_bo >= 2 && val[b.i].unsat > 0 && val[b.j].unsat > 0) {
+            b.order = 2; val[b.i].unsat--; val[b.j].unsat--;
+        }
+    }
+
+    for (size_t a = 0; a < n; ++a) {
+        while (val[a].unsat > 0 && augmentDoubleBondMatching(a, g, edge_max_bo, val)) {}
+    }
+}
+
+/// Finds an orthogonal in-plane offset vector for parallel multiple-bond cylinders using bonded neighbors.
+static vec3 findBondOffsetAxis(const std::vector<Geometry::Atom>& atoms, size_t i, size_t j, const vec3& v_norm, float factor) {
+    for (size_t end_idx : { i, j }) {
+        for (size_t k = 0; k < atoms.size(); ++k) {
+            if (k == i || k == j) continue;
+
+            vec3 ref = atoms[k].position - atoms[end_idx].position;
+
+            float d = length(ref);
+
+            if (d > 1e-4f && d < factor * (atoms[end_idx].covalent + atoms[k].covalent)) {
+                vec3 perp = ref - v_norm * dot(ref, v_norm);
+
+                if (length(perp) > 1e-3f) return normalize(perp);
+            }
+        }
+    }
+
+    vec3 fallback = std::abs(v_norm.x) < 0.9f ? vec3(1.0f, 0.0f, 0.0f) : vec3(0.0f, 1.0f, 0.0f);
+
+    return normalize(cross(v_norm, fallback));
+}
+
+/// Appends a single cylindrical bond segment transform with endpoint colors between two 3D points.
+static void appendBondSegment(std::vector<Geometry::Bond>& bonds, const vec3& p0, const vec3& p1, float radius, const mat4& rot, const vec3& color_a, const vec3& color_b) {
+    float half_len = length(p1 - p0) * 0.5f;
+
+    if (half_len < 1e-5f) return;
+
+    mat4 sc = scale(mat4(1.0f), vec3(radius, half_len, radius));
+
+    mat4 tr = translate(mat4(1.0f), (p0 + p1) * 0.5f);
+
+    bonds.push_back({ tr * rot * sc, color_a, color_b });
+}
 
 /// Parses an XYZ format stream to construct a molecular geometry with connectivity bonds.
 Geometry Geometry::Load(std::istream& is, int natoms) {
@@ -119,8 +385,8 @@ void Geometry::resetPositions() {
     instances_dirty = true;
 }
 
-/// Computes covalent bond connectivity models based on pairwise covalent radii.
-void Geometry::rebind(float factor, float bond_size) {
+/// Computes covalent bond connectivity models based on pairwise covalent radii and active bond style.
+void Geometry::rebind(float factor, float bond_size, BondStyle bond_style) {
     bonds.clear();
 
     instances_dirty = true;
@@ -129,53 +395,75 @@ void Geometry::rebind(float factor, float bond_size) {
 
     if (n < 2) return;
 
-    bonds.reserve(n * 2);
+    std::vector<CovalentBond> raw_bonds; raw_bonds.reserve(n * 2);
 
     for (size_t i = 0; i < n; ++i) {
         for (size_t j = i + 1; j < n; ++j) {
-            vec3 pi = atoms[i].position;
-            vec3 pj = atoms[j].position;
+            vec3 vec = atoms[j].position - atoms[i].position;
 
-            vec3 vector = pj - pi;
+            float dist = length(vec);
 
-            float dist = length(vector);
-
-            if (dist < 1e-4f) continue;
-
-            float thresh = factor * (atoms[i].covalent + atoms[j].covalent);
-
-            if (dist < thresh) {
-                vec3 mid = (pi + pj) * 0.5f; vec3 up(0.0f, 1.0f, 0.0f);
-
-                vec3 v_norm = vector / dist;
-                vec3 cr = cross(up, v_norm);
-
-                float cr_len = length(cr);
-
-                mat4 rot(1.0f);
-
-                if (cr_len > 1e-6f) {
-                    float angle = std::atan2(cr_len, dot(up, v_norm));
-
-                    rot = rotate(mat4(1.0f), angle, cr / cr_len);
-                }
-
-                else if (v_norm.y < 0.0f) {
-                    rot = rotate(mat4(1.0f), static_cast<float>(M_PI), vec3(1.0f, 0.0f, 0.0f));
-                }
-
-                mat4 sc = scale(mat4(1.0f), vec3(bond_size, dist * 0.5f, bond_size)); mat4 tr = translate(mat4(1.0f), mid);
-
-                bonds.push_back(tr * rot * sc);
+            if (dist >= 1e-4f && dist < factor * (atoms[i].covalent + atoms[j].covalent)) {
+                raw_bonds.push_back({ i, j, dist, vec, 1 });
             }
+        }
+    }
+
+    if (bond_style == BondStyle::Multiple && !raw_bonds.empty()) perceiveBondOrders(atoms, raw_bonds);
+
+    bonds.reserve(raw_bonds.size() * (bond_style == BondStyle::Dashed ? 7 : 2));
+
+    for (const auto& rb : raw_bonds) {
+        vec3 pi = atoms[rb.i].position, pj = atoms[rb.j].position;
+        vec3 ca = atoms[rb.i].color,    cb = atoms[rb.j].color;
+
+        vec3 v_norm = rb.vec / rb.dist; mat4 rot = computeBondRotation(v_norm);
+
+        if (bond_style == BondStyle::Dashed) {
+            constexpr int kDashes = 7; constexpr float kDuty = 0.55f;
+
+            float step = 1.0f / static_cast<float>(kDashes), dash = step * kDuty, margin = (step - dash) * 0.5f;
+
+            for (int s = 0; s < kDashes; ++s) {
+                float u0 = static_cast<float>(s) * step + margin, u1 = u0 + dash;
+
+                vec3 c0 = ca + (cb - ca) * u0, c1 = ca + (cb - ca) * u1;
+
+                appendBondSegment(bonds, pi + rb.vec * u0, pi + rb.vec * u1, bond_size * 0.75f, rot, c0, c1);
+            }
+        }
+
+        else if (bond_style == BondStyle::Multiple && rb.order > 1) {
+            vec3 off_dir = findBondOffsetAxis(atoms, rb.i, rb.j, v_norm, factor);
+
+            if (rb.order == 2) {
+                vec3 off = off_dir * (bond_size * 0.75f);
+
+                appendBondSegment(bonds, pi + off, pj + off, bond_size * 0.55f, rot, ca, cb);
+                appendBondSegment(bonds, pi - off, pj - off, bond_size * 0.55f, rot, ca, cb);
+            }
+
+            else {
+                vec3 off = off_dir * (bond_size * 1.05f);
+
+                appendBondSegment(bonds, pi,       pj,       bond_size * 0.45f, rot, ca, cb);
+                appendBondSegment(bonds, pi + off, pj + off, bond_size * 0.45f, rot, ca, cb);
+                appendBondSegment(bonds, pi - off, pj - off, bond_size * 0.45f, rot, ca, cb);
+            }
+        }
+
+        else {
+            appendBondSegment(bonds, pi, pj, bond_size, rot, ca, cb);
         }
     }
 }
 
 /// Renders atoms as spheres and covalent bonds as cylinders using instanced draw calls.
-void Geometry::render(const Mesh& sphere, const Mesh& cylinder, float atom_scale, bool show_bonds, const vec3& bond_color) const {
+void Geometry::render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params) const {
     if (!atoms.empty()) {
-        bool atom_dirty = instances_dirty || (cached_atom_scale != atom_scale) || (cached_atom_instances.size() != atoms.size());
+        bool scale_changed = (cached_atom_scale != params.atom_scale) || (cached_fixed_atom_radius != params.fixed_atom_radius);
+
+        bool atom_dirty = instances_dirty || scale_changed || (cached_atom_instances.size() != atoms.size());
 
         if (atom_dirty) {
             cached_atom_instances.clear();
@@ -183,32 +471,39 @@ void Geometry::render(const Mesh& sphere, const Mesh& cylinder, float atom_scale
             cached_atom_instances.reserve(atoms.size());
 
             for (const auto& atom : atoms) {
-                mat4 model = translate(mat4(1.0f), atom.position);
+                float r = params.fixed_atom_radius > 0.0f ? params.fixed_atom_radius : atom.radius * params.atom_scale;
 
-                model = scale(model, vec3(atom.radius * atom_scale));
+                mat4 model = scale(translate(mat4(1.0f), atom.position), vec3(r));
 
-                cached_atom_instances.push_back({ model, atom.color });
+                cached_atom_instances.push_back({ model, atom.color, atom.color });
             }
 
-            cached_atom_scale = atom_scale;
+            cached_atom_scale        =        params.atom_scale;
+            cached_fixed_atom_radius = params.fixed_atom_radius;
         }
 
         sphere.renderInstanced(cached_atom_instances.data(), cached_atom_instances.size(), atom_dirty);
     }
 
-    if (show_bonds && !bonds.empty()) {
-        bool bond_dirty = instances_dirty || (cached_bond_color != bond_color) || (cached_bond_instances.size() != bonds.size());
+    if (params.show_bonds && !bonds.empty()) {
+        bool style_changed = (cached_gradient_bonds != params.gradient_bonds) || (cached_bond_color != params.bond_color);
+
+        bool bond_dirty = instances_dirty || style_changed || (cached_bond_instances.size() != bonds.size());
 
         if (bond_dirty) {
             cached_bond_instances.clear();
 
             cached_bond_instances.reserve(bonds.size());
 
-            for (const auto& bond_model : bonds) {
-                cached_bond_instances.push_back({ bond_model, bond_color });
+            for (const auto& bond : bonds) {
+                vec3 ca = params.gradient_bonds ? bond.color_a : params.bond_color;
+                vec3 cb = params.gradient_bonds ? bond.color_b : params.bond_color;
+
+                cached_bond_instances.push_back({ bond.model, ca, cb });
             }
 
-            cached_bond_color = bond_color;
+            cached_gradient_bonds = params.gradient_bonds;
+            cached_bond_color     =     params.bond_color;
         }
 
         cylinder.renderInstanced(cached_bond_instances.data(), cached_bond_instances.size(), bond_dirty);
@@ -250,7 +545,7 @@ bool Geometry::save(const std::string& filename) const {
 }
 
 /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
-Trajectory Trajectory::Load(const std::string& filename, float factor, float bond_size) {
+Trajectory Trajectory::Load(const std::string& filename, float factor, float bond_size, BondStyle bond_style) {
     Trajectory traj;
 
     std::ifstream file(filename);
@@ -285,7 +580,7 @@ Trajectory Trajectory::Load(const std::string& filename, float factor, float bon
             g.saveInitialPositions();
         }
 
-        traj.rebind(factor, bond_size);
+        traj.rebind(factor, bond_size, bond_style);
 
         traj.resetClock();
     }
@@ -345,9 +640,9 @@ float Trajectory::getMaxRadius() const {
 }
 
 /// Recomputes covalent bond connectivity models across all trajectory frames using given bonding parameters.
-void Trajectory::rebind(float factor, float bond_size) {
+void Trajectory::rebind(float factor, float bond_size, BondStyle bond_style) {
     for (auto& g : geoms) {
-        g.rebind(factor, bond_size);
+        g.rebind(factor, bond_size, bond_style);
     }
 }
 
@@ -365,7 +660,7 @@ Geometry* Trajectory::ensureCurrentGeometry() {
 }
 
 /// Advances frame timing and dispatches geometry render calls for the current frame.
-void Trajectory::render(const Mesh& sphere, const Mesh& cylinder, float atom_scale, bool show_bonds, const vec3& bond_color) {
+void Trajectory::render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params) {
     if (geoms.empty()) return;
 
     if (!paused && geoms.size() > 1) {
@@ -419,7 +714,7 @@ void Trajectory::render(const Mesh& sphere, const Mesh& cylinder, float atom_sca
         resetClock();
     }
 
-    geoms.at(frame).render(sphere, cylinder, atom_scale, show_bonds, bond_color);
+    geoms.at(frame).render(sphere, cylinder, params);
 }
 
 /// Exports all molecular trajectory frames to an output stream in standard XYZ format.

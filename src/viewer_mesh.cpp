@@ -43,6 +43,12 @@ Mesh::Mesh(const std::vector<Vertex>& data) : count(data.size()) {
     glVertexAttribPointer(6, 3, GL_FLOAT, GL_FALSE, sizeof(InstanceData), (void*)offsetof(InstanceData, color));
 
     glVertexAttribDivisor(6, 1);
+
+    glEnableVertexAttribArray(7);
+
+    glVertexAttribPointer(7, 3, GL_FLOAT, GL_FALSE, sizeof(InstanceData), (void*)offsetof(InstanceData, color_end));
+
+    glVertexAttribDivisor(7, 1);
 }
 
 /// Move constructor transferring GPU vertex array and buffer ownership.

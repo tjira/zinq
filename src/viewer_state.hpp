@@ -16,7 +16,8 @@
 enum class ViewStyle {
     BallAndStick = 0,
     SpaceFilling = 1,
-    Wireframe    = 2
+    Wireframe    = 2,
+    Licorice     = 3
 };
 
 /// Specifies the geometric projection mapping for 3D viewport rendering.
@@ -158,7 +159,10 @@ struct ViewerState {
     OrbitCamera camera;
     MouseState   mouse;
 
-    ViewStyle style = ViewStyle::BallAndStick;
+    ViewStyle style      = ViewStyle::BallAndStick;
+    BondStyle bond_style =       BondStyle::Single;
+
+    bool gradient_bonds = true;
 
     vec3 bg_color = vec3(0.0f);
 
@@ -219,9 +223,26 @@ struct ViewerState {
         return base * atom_scale;
     }
 
+    /// Evaluates the fixed atom sphere radius when rendering in licorice mode, or zero otherwise.
+    float getFixedAtomRadius() const {
+        return (style == ViewStyle::Licorice) ? bond_radius : 0.0f;
+    }
+
+    /// Evaluates the effective rendered radius of an atom under the active molecular display style.
+    float getAtomRenderRadius(const Geometry::Atom& atom) const {
+        float fixed = getFixedAtomRadius();
+
+        return fixed > 0.0f ? fixed : atom.radius * getEffectiveAtomScale();
+    }
+
+    /// Constructs consolidated geometry and bond rendering parameters from current viewer state.
+    RenderParams getRenderParams() const {
+        return { getEffectiveAtomScale(), getFixedAtomRadius(), style != ViewStyle::SpaceFilling, gradient_bonds, bond_color };
+    }
+
     /// Loads a new molecular trajectory from disk, recenters the viewport, and recalculates orbital bounding radius.
     bool loadTrajectory(const std::string& new_path) {
-        Trajectory new_traj = Trajectory::Load(new_path, binding_factor, bond_radius);
+        Trajectory new_traj = Trajectory::Load(new_path, binding_factor, bond_radius, bond_style);
 
         if (new_traj.empty()) {
             std::cerr << "NO MOLECULAR COORDINATES FOUND IN '" << new_path << "' STRUCTURE FILE" << std::endl;
@@ -335,12 +356,12 @@ struct ViewerState {
 
         const auto& atoms = geom->getAtoms();
 
-        int best_idx = -1; float min_dist = 1e30f; float effective_scale = getEffectiveAtomScale();
+        int best_idx = -1; float min_dist = 1e30f;
 
         for (size_t i = 0; i < atoms.size(); ++i) {
             const auto& atom = atoms[i];
 
-            float t = 0.0f; float r = atom.radius * effective_scale;
+            float t = 0.0f; float r = getAtomRenderRadius(atom);
 
             if (ray.intersectSphere(atom.position, r, t) && t < min_dist) {
                 min_dist = t; best_idx = static_cast<int>(i);
@@ -382,7 +403,7 @@ struct ViewerState {
 
         geom->moveAtoms(selected_atoms, offset);
 
-        geom->rebind(binding_factor, bond_radius);
+        geom->rebind(binding_factor, bond_radius, bond_style);
     }
 
     /// Adds an atom of active_element at the cursor, bonding to clicked atoms or placing on the depth plane.
@@ -429,7 +450,7 @@ struct ViewerState {
 
         int new_idx = geom->addAtom(active_element, new_pos);
 
-        geom->rebind(binding_factor, bond_radius);
+        geom->rebind(binding_factor, bond_radius, bond_style);
 
         selected_atoms = { new_idx };
 
@@ -447,7 +468,7 @@ struct ViewerState {
 
         geom->removeAtoms(selected_atoms);
 
-        geom->rebind(binding_factor, bond_radius);
+        geom->rebind(binding_factor, bond_radius, bond_style);
 
         clearSelection();
     }
@@ -460,7 +481,7 @@ struct ViewerState {
 
         geom->resetPositions();
 
-        geom->rebind(binding_factor, bond_radius);
+        geom->rebind(binding_factor, bond_radius, bond_style);
 
         clearSelection();
     }
@@ -483,14 +504,17 @@ struct ViewerState {
         light_offset = vec3(0.4f, 0.7f, 0.0f);
     }
 
-    /// Restores covalent bonding parameters and bond color to default presets and rebinds trajectories.
+    /// Restores covalent bonding parameters, bond style, and bond color to default presets and rebinds trajectories.
     void resetBonds() {
         binding_factor = 0.013f;
         bond_radius    = 0.090f;
 
+        bond_style     = BondStyle::Single;
+        gradient_bonds = true;
+
         bond_color = vec3(0.65f, 0.65f, 0.65f);
 
-        trajectory.rebind(binding_factor, bond_radius);
+        trajectory.rebind(binding_factor, bond_radius, bond_style);
     }
 
     /// Exports the current active molecular geometry frame to an XYZ file on disk.

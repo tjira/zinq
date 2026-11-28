@@ -223,11 +223,11 @@ void ViewerGui::renderControls(ViewerState& state) {
         }
 
         if (ImGui::CollapsingHeader("Display & Meshing", ImGuiTreeNodeFlags_DefaultOpen)) {
-            const char* styles[] = { "Ball and Stick", "Space Filling", "Wireframe" };
+            const char* styles[] = { "Ball and Stick", "Space Filling", "Wireframe", "Licorice" };
 
             int style_idx = static_cast<int>(state.style);
 
-            if (ImGui::Combo("Style", &style_idx, styles, 3)) {
+            if (ImGui::Combo("Style (Tab)", &style_idx, styles, 4)) {
                 state.style = static_cast<ViewStyle>(style_idx);
             }
 
@@ -235,7 +235,13 @@ void ViewerGui::renderControls(ViewerState& state) {
 
             ImGui::Checkbox("Transparent Background", &state.transparent_bg);
 
+            bool is_licorice = (state.style == ViewStyle::Licorice);
+
+            if (is_licorice) ImGui::BeginDisabled();
+
             ImGui::SliderFloat("Atom Scale", &state.atom_scale, 0.2f, 3.0f, "%.2f");
+
+            if (is_licorice) ImGui::EndDisabled();
 
             if (ImGui::Checkbox("Smooth Shading", &state.smooth_shading)) state.mesh_dirty = true;
 
@@ -261,15 +267,31 @@ void ViewerGui::renderControls(ViewerState& state) {
         }
 
         if (ImGui::CollapsingHeader("Bonding & Connectivity", ImGuiTreeNodeFlags_DefaultOpen)) {
+            const char* bond_styles[] = { "Single", "Multiple (Inferred)", "Dashed" };
+
+            int bstyle_idx = static_cast<int>(state.bond_style);
+
+            if (ImGui::Combo("Bond Style (Shift+Tab)", &bstyle_idx, bond_styles, 3)) {
+                state.bond_style = static_cast<BondStyle>(bstyle_idx);
+
+                state.trajectory.rebind(state.binding_factor, state.bond_radius, state.bond_style);
+            }
+
+            ImGui::Checkbox("Gradient Split-Color (G)", &state.gradient_bonds);
+
             if (ImGui::SliderFloat("Binding Factor", &state.binding_factor, 0.005f, 0.035f, "%.4f")) {
-                state.trajectory.rebind(state.binding_factor, state.bond_radius);
+                state.trajectory.rebind(state.binding_factor, state.bond_radius, state.bond_style);
             }
 
             if (ImGui::SliderFloat("Bond Radius", &state.bond_radius, 0.01f, 0.30f, "%.3f")) {
-                state.trajectory.rebind(state.binding_factor, state.bond_radius);
+                state.trajectory.rebind(state.binding_factor, state.bond_radius, state.bond_style);
             }
 
+            if (state.gradient_bonds) ImGui::BeginDisabled();
+
             ImGui::ColorEdit3("Bond Color", &state.bond_color.x);
+
+            if (state.gradient_bonds) ImGui::EndDisabled();
 
             if (ImGui::Button("Reset Bonds")) state.resetBonds();
         }

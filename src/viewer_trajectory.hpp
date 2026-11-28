@@ -8,6 +8,23 @@
 #include <string>
 #include <vector>
 
+/// Specifies the geometric topology used to render covalent molecular bonds.
+enum class BondStyle {
+    Single   = 0,
+    Multiple = 1,
+    Dashed   = 2
+};
+
+/// Encapsulates atom scaling, bond visibility, and bond coloring parameters for geometry rendering.
+struct RenderParams {
+    float atom_scale        = 1.0f;
+    float fixed_atom_radius = 0.0f;
+    bool  show_bonds        = true;
+    bool  gradient_bonds    = true;
+
+    vec3  bond_color = vec3(0.65f, 0.65f, 0.65f);
+};
+
 /// Represents a single molecular geometry frame with spatial atom centers and covalent bonds.
 class Geometry {
 public:
@@ -19,6 +36,11 @@ public:
         float covalent = 75.0f;
 
         std::string symbol = "X";
+    };
+
+    /// Represents a rendered covalent bond cylinder transform with endpoint atom colors.
+    struct Bond {
+        mat4 model; vec3 color_a; vec3 color_b;
     };
 
     /// Constructs a default empty molecular geometry structure.
@@ -51,8 +73,8 @@ public:
     /// Restores atom positions to their recorded baseline coordinates.
     void resetPositions();
 
-    /// Computes covalent bond connectivity models based on pairwise covalent radii.
-    void rebind(float factor, float bond_size = 0.090f);
+    /// Computes covalent bond connectivity models based on pairwise covalent radii and active bond style.
+    void rebind(float factor, float bond_size = 0.090f, BondStyle bond_style = BondStyle::Single);
 
     /// Sets descriptive comment metadata for the geometry frame.
     void setComment(const std::string& c) { comment = c; }
@@ -64,20 +86,23 @@ public:
     bool save(const std::string& filename) const;
 
     /// Renders atoms as spheres and covalent bonds as cylinders using instanced draw calls.
-    void render(const Mesh& sphere, const Mesh& cylinder, float atom_scale, bool show_bonds, const vec3& bond_color) const;
+    void render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params) const;
 
 private:
     std::string comment;
 
     std::vector<Atom> atoms;
-    std::vector<mat4> bonds;
+    std::vector<Bond> bonds;
 
     std::vector<Atom> initial_atoms;
 
     mutable std::vector<InstanceData> cached_atom_instances;
     mutable std::vector<InstanceData> cached_bond_instances;
 
-    mutable float cached_atom_scale = -1.0f;
+    mutable float cached_atom_scale        = -1.0f;
+    mutable float cached_fixed_atom_radius = -1.0f;
+
+    mutable bool cached_gradient_bonds = true;
 
     mutable vec3 cached_bond_color = vec3(-1.0f);
 
@@ -98,7 +123,7 @@ public:
     Trajectory() = default;
 
     /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
-    static Trajectory Load(const std::string& filename, float factor = 0.013f, float bond_size = 0.090f);
+    static Trajectory Load(const std::string& filename, float factor = 0.013f, float bond_size = 0.090f, BondStyle bond_style = BondStyle::Single);
 
     /// Checks whether the trajectory contains any geometry frames.
     bool empty() const { return geoms.empty(); }
@@ -140,7 +165,7 @@ public:
     float getMaxRadius() const;
 
     /// Recomputes covalent bond connectivity models across all trajectory frames using given bonding parameters.
-    void rebind(float factor, float bond_size = 0.090f);
+    void rebind(float factor, float bond_size = 0.090f, BondStyle bond_style = BondStyle::Single);
 
     /// Returns a mutable pointer to the active geometry frame or nullptr if empty.
     Geometry* currentGeometry() { return geoms.empty() ? nullptr : &geoms.at(frame); }
@@ -158,7 +183,7 @@ public:
     bool save(const std::string& filename) const;
 
     /// Advances frame timing and dispatches geometry render calls for the current frame.
-    void render(const Mesh& sphere, const Mesh& cylinder, float atom_scale, bool show_bonds, const vec3& bond_color);
+    void render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params);
 
 private:
     std::chrono::high_resolution_clock::time_point timestamp;
