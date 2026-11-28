@@ -12,6 +12,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <vector>
 
 /// Specifies the geometric rendering topology for atomic spheres and molecular bond cylinders.
 enum class ViewStyle {
@@ -152,8 +153,15 @@ struct MouseState {
     vec3 drag_plane_normal = vec3(0.0f, 0.0f, -1.0f);
 };
 
+/// Stores a reversible geometry frame snapshot and atom selection for undo and redo history.
+struct HistorySnapshot {
+    int frame_index = -1; std::vector<Geometry::Atom> atoms; std::vector<int> selected_atoms;
+};
+
 /// Maintains dynamic state for camera projection, molecular trajectory playback, and GUI overlay.
 struct ViewerState {
+    static constexpr size_t kMaxHistory = 100;
+
     static constexpr float kDefaultAmbient   = 0.35f;
     static constexpr float kDefaultDiffuse   = 0.55f;
     static constexpr float kDefaultSpecular  = 0.25f;
@@ -170,7 +178,7 @@ struct ViewerState {
     MouseState   mouse;
 
     ViewStyle style      = ViewStyle::BallAndStick;
-    BondStyle bond_style =     BondStyle::Multiple;
+    BondStyle bond_style =       kDefaultBondStyle;
 
     bool gradient_bonds = true;
 
@@ -212,6 +220,9 @@ struct ViewerState {
     bool last_reported_pause = false;
 
     std::vector<int> selected_atoms;
+
+    std::vector<HistorySnapshot> undo_stack;
+    std::vector<HistorySnapshot> redo_stack;
 
     bool add_mode = false;
 
@@ -278,7 +289,7 @@ struct ViewerState {
 
         add_mode = false;
 
-        clearSelection();
+        clearHistory(); clearSelection();
 
         return true;
     }
@@ -419,6 +430,57 @@ struct ViewerState {
         geom->rebind(binding_factor, bond_radius, bond_style);
     }
 
+    /// Checks whether any reversible geometry edits exist on the undo stack.
+    bool canUndo() const { return !undo_stack.empty(); }
+
+    /// Checks whether any undone geometry edits exist on the redo stack.
+    bool canRedo() const { return !redo_stack.empty(); }
+
+    /// Records the current geometry frame and selection onto the undo stack and clears redo history.
+    void pushUndoState() {
+        if (undo_stack.size() >= kMaxHistory) {
+            undo_stack.erase(undo_stack.begin());
+        }
+
+        undo_stack.push_back(captureSnapshot()); redo_stack.clear();
+    }
+
+    /// Reverts the most recent geometry edit and pushes the active state onto the redo stack.
+    bool undo() {
+        if (undo_stack.empty()) return false;
+
+        redo_stack.push_back(captureSnapshot());
+
+        HistorySnapshot target = std::move(undo_stack.back());
+
+        undo_stack.pop_back();
+
+        applySnapshot(target);
+
+        return true;
+    }
+
+    /// Reapplies the most recently undone geometry edit and pushes the active state onto the undo stack.
+    bool redo() {
+        if (redo_stack.empty()) return false;
+
+        undo_stack.push_back(captureSnapshot());
+
+        HistorySnapshot target = std::move(redo_stack.back());
+
+        redo_stack.pop_back();
+
+        applySnapshot(target);
+
+        return true;
+    }
+
+    /// Clears all recorded undo and redo geometry history snapshots.
+    void clearHistory() {
+        undo_stack.clear();
+        redo_stack.clear();
+    }
+
     /// Adds an atom of active_element at the cursor, bonding to clicked atoms or placing on the depth plane.
     void addAtomAtCursor(float mouse_x, float mouse_y) {
         Ray ray = castRay(mouse_x, mouse_y);
@@ -427,14 +489,12 @@ struct ViewerState {
 
         int base_idx = pickAtom(mouse_x, mouse_y, &hit_t);
 
-        Geometry* geom = trajectory.ensureCurrentGeometry();
-
-        const auto& atoms = geom->getAtoms();
+        const Geometry* cur_geom = trajectory.currentGeometry();
 
         vec3 new_pos;
 
-        if (base_idx >= 0 && base_idx < static_cast<int>(atoms.size())) {
-            const auto& base = atoms[base_idx];
+        if (cur_geom && base_idx >= 0 && base_idx < static_cast<int>(cur_geom->getAtoms().size())) {
+            const auto& base = cur_geom->getAtoms()[base_idx];
 
             const AtomInfo& new_info = get_atom_info(active_element);
 
@@ -450,16 +510,20 @@ struct ViewerState {
         else {
             vec3 plane_point = camera.target;
 
-            if (!selected_atoms.empty()) {
+            if (cur_geom && !selected_atoms.empty()) {
                 int last_idx = selected_atoms.back();
 
-                if (last_idx >= 0 && last_idx < static_cast<int>(atoms.size())) {
-                    plane_point = atoms[last_idx].position;
+                if (last_idx >= 0 && last_idx < static_cast<int>(cur_geom->getAtoms().size())) {
+                    plane_point = cur_geom->getAtoms()[last_idx].position;
                 }
             }
 
             if (!ray.intersectPlane(plane_point, camera.getForward(), new_pos)) return;
         }
+
+        pushUndoState();
+
+        Geometry* geom = trajectory.ensureCurrentGeometry();
 
         int new_idx = geom->addAtom(active_element, new_pos);
 
@@ -479,6 +543,16 @@ struct ViewerState {
 
         if (!geom) return;
 
+        int natoms = static_cast<int>(geom->getAtoms().size());
+
+        bool any_valid = std::any_of(selected_atoms.begin(), selected_atoms.end(), [natoms](int i) {
+            return i >= 0 && i < natoms;
+        });
+
+        if (!any_valid) return;
+
+        pushUndoState();
+
         geom->removeAtoms(selected_atoms);
 
         geom->rebind(binding_factor, bond_radius, bond_style);
@@ -491,6 +565,8 @@ struct ViewerState {
         Geometry* geom = trajectory.currentGeometry();
 
         if (!geom) return;
+
+        pushUndoState();
 
         geom->resetPositions();
 
@@ -522,7 +598,8 @@ struct ViewerState {
         binding_factor = kDefaultBindingFactor;
         bond_radius    =    kDefaultBondRadius;
 
-        bond_style     = BondStyle::Single;
+        bond_style     = kDefaultBondStyle;
+
         gradient_bonds = true;
 
         bond_color = kDefaultBondColor;
@@ -543,6 +620,44 @@ struct ViewerState {
     }
 
 private:
+    /// Captures the active trajectory frame atoms and selection indices into a history snapshot.
+    HistorySnapshot captureSnapshot() const {
+        HistorySnapshot snap;
+
+        if (const Geometry* geom = trajectory.currentGeometry()) {
+            snap.frame_index = trajectory.currentFrame();
+            snap.atoms       =          geom->getAtoms();
+        }
+
+        snap.selected_atoms = selected_atoms;
+
+        return snap;
+    }
+
+    /// Restores geometry atoms, covalent connectivity, and selection state from a history snapshot.
+    void applySnapshot(const HistorySnapshot& snap) {
+        if (snap.frame_index < 0) {
+            trajectory.clear();
+        }
+
+        else {
+            if (!trajectory.empty()) {
+                trajectory.setPaused(true); trajectory.setFrame(snap.frame_index);
+            }
+
+            Geometry* geom = trajectory.ensureCurrentGeometry();
+
+            geom->setAtoms(snap.atoms);
+
+            geom->rebind(binding_factor, bond_radius, bond_style);
+        }
+
+        selected_atoms = snap.selected_atoms;
+
+        mouse.dragging_atoms = false;
+        mouse.drag_moved     = false;
+    }
+
     /// Appends the .xyz file extension if missing from the provided output path.
     static std::string ensureXyzExtension(const std::string& filepath) {
         if (filepath.size() >= 4 && filepath.compare(filepath.size() - 4, 4, ".xyz") == 0) return filepath;

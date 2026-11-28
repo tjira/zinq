@@ -242,17 +242,38 @@ pub const Parser = struct {
         \\
         \\CONTROLS:
         \\  Left Drag             ORBIT ROTATION
+        \\  Left Drag (Selected)  MOVE SELECTED ATOMS
+        \\  Middle Drag           ROLL CAMERA
         \\  Right Drag            PAN TRANSLATION
+        \\  Left Click            SELECT ATOM / ADD ATOM / CLEAR ON EMPTY
+        \\  Shift + Left Click    TOGGLE MULTI-SELECTION
         \\  Scroll Wheel          SMOOTH ZOOM
+        \\  Drag & Drop           LOAD XYZ STRUCTURE / TRAJECTORY
         \\  Space                 PLAY / PAUSE TRAJECTORY
-        \\  Left Arrow            PREVIOUS FRAME
-        \\  Right Arrow           NEXT FRAME
-        \\  Up Arrow              INCREASE SPEED
-        \\  Down Arrow            DECREASE SPEED
+        \\  Left / Right Arrow    PREVIOUS / NEXT FRAME
+        \\  Home / End            FIRST / LAST FRAME
+        \\  Up / Down Arrow       INCREASE / DECREASE SPEED
         \\  R                     RESET CAMERA VIEW
+        \\  P                     TOGGLE PROJECTION
         \\  B                     TOGGLE BACKGROUND
-        \\  Tab                   CYCLE STYLE
-        \\  Esc                   QUIT VIEWER
+        \\  G                     TOGGLE GRADIENT BONDS
+        \\  L                     TOGGLE GLOBAL ATOM LABELS
+        \\  M                     TOGGLE 3D MEASUREMENTS
+        \\  Tab                   CYCLE DISPLAY STYLE
+        \\  Shift + Tab           CYCLE BOND STYLE
+        \\  C                     CLEAR ATOM SELECTION
+        \\  Delete / Backspace    DELETE SELECTED ATOMS
+        \\  Ctrl + Z              UNDO GEOMETRY EDIT
+        \\  Ctrl + Y              REDO GEOMETRY EDIT
+        \\  F1                    TOGGLE GUI OVERLAY
+        \\  F2                    PERIODIC TABLE / ADD ATOM
+        \\  F12                   QUICK SCREENSHOT
+        \\  Ctrl + O              OPEN FILE DIALOG
+        \\  Ctrl + S              SAVE GEOMETRY DIALOG
+        \\  Ctrl + Shift + S      SAVE TRAJECTORY DIALOG
+        \\  Shift + S             SAVE SCREENSHOT DIALOG
+        \\  Esc                   CLOSE OVERLAY / CLEAR SELECTION
+        \\  Ctrl + Q              QUIT VIEWER
         \\
     ;
 

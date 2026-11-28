@@ -248,13 +248,17 @@ static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
             float pdy = fy - state->mouse.press_y;
 
             if (pdx * pdx + pdy * pdy < kDragThresholdSq) return;
-
-            state->mouse.drag_moved = true;
         }
 
         vec3 hit_cur;
 
         if (state->castRay(fx, fy).intersectPlane(state->mouse.drag_plane_point, state->mouse.drag_plane_normal, hit_cur)) {
+            if (!state->mouse.drag_moved) {
+                state->mouse.drag_moved = true;
+
+                state->pushUndoState();
+            }
+
             state->moveSelectedAtoms(hit_cur - state->mouse.drag_last_hit);
 
             state->mouse.drag_last_hit = hit_cur;
@@ -339,11 +343,13 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
 
     if (!state || (action != GLFW_PRESS && action != GLFW_REPEAT)) return;
 
-    if (action == GLFW_REPEAT && key != GLFW_KEY_LEFT && key != GLFW_KEY_RIGHT) return;
-
     bool ctrl  = (mods & GLFW_MOD_CONTROL) != 0;
     bool shift = (mods & GLFW_MOD_SHIFT)   != 0;
     bool alt   = (mods & GLFW_MOD_ALT)     != 0;
+
+    bool allow_repeat = (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT || (ctrl && (key == GLFW_KEY_Z || key == GLFW_KEY_Y)));
+
+    if (action == GLFW_REPEAT && !allow_repeat) return;
 
     if (key == GLFW_KEY_F1) {
         state->gui.show_controls = !state->gui.show_controls; return;
@@ -381,6 +387,14 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
 
     if (key == GLFW_KEY_O && ctrl && !shift && !alt) {
         state->gui.toggleDialog(FileDialogKind::Open); return;
+    }
+
+    if (key == GLFW_KEY_Z && ctrl && !shift && !alt) {
+        state->undo(); return;
+    }
+
+    if (key == GLFW_KEY_Y && ctrl && !shift && !alt) {
+        state->redo(); return;
     }
 
     if (key == GLFW_KEY_S && ctrl && !alt) {
@@ -644,6 +658,8 @@ extern "C" {
                   << "  M                     TOGGLE 3D MEASUREMENTS\n"
                   << "  C                     CLEAR ATOM SELECTION\n"
                   << "  Delete / Backspace    DELETE SELECTED ATOMS\n"
+                  << "  Ctrl+Z                UNDO GEOMETRY EDIT\n"
+                  << "  Ctrl+Y                REDO GEOMETRY EDIT\n"
                   << "  F1                    TOGGLE GUI OVERLAY\n"
                   << "  F2                    PERIODIC TABLE / ADD ATOM\n"
                   << "  F12                   QUICK SCREENSHOT\n"

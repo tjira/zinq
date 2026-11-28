@@ -26,6 +26,8 @@ enum class BondStyle {
     Dashed   = 2
 };
 
+inline constexpr BondStyle kDefaultBondStyle = BondStyle::Multiple;
+
 /// Encapsulates atom scaling, bond visibility, and bond coloring parameters for geometry rendering.
 struct RenderParams {
     float atom_scale        = 1.0f;
@@ -62,6 +64,9 @@ public:
 
     /// Returns a constant reference to the collection of atoms in the geometry.
     const std::vector<Atom>& getAtoms() const { return atoms; }
+
+    /// Replaces the atom collection in the geometry and marks cached GPU instance buffers dirty.
+    void setAtoms(std::vector<Atom> new_atoms);
 
     /// Calculates the geometric centroid of all atoms in the geometry.
     vec3 getCenter() const;
@@ -183,6 +188,9 @@ public:
 
     /// Returns a mutable pointer to the active geometry frame, creating an empty frame if needed.
     Geometry* ensureCurrentGeometry();
+
+    /// Removes all geometry frames and resets trajectory playback state to an empty timeline.
+    void clear();
 
     /// Returns a pointer to the active geometry frame or nullptr if empty.
     const Geometry* currentGeometry() const { return geoms.empty() ? nullptr : &geoms.at(frame); }

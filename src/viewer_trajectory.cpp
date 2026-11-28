@@ -302,6 +302,13 @@ Geometry Geometry::Load(std::istream& is, int natoms) {
     return geom;
 }
 
+/// Replaces the atom collection in the geometry and marks cached GPU instance buffers dirty.
+void Geometry::setAtoms(std::vector<Atom> new_atoms) {
+    atoms = std::move(new_atoms);
+
+    instances_dirty = true;
+}
+
 /// Calculates the geometric centroid of all atoms in the geometry.
 vec3 Geometry::getCenter() const {
     if (atoms.empty()) return vec3(0.0f);
@@ -661,6 +668,15 @@ Geometry* Trajectory::ensureCurrentGeometry() {
     }
 
     return &geoms.at(frame);
+}
+
+/// Removes all geometry frames and resets trajectory playback state to an empty timeline.
+void Trajectory::clear() {
+    geoms.clear();
+
+    frame = 0; paused = false; direction = 1;
+
+    resetClock();
 }
 
 /// Advances frame timing and dispatches geometry render calls for the current frame.
