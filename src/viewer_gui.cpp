@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 /// Defines configuration parameters for each modal file browser dialog.
@@ -99,15 +100,26 @@ bool ViewerGui::isAnyDialogOpen() const {
 bool ViewerGui::isVisible(const ViewerState* state) const {
     bool has_sel = state && !state->selected_atoms.empty();
 
-    bool add_active = state && state->add_mode;
+    bool add_active    = state &&         state->add_mode;
+    bool labels_active = state && state->show_atom_labels;
 
-    return show_controls || show_ptable || has_sel || add_active || isAnyDialogOpen();
+    return show_controls || show_ptable || has_sel || add_active || labels_active || isAnyDialogOpen();
 }
 
 void ViewerGui::render(ViewerState& state) {
     if (!isVisible(&state)) return;
 
-    renderControls(state); renderFileDialogs(state); renderPeriodicTable(state); renderAddModeBanner(state); renderMeasurements(state);
+    const Geometry* geom = state.trajectory.currentGeometry();
+
+    if (geom && (!state.selected_atoms.empty() || state.show_atom_labels)) {
+        if (state.show_measurements_3d && state.selected_atoms.size() >= 2 && state.selected_atoms.size() <= 4) {
+            renderMeasurementOverlays3D(state, *geom);
+        }
+
+        renderFloatingLabels(state, *geom);
+    }
+
+    renderControls(state); renderFileDialogs(state); renderPeriodicTable(state); renderAddModeBanner(state);
 }
 
 void ViewerGui::draw() {
@@ -249,6 +261,10 @@ void ViewerGui::renderControls(ViewerState& state) {
 
             if (ImGui::SliderInt("Cylinder Sectors", &state.cylinder_sectors, 4, 48)) state.mesh_dirty = true;
 
+            ImGui::Checkbox("Global Atom Labels (L)", &state.show_atom_labels);
+
+            ImGui::Checkbox("3D Measurement Overlays (M)", &state.show_measurements_3d);
+
             if (ImGui::Button("Save Screenshot (Shift+S)")) {
                 openDialog(FileDialogKind::Screenshot);
             }
@@ -315,6 +331,8 @@ void ViewerGui::renderControls(ViewerState& state) {
 
             ImGui::Text("Target: (%.2f, %.2f, %.2f)", state.camera.target.x, state.camera.target.y, state.camera.target.z);
         }
+
+        renderSelectionInspector(state);
     }
 
     ImGui::End();
@@ -345,90 +363,78 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
     }
 }
 
-void ViewerGui::renderMeasurements(ViewerState& state) {
-    if (state.selected_atoms.empty()) return;
+void ViewerGui::renderSelectionInspector(ViewerState& state) {
+    if (!ImGui::CollapsingHeader("Selection & Inspector", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
     const Geometry* geom = state.trajectory.currentGeometry();
 
-    if (!geom) return;
+    if (!geom || state.selected_atoms.empty()) {
+        ImGui::TextDisabled("No atoms selected");
 
-    renderFloatingLabels(state, *geom);
+        return;
+    }
 
     const auto& atoms = geom->getAtoms();
 
-    ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_FirstUseEver);
+    const float kAng2Bohr = 1.8897261246f, kRad2Deg = 180.0f / 3.14159265358979323846f;
 
-    float max_h = std::max(160.0f, ImGui::GetIO().DisplaySize.y - 32.0f);
+    size_t count = state.selected_atoms.size();
 
-    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, max_h));
+    bool valid = (count >= 2 && count <= 4);
 
-    ImGui::SetNextWindowBgAlpha(0.85f);
-
-    if (ImGui::Begin("Geometric Measurements & Inspector", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        const float kAng2Bohr = 1.8897261246f, kRad2Deg = 180.0f / 3.14159265358979323846f;
-
-        size_t count = state.selected_atoms.size();
-
-        bool valid = (count >= 2 && count <= 4);
-
-        for (size_t k = 0; k < count && valid; ++k) {
-            if (state.selected_atoms[k] < 0 || state.selected_atoms[k] >= static_cast<int>(atoms.size())) valid = false;
-        }
-
-        if (valid) {
-            const vec3& p1 = atoms[state.selected_atoms[0]].position;
-            const vec3& p2 = atoms[state.selected_atoms[1]].position;
-
-            if (count == 2) {
-                float d = length(p2 - p1);
-
-                ImGui::Text("Bond Distance (1-2):"); ImGui::Text("  %.4f Å  (%.4f Bohr)", d, d * kAng2Bohr);
-            }
-
-            else if (count == 3) {
-                float th = computeAngle(p1, p2, atoms[state.selected_atoms[2]].position);
-
-                ImGui::Text("Bond Angle (1-2-3):"); ImGui::Text("  %.2f deg  (%.4f rad)", th * kRad2Deg, th);
-            }
-
-            else {
-                const vec3& p3 = atoms[state.selected_atoms[2]].position;
-                const vec3& p4 = atoms[state.selected_atoms[3]].position;
-
-                float ph = computeDihedral(p1, p2, p3, p4);
-
-                ImGui::Text("Dihedral Angle (1-2-3-4):"); ImGui::Text("  %.2f deg  (%.4f rad)", ph * kRad2Deg, ph);
-            }
-
-            ImGui::Separator();
-        }
-
-        ImGui::TextDisabled("Selected Atoms (%zu):", count);
-
-        for (size_t s = 0; s < count; ++s) {
-            int idx = state.selected_atoms[s];
-
-            if (idx >= 0 && idx < static_cast<int>(atoms.size())) {
-                const auto& a = atoms[idx];
-
-                ImGui::Text("[%zu] Atom #%d (%s):", s + 1, idx + 1, a.symbol.c_str());
-
-                ImGui::Text("    (%.3f, %.3f, %.3f) Å | r_cov: %.1f pm", a.position.x, a.position.y, a.position.z, a.covalent);
-            }
-        }
-
-        if (ImGui::Button("Clear Selection (C)")) state.clearSelection();
-
-        ImGui::SameLine();
-
-        if (ImGui::Button("Delete (Del)")) state.deleteSelectedAtoms();
-
-        ImGui::SameLine();
-
-        if (ImGui::Button("Reset Geometry")) state.resetGeometry();
+    for (size_t k = 0; k < count && valid; ++k) {
+        if (state.selected_atoms[k] < 0 || state.selected_atoms[k] >= static_cast<int>(atoms.size())) valid = false;
     }
 
-    ImGui::End();
+    if (valid) {
+        const vec3& p1 = atoms[state.selected_atoms[0]].position;
+        const vec3& p2 = atoms[state.selected_atoms[1]].position;
+
+        if (count == 2) {
+            float d = length(p2 - p1);
+
+            ImGui::Text("Bond Distance (1-2): %.4f Å (%.4f Bohr)", d, d * kAng2Bohr);
+        }
+
+        else if (count == 3) {
+            float th = computeAngle(p1, p2, atoms[state.selected_atoms[2]].position);
+
+            ImGui::Text("Bond Angle (1-2-3): %.2f deg (%.4f rad)", th * kRad2Deg, th);
+        }
+
+        else {
+            const vec3& p3 = atoms[state.selected_atoms[2]].position;
+            const vec3& p4 = atoms[state.selected_atoms[3]].position;
+
+            float ph = computeDihedral(p1, p2, p3, p4);
+
+            ImGui::Text("Dihedral Angle (1-2-3-4): %.2f deg (%.4f rad)", ph * kRad2Deg, ph);
+        }
+
+        ImGui::Separator();
+    }
+
+    ImGui::TextDisabled("Selected Atoms (%zu):", count);
+
+    for (size_t s = 0; s < count; ++s) {
+        int idx = state.selected_atoms[s];
+
+        if (idx >= 0 && idx < static_cast<int>(atoms.size())) {
+            const auto& a = atoms[idx];
+
+            ImGui::Text("[%zu] Atom #%d (%s):", s + 1, idx + 1, a.symbol.c_str());
+
+            ImGui::Text("    (%.3f, %.3f, %.3f) Å | r_cov: %.1f pm", a.position.x, a.position.y, a.position.z, a.covalent);
+        }
+    }
+
+    float btn_w = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+
+    if (ImGui::Button("Clear Selection (C)", ImVec2(btn_w, 0.0f))) state.clearSelection();
+
+    ImGui::SameLine();
+
+    if (ImGui::Button("Delete (Del)", ImVec2(btn_w, 0.0f))) state.deleteSelectedAtoms();
 }
 
 void ViewerGui::renderPeriodicTable(ViewerState& state) {
@@ -550,10 +556,183 @@ void ViewerGui::renderAddModeBanner(ViewerState& state) {
     ImGui::End();
 }
 
+/// Renders a centered rounded text pill badge at the given screen coordinates.
+static void drawPillLabel(ImDrawList* dl, const ImVec2& center, const std::string& text, ImU32 border_col, ImU32 text_col) {
+    ImVec2 sz = ImGui::CalcTextSize(text.c_str());
+
+    ImVec2 p_min(center.x - sz.x * 0.5f - 5.0f, center.y - sz.y * 0.5f - 2.0f);
+    ImVec2 p_max(center.x + sz.x * 0.5f + 5.0f, center.y + sz.y * 0.5f + 2.0f);
+
+    dl->AddRectFilled(p_min, p_max, IM_COL32(18, 20, 26, 225), 4.0f);
+    dl->AddRect      (p_min, p_max, border_col,                4.0f);
+
+    dl->AddText(ImVec2(p_min.x + 5.0f, p_min.y + 2.0f), text_col, text.c_str());
+}
+
+/// Projects and draws a 3D dashed line segment onto the background ImGui draw list.
+static void drawDashedLine3D(ImDrawList* dl, const ViewerState& state, const vec3& a, const vec3& b, ImU32 col, float thickness) {
+    constexpr int kSegments = 16;
+
+    for (int s = 0; s < kSegments; s += 2) {
+        float t0 = static_cast<float>(s) / static_cast<float>(kSegments);
+        float t1 = static_cast<float>(s + 1) / static_cast<float>(kSegments);
+
+        float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+
+        if (state.projectToScreen(a + (b - a) * t0, x0, y0) && state.projectToScreen(a + (b - a) * t1, x1, y1)) {
+            dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, thickness);
+        }
+    }
+}
+
+/// Projects and draws a 3D circular arc around an axis, returning the 3D label position near the arc midpoint.
+static vec3 drawArc3D(ImDrawList* dl, const ViewerState& state, const vec3& center, const vec3& dir_start, const vec3& axis, float radius, float sweep_rad, ImU32 col) {
+    constexpr int kSteps = 24;
+
+    vec3 prev = center + dir_start * radius;
+
+    for (int i = 1; i <= kSteps; ++i) {
+        float a = sweep_rad * (static_cast<float>(i) / static_cast<float>(kSteps));
+
+        vec4 rotated = rotate(mat4(1.0f), a, axis) * vec4(dir_start, 0.0f);
+
+        vec3 cur = center + rotated.xyz() * radius;
+
+        float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+
+        if (state.projectToScreen(prev, x0, y0) && state.projectToScreen(cur, x1, y1)) {
+            dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, 2.0f);
+        }
+
+        prev = cur;
+    }
+
+    vec4 mid_rot = rotate(mat4(1.0f), sweep_rad * 0.5f, axis) * vec4(dir_start, 0.0f);
+
+    return center + mid_rot.xyz() * (radius * 1.25f);
+}
+
+void ViewerGui::renderMeasurementOverlays3D(const ViewerState& state, const Geometry& geom) {
+    const auto& atoms = geom.getAtoms();
+
+    size_t count = state.selected_atoms.size();
+
+    if (count < 2 || count > 4) return;
+
+    for (size_t k = 0; k < count; ++k) {
+        if (state.selected_atoms[k] < 0 || state.selected_atoms[k] >= static_cast<int>(atoms.size())) return;
+    }
+
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+
+    constexpr float kRad2Deg = 180.0f / 3.14159265358979323846f;
+
+    const ImU32 line_col = IM_COL32(255, 208, 72, 230);
+    const ImU32 arc_col  = IM_COL32( 96, 224, 255, 240);
+
+    const vec3& p1 = atoms[state.selected_atoms[0]].position;
+    const vec3& p2 = atoms[state.selected_atoms[1]].position;
+
+    char buf[48];
+
+    if (count == 2) {
+        drawDashedLine3D(dl, state, p1, p2, line_col, 2.0f);
+
+        float sx = 0.0f, sy = 0.0f;
+
+        if (state.projectToScreen((p1 + p2) * 0.5f, sx, sy)) {
+            std::snprintf(buf, sizeof(buf), "%.3f A", length(p2 - p1));
+
+            drawPillLabel(dl, ImVec2(sx, sy), buf, line_col, line_col);
+        }
+
+        return;
+    }
+
+    const vec3& p3 = atoms[state.selected_atoms[2]].position;
+
+    if (count == 3) {
+        drawDashedLine3D(dl, state, p2, p1, line_col, 2.0f);
+        drawDashedLine3D(dl, state, p2, p3, line_col, 2.0f);
+
+        vec3 u = normalize(p1 - p2), v = normalize(p3 - p2), cr = cross(u, v);
+
+        float th = computeAngle(p1, p2, p3);
+
+        float r = std::clamp(std::min(length(p1 - p2), length(p3 - p2)) * 0.35f, 0.25f, 0.85f);
+
+        vec3 label_pos = p2 + normalize(u + v) * (r * 1.25f);
+
+        if (length(cr) > 1e-5f) {
+            label_pos = drawArc3D(dl, state, p2, u, normalize(cr), r, th, arc_col);
+        }
+
+        float sx = 0.0f, sy = 0.0f;
+
+        if (state.projectToScreen(label_pos, sx, sy)) {
+            std::snprintf(buf, sizeof(buf), "%.1f deg", th * kRad2Deg);
+
+            drawPillLabel(dl, ImVec2(sx, sy), buf, arc_col, arc_col);
+        }
+
+        return;
+    }
+
+    const vec3& p4 = atoms[state.selected_atoms[3]].position;
+
+    drawDashedLine3D(dl, state, p1, p2, line_col, 2.0f);
+    drawDashedLine3D(dl, state, p2, p3, line_col, 2.0f);
+    drawDashedLine3D(dl, state, p3, p4, line_col, 2.0f);
+
+    vec3 b2 = normalize(p3 - p2), mid = (p2 + p3) * 0.5f;
+
+    vec3 u1 = (p1 - p2) - b2 * dot(p1 - p2, b2);
+    vec3 u4 = (p4 - p3) - b2 * dot(p4 - p3, b2);
+
+    float ph = computeDihedral(p1, p2, p3, p4);
+
+    vec3 label_pos = mid;
+
+    if (length(u1) > 1e-4f && length(u4) > 1e-4f) {
+        u1 = normalize(u1); u4 = normalize(u4);
+
+        float r = 0.45f;
+
+        drawDashedLine3D(dl, state, mid, mid + u1 * r, arc_col, 1.5f);
+        drawDashedLine3D(dl, state, mid, mid + u4 * r, arc_col, 1.5f);
+
+        float sweep = std::atan2(dot(b2, cross(u1, u4)), std::clamp(dot(u1, u4), -1.0f, 1.0f));
+
+        label_pos = drawArc3D(dl, state, mid, u1, b2, r, sweep, arc_col);
+    }
+
+    float sx = 0.0f, sy = 0.0f;
+
+    if (state.projectToScreen(label_pos, sx, sy)) {
+        std::snprintf(buf, sizeof(buf), "%.1f deg", ph * kRad2Deg);
+
+        drawPillLabel(dl, ImVec2(sx, sy), buf, arc_col, arc_col);
+    }
+}
+
 void ViewerGui::renderFloatingLabels(const ViewerState& state, const Geometry& geom) {
     ImDrawList* draw_list = ImGui::GetBackgroundDrawList();
 
     const auto& atoms = geom.getAtoms();
+
+    if (state.show_atom_labels) {
+        for (size_t i = 0; i < atoms.size(); ++i) {
+            if (state.isAtomSelected(static_cast<int>(i))) continue;
+
+            float sx = 0.0f, sy = 0.0f;
+
+            if (state.projectToScreen(atoms[i].position, sx, sy)) {
+                std::string tag = atoms[i].symbol + std::to_string(i + 1);
+
+                drawPillLabel(draw_list, ImVec2(sx, sy), tag, IM_COL32(180, 185, 195, 140), IM_COL32(235, 240, 245, 240));
+            }
+        }
+    }
 
     for (size_t s = 0; s < state.selected_atoms.size(); ++s) {
         int idx = state.selected_atoms[s];
@@ -574,9 +753,9 @@ void ViewerGui::renderFloatingLabels(const ViewerState& state, const Geometry& g
 
                 draw_list->AddCircleFilled(center, 3.5f, IM_COL32(255, 255, 255, 255));
 
-                draw_list->AddRectFilled(p_min, p_max, IM_COL32(20, 20, 20, 210), 3.0f);
+                draw_list->AddRectFilled(p_min, p_max, IM_COL32(20, 20, 20, 220), 3.0f);
 
-                draw_list->AddRect(p_min, p_max, IM_COL32(255, 255, 255, 180), 3.0f);
+                draw_list->AddRect(p_min, p_max, IM_COL32(255, 255, 255, 190), 3.0f);
 
                 draw_list->AddText(ImVec2(p_min.x + 4.0f, p_min.y + 2.0f), IM_COL32(255, 255, 255, 255), tag.c_str());
             }

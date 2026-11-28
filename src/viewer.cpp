@@ -428,6 +428,10 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
             state->toggleBackground(); break;
         case GLFW_KEY_G:
             state->gradient_bonds = !state->gradient_bonds; break;
+        case GLFW_KEY_L:
+            state->show_atom_labels = !state->show_atom_labels; break;
+        case GLFW_KEY_M:
+            state->show_measurements_3d = !state->show_measurements_3d; break;
         case GLFW_KEY_TAB:
             if (shift) {
                 state->bond_style = static_cast<BondStyle>((static_cast<int>(state->bond_style) + 1) % 3);
@@ -632,6 +636,8 @@ extern "C" {
                   << "  P                     TOGGLE PROJECTION\n"
                   << "  B                     TOGGLE BACKGROUND\n"
                   << "  G                     TOGGLE GRADIENT BONDS\n"
+                  << "  L                     TOGGLE GLOBAL ATOM LABELS\n"
+                  << "  M                     TOGGLE 3D MEASUREMENTS\n"
                   << "  C                     CLEAR ATOM SELECTION\n"
                   << "  Delete / Backspace    DELETE SELECTED ATOMS\n"
                   << "  F1                    TOGGLE GUI OVERLAY\n"

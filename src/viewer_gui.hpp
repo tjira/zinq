@@ -78,8 +78,11 @@ private:
     /// Renders the compact top-right status indicator when add-atom placement mode is active.
     void renderAddModeBanner(ViewerState& state);
 
-    /// Constructs the geometric measurement and selected atom inspector overlay.
-    void renderMeasurements(ViewerState& state);
+    /// Constructs the collapsible selection inspector and detailed measurement section inside the controls panel.
+    void renderSelectionInspector(ViewerState& state);
+
+    /// Renders 3D dashed guides, angle arcs, and metric pills in the viewport for 2 to 4 selected atoms.
+    void renderMeasurementOverlays3D(const ViewerState& state, const Geometry& geom);
 
     /// Renders in-viewport floating atom index and symbol identification badges.
     void renderFloatingLabels(const ViewerState& state, const Geometry& geom);

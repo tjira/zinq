@@ -182,8 +182,11 @@ struct ViewerState {
     int sphere_subdivisions = 2;
     int cylinder_sectors    = 16;
 
-    bool smooth_shading = true;
+    bool smooth_shading =  true;
     bool mesh_dirty     = false;
+
+    bool show_atom_labels     = false;
+    bool show_measurements_3d =  true;
 
     float binding_factor = 0.013f;
     float bond_radius    = 0.090f;
