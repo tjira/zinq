@@ -9,7 +9,11 @@
 #include <sstream>
 #include <utility>
 
-static constexpr float kAtomSizeFactor = 0.007f;
+static constexpr float kAtomSizeFactor     = 0.007f;
+static constexpr float kPlanarAngleSumMin  = 6.070f;
+static constexpr float kLinearAngleMin     = 2.700f;
+static constexpr float kDoubleBondMaxRatio = 0.965f;
+static constexpr float kTripleBondMaxRatio = 0.850f;
 
 using BondAdjacency = std::vector<std::vector<std::pair<size_t, size_t>>>;
 
@@ -57,13 +61,13 @@ static AtomValenceState classifyAtomValence(const std::vector<Geometry::Atom>& a
 
             float angle_sum = computeAngle(p0, p, p1) + computeAngle(p1, p, p2) + computeAngle(p2, p, p0);
 
-            return (angle_sum > 6.07f) ? AtomValenceState{ 1, 2, false } : AtomValenceState{};
+            return (angle_sum > kPlanarAngleSumMin) ? AtomValenceState{ 1, 2, false } : AtomValenceState{};
         }
 
         if (deg == 2) {
             float theta = computeAngle(atoms[nbs[0].first].position, atoms[a].position, atoms[nbs[1].first].position);
 
-            return (theta > 2.70f) ? AtomValenceState{ 2, 3, false } : AtomValenceState{ 1, 2, false };
+            return (theta > kLinearAngleMin) ? AtomValenceState{ 2, 3, false } : AtomValenceState{ 1, 2, false };
         }
 
         if (deg == 1) return { 2, 3, false };
@@ -85,7 +89,7 @@ static AtomValenceState classifyAtomValence(const std::vector<Geometry::Atom>& a
         if (deg == 2) {
             float theta = computeAngle(atoms[nbs[0].first].position, atoms[a].position, atoms[nbs[1].first].position);
 
-            return (theta > 2.70f) ? AtomValenceState{ 2, 3, false } : AtomValenceState{ 1, 2, false };
+            return (theta > kLinearAngleMin) ? AtomValenceState{ 2, 3, false } : AtomValenceState{ 1, 2, false };
         }
 
         if (deg == 1) return { 2, 3, false };
@@ -119,13 +123,13 @@ static bool isBondEligibleForPromotion(const BondGraph& g, const std::vector<Ato
 
     float r_sum = 0.01f * (g.atoms[bond.i].covalent + g.atoms[bond.j].covalent);
 
-    out_ratio = r_sum > 1e-4f ? bond.dist / r_sum : 1.0f;
+    out_ratio = r_sum > 0.0f ? bond.dist / r_sum : 1.0f;
 
-    if (out_ratio > 0.965f) return false;
+    if (out_ratio > kDoubleBondMaxRatio) return false;
 
     out_max_bo = std::min(val[bond.i].max_bo, val[bond.j].max_bo);
 
-    if (out_max_bo >= 3 && out_ratio >= 0.85f) out_max_bo = 2;
+    if (out_max_bo >= 3 && out_ratio >= kTripleBondMaxRatio) out_max_bo = 2;
 
     return out_max_bo >= 2;
 }
@@ -217,11 +221,11 @@ static void perceiveBondOrders(const std::vector<Geometry::Atom>& atoms, std::ve
 
         bool is_co = g.adj[b.i].size() == 1 && g.adj[b.j].size() == 1 && atoms[b.i].symbol != atoms[b.j].symbol;
 
-        if (is_co && (atoms[b.i].symbol == "O" || atoms[b.j].symbol == "O") && c.ratio < 0.85f) {
+        if (is_co && (atoms[b.i].symbol == "O" || atoms[b.j].symbol == "O") && c.ratio < kTripleBondMaxRatio) {
             b.order = 3; val[b.i].unsat = 0; val[b.j].unsat = 0; continue;
         }
 
-        if (c.max_bo >= 3 && c.ratio < 0.85f && val[b.i].unsat >= 2 && val[b.j].unsat >= 2) {
+        if (c.max_bo >= 3 && val[b.i].unsat >= 2 && val[b.j].unsat >= 2) {
             b.order = 3; val[b.i].unsat -= 2; val[b.j].unsat -= 2;
         }
     }
@@ -411,7 +415,9 @@ void Geometry::rebind(float factor, float bond_size, BondStyle bond_style) {
 
     if (bond_style == BondStyle::Multiple && !raw_bonds.empty()) perceiveBondOrders(atoms, raw_bonds);
 
-    bonds.reserve(raw_bonds.size() * (bond_style == BondStyle::Dashed ? 7 : 2));
+    constexpr int kDashes = 7; constexpr float kDuty = 0.55f;
+
+    bonds.reserve(raw_bonds.size() * (bond_style == BondStyle::Dashed ? kDashes : 2));
 
     for (const auto& rb : raw_bonds) {
         vec3 pi = atoms[rb.i].position, pj = atoms[rb.j].position;
@@ -420,8 +426,6 @@ void Geometry::rebind(float factor, float bond_size, BondStyle bond_style) {
         vec3 v_norm = rb.vec / rb.dist; mat4 rot = computeBondRotation(v_norm);
 
         if (bond_style == BondStyle::Dashed) {
-            constexpr int kDashes = 7; constexpr float kDuty = 0.55f;
-
             float step = 1.0f / static_cast<float>(kDashes), dash = step * kDuty, margin = (step - dash) * 0.5f;
 
             for (int s = 0; s < kDashes; ++s) {
@@ -621,7 +625,7 @@ void Trajectory::setFrame(int f) {
 
 /// Multiplies playback frame delay by a scaling factor.
 void Trajectory::adjustSpeed(float factor) {
-    wait_ms = std::clamp(wait_ms * factor, 4.0f, 500.0f);
+    wait_ms = std::clamp(wait_ms * factor, kMinFrameWaitMs, kMaxFrameWaitMs);
 }
 
 /// Calculates the maximum radial distance from origin across all atoms in all frames.

@@ -112,6 +112,8 @@ struct WindowContext {
     }
 };
 
+static constexpr float kDragThresholdSq = 25.0f;
+
 /// Stores camera-projected view depth and instance transform data for individual atom selection outlines.
 struct SelectedOutline {
     float depth = 0.0f; InstanceData mask; InstanceData outline;
@@ -138,7 +140,9 @@ static void mouseButtonCallback(GLFWwindow* window, int button, int action, int 
             float dx = static_cast<float>(rx) - state->mouse.press_x;
             float dy = static_cast<float>(ry) - state->mouse.press_y;
 
-            if (!did_move_atoms && dx * dx + dy * dy < 25.0f && (!state->gui.isVisible(state) || !state->gui.wantsCaptureMouse())) {
+            bool can_click = !did_move_atoms && dx * dx + dy * dy < kDragThresholdSq;
+
+            if (can_click && (!state->gui.isVisible(state) || !state->gui.wantsCaptureMouse())) {
                 if (state->add_mode) {
                     state->addAtomAtCursor(static_cast<float>(rx), static_cast<float>(ry));
                 }
@@ -243,7 +247,7 @@ static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
             float pdx = fx - state->mouse.press_x;
             float pdy = fy - state->mouse.press_y;
 
-            if (pdx * pdx + pdy * pdy < 25.0f) return;
+            if (pdx * pdx + pdy * pdy < kDragThresholdSq) return;
 
             state->mouse.drag_moved = true;
         }
@@ -529,7 +533,7 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
 
             mat4 m = translate(mat4(1.0f), a.position);
 
-            float r = state.getAtomRenderRadius(a), outline_r = r * 1.07f + 0.02f;
+            float r = state.getAtomRenderRadius(a), outline_r = r * 1.08f;
 
             float depth = dot(a.position - eye, f);
 
@@ -608,7 +612,7 @@ extern "C" {
 
         WindowContext ctx;
 
-        ctx.window = glfwCreateWindow(1280, 720, "Zinq Viewer", nullptr, nullptr);
+        ctx.window = glfwCreateWindow(state.width, state.height, "Zinq Viewer", nullptr, nullptr);
 
         if (!ctx.window) return false;
 

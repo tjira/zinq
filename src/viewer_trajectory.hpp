@@ -8,6 +8,17 @@
 #include <string>
 #include <vector>
 
+inline constexpr float kDefaultBindingFactor = 0.013f;
+inline constexpr float kDefaultBondRadius    = 0.090f;
+
+inline constexpr vec3  kDefaultBondColor     = vec3(0.65f, 0.65f, 0.65f);
+
+inline constexpr int   kMinTrajectoryFps =   1;
+inline constexpr int   kMaxTrajectoryFps = 120;
+
+inline constexpr float kMinFrameWaitMs = 1000.0f / static_cast<float>(kMaxTrajectoryFps);
+inline constexpr float kMaxFrameWaitMs = 1000.0f / static_cast<float>(kMinTrajectoryFps);
+
 /// Specifies the geometric topology used to render covalent molecular bonds.
 enum class BondStyle {
     Single   = 0,
@@ -22,7 +33,7 @@ struct RenderParams {
     bool  show_bonds        = true;
     bool  gradient_bonds    = true;
 
-    vec3  bond_color = vec3(0.65f, 0.65f, 0.65f);
+    vec3  bond_color = kDefaultBondColor;
 };
 
 /// Represents a single molecular geometry frame with spatial atom centers and covalent bonds.
@@ -74,7 +85,7 @@ public:
     void resetPositions();
 
     /// Computes covalent bond connectivity models based on pairwise covalent radii and active bond style.
-    void rebind(float factor, float bond_size = 0.090f, BondStyle bond_style = BondStyle::Single);
+    void rebind(float factor, float bond_size = kDefaultBondRadius, BondStyle bond_style = BondStyle::Single);
 
     /// Sets descriptive comment metadata for the geometry frame.
     void setComment(const std::string& c) { comment = c; }
@@ -123,7 +134,7 @@ public:
     Trajectory() = default;
 
     /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
-    static Trajectory Load(const std::string& filename, float factor = 0.013f, float bond_size = 0.090f, BondStyle bond_style = BondStyle::Single);
+    static Trajectory Load(const std::string& filename, float factor = kDefaultBindingFactor, float bond_size = kDefaultBondRadius, BondStyle bond_style = BondStyle::Single);
 
     /// Checks whether the trajectory contains any geometry frames.
     bool empty() const { return geoms.empty(); }
@@ -165,7 +176,7 @@ public:
     float getMaxRadius() const;
 
     /// Recomputes covalent bond connectivity models across all trajectory frames using given bonding parameters.
-    void rebind(float factor, float bond_size = 0.090f, BondStyle bond_style = BondStyle::Single);
+    void rebind(float factor, float bond_size = kDefaultBondRadius, BondStyle bond_style = BondStyle::Single);
 
     /// Returns a mutable pointer to the active geometry frame or nullptr if empty.
     Geometry* currentGeometry() { return geoms.empty() ? nullptr : &geoms.at(frame); }

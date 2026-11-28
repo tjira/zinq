@@ -11,6 +11,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <string>
 
 /// Defines configuration parameters for each modal file browser dialog.
@@ -216,7 +217,7 @@ void ViewerGui::renderControls(ViewerState& state) {
 
                 int fps = static_cast<int>(std::round(1000.0f / wait_ms));
 
-                if (ImGui::SliderInt("Speed (FPS)", &fps, 1, 120)) {
+                if (ImGui::SliderInt("Speed (FPS)", &fps, kMinTrajectoryFps, kMaxTrajectoryFps)) {
                     state.trajectory.adjustSpeed((1000.0f / static_cast<float>(fps)) / wait_ms);
                 }
 
@@ -341,7 +342,7 @@ void ViewerGui::renderControls(ViewerState& state) {
 void ViewerGui::renderFileDialogs(ViewerState& state) {
     const ImVec2 min_size(500.0f, 350.0f), max_size(1000.0f, 700.0f);
 
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < std::size(kDialogs); ++i) {
         const char* key = kDialogs[i].key;
 
         if (!ImGuiFileDialog::Instance()->IsOpened(key)) continue;
@@ -376,7 +377,7 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
 
     const auto& atoms = geom->getAtoms();
 
-    const float kAng2Bohr = 1.8897261246f, kRad2Deg = 180.0f / 3.14159265358979323846f;
+    const float kAng2Bohr = 1.8897261246f;
 
     size_t count = state.selected_atoms.size();
 
@@ -624,8 +625,6 @@ void ViewerGui::renderMeasurementOverlays3D(const ViewerState& state, const Geom
     }
 
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
-
-    constexpr float kRad2Deg = 180.0f / 3.14159265358979323846f;
 
     const ImU32 line_col = IM_COL32(255, 208, 72, 230);
     const ImU32 arc_col  = IM_COL32( 96, 224, 255, 240);

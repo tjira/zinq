@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <string>
 
 /// Specifies the geometric rendering topology for atomic spheres and molecular bond cylinders.
@@ -95,17 +96,19 @@ struct OrbitCamera {
         return lookAt(getEye(), target, getUp());
     }
 
+    static constexpr float kOrbitSensitivity = 0.008f;
+
     /// Rotates the camera orientation around screen-aligned vertical and horizontal viewport axes.
     void orbit(float dx, float dy) {
-        quat rot_y = quat::fromAxisAngle(vec3(0.0f, 1.0f, 0.0f), -dx * 0.008f);
-        quat rot_x = quat::fromAxisAngle(vec3(1.0f, 0.0f, 0.0f), -dy * 0.008f);
+        quat rot_y = quat::fromAxisAngle(vec3(0.0f, 1.0f, 0.0f), -dx * kOrbitSensitivity);
+        quat rot_x = quat::fromAxisAngle(vec3(1.0f, 0.0f, 0.0f), -dy * kOrbitSensitivity);
 
         orientation = normalize(orientation * (rot_x * rot_y));
     }
 
     /// Rotates the camera orientation around the line-of-sight view axis.
     void roll(float d) {
-        quat rot_z = quat::fromAxisAngle(vec3(0.0f, 0.0f, 1.0f), -d * 0.008f);
+        quat rot_z = quat::fromAxisAngle(vec3(0.0f, 0.0f, 1.0f), -d * kOrbitSensitivity);
 
         orientation = normalize(orientation * rot_z);
     }
@@ -124,8 +127,8 @@ struct OrbitCamera {
     void zoom(float dy) {
         distance *= std::pow(0.9f, dy);
 
-        if (distance <    0.2f) distance =    0.2f;
-        if (distance > 2000.0f) distance = 2000.0f;
+        if (distance <  0.2f) distance =  0.2f;
+        if (distance > z_far) distance = z_far;
     }
 };
 
@@ -151,6 +154,13 @@ struct MouseState {
 
 /// Maintains dynamic state for camera projection, molecular trajectory playback, and GUI overlay.
 struct ViewerState {
+    static constexpr float kDefaultAmbient   = 0.35f;
+    static constexpr float kDefaultDiffuse   = 0.55f;
+    static constexpr float kDefaultSpecular  = 0.25f;
+    static constexpr float kDefaultShininess = 32.0f;
+
+    static constexpr vec3 kDefaultLightOffset = vec3(0.4f, 0.7f, 0.0f);
+
     int width = 1280;
     int height = 720;
 
@@ -168,16 +178,16 @@ struct ViewerState {
 
     bool transparent_bg = true;
 
-    vec3 bond_color = vec3(0.65f, 0.65f, 0.65f);
+    vec3 bond_color = kDefaultBondColor;
 
     vec3 outline_color = vec3(1.0f);
 
-    float ambient_intensity  = 0.35f;
-    float diffuse_intensity  = 0.55f;
-    float specular_intensity = 0.25f;
-    float shininess          = 32.0f;
+    float ambient_intensity  =   kDefaultAmbient;
+    float diffuse_intensity  =   kDefaultDiffuse;
+    float specular_intensity =  kDefaultSpecular;
+    float shininess          = kDefaultShininess;
 
-    vec3 light_offset = vec3(0.4f, 0.7f, 0.0f);
+    vec3 light_offset = kDefaultLightOffset;
 
     int sphere_subdivisions = 2;
     int cylinder_sectors    = 16;
@@ -188,9 +198,9 @@ struct ViewerState {
     bool show_atom_labels     = false;
     bool show_measurements_3d =  true;
 
-    float binding_factor = 0.013f;
-    float bond_radius    = 0.090f;
-    float atom_scale     = 1.000f;
+    float binding_factor = kDefaultBindingFactor;
+    float bond_radius    =    kDefaultBondRadius;
+    float atom_scale     =                1.000f;
 
     Trajectory trajectory;
 
@@ -317,7 +327,7 @@ struct ViewerState {
     bool projectToScreen(const vec3& pos, float& out_x, float& out_y) const {
         vec4 clip = getViewProjMatrix() * vec4(pos, 1.0f);
 
-        if (clip.w <= 0.001f) return false;
+        if (clip.w <= 0.0f) return false;
 
         float inv_w = 1.0f / clip.w;
         float ndc_x = clip.x * inv_w;
@@ -359,7 +369,7 @@ struct ViewerState {
 
         const auto& atoms = geom->getAtoms();
 
-        int best_idx = -1; float min_dist = 1e30f;
+        int best_idx = -1; float min_dist = std::numeric_limits<float>::max();
 
         for (size_t i = 0; i < atoms.size(); ++i) {
             const auto& atom = atoms[i];
@@ -430,9 +440,9 @@ struct ViewerState {
 
             float bond_len = 0.01f * (base.covalent + new_info.covalent);
 
-            vec3 dir = normalize((ray.origin + ray.direction * hit_t) - base.position);
+            vec3 raw_dir = (ray.origin + ray.direction * hit_t) - base.position;
 
-            if (length(dir) < 1e-4f) dir = -camera.getForward();
+            vec3 dir = (length(raw_dir) > 1e-4f) ? normalize(raw_dir) : -camera.getForward();
 
             new_pos = base.position + dir * bond_len;
         }
@@ -499,23 +509,23 @@ struct ViewerState {
 
     /// Restores illumination intensities and light direction offset to default presets.
     void resetLighting() {
-        ambient_intensity  = 0.35f;
-        diffuse_intensity  = 0.55f;
-        specular_intensity = 0.25f;
-        shininess          = 32.0f;
+        ambient_intensity  =   kDefaultAmbient;
+        diffuse_intensity  =   kDefaultDiffuse;
+        specular_intensity =  kDefaultSpecular;
+        shininess          = kDefaultShininess;
 
-        light_offset = vec3(0.4f, 0.7f, 0.0f);
+        light_offset = kDefaultLightOffset;
     }
 
     /// Restores covalent bonding parameters, bond style, and bond color to default presets and rebinds trajectories.
     void resetBonds() {
-        binding_factor = 0.013f;
-        bond_radius    = 0.090f;
+        binding_factor = kDefaultBindingFactor;
+        bond_radius    =    kDefaultBondRadius;
 
         bond_style     = BondStyle::Single;
         gradient_bonds = true;
 
-        bond_color = vec3(0.65f, 0.65f, 0.65f);
+        bond_color = kDefaultBondColor;
 
         trajectory.rebind(binding_factor, bond_radius, bond_style);
     }

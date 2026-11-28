@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+inline constexpr float kRad2Deg = 180.0f / static_cast<float>(M_PI);
+
 /// 3D Cartesian floating-point vector for spatial coordinates, normals, and colors.
 struct vec3 {
     float x = 0, y = 0, z = 0;
