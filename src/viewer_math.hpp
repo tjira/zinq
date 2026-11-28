@@ -7,8 +7,14 @@
 struct vec3 {
     float x = 0, y = 0, z = 0;
 
-    /// Constructs a 3D Cartesian vector initialized to zero, uniform scalar, or specified spatial components.
-    vec3() = default; vec3(float v) : x(v), y(v), z(v) {} vec3(float x_, float y_, float z_) : x(x_), y(y_), z(z_) {}
+    /// Default constructs a 3D vector initialized to zero.
+    constexpr vec3() = default;
+
+    /// Constructs a 3D vector with uniform component values.
+    constexpr vec3(float v) : x(v), y(v), z(v) {}
+
+    /// Constructs a 3D vector with specified component values.
+    constexpr vec3(float x_, float y_, float z_) : x(x_), y(y_), z(z_) {}
 
     /// Compares two 3D vectors for equality of all spatial components.
     bool operator!=(const vec3& b) const { return x != b.x || y != b.y || z != b.z; }
@@ -71,11 +77,6 @@ struct mat4 {
 
     /// Returns a raw pointer to the underlying column-major 4x4 floating-point buffer.
     const float* ptr() const { return data; }
-
-    /// Extracts the first three spatial components of the specified column.
-    vec3 col3(int c) const {
-        return vec3(at(0, c), at(1, c), at(2, c));
-    }
 
     /// Computes matrix multiplication of two 4x4 transformation matrices.
     mat4 operator*(const mat4& b) const {
@@ -287,9 +288,6 @@ struct quat {
             w * b.z + x * b.y - y * b.x + z * b.w
         );
     }
-
-    /// Evaluates the quaternion conjugate representing the inverse spatial rotation.
-    quat conjugate() const { return quat(w, -x, -y, -z); }
 
     /// Evaluates the Euclidean norm of the four-dimensional quaternion.
     float length() const { return std::sqrt(w * w + x * x + y * y + z * z); }

@@ -24,29 +24,18 @@ fn getLibraryVersions(b: *std.Build, ext: []const u8) LibraryVersions {
     return parsed.value;
 }
 
-fn getTriple(b: *std.Build, target: std.Build.ResolvedTarget) ![]const u8 {
-    const triple = .{ @tagName(target.result.cpu.arch), @tagName(target.result.os.tag), @tagName(target.result.abi) };
-
-    return try std.fmt.allocPrint(b.allocator, "{s}-{s}-{s}", triple);
-}
-
-fn getVersion(b: *std.Build) ![]const u8 {
+/// Queries git tags to determine the build version string, falling back to UNKNOWN.
+fn getVersion(b: *std.Build) []const u8 {
     const command = .{ "git", "describe", "--tags" };
 
-    const args: std.process.RunOptions = .{ .argv = &command };
-
-    const result = std.process.run(b.allocator, b.graph.io, args) catch {
-        return "UNKNOWN";
-    };
+    const result = std.process.run(b.allocator, b.graph.io, .{ .argv = &command }) catch return "UNKNOWN";
 
     defer {
         b.allocator.free(result.stdout);
         b.allocator.free(result.stderr);
     }
 
-    if (result.term.exited != 0) {
-        return "UNKNOWN";
-    }
+    if (result.term.exited != 0) return "UNKNOWN";
 
     const version = b.allocator.dupe(u8, std.mem.trim(u8, result.stdout, " \n\r\t")) catch return "UNKNOWN";
 
@@ -61,13 +50,8 @@ fn getVersion(b: *std.Build) ![]const u8 {
     return version;
 }
 
-fn linkDependencies(b: *std.Build, module: *std.Build.Module) !bool {
-    const dirs = [_][]const u8{ "lib", "include", "include/eigen3", "include/imgui" };
-
-    const arch, const os = .{ @tagName(module.resolved_target.?.result.cpu.arch), @tagName(module.resolved_target.?.result.os.tag) };
-
-    const ext = try std.fmt.allocPrint(b.allocator, "external-{s}-{s}", .{ arch, os });
-
+/// Configures native C/C++ dependencies, compiler flags, and translated headers, returning whether graphics are enabled.
+fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !bool {
     std.Io.Dir.cwd().access(b.graph.io, ext, .{}) catch |err| {
         if (err == error.FileNotFound) {
             std.log.err("REQUIRED DEPENDENCIES DIRECTORY '{s}' DOES NOT EXIST", .{ext});
@@ -76,77 +60,70 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module) !bool {
         return err;
     };
 
-    const dir0 = try std.fmt.allocPrint(b.allocator, "{s}/{s}", .{ ext, dirs[0] });
-    const dir1 = try std.fmt.allocPrint(b.allocator, "{s}/{s}", .{ ext, dirs[1] });
-    const dir2 = try std.fmt.allocPrint(b.allocator, "{s}/{s}", .{ ext, dirs[2] });
-    const dir3 = try std.fmt.allocPrint(b.allocator, "{s}/{s}", .{ ext, dirs[3] });
+    const lib_dir = try std.fmt.allocPrint(b.allocator, "{s}/lib", .{ext});
+
+    const inc_dir = try std.fmt.allocPrint(b.allocator, "{s}/include", .{ext});
+
+    module.addLibraryPath(.{ .cwd_relative = lib_dir });
+    module.addIncludePath(.{ .cwd_relative = inc_dir });
 
     module.addIncludePath(b.path("src"));
+
+    inline for (.{ "include/eigen3", "include/imgui" }) |sub| {
+        module.addIncludePath(.{ .cwd_relative = try std.fmt.allocPrint(b.allocator, "{s}/{s}", .{ ext, sub }) });
+    }
 
     const target = module.resolved_target.?.result;
 
     const is_linux, const is_windows, const is_gnu = .{ target.os.tag == .linux, target.os.tag == .windows, target.isGnuLibC() };
 
-    module.addLibraryPath(.{ .cwd_relative = dir0 });
-    module.addIncludePath(.{ .cwd_relative = dir1 });
-    module.addIncludePath(.{ .cwd_relative = dir2 });
-    module.addIncludePath(.{ .cwd_relative = dir3 });
+    const base_flags = [_][]const u8{
+        "-DNDEBUG",
+        "-ffast-math",
+        "-fno-math-errno",
+        "-fno-trapping-math",
+        "-Dexprtk_disable_string_capabilities",
+    };
 
-    var flags: []const []const u8 = undefined;
+    const flags: []const []const u8 = if (is_linux) &(.{"-fopenmp"} ++ base_flags) else &base_flags;
 
-    if (is_linux) {
-        flags = &.{ "-fopenmp", "-DNDEBUG", "-ffast-math", "-fno-math-errno", "-fno-trapping-math", "-Dexprtk_disable_string_capabilities" };
+    var has_graphics = !is_linux or is_gnu;
+
+    for ([_][]const u8{ "libglad.a", "libglfw3.a", "libimgui.a" }) |lib| {
+        if (!has_graphics) break;
+
+        const path = std.fmt.allocPrint(b.allocator, "{s}/{s}", .{ lib_dir, lib }) catch {
+            has_graphics = false;
+
+            break;
+        };
+
+        std.Io.Dir.cwd().access(b.graph.io, path, .{}) catch {
+            has_graphics = false;
+
+            break;
+        };
     }
-
-    if (!is_linux) {
-        flags = &.{ "-DNDEBUG", "-ffast-math", "-fno-math-errno", "-fno-trapping-math", "-Dexprtk_disable_string_capabilities" };
-    }
-
-    const has_glad = blk: {
-        const path = std.fmt.allocPrint(b.allocator, "{s}/libglad.a", .{dir0}) catch break :blk false;
-
-        std.Io.Dir.cwd().access(b.graph.io, path, .{}) catch break :blk false;
-
-        break :blk true;
-    };
-
-    const has_glfw = blk: {
-        const path = std.fmt.allocPrint(b.allocator, "{s}/libglfw3.a", .{dir0}) catch break :blk false;
-
-        std.Io.Dir.cwd().access(b.graph.io, path, .{}) catch break :blk false;
-
-        break :blk true;
-    };
-
-    const has_imgui = blk: {
-        const path = std.fmt.allocPrint(b.allocator, "{s}/libimgui.a", .{dir0}) catch break :blk false;
-
-        std.Io.Dir.cwd().access(b.graph.io, path, .{}) catch break :blk false;
-
-        break :blk true;
-    };
-
-    const has_graphics = has_glad and has_glfw and has_imgui and (!is_linux or is_gnu);
 
     module.addCSourceFile(.{ .file = b.path("src/libint.cpp"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("src/exprtk.cpp"), .flags = flags });
 
     if (has_graphics) {
-        module.addCSourceFile(.{ .file = b.path("src/viewer.cpp"), .flags = flags });
+        const viewer_sources = [_][]const u8{
+            "src/viewer.cpp",
+            "src/viewer_gui.cpp",
+            "src/viewer_ptable.cpp",
+            "src/viewer_shader.cpp",
+            "src/viewer_mesh.cpp",
+            "src/viewer_trajectory.cpp",
+        };
 
-        module.addCSourceFile(.{ .file = b.path("src/viewer_gui.cpp"), .flags = flags });
-
-        module.addCSourceFile(.{ .file = b.path("src/viewer_ptable.cpp"), .flags = flags });
-        module.addCSourceFile(.{ .file = b.path("src/viewer_shader.cpp"), .flags = flags });
-
-        module.addCSourceFile(.{ .file = b.path("src/viewer_mesh.cpp"), .flags = flags });
-
-        module.addCSourceFile(.{ .file = b.path("src/viewer_trajectory.cpp"), .flags = flags });
+        inline for (viewer_sources) |src| {
+            module.addCSourceFile(.{ .file = b.path(src), .flags = flags });
+        }
     }
 
-    const base_libs = [_][]const u8{ "int2", "openblas", "xc" };
-
-    for (base_libs) |lib| {
+    for ([_][]const u8{ "int2", "openblas", "xc" }) |lib| {
         module.linkSystemLibrary(lib, .{ .preferred_link_mode = .static, .use_pkg_config = .no });
     }
 
@@ -169,12 +146,13 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module) !bool {
     }
 
     inline for (.{ "cblas", "exprtk", "lapacke", "libint", "libxc", "viewer" }) |name| {
-        module.addImport(name, translateHeader(b, module, b.path("src/" ++ name ++ ".h"), dir1));
+        module.addImport(name, translateHeader(b, module, b.path("src/" ++ name ++ ".h"), inc_dir));
     }
 
     return has_graphics;
 }
 
+/// Configures the unit test module and registers the test build step.
 fn setupTests(b: *std.Build, zinq_module: *std.Build.Module) void {
     const test_module = b.createModule(.{
         .root_source_file = b.path("test/main.zig"),
@@ -197,6 +175,7 @@ fn setupTests(b: *std.Build, zinq_module: *std.Build.Module) void {
     b.step("test", "Run unit tests").dependOn(&run_exe_test.step);
 }
 
+/// Configures the main zinq executable, build options, run step, and documentation step.
 fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.ResolvedTarget) !*std.Build.Module {
     const zinq_module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
@@ -215,23 +194,21 @@ fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.Res
 
     const docs = b.addLibrary(.{ .name = "main", .root_module = zinq_module }).getEmittedDocs();
 
-    const has_graphics = try linkDependencies(b, zinq_module);
-
     const arch, const os = .{ @tagName(target.result.cpu.arch), @tagName(target.result.os.tag) };
 
     const ext = try std.fmt.allocPrint(b.allocator, "external-{s}-{s}", .{ arch, os });
 
+    const has_graphics = try linkDependencies(b, zinq_module, ext);
+
     const options, const lib_versions = .{ b.addOptions(), getLibraryVersions(b, ext) };
 
-    options.addOption([]const u8, "version", try getVersion(b));
+    options.addOption([]const u8, "version", getVersion(b));
 
-    const l1, const l2, const l3 = .{ "libint_version", "libxc_version", "openblas_version" };
+    options.addOption([]const u8, "libint_version", lib_versions.libint);
 
-    const v1, const v2, const v3 = .{ lib_versions.libint, lib_versions.libxc, lib_versions.openblas };
+    options.addOption([]const u8, "libxc_version", lib_versions.libxc);
 
-    options.addOption([]const u8, l1, v1);
-    options.addOption([]const u8, l2, v2);
-    options.addOption([]const u8, l3, v3);
+    options.addOption([]const u8, "openblas_version", lib_versions.openblas);
 
     options.addOption(bool, "has_graphics", has_graphics);
 
@@ -252,7 +229,9 @@ fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.Res
     }
 
     if (target.query.cpu_arch != null) {
-        const dest: std.Build.InstallDir = .{ .custom = try getTriple(b, target) };
+        const triple = try std.fmt.allocPrint(b.allocator, "{s}-{s}-{s}", .{ arch, os, @tagName(target.result.abi) });
+
+        const dest: std.Build.InstallDir = .{ .custom = triple };
 
         b.getInstallStep().dependOn(&b.addInstallArtifact(exe_zinq, .{ .dest_dir = .{ .override = dest } }).step);
     }

@@ -11,6 +11,7 @@
 /// Represents a single molecular geometry frame with spatial atom centers and covalent bonds.
 class Geometry {
 public:
+    /// Represents a single molecular atom center with Cartesian coordinates, color, radii, and element symbol.
     struct Atom {
         vec3 position; vec3 color = vec3(1.0f);
 
@@ -22,10 +23,6 @@ public:
         bool is_dummy = false;
     };
 
-    struct Bond {
-        mat4 model = mat4(1.0f);
-    };
-
     /// Constructs a default empty molecular geometry structure.
     Geometry() = default;
 
@@ -35,13 +32,10 @@ public:
     /// Returns a constant reference to the collection of atoms in the geometry.
     const std::vector<Atom>& getAtoms() const { return atoms; }
 
-    /// Returns a constant reference to the collection of bond models in the geometry.
-    const std::vector<Bond>& getBonds() const { return bonds; }
-
     /// Calculates the geometric centroid of all atoms in the geometry.
     vec3 getCenter() const;
 
-    /// Translates all atom positions and bond models by a spatial offset vector.
+    /// Translates all atom positions by a spatial offset vector.
     void moveBy(const vec3& offset);
 
     /// Translates the atoms at the specified indices by a spatial offset vector.
@@ -78,7 +72,7 @@ private:
     std::string comment;
 
     std::vector<Atom> atoms;
-    std::vector<Bond> bonds;
+    std::vector<mat4> bonds;
 
     std::vector<Atom> initial_atoms;
 
@@ -144,9 +138,6 @@ public:
     /// Multiplies playback frame delay by a scaling factor.
     void adjustSpeed(float factor);
 
-    /// Centers and translates all geometry frames by a spatial offset vector.
-    void moveBy(const vec3& offset);
-
     /// Calculates the maximum radial distance from origin across all atoms in all frames.
     float getMaxRadius() const;
 
@@ -183,4 +174,7 @@ private:
     LoopMode loop_mode = LoopMode::Loop;
 
     int direction = 1;
+
+    /// Resets the trajectory playback frame timer and sub-frame accumulator.
+    void resetClock();
 };

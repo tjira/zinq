@@ -7,8 +7,6 @@
 #include <iostream>
 #include <sstream>
 
-static constexpr float kBindingFactor  = 0.013f;
-static constexpr float kBondSize       = 0.090f;
 static constexpr float kAtomSizeFactor = 0.007f;
 
 /// Parses an XYZ format stream to construct a molecular geometry with connectivity bonds.
@@ -51,16 +49,10 @@ vec3 Geometry::getCenter() const {
     return count > 0.0f ? center / count : vec3(0.0f);
 }
 
-/// Translates all atom positions and bond models by a spatial offset vector.
+/// Translates all atom positions by a spatial offset vector.
 void Geometry::moveBy(const vec3& offset) {
     for (auto& atom : atoms) {
         atom.position += offset;
-    }
-
-    for (auto& bond : bonds) {
-        bond.model.at(0, 3) += offset.x;
-        bond.model.at(1, 3) += offset.y;
-        bond.model.at(2, 3) += offset.z;
     }
 
     instances_dirty = true;
@@ -184,7 +176,7 @@ void Geometry::rebind(float factor, float bond_size) {
 
                 mat4 sc = scale(mat4(1.0f), vec3(bond_size, dist * 0.5f, bond_size)); mat4 tr = translate(mat4(1.0f), mid);
 
-                bonds.push_back({ tr * rot * sc });
+                bonds.push_back(tr * rot * sc);
             }
         }
     }
@@ -211,7 +203,7 @@ void Geometry::render(const Mesh& sphere, const Mesh& cylinder, float atom_scale
             cached_atom_scale = atom_scale;
         }
 
-        sphere.renderInstanced(cached_atom_instances, atom_dirty);
+        sphere.renderInstanced(cached_atom_instances.data(), cached_atom_instances.size(), atom_dirty);
     }
 
     if (show_bonds && !bonds.empty()) {
@@ -222,14 +214,14 @@ void Geometry::render(const Mesh& sphere, const Mesh& cylinder, float atom_scale
 
             cached_bond_instances.reserve(bonds.size());
 
-            for (const auto& bond : bonds) {
-                cached_bond_instances.push_back({ bond.model, bond_color });
+            for (const auto& bond_model : bonds) {
+                cached_bond_instances.push_back({ bond_model, bond_color });
             }
 
             cached_bond_color = bond_color;
         }
 
-        cylinder.renderInstanced(cached_bond_instances, bond_dirty);
+        cylinder.renderInstanced(cached_bond_instances.data(), cached_bond_instances.size(), bond_dirty);
     }
 
     instances_dirty = false;
@@ -296,18 +288,26 @@ Trajectory Trajectory::Load(const std::string& filename, float factor, float bon
     }
 
     if (!traj.geoms.empty()) {
-        traj.moveBy(-traj.geoms[0].getCenter());
+        vec3 offset = -traj.geoms[0].getCenter();
 
         for (auto& g : traj.geoms) {
+            g.moveBy(offset);
             g.saveInitialPositions();
         }
 
         traj.rebind(factor, bond_size);
 
-        traj.timestamp = std::chrono::high_resolution_clock::now();
+        traj.resetClock();
     }
 
     return traj;
+}
+
+/// Resets the trajectory playback frame timer and sub-frame accumulator.
+void Trajectory::resetClock() {
+    timestamp = std::chrono::high_resolution_clock::now();
+
+    time_accumulator_ms = 0.0;
 }
 
 /// Advances or rewinds the active frame by the specified frame count.
@@ -320,9 +320,7 @@ void Trajectory::stepFrame(int delta) {
 
     if (frame < 0) frame += n;
 
-    timestamp = std::chrono::high_resolution_clock::now();
-
-    time_accumulator_ms = 0.0;
+    resetClock();
 }
 
 /// Clamps and sets the active trajectory frame index.
@@ -333,21 +331,12 @@ void Trajectory::setFrame(int f) {
 
     frame = std::clamp(f, 0, n - 1);
 
-    timestamp = std::chrono::high_resolution_clock::now();
-
-    time_accumulator_ms = 0.0;
+    resetClock();
 }
 
 /// Multiplies playback frame delay by a scaling factor.
 void Trajectory::adjustSpeed(float factor) {
     wait_ms = std::clamp(wait_ms * factor, 4.0f, 500.0f);
-}
-
-/// Centers and translates all geometry frames by a spatial offset vector.
-void Trajectory::moveBy(const vec3& offset) {
-    for (auto& g : geoms) {
-        g.moveBy(offset);
-    }
 }
 
 /// Calculates the maximum radial distance from origin across all atoms in all frames.
@@ -381,7 +370,7 @@ Geometry* Trajectory::ensureCurrentGeometry() {
 
         frame = 0;
 
-        timestamp = std::chrono::high_resolution_clock::now();
+        resetClock();
     }
 
     return &geoms.at(frame);
@@ -439,9 +428,7 @@ void Trajectory::render(const Mesh& sphere, const Mesh& cylinder, float atom_sca
     }
 
     else {
-        timestamp = std::chrono::high_resolution_clock::now();
-
-        time_accumulator_ms = 0.0;
+        resetClock();
     }
 
     geoms.at(frame).render(sphere, cylinder, atom_scale, show_bonds, bond_color);

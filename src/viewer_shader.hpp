@@ -30,7 +30,4 @@ public:
 
 private:
     unsigned int id = 0;
-
-    /// Queries and verifies shader compilation or program link status.
-    bool errorCheck(unsigned int shader, const std::string& stage) const;
 };

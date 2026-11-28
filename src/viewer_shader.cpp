@@ -2,91 +2,72 @@
 
 #include <glad/gl.h>
 
+#include <algorithm>
 #include <iostream>
 #include <vector>
 
-/// Compiles vertex and fragment shaders and links them into an executable shader program.
-Shader::Shader(const std::string& vertex_src, const std::string& fragment_src) : id(glCreateProgram()) {
-    const char* vs_code = vertex_src.c_str(); const char* fs_code = fragment_src.c_str();
-
-    unsigned int vs = glCreateShader(GL_VERTEX_SHADER); unsigned int fs = glCreateShader(GL_FRAGMENT_SHADER);
-
-    glShaderSource(vs, 1, &vs_code, nullptr); glCompileShader(vs);
-
-    if (!errorCheck(vs, "VERTEX")) {
-        glDeleteShader(vs); glDeleteShader(fs); glDeleteProgram(id); id = 0; return;
-    }
-
-    glShaderSource(fs, 1, &fs_code, nullptr); glCompileShader(fs);
-
-    if (!errorCheck(fs, "FRAGMENT")) {
-        glDeleteShader(vs); glDeleteShader(fs); glDeleteProgram(id); id = 0; return;
-    }
-
-    glAttachShader(id, vs);
-    glAttachShader(id, fs);
-
-    glLinkProgram(id);
-
+/// Queries and verifies shader compilation or program link status, logging diagnostics on failure.
+static bool checkStatus(unsigned int handle, bool is_program, const char* stage) {
     int success = 0;
 
-    glGetProgramiv(id, GL_LINK_STATUS, &success);
+    if (is_program) glGetProgramiv(handle, GL_LINK_STATUS,    &success);
+    else            glGetShaderiv (handle, GL_COMPILE_STATUS, &success);
 
-    if (!success) {
-        int length = 0;
+    if (success) return true;
 
-        glGetProgramiv(id, GL_INFO_LOG_LENGTH, &length);
+    int length = 0;
 
-        std::vector<char> log(length);
+    if (is_program) glGetProgramiv(handle, GL_INFO_LOG_LENGTH, &length);
+    else            glGetShaderiv (handle, GL_INFO_LOG_LENGTH, &length);
 
-        glGetProgramInfoLog(id, length, &length, log.data());
+    std::vector<char> log(std::max(1, length));
 
-        std::cerr << "SHADER PROGRAM LINK ERROR '" << log.data() << "' OCCURRED" << std::endl;
+    if (is_program) glGetProgramInfoLog(handle, length, &length, log.data());
+    else            glGetShaderInfoLog (handle, length, &length, log.data());
+
+    if (is_program) std::cerr << "SHADER PROGRAM LINK ERROR '" << log.data() << "' OCCURRED" << std::endl;
+
+    else std::cerr << "SHADER '" << stage << "' COMPILE ERROR '" << log.data() << "' OCCURRED" << std::endl;
+
+    return false;
+}
+
+/// Compiles vertex and fragment shaders and links them into an executable shader program.
+Shader::Shader(const std::string& vertex_src, const std::string& fragment_src) : id(glCreateProgram()) {
+    const char* vs_code =   vertex_src.c_str();
+    const char* fs_code = fragment_src.c_str();
+
+    unsigned int vs =   glCreateShader(GL_VERTEX_SHADER);
+    unsigned int fs = glCreateShader(GL_FRAGMENT_SHADER);
+
+    glShaderSource(vs, 1, &vs_code, nullptr); glCompileShader(vs);
+    glShaderSource(fs, 1, &fs_code, nullptr); glCompileShader(fs);
+
+    bool ok = checkStatus(vs, false, "VERTEX") && checkStatus(fs, false, "FRAGMENT");
+
+    if (ok) {
+        glAttachShader(id, vs);
+        glAttachShader(id, fs);
+
+        glLinkProgram(id);
+
+        ok = checkStatus(id, true, nullptr);
 
         glDetachShader(id, vs);
         glDetachShader(id, fs);
-
-        glDeleteShader(vs);
-        glDeleteShader(fs);
-
-        glDeleteProgram(id); id = 0; return;
     }
-
-    glDetachShader(id, vs);
-    glDetachShader(id, fs);
 
     glDeleteShader(vs);
     glDeleteShader(fs);
+
+    if (!ok) {
+        glDeleteProgram(id); id = 0;
+    }
 }
 
 /// Deletes the compiled OpenGL shader program handle.
 Shader::~Shader() {
-    if (id) {
-        glDeleteProgram(id);
-    }
-}
-
-/// Queries and verifies shader compilation or program link status.
-bool Shader::errorCheck(unsigned int shader, const std::string& stage) const {
-    int success = 0;
-
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
-
-    if (!success) {
-        int length = 0;
-
-        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
-
-        std::vector<char> log(length);
-
-        glGetShaderInfoLog(shader, length, &length, log.data());
-
-        std::cerr << "SHADER '" << stage << "' COMPILE ERROR '" << log.data() << "' OCCURRED" << std::endl;
-
-        return false;
-    }
-
-    return true;
+    if (id) glDeleteProgram(id);
 }
 
 /// Activates the compiled shader program in the OpenGL rendering pipeline.

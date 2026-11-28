@@ -6,61 +6,8 @@
 #include <utility>
 #include <vector>
 
-/// Initializes an empty OpenGL vertex array and buffer object.
-Buffer::Buffer() {
-    std::vector<Vertex> empty; generate(empty);
-}
-
-/// Allocates and uploads vertex coordinate and normal data to GPU buffers.
-Buffer::Buffer(const std::vector<Vertex>& data) {
-    generate(data);
-}
-
-/// Move constructor transferring GPU vertex array and buffer ownership.
-Buffer::Buffer(Buffer&& other) noexcept {
-    *this = std::move(other);
-}
-
-/// Destroys OpenGL buffer objects and releases GPU memory.
-Buffer::~Buffer() {
-    destroy();
-}
-
-/// Move assignment transferring GPU buffer resource handles.
-Buffer& Buffer::operator=(Buffer&& other) noexcept {
-    if (this != &other) {
-        destroy();
-
-        vao = other.vao;
-        vbo = other.vbo;
-
-        instance_vbo = other.instance_vbo;
-
-        count = other.count;
-
-        last_instances      =      other.last_instances;
-        last_instance_count = other.last_instance_count;
-
-        other.vao          = 0;
-        other.vbo          = 0;
-        other.instance_vbo = 0;
-
-        other.last_instances      = nullptr;
-        other.last_instance_count =       0;
-
-        other.count = 0;
-    }
-
-    return *this;
-}
-
-/// Generates GPU vertex attributes and uploads triangle vertex records.
-void Buffer::generate(const std::vector<Vertex>& data) {
-    count = data.size();
-
-    last_instances      = nullptr;
-    last_instance_count =       0;
-
+/// Allocates GPU buffers and uploads vertex coordinate and normal data.
+Mesh::Mesh(const std::vector<Vertex>& data) : count(data.size()) {
     glGenVertexArrays(1, &vao         );
     glGenBuffers     (1, &vbo         );
     glGenBuffers     (1, &instance_vbo);
@@ -98,24 +45,56 @@ void Buffer::generate(const std::vector<Vertex>& data) {
     glVertexAttribDivisor(6, 1);
 }
 
-/// Deletes GPU vertex array and vertex buffer resources.
-void Buffer::destroy() {
-    if (instance_vbo) {
-        glDeleteBuffers(1, &instance_vbo);
+/// Move constructor transferring GPU vertex array and buffer ownership.
+Mesh::Mesh(Mesh&& other) noexcept {
+    *this = std::move(other);
+}
 
-        instance_vbo = 0;
+/// Destroys OpenGL buffer objects and releases GPU memory.
+Mesh::~Mesh() {
+    destroy();
+}
+
+/// Move assignment transferring GPU buffer resource handles.
+Mesh& Mesh::operator=(Mesh&& other) noexcept {
+    if (this != &other) {
+        destroy();
+
+        vao = other.vao;
+        vbo = other.vbo;
+
+        instance_vbo = other.instance_vbo;
+
+        count = other.count;
+
+        last_instances      =      other.last_instances;
+        last_instance_count = other.last_instance_count;
+
+        other.vao          = 0;
+        other.vbo          = 0;
+        other.instance_vbo = 0;
+
+        other.last_instances      = nullptr;
+        other.last_instance_count =       0;
+
+        other.count = 0;
+    }
+
+    return *this;
+}
+
+/// Deletes GPU vertex array and vertex buffer resources.
+void Mesh::destroy() {
+    if (instance_vbo) {
+        glDeleteBuffers(1, &instance_vbo); instance_vbo = 0;
     }
 
     if (vbo) {
-        glDeleteBuffers(1, &vbo);
-
-        vbo = 0;
+        glDeleteBuffers(1, &vbo); vbo = 0;
     }
 
     if (vao) {
-        glDeleteVertexArrays(1, &vao);
-
-        vao = 0;
+        glDeleteVertexArrays(1, &vao); vao = 0;
     }
 
     count = 0;
@@ -125,7 +104,7 @@ void Buffer::destroy() {
 }
 
 /// Dispatches instanced triangle draw calls using the uploaded instance buffer.
-void Buffer::renderInstanced(const InstanceData* instances, size_t instance_count, bool dirty) const {
+void Mesh::renderInstanced(const InstanceData* instances, size_t instance_count, bool dirty) const {
     if (count == 0 || instance_count == 0) return;
 
     if (dirty || last_instances != instances || last_instance_count != instance_count) {
@@ -141,9 +120,6 @@ void Buffer::renderInstanced(const InstanceData* instances, size_t instance_coun
 
     glDrawArraysInstanced(GL_TRIANGLES, 0, static_cast<GLsizei>(count), static_cast<GLsizei>(instance_count));
 }
-
-/// Constructs a polygonal mesh initialized with given vertex geometry data.
-Mesh::Mesh(const std::vector<Vertex>& data) : buffer(data) {}
 
 /// Procedurally generates a cylindrical polygonal mesh for molecular bonds.
 Mesh Mesh::Cylinder(int sectors, bool smooth) {
@@ -259,9 +235,4 @@ Mesh Mesh::Icosphere(int subdivisions, bool smooth) {
     }
 
     return Mesh(data);
-}
-
-/// Dispatches instanced drawing commands for the mesh geometry.
-void Mesh::renderInstanced(const std::vector<InstanceData>& instances, bool dirty) const {
-    buffer.renderInstanced(instances.data(), instances.size(), dirty);
 }

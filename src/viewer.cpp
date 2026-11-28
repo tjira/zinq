@@ -292,28 +292,16 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int) {
     }
 
     if (key == GLFW_KEY_F2) {
-        state->gui.togglePeriodicTable(); return;
+        state->gui.show_ptable = !state->gui.show_ptable; return;
     }
 
     if (key == GLFW_KEY_ESCAPE) {
-        if (state->gui.isFileDialogOpen()) {
-            state->gui.closeFileDialog(); return;
+        if (state->gui.isAnyDialogOpen()) {
+            state->gui.closeDialog(); return;
         }
 
-        if (state->gui.isScreenshotDialogOpen()) {
-            state->gui.closeScreenshotDialog(); return;
-        }
-
-        if (state->gui.isSaveGeometryDialogOpen()) {
-            state->gui.closeSaveGeometryDialog(); return;
-        }
-
-        if (state->gui.isSaveTrajectoryDialogOpen()) {
-            state->gui.closeSaveTrajectoryDialog(); return;
-        }
-
-        if (state->gui.isPeriodicTableOpen()) {
-            state->gui.closePeriodicTable(); return;
+        if (state->gui.show_ptable) {
+            state->gui.show_ptable = false; return;
         }
 
         if (state->add_mode) {
@@ -326,11 +314,11 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int) {
     if (state->gui.wantsTextInput()) return;
 
     if (key == GLFW_KEY_O) {
-        state->gui.toggleFileDialog(); return;
+        state->gui.toggleDialog(FileDialogKind::Open); return;
     }
 
     if (key == GLFW_KEY_S) {
-        state->gui.toggleScreenshotDialog(); return;
+        state->gui.toggleDialog(FileDialogKind::Screenshot); return;
     }
 
     if (key == GLFW_KEY_F12) {
@@ -471,15 +459,13 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
 
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
-    glEnable(GL_STENCIL_TEST);
+    glEnable(GL_STENCIL_TEST); glDepthFunc(GL_LEQUAL);
 
     outline_shader.use();
 
     outline_shader.set("u_view", state.camera.getViewMatrix());
     outline_shader.set("u_proj",        state.getProjMatrix());
     outline_shader.set("u_outline_color", state.outline_color);
-
-    std::vector<InstanceData> single_mask(1), single_outline(1);
 
     for (const auto& item : items) {
         glStencilMask(0xFF);
@@ -488,20 +474,16 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
 
         glStencilFunc(GL_ALWAYS, 1, 0xFF); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
 
-        glDepthMask(GL_FALSE); glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL);
+        glDepthMask(GL_FALSE); glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-
-        single_mask[0] = item.mask; sphere_mesh.renderInstanced(single_mask);
+        sphere_mesh.renderInstanced(&item.mask, 1);
 
         glStencilMask(0x00); glStencilFunc(GL_NOTEQUAL, 1, 0xFF); glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
 
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
-        single_outline[0] = item.outline; sphere_mesh.renderInstanced(single_outline);
+        sphere_mesh.renderInstanced(&item.outline, 1);
     }
-
-    glEnable(GL_DEPTH_TEST);
 
     glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
@@ -516,18 +498,10 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
 extern "C" {
     /// Opens an interactive OpenGL viewport rendering the molecular system or trajectory at the given file path.
     bool viewer_open_window(const char *filename) {
-        Trajectory traj; std::string initial_path;
+        ViewerState state;
 
-        if (filename && filename[0] != '\0') {
-            traj = Trajectory::Load(filename);
-
-            if (traj.empty()) {
-                std::cerr << "NO MOLECULAR COORDINATES FOUND IN '" << filename << "' STRUCTURE FILE" << std::endl;
-
-                return false;
-            }
-
-            initial_path = filename;
+        if (filename && filename[0] != '\0' && !state.loadTrajectory(filename)) {
+            return false;
         }
 
         if (!glfwInit()) return false;
@@ -581,22 +555,9 @@ extern "C" {
                   << "  Esc                   QUIT VIEWER"
         << std::endl;
 
-        ViewerState state; state.filename = initial_path;
-
         glfwGetFramebufferSize(ctx.window, &state.width, &state.height);
 
         glViewport(0, 0, state.width, state.height);
-
-        state.trajectory = std::move(traj);
-
-        if (!state.trajectory.empty()) {
-            float camera_dist = std::max(6.0f, state.trajectory.getMaxRadius() * 2.5f);
-
-            state.camera.distance         = camera_dist;
-            state.camera.initial_distance = camera_dist;
-
-            state.camera.reset();
-        }
 
         glfwSetWindowUserPointer(ctx.window, &state);
 

@@ -3,14 +3,13 @@
 #include "viewer_math.hpp"
 
 #include <string>
-#include <unordered_map>
 
-/// Physical and visual characteristics of an element including covalent and van der Waals radii, CPK color, and mass.
+/// Physical, visual, and periodic table layout characteristics of a chemical element.
 struct AtomInfo {
-    float radius; float covalent; vec3 color; double mass;
+    const char* symbol; int z; int row; int col; float radius; float covalent; vec3 color; double mass;
 };
 
-extern const std::unordered_map<std::string, AtomInfo> ptable;
+extern const AtomInfo kPeriodicTable[118];
 
-/// Retrieves element properties by chemical symbol with a fallback for unknown elements.
+/// Retrieves element properties by chemical symbol or atomic number with a fallback for unknown elements.
 const AtomInfo& get_atom_info(const std::string& symbol);

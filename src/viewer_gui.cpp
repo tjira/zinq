@@ -12,8 +12,24 @@
 #include <cmath>
 #include <string>
 
+/// Defines configuration parameters for each modal file browser dialog.
+struct FileDialogSpec {
+    const char* key; const char* title; const char* filter; const char* default_name; ImGuiFileDialogFlags flags;
+};
+
+static constexpr FileDialogSpec kDialogs[] = {
+    { "xyz",             "Open Molecular Structure / Trajectory", ".xyz,.*", nullptr,          ImGuiFileDialogFlags_None             },
+    { "screenshot",      "Save Molecular View Screenshot",        ".png",    "screenshot.png", ImGuiFileDialogFlags_ConfirmOverwrite },
+    { "save_geometry",   "Save Molecular Geometry",               ".xyz",    "geometry.xyz",   ImGuiFileDialogFlags_ConfirmOverwrite },
+    { "save_trajectory", "Save Molecular Trajectory",             ".xyz",    "trajectory.xyz", ImGuiFileDialogFlags_ConfirmOverwrite },
+};
+
 ViewerGui::~ViewerGui() {
-    shutdown();
+    if (!initialized) return;
+
+    ImGui_ImplOpenGL3_Shutdown(); ImGui_ImplGlfw_Shutdown(); ImGui::DestroyContext();
+
+    initialized = false;
 }
 
 bool ViewerGui::init(GLFWwindow* window) {
@@ -36,121 +52,48 @@ bool ViewerGui::init(GLFWwindow* window) {
     return true;
 }
 
-void ViewerGui::shutdown() {
-    if (!initialized) return;
-
-    ImGui_ImplOpenGL3_Shutdown(); ImGui_ImplGlfw_Shutdown(); ImGui::DestroyContext();
-
-    initialized = false;
-}
-
 void ViewerGui::newFrame() {
     ImGui_ImplOpenGL3_NewFrame(); ImGui_ImplGlfw_NewFrame(); ImGui::NewFrame();
 }
 
-void ViewerGui::toggleFileDialog() {
-    if (isFileDialogOpen()) {
-        closeFileDialog();
-    }
+void ViewerGui::toggleDialog(FileDialogKind kind) {
+    if (isDialogOpen(kind)) closeDialog();
 
     else {
-        openFileDialog();
+        openDialog(kind);
     }
 }
 
-void ViewerGui::openFileDialog() {
+void ViewerGui::openDialog(FileDialogKind kind) {
+    const auto& spec = kDialogs[static_cast<int>(kind)];
+
     IGFD::FileDialogConfig config;
 
-    config.path = "."; config.countSelectionMax = 1;
+    config.path = "."; config.countSelectionMax = 1; config.flags = spec.flags;
 
-    ImGuiFileDialog::Instance()->OpenDialog("xyz", "Open Molecular Structure / Trajectory", ".xyz,.*", config);
+    if (spec.default_name) config.fileName = spec.default_name;
+
+    ImGuiFileDialog::Instance()->OpenDialog(spec.key, spec.title, spec.filter, config);
 }
 
-void ViewerGui::closeFileDialog() {
-    if (isFileDialogOpen()) {
-        ImGuiFileDialog::Instance()->Close();
-    }
+void ViewerGui::closeDialog() {
+    if (isAnyDialogOpen()) ImGuiFileDialog::Instance()->Close();
 }
 
-bool ViewerGui::isFileDialogOpen() const {
-    if (!initialized) return false;
-    return ImGuiFileDialog::Instance()->IsOpened("xyz");
-}
-
-void ViewerGui::toggleScreenshotDialog() {
-    if (isScreenshotDialogOpen()) {
-        closeScreenshotDialog();
-    }
-
-    else {
-        openScreenshotDialog();
-    }
-}
-
-void ViewerGui::openScreenshotDialog() {
-    IGFD::FileDialogConfig config;
-
-    config.path = "."; config.fileName = "screenshot.png"; config.countSelectionMax = 1;
-
-    config.flags = ImGuiFileDialogFlags_ConfirmOverwrite;
-
-    ImGuiFileDialog::Instance()->OpenDialog("screenshot", "Save Molecular View Screenshot", ".png", config);
-}
-
-void ViewerGui::closeScreenshotDialog() {
-    if (isScreenshotDialogOpen()) {
-        ImGuiFileDialog::Instance()->Close();
-    }
-}
-
-bool ViewerGui::isScreenshotDialogOpen() const {
+bool ViewerGui::isDialogOpen(FileDialogKind kind) const {
     if (!initialized) return false;
 
-    return ImGuiFileDialog::Instance()->IsOpened("screenshot");
+    return ImGuiFileDialog::Instance()->IsOpened(kDialogs[static_cast<int>(kind)].key);
 }
 
-void ViewerGui::openSaveGeometryDialog() {
-    IGFD::FileDialogConfig config;
-
-    config.path = "."; config.fileName = "geometry.xyz"; config.countSelectionMax = 1;
-
-    config.flags = ImGuiFileDialogFlags_ConfirmOverwrite;
-
-    ImGuiFileDialog::Instance()->OpenDialog("save_geometry", "Save Molecular Geometry", ".xyz", config);
-}
-
-void ViewerGui::closeSaveGeometryDialog() {
-    if (isSaveGeometryDialogOpen()) {
-        ImGuiFileDialog::Instance()->Close();
-    }
-}
-
-bool ViewerGui::isSaveGeometryDialogOpen() const {
+bool ViewerGui::isAnyDialogOpen() const {
     if (!initialized) return false;
 
-    return ImGuiFileDialog::Instance()->IsOpened("save_geometry");
-}
-
-void ViewerGui::openSaveTrajectoryDialog() {
-    IGFD::FileDialogConfig config;
-
-    config.path = "."; config.fileName = "trajectory.xyz"; config.countSelectionMax = 1;
-
-    config.flags = ImGuiFileDialogFlags_ConfirmOverwrite;
-
-    ImGuiFileDialog::Instance()->OpenDialog("save_trajectory", "Save Molecular Trajectory", ".xyz", config);
-}
-
-void ViewerGui::closeSaveTrajectoryDialog() {
-    if (isSaveTrajectoryDialogOpen()) {
-        ImGuiFileDialog::Instance()->Close();
+    for (const auto& spec : kDialogs) {
+        if (ImGuiFileDialog::Instance()->IsOpened(spec.key)) return true;
     }
-}
 
-bool ViewerGui::isSaveTrajectoryDialogOpen() const {
-    if (!initialized) return false;
-
-    return ImGuiFileDialog::Instance()->IsOpened("save_trajectory");
+    return false;
 }
 
 bool ViewerGui::isVisible(const ViewerState* state) const {
@@ -158,9 +101,7 @@ bool ViewerGui::isVisible(const ViewerState* state) const {
 
     bool add_active = state && state->add_mode;
 
-    bool dialog_open = isFileDialogOpen() || isScreenshotDialogOpen() || isSaveGeometryDialogOpen() || isSaveTrajectoryDialogOpen();
-
-    return show_controls || show_ptable || has_sel || add_active || dialog_open;
+    return show_controls || show_ptable || has_sel || add_active || isAnyDialogOpen();
 }
 
 void ViewerGui::render(ViewerState& state) {
@@ -174,21 +115,15 @@ void ViewerGui::draw() {
 }
 
 bool ViewerGui::wantsCaptureMouse() const {
-    if (!initialized) return false;
-
-    return ImGui::GetIO().WantCaptureMouse;
+    return initialized && ImGui::GetIO().WantCaptureMouse;
 }
 
 bool ViewerGui::wantsCaptureKeyboard() const {
-    if (!initialized || !isVisible()) return false;
-
-    return ImGui::GetIO().WantCaptureKeyboard;
+    return initialized && isVisible() && ImGui::GetIO().WantCaptureKeyboard;
 }
 
 bool ViewerGui::wantsTextInput() const {
-    if (!initialized || !isVisible()) return false;
-
-    return ImGui::GetIO().WantTextInput;
+    return initialized && isVisible() && ImGui::GetIO().WantTextInput;
 }
 
 void ViewerGui::renderControls(ViewerState& state) {
@@ -198,25 +133,25 @@ void ViewerGui::renderControls(ViewerState& state) {
 
     if (ImGui::Begin("Molecular Viewer Controls", &show_controls)) {
         if (ImGui::Button("Open Molecule / Trajectory (O)", ImVec2(-1.0f, 0.0f))) {
-            openFileDialog();
+            openDialog(FileDialogKind::Open);
         }
 
         const Geometry* cur_geom = state.trajectory.currentGeometry();
 
-        bool has_traj  = !state.trajectory.empty(), has_atoms = cur_geom && !cur_geom->getAtoms().empty();
+        bool has_traj = !state.trajectory.empty(), has_atoms = cur_geom && !cur_geom->getAtoms().empty();
 
         if (!has_atoms) ImGui::BeginDisabled();
 
         float btn_w = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
 
         if (ImGui::Button("Save Geometry", ImVec2(btn_w, 0.0f))) {
-            openSaveGeometryDialog();
+            openDialog(FileDialogKind::SaveGeometry);
         }
 
         ImGui::SameLine();
 
         if (ImGui::Button("Save Trajectory", ImVec2(btn_w, 0.0f))) {
-            openSaveTrajectoryDialog();
+            openDialog(FileDialogKind::SaveTrajectory);
         }
 
         if (!has_atoms) ImGui::EndDisabled();
@@ -238,11 +173,10 @@ void ViewerGui::renderControls(ViewerState& state) {
         ImGui::SameLine();
 
         if (ImGui::Button("Periodic Table (F2)", ImVec2(btn_w, 0.0f))) {
-            togglePeriodicTable();
+            show_ptable = !show_ptable;
         }
 
-        int total = state.trajectory.frameCount();
-        int cur = state.trajectory.currentFrame();
+        int total = state.trajectory.frameCount(), cur = state.trajectory.currentFrame();
 
         if (ImGui::CollapsingHeader("Trajectory Playback", ImGuiTreeNodeFlags_DefaultOpen)) {
             if (total > 1) {
@@ -303,20 +237,14 @@ void ViewerGui::renderControls(ViewerState& state) {
 
             ImGui::SliderFloat("Atom Scale", &state.atom_scale, 0.2f, 3.0f, "%.2f");
 
-            if (ImGui::Checkbox("Smooth Shading", &state.smooth_shading)) {
-                state.mesh_dirty = true;
-            }
+            if (ImGui::Checkbox("Smooth Shading", &state.smooth_shading)) state.mesh_dirty = true;
 
-            if (ImGui::SliderInt("Sphere Subdiv", &state.sphere_subdivisions, 0, 4)) {
-                state.mesh_dirty = true;
-            }
+            if (ImGui::SliderInt("Sphere Subdiv", &state.sphere_subdivisions, 0, 4)) state.mesh_dirty = true;
 
-            if (ImGui::SliderInt("Cylinder Sectors", &state.cylinder_sectors, 4, 48)) {
-                state.mesh_dirty = true;
-            }
+            if (ImGui::SliderInt("Cylinder Sectors", &state.cylinder_sectors, 4, 48)) state.mesh_dirty = true;
 
             if (ImGui::Button("Save Screenshot (S)")) {
-                openScreenshotDialog();
+                openDialog(FileDialogKind::Screenshot);
             }
         }
 
@@ -329,14 +257,7 @@ void ViewerGui::renderControls(ViewerState& state) {
             ImGui::SliderFloat("Light Offset X", &state.light_offset.x, -2.0f, 2.0f, "%.2f");
             ImGui::SliderFloat("Light Offset Y", &state.light_offset.y, -2.0f, 2.0f, "%.2f");
 
-            if (ImGui::Button("Reset Lighting")) {
-                state.ambient_intensity  = 0.35f;
-                state.diffuse_intensity  = 0.55f;
-                state.specular_intensity = 0.25f;
-                state.shininess          = 32.0f;
-
-                state.light_offset = vec3(0.4f, 0.7f, 0.0f);
-            }
+            if (ImGui::Button("Reset Lighting")) state.resetLighting();
         }
 
         if (ImGui::CollapsingHeader("Bonding & Connectivity", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -350,20 +271,11 @@ void ViewerGui::renderControls(ViewerState& state) {
 
             ImGui::ColorEdit3("Bond Color", &state.bond_color.x);
 
-            if (ImGui::Button("Reset Bonds")) {
-                state.binding_factor = 0.013f;
-                state.bond_radius    = 0.090f;
-
-                state.bond_color = vec3(0.65f, 0.65f, 0.65f);
-
-                state.trajectory.rebind(state.binding_factor, state.bond_radius);
-            }
+            if (ImGui::Button("Reset Bonds")) state.resetBonds();
         }
 
         if (ImGui::CollapsingHeader("Camera & Optics", ImGuiTreeNodeFlags_DefaultOpen)) {
-            if (ImGui::Button("Reset Camera (R)")) {
-                state.camera.reset();
-            }
+            if (ImGui::Button("Reset Camera (R)")) state.camera.reset();
 
             const char* proj_modes[] = { "Perspective", "Orthographic" };
 
@@ -387,52 +299,23 @@ void ViewerGui::renderControls(ViewerState& state) {
 }
 
 void ViewerGui::renderFileDialogs(ViewerState& state) {
-    if (isFileDialogOpen()) {
-        ImVec2 min_size = ImVec2( 500.0f, 350.0f);
-        ImVec2 max_size = ImVec2(1000.0f, 700.0f);
+    const ImVec2 min_size(500.0f, 350.0f), max_size(1000.0f, 700.0f);
 
-        if (ImGuiFileDialog::Instance()->Display("xyz", ImGuiWindowFlags_NoCollapse, min_size, max_size)) {
+    for (size_t i = 0; i < 4; ++i) {
+        const char* key = kDialogs[i].key;
+
+        if (!ImGuiFileDialog::Instance()->IsOpened(key)) continue;
+
+        if (ImGuiFileDialog::Instance()->Display(key, ImGuiWindowFlags_NoCollapse, min_size, max_size)) {
             if (ImGuiFileDialog::Instance()->IsOk()) {
-                state.loadTrajectory(ImGuiFileDialog::Instance()->GetFilePathName());
-            }
+                std::string path = ImGuiFileDialog::Instance()->GetFilePathName();
 
-            ImGuiFileDialog::Instance()->Close();
-        }
-    }
-
-    if (isScreenshotDialogOpen()) {
-        ImVec2 min_size = ImVec2( 500.0f, 350.0f);
-        ImVec2 max_size = ImVec2(1000.0f, 700.0f);
-
-        if (ImGuiFileDialog::Instance()->Display("screenshot", ImGuiWindowFlags_NoCollapse, min_size, max_size)) {
-            if (ImGuiFileDialog::Instance()->IsOk()) {
-                state.pending_screenshot_path = ImGuiFileDialog::Instance()->GetFilePathName();
-            }
-
-            ImGuiFileDialog::Instance()->Close();
-        }
-    }
-
-    if (isSaveGeometryDialogOpen()) {
-        ImVec2 min_size = ImVec2( 500.0f, 350.0f);
-        ImVec2 max_size = ImVec2(1000.0f, 700.0f);
-
-        if (ImGuiFileDialog::Instance()->Display("save_geometry", ImGuiWindowFlags_NoCollapse, min_size, max_size)) {
-            if (ImGuiFileDialog::Instance()->IsOk()) {
-                state.saveGeometry(ImGuiFileDialog::Instance()->GetFilePathName());
-            }
-
-            ImGuiFileDialog::Instance()->Close();
-        }
-    }
-
-    if (isSaveTrajectoryDialogOpen()) {
-        ImVec2 min_size = ImVec2( 500.0f, 350.0f);
-        ImVec2 max_size = ImVec2(1000.0f, 700.0f);
-
-        if (ImGuiFileDialog::Instance()->Display("save_trajectory", ImGuiWindowFlags_NoCollapse, min_size, max_size)) {
-            if (ImGuiFileDialog::Instance()->IsOk()) {
-                state.saveTrajectory(ImGuiFileDialog::Instance()->GetFilePathName());
+                switch (static_cast<FileDialogKind>(i)) {
+                    case FileDialogKind::Open:           state.loadTrajectory(path);           break;
+                    case FileDialogKind::Screenshot:     state.pending_screenshot_path = path; break;
+                    case FileDialogKind::SaveGeometry:   state.saveGeometry(path);             break;
+                    case FileDialogKind::SaveTrajectory: state.saveTrajectory(path);           break;
+                }
             }
 
             ImGuiFileDialog::Instance()->Close();
@@ -460,54 +343,47 @@ void ViewerGui::renderMeasurements(ViewerState& state) {
     ImGui::SetNextWindowBgAlpha(0.85f);
 
     if (ImGui::Begin("Geometric Measurements & Inspector", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        const float kAng2Bohr = 1.8897261246f; const float kRad2Deg = 180.0f / 3.14159265358979323846f;
+        const float kAng2Bohr = 1.8897261246f, kRad2Deg = 180.0f / 3.14159265358979323846f;
 
-        if (state.selected_atoms.size() == 2) {
-            int i1 = state.selected_atoms[0], i2 = state.selected_atoms[1];
+        size_t count = state.selected_atoms.size();
 
-            int n = static_cast<int>(atoms.size());
+        bool valid = (count >= 2 && count <= 4);
 
-            if (i1 < n && i2 < n) {
-                float d = length(atoms[i2].position - atoms[i1].position);
+        for (size_t k = 0; k < count && valid; ++k) {
+            if (state.selected_atoms[k] < 0 || state.selected_atoms[k] >= static_cast<int>(atoms.size())) valid = false;
+        }
+
+        if (valid) {
+            const vec3& p1 = atoms[state.selected_atoms[0]].position;
+            const vec3& p2 = atoms[state.selected_atoms[1]].position;
+
+            if (count == 2) {
+                float d = length(p2 - p1);
 
                 ImGui::Text("Bond Distance (1-2):"); ImGui::Text("  %.4f Å  (%.4f Bohr)", d, d * kAng2Bohr);
-
-                ImGui::Separator();
             }
-        }
 
-        else if (state.selected_atoms.size() == 3) {
-            int i1 = state.selected_atoms[0], i2 = state.selected_atoms[1], i3 = state.selected_atoms[2];
-
-            int n = static_cast<int>(atoms.size());
-
-            if (i1 < n && i2 < n && i3 < n) {
-                float th = computeAngle(atoms[i1].position, atoms[i2].position, atoms[i3].position);
+            else if (count == 3) {
+                float th = computeAngle(p1, p2, atoms[state.selected_atoms[2]].position);
 
                 ImGui::Text("Bond Angle (1-2-3):"); ImGui::Text("  %.2f deg  (%.4f rad)", th * kRad2Deg, th);
-
-                ImGui::Separator();
             }
-        }
 
-        else if (state.selected_atoms.size() == 4) {
-            int i1 = state.selected_atoms[0], i2 = state.selected_atoms[1];
-            int i3 = state.selected_atoms[2], i4 = state.selected_atoms[3];
+            else {
+                const vec3& p3 = atoms[state.selected_atoms[2]].position;
+                const vec3& p4 = atoms[state.selected_atoms[3]].position;
 
-            int n = static_cast<int>(atoms.size());
-
-            if (i1 < n && i2 < n && i3 < n && i4 < n) {
-                float ph = computeDihedral(atoms[i1].position, atoms[i2].position, atoms[i3].position, atoms[i4].position);
+                float ph = computeDihedral(p1, p2, p3, p4);
 
                 ImGui::Text("Dihedral Angle (1-2-3-4):"); ImGui::Text("  %.2f deg  (%.4f rad)", ph * kRad2Deg, ph);
-
-                ImGui::Separator();
             }
+
+            ImGui::Separator();
         }
 
-        ImGui::TextDisabled("Selected Atoms (%zu):", state.selected_atoms.size());
+        ImGui::TextDisabled("Selected Atoms (%zu):", count);
 
-        for (size_t s = 0; s < state.selected_atoms.size(); ++s) {
+        for (size_t s = 0; s < count; ++s) {
             int idx = state.selected_atoms[s];
 
             if (idx >= 0 && idx < static_cast<int>(atoms.size())) {
@@ -519,21 +395,15 @@ void ViewerGui::renderMeasurements(ViewerState& state) {
             }
         }
 
-        if (ImGui::Button("Clear Selection (C)")) {
-            state.clearSelection();
-        }
+        if (ImGui::Button("Clear Selection (C)")) state.clearSelection();
 
         ImGui::SameLine();
 
-        if (ImGui::Button("Delete (Del)")) {
-            state.deleteSelectedAtoms();
-        }
+        if (ImGui::Button("Delete (Del)")) state.deleteSelectedAtoms();
 
         ImGui::SameLine();
 
-        if (ImGui::Button("Reset Geometry")) {
-            state.resetGeometry();
-        }
+        if (ImGui::Button("Reset Geometry")) state.resetGeometry();
     }
 
     ImGui::End();
@@ -542,60 +412,18 @@ void ViewerGui::renderMeasurements(ViewerState& state) {
 void ViewerGui::renderPeriodicTable(ViewerState& state) {
     if (!show_ptable) return;
 
-    struct ElementCell {
-        const char* symbol; int z; int row; int col;
-    };
+    const AtomInfo* grid[9][18] = {};
 
-    static constexpr ElementCell kElements[] = {
-        { "H",    1, 0,  0 }, { "He",   2, 0, 17 },
-        { "Li",   3, 1,  0 }, { "Be",   4, 1,  1 }, { "B",    5, 1, 12 }, { "C",    6, 1, 13 },
-        { "N",    7, 1, 14 }, { "O",    8, 1, 15 }, { "F",    9, 1, 16 }, { "Ne",  10, 1, 17 },
-        { "Na",  11, 2,  0 }, { "Mg",  12, 2,  1 }, { "Al",  13, 2, 12 }, { "Si",  14, 2, 13 },
-        { "P",   15, 2, 14 }, { "S",   16, 2, 15 }, { "Cl",  17, 2, 16 }, { "Ar",  18, 2, 17 },
-        { "K",   19, 3,  0 }, { "Ca",  20, 3,  1 }, { "Sc",  21, 3,  2 }, { "Ti",  22, 3,  3 },
-        { "V",   23, 3,  4 }, { "Cr",  24, 3,  5 }, { "Mn",  25, 3,  6 }, { "Fe",  26, 3,  7 },
-        { "Co",  27, 3,  8 }, { "Ni",  28, 3,  9 }, { "Cu",  29, 3, 10 }, { "Zn",  30, 3, 11 },
-        { "Ga",  31, 3, 12 }, { "Ge",  32, 3, 13 }, { "As",  33, 3, 14 }, { "Se",  34, 3, 15 },
-        { "Br",  35, 3, 16 }, { "Kr",  36, 3, 17 },
-        { "Rb",  37, 4,  0 }, { "Sr",  38, 4,  1 }, { "Y",   39, 4,  2 }, { "Zr",  40, 4,  3 },
-        { "Nb",  41, 4,  4 }, { "Mo",  42, 4,  5 }, { "Tc",  43, 4,  6 }, { "Ru",  44, 4,  7 },
-        { "Rh",  45, 4,  8 }, { "Pd",  46, 4,  9 }, { "Ag",  47, 4, 10 }, { "Cd",  48, 4, 11 },
-        { "In",  49, 4, 12 }, { "Sn",  50, 4, 13 }, { "Sb",  51, 4, 14 }, { "Te",  52, 4, 15 },
-        { "I",   53, 4, 16 }, { "Xe",  54, 4, 17 },
-        { "Cs",  55, 5,  0 }, { "Ba",  56, 5,  1 }, { "Hf",  72, 5,  3 }, { "Ta",  73, 5,  4 },
-        { "W",   74, 5,  5 }, { "Re",  75, 5,  6 }, { "Os",  76, 5,  7 }, { "Ir",  77, 5,  8 },
-        { "Pt",  78, 5,  9 }, { "Au",  79, 5, 10 }, { "Hg",  80, 5, 11 }, { "Tl",  81, 5, 12 },
-        { "Pb",  82, 5, 13 }, { "Bi",  83, 5, 14 }, { "Po",  84, 5, 15 }, { "At",  85, 5, 16 },
-        { "Rn",  86, 5, 17 },
-        { "Fr",  87, 6,  0 }, { "Ra",  88, 6,  1 }, { "Rf", 104, 6,  3 }, { "Db", 105, 6,  4 },
-        { "Sg", 106, 6,  5 }, { "Bh", 107, 6,  6 }, { "Hs", 108, 6,  7 }, { "Mt", 109, 6,  8 },
-        { "Ds", 110, 6,  9 }, { "Rg", 111, 6, 10 }, { "Cn", 112, 6, 11 }, { "Nh", 113, 6, 12 },
-        { "Fl", 114, 6, 13 }, { "Mc", 115, 6, 14 }, { "Lv", 116, 6, 15 }, { "Ts", 117, 6, 16 },
-        { "Og", 118, 6, 17 },
-        { "La",  57, 7,  3 }, { "Ce",  58, 7,  4 }, { "Pr",  59, 7,  5 }, { "Nd",  60, 7,  6 },
-        { "Pm",  61, 7,  7 }, { "Sm",  62, 7,  8 }, { "Eu",  63, 7,  9 }, { "Gd",  64, 7, 10 },
-        { "Tb",  65, 7, 11 }, { "Dy",  66, 7, 12 }, { "Ho",  67, 7, 13 }, { "Er",  68, 7, 14 },
-        { "Tm",  69, 7, 15 }, { "Yb",  70, 7, 16 }, { "Lu",  71, 7, 17 },
-        { "Ac",  89, 8,  3 }, { "Th",  90, 8,  4 }, { "Pa",  91, 8,  5 }, { "U",   92, 8,  6 },
-        { "Np",  93, 8,  7 }, { "Pu",  94, 8,  8 }, { "Am",  95, 8,  9 }, { "Cm",  96, 8, 10 },
-        { "Bk",  97, 8, 11 }, { "Cf",  98, 8, 12 }, { "Es",  99, 8, 13 }, { "Fm", 100, 8, 14 },
-        { "Md", 101, 8, 15 }, { "No", 102, 8, 16 }, { "Lr", 103, 8, 17 }
-    };
-
-    const ElementCell* grid[9][18] = {};
-
-    for (const auto& cell : kElements) {
-        grid[cell.row][cell.col] = &cell;
+    for (const auto& info : kPeriodicTable) {
+        grid[info.row][info.col] = &info;
     }
 
     ImVec2 center(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
 
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 
-    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse;
-
-    if (ImGui::Begin("Select Element to Add (F2)", &show_ptable, flags)) {
-        const float cell_sz = 34.0f; const float spacing = 4.0f;
+    if (ImGui::Begin("Select Element to Add (F2)", &show_ptable, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
+        const float cell_sz = 34.0f, spacing = 4.0f;
 
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, spacing));
 
@@ -605,9 +433,9 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
             for (int c = 0; c < 18; ++c) {
                 if (c > 0) ImGui::SameLine();
 
-                const ElementCell* elem = grid[r][c];
+                const AtomInfo* info = grid[r][c];
 
-                if (!elem) {
+                if (!info) {
                     if ((r == 5 || r == 6) && c == 2) {
                         ImGui::BeginDisabled();
                         ImGui::Button(r == 5 ? "Ln" : "An", ImVec2(cell_sz, cell_sz));
@@ -621,35 +449,37 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
                     continue;
                 }
 
-                const AtomInfo& info = get_atom_info(elem->symbol);
+                ImVec4 bg(info->color.x * 0.85f, info->color.y * 0.85f, info->color.z * 0.85f, 1.0f);
 
-                ImVec4 bg(info.color.x * 0.85f, info.color.y * 0.85f, info.color.z * 0.85f, 1.0f);
-                ImVec4 bg_hov(std::min(1.0f, info.color.x + 0.12f), std::min(1.0f, info.color.y + 0.12f),
-                              std::min(1.0f, info.color.z + 0.12f), 1.0f);
-                ImVec4 bg_act(info.color.x * 0.70f, info.color.y * 0.70f, info.color.z * 0.70f, 1.0f);
+                float minx = std::min(1.0f, info->color.x + 0.12f);
+                float miny = std::min(1.0f, info->color.y + 0.12f);
+                float minz = std::min(1.0f, info->color.z + 0.12f);
 
-                float lum = 0.299f * info.color.x + 0.587f * info.color.y + 0.114f * info.color.z;
+                ImVec4 bg_hov(minx, miny, minz, 1.0f);
+
+                ImVec4 bg_act(info->color.x * 0.70f, info->color.y * 0.70f, info->color.z * 0.70f, 1.0f);
+
+                float lum = 0.299f * info->color.x + 0.587f * info->color.y + 0.114f * info->color.z;
 
                 ImVec4 txt = lum > 0.55f ? ImVec4(0.08f, 0.08f, 0.08f, 1.0f) : ImVec4(0.96f, 0.96f, 0.96f, 1.0f);
 
-                bool is_active = (state.active_element == elem->symbol);
+                bool is_active = (state.active_element == info->symbol);
 
-                ImGui::PushStyleColor(ImGuiCol_Button, bg);
+                ImGui::PushStyleColor(ImGuiCol_Button,            bg);
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bg_hov);
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, bg_act);
-                ImGui::PushStyleColor(ImGuiCol_Text, txt);
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive,  bg_act);
+                ImGui::PushStyleColor(ImGuiCol_Text,             txt);
 
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, is_active ? 2.5f : 1.0f);
 
-                if (ImGui::Button(elem->symbol, ImVec2(cell_sz, cell_sz))) {
-                    state.active_element = elem->symbol; state.add_mode = true; show_ptable = false;
+                if (ImGui::Button(info->symbol, ImVec2(cell_sz, cell_sz))) {
+                    state.active_element = info->symbol; state.add_mode = true; show_ptable = false;
                 }
 
-                ImGui::PopStyleVar();
-                ImGui::PopStyleColor(4);
+                ImGui::PopStyleVar(); ImGui::PopStyleColor(4);
 
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("%s (Z=%d) | r_cov: %.0f pm | m: %.3f u", elem->symbol, elem->z, info.covalent, info.mass);
+                    ImGui::SetTooltip("%s (Z=%d) | r_cov: %.0f pm | m: %.3f u", info->symbol, info->z, info->covalent, info->mass);
                 }
             }
         }
@@ -664,10 +494,8 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
 
         ImGui::SameLine();
 
-        if (state.add_mode) {
-            if (ImGui::Button("Exit Add Mode (Esc)")) {
-                state.add_mode = false; show_ptable = false;
-            }
+        if (state.add_mode && ImGui::Button("Exit Add Mode (Esc)")) {
+            state.add_mode = false; show_ptable = false;
         }
     }
 
@@ -694,15 +522,11 @@ void ViewerGui::renderAddModeBanner(ViewerState& state) {
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("Element (F2)")) {
-            openPeriodicTable();
-        }
+        if (ImGui::SmallButton("Element (F2)")) show_ptable = true;
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("Done (Esc)")) {
-            state.add_mode = false;
-        }
+        if (ImGui::SmallButton("Done (Esc)")) state.add_mode = false;
     }
 
     ImGui::End();
@@ -722,9 +546,7 @@ void ViewerGui::renderFloatingLabels(const ViewerState& state, const Geometry& g
             if (state.projectToScreen(a.position, sx, sy)) {
                 ImVec2 center(sx, sy);
 
-                std::string num_str = std::to_string(s + 1);
-
-                std::string tag = "[" + num_str + "] " + a.symbol + std::to_string(idx + 1);
+                std::string tag = "[" + std::to_string(s + 1) + "] " + a.symbol + std::to_string(idx + 1);
 
                 ImVec2 text_sz = ImGui::CalcTextSize(tag.c_str());
 

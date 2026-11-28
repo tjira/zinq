@@ -33,11 +33,7 @@ struct OrbitCamera {
 
     quat orientation = quat(1.0f, 0.0f, 0.0f, 0.0f);
 
-    vec3 initial_target = vec3(0.0f);
-
     float initial_distance = 10.0f;
-
-    quat initial_orientation = quat(1.0f, 0.0f, 0.0f, 0.0f);
 
     ProjectionMode projection = ProjectionMode::Perspective;
 
@@ -60,9 +56,7 @@ struct OrbitCamera {
 
     /// Restores camera distance, target centroid, and spatial orientation to initial defaults.
     void reset() {
-        target      =      initial_target;
-        distance    =    initial_distance;
-        orientation = initial_orientation;
+        target = vec3(0.0f); distance = initial_distance; orientation = quat();
     }
 
     /// Toggles between perspective and orthographic camera projection modes.
@@ -481,31 +475,43 @@ struct ViewerState {
         mouse.drag_moved     = false;
     }
 
+    /// Restores illumination intensities and light direction offset to default presets.
+    void resetLighting() {
+        ambient_intensity  = 0.35f;
+        diffuse_intensity  = 0.55f;
+        specular_intensity = 0.25f;
+        shininess          = 32.0f;
+
+        light_offset = vec3(0.4f, 0.7f, 0.0f);
+    }
+
+    /// Restores covalent bonding parameters and bond color to default presets and rebinds trajectories.
+    void resetBonds() {
+        binding_factor = 0.013f;
+        bond_radius    = 0.090f;
+
+        bond_color = vec3(0.65f, 0.65f, 0.65f);
+
+        trajectory.rebind(binding_factor, bond_radius);
+    }
+
     /// Exports the current active molecular geometry frame to an XYZ file on disk.
     bool saveGeometry(const std::string& filepath) const {
         const Geometry* geom = trajectory.currentGeometry();
 
-        if (!geom) return false;
-
-        std::string path = filepath;
-
-        if (path.size() < 4 || path.compare(path.size() - 4, 4, ".xyz") != 0) {
-            path += ".xyz";
-        }
-
-        return geom->save(path);
+        return geom && geom->save(ensureXyzExtension(filepath));
     }
 
     /// Exports all trajectory frames to an XYZ file on disk.
     bool saveTrajectory(const std::string& filepath) const {
-        if (trajectory.empty()) return false;
+        return !trajectory.empty() && trajectory.save(ensureXyzExtension(filepath));
+    }
 
-        std::string path = filepath;
+private:
+    /// Appends the .xyz file extension if missing from the provided output path.
+    static std::string ensureXyzExtension(const std::string& filepath) {
+        if (filepath.size() >= 4 && filepath.compare(filepath.size() - 4, 4, ".xyz") == 0) return filepath;
 
-        if (path.size() < 4 || path.compare(path.size() - 4, 4, ".xyz") != 0) {
-            path += ".xyz";
-        }
-
-        return trajectory.save(path);
+        return filepath + ".xyz";
     }
 };

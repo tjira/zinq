@@ -4,9 +4,19 @@
 
 struct ViewerState; class Geometry;
 
+/// Identifies the active modal file browser dialog mode for opening or exporting files.
+enum class FileDialogKind {
+    Open           = 0,
+    Screenshot     = 1,
+    SaveGeometry   = 2,
+    SaveTrajectory = 3
+};
+
 /// Manages Dear ImGui context lifecycle, HUD overlay rendering, and user parameter bindings for molecular viewing.
 class ViewerGui {
 public:
+    bool show_ptable = false;
+
     /// Constructs an uninitialized viewer GUI manager.
     ViewerGui() = default;
 
@@ -15,9 +25,6 @@ public:
 
     /// Initializes Dear ImGui context and attaches GLFW window callbacks and OpenGL3 pipeline.
     bool init(GLFWwindow* window);
-
-    /// Detaches Dear ImGui render backend and releases memory allocations.
-    void shutdown();
 
     /// Initiates a new ImGui input polling and frame rendering cycle.
     void newFrame();
@@ -28,62 +35,23 @@ public:
     /// Dispatches generated ImGui geometry draw commands to the active OpenGL rasterizer.
     void draw();
 
-    /// Inverts the graphical user interface visibility flag.
+    /// Inverts the graphical user interface control panel visibility flag.
     void toggleVisible() { show_controls = !show_controls; }
 
-    /// Toggles the periodic table element selector overlay.
-    void togglePeriodicTable() { show_ptable = !show_ptable; }
+    /// Toggles a modal file selection dialog of the given kind.
+    void toggleDialog(FileDialogKind kind);
 
-    /// Opens the periodic table element selector overlay.
-    void openPeriodicTable() { show_ptable = true; }
+    /// Opens a modal file selection dialog of the given kind.
+    void openDialog(FileDialogKind kind);
 
-    /// Closes the periodic table element selector overlay.
-    void closePeriodicTable() { show_ptable = false; }
+    /// Closes any currently active modal file selection dialog.
+    void closeDialog();
 
-    /// Checks whether the periodic table element selector overlay is currently visible.
-    bool isPeriodicTableOpen() const { return show_ptable; }
+    /// Checks whether the specified modal file selection dialog is currently open.
+    bool isDialogOpen(FileDialogKind kind) const;
 
-    /// Toggles the modal file selection dialog for opening a molecular structure or trajectory file.
-    void toggleFileDialog();
-
-    /// Opens the modal file selection dialog for choosing a new molecular trajectory file.
-    void openFileDialog();
-
-    /// Closes the modal file selection dialog if currently displayed.
-    void closeFileDialog();
-
-    /// Checks whether the modal file selection dialog is currently active and visible.
-    bool isFileDialogOpen() const;
-
-    /// Toggles the modal file selection dialog for choosing the output destination of a PNG screenshot.
-    void toggleScreenshotDialog();
-
-    /// Opens the modal file selection dialog for choosing the output destination of a PNG screenshot.
-    void openScreenshotDialog();
-
-    /// Closes the modal screenshot destination file selection dialog if currently displayed.
-    void closeScreenshotDialog();
-
-    /// Checks whether the modal screenshot save dialog is currently active and visible.
-    bool isScreenshotDialogOpen() const;
-
-    /// Opens modal file selection dialog to choose output destination for current molecular geometry in XYZ format.
-    void openSaveGeometryDialog();
-
-    /// Closes modal geometry destination file selection dialog if currently displayed.
-    void closeSaveGeometryDialog();
-
-    /// Checks whether modal geometry destination file selection dialog is currently active.
-    bool isSaveGeometryDialogOpen() const;
-
-    /// Opens modal file selection dialog to choose output destination for full molecular trajectory in XYZ format.
-    void openSaveTrajectoryDialog();
-
-    /// Closes modal trajectory destination file selection dialog if currently displayed.
-    void closeSaveTrajectoryDialog();
-
-    /// Checks whether modal trajectory destination file selection dialog is currently active.
-    bool isSaveTrajectoryDialogOpen() const;
+    /// Checks whether any modal file selection dialog is currently open.
+    bool isAnyDialogOpen() const;
 
     /// Returns whether any part of the graphical user interface overlay is currently displayed.
     bool isVisible(const ViewerState* state = nullptr) const;
@@ -100,12 +68,11 @@ public:
 private:
     bool initialized   = false;
     bool show_controls = false;
-    bool show_ptable   = false;
 
     /// Constructs parameter tuning and camera optics control panels.
     void renderControls(ViewerState& state);
 
-    /// Manages structure loading and screenshot export file browser modals.
+    /// Manages structure loading and export file browser modals.
     void renderFileDialogs(ViewerState& state);
 
     /// Renders the periodic table element picker window for choosing atoms to add.
