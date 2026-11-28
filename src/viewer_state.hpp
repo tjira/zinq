@@ -170,7 +170,7 @@ struct ViewerState {
     MouseState   mouse;
 
     ViewStyle style      = ViewStyle::BallAndStick;
-    BondStyle bond_style =       BondStyle::Single;
+    BondStyle bond_style =     BondStyle::Multiple;
 
     bool gradient_bonds = true;
 
