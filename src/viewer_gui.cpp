@@ -8,7 +8,6 @@
 #include <imgui_impl_opengl3.h>
 
 #include <algorithm>
-#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <iterator>
@@ -290,10 +289,13 @@ void ViewerGui::renderControls(ViewerState& state) {
         }
 
         if (ImGui::CollapsingHeader("Lighting & Shading", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::SliderFloat("Ambient",   &state.ambient_intensity,  0.0f,   1.0f, "%.2f");
-            ImGui::SliderFloat("Diffuse",   &state.diffuse_intensity,  0.0f,   1.0f, "%.2f");
-            ImGui::SliderFloat("Specular",  &state.specular_intensity, 0.0f,   1.0f, "%.2f");
-            ImGui::SliderFloat("Shininess", &state.shininess,          1.0f, 128.0f, "%.1f");
+            ImGui::SliderFloat("Ambient",         &state.ambient_intensity,  0.0f,   1.0f, "%.2f");
+            ImGui::SliderFloat("Diffuse",         &state.diffuse_intensity,  0.0f,   1.0f, "%.2f");
+            ImGui::SliderFloat("Specular",        &state.specular_intensity, 0.0f,   1.0f, "%.2f");
+            ImGui::SliderFloat("Shininess",       &state.shininess,          1.0f, 128.0f, "%.1f");
+            ImGui::SliderFloat("Hemisphere Fill", &state.hemi_intensity,     0.0f,   1.0f, "%.2f");
+            ImGui::SliderFloat("Rim Light",       &state.rim_intensity,      0.0f,   1.0f, "%.2f");
+            ImGui::SliderFloat("Depth Cueing",    &state.depth_cueing,       0.0f,   1.0f, "%.2f");
 
             ImGui::SliderFloat("Light Offset X", &state.light_offset.x, -2.0f, 2.0f, "%.2f");
             ImGui::SliderFloat("Light Offset Y", &state.light_offset.y, -2.0f, 2.0f, "%.2f");
@@ -314,6 +316,12 @@ void ViewerGui::renderControls(ViewerState& state) {
 
             ImGui::Checkbox("Gradient Split-Color (G)", &state.gradient_bonds);
 
+            if (!state.gradient_bonds) ImGui::BeginDisabled();
+
+            ImGui::SliderFloat("Bond Color Blend", &state.bond_blend, 0.0f, 1.0f, "%.2f");
+
+            if (!state.gradient_bonds) ImGui::EndDisabled();
+
             if (ImGui::SliderFloat("Bond Tolerance", &state.bond_tolerance, 0.00f, 1.00f, "%.2f A")) {
                 state.trajectory.rebind(state.bond_tolerance, state.bond_radius, state.bond_style);
             }
@@ -331,7 +339,7 @@ void ViewerGui::renderControls(ViewerState& state) {
             if (ImGui::Button("Reset Bonds")) state.resetBonds();
         }
 
-        if (ImGui::CollapsingHeader("Camera & Optics", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::CollapsingHeader("Camera & Optics")) {
             if (ImGui::Button("Reset Camera (R)")) state.camera.reset();
 
             const char* proj_modes[] = { "Perspective", "Orthographic" };

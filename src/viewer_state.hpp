@@ -162,12 +162,17 @@ struct HistorySnapshot {
 struct ViewerState {
     static constexpr size_t kMaxHistory = 100;
 
-    static constexpr float kDefaultAmbient   = 0.35f;
-    static constexpr float kDefaultDiffuse   = 0.55f;
-    static constexpr float kDefaultSpecular  = 0.25f;
-    static constexpr float kDefaultShininess = 32.0f;
+    static constexpr float kDefaultAmbient       = 0.12f;
+    static constexpr float kDefaultDiffuse       = 0.72f;
+    static constexpr float kDefaultSpecular      = 0.24f;
+    static constexpr float kDefaultShininess     = 64.0f;
+    static constexpr float kDefaultHemiIntensity = 0.55f;
+    static constexpr float kDefaultRimIntensity  = 0.14f;
+    static constexpr float kDefaultDepthCueing   = 0.40f;
+    static constexpr float kDefaultBondBlend     = 0.52f;
 
-    static constexpr vec3 kDefaultLightOffset = vec3(0.4f, 0.7f, 0.0f);
+    static constexpr vec3 kDefaultBgColor     = vec3(0.075f, 0.085f, 0.110f);
+    static constexpr vec3 kDefaultLightOffset = vec3(0.450f, 0.750f, 0.150f);
 
     int width = 1280;
     int height = 720;
@@ -182,7 +187,9 @@ struct ViewerState {
 
     bool gradient_bonds = true;
 
-    vec3 bg_color = vec3(0.0f);
+    float bond_blend = kDefaultBondBlend;
+
+    vec3 bg_color = kDefaultBgColor;
 
     bool transparent_bg = true;
 
@@ -190,15 +197,18 @@ struct ViewerState {
 
     vec3 outline_color = vec3(1.0f);
 
-    float ambient_intensity  =   kDefaultAmbient;
-    float diffuse_intensity  =   kDefaultDiffuse;
-    float specular_intensity =  kDefaultSpecular;
-    float shininess          = kDefaultShininess;
+    float ambient_intensity  =       kDefaultAmbient;
+    float diffuse_intensity  =       kDefaultDiffuse;
+    float specular_intensity =      kDefaultSpecular;
+    float shininess          =     kDefaultShininess;
+    float hemi_intensity     = kDefaultHemiIntensity;
+    float rim_intensity      =  kDefaultRimIntensity;
+    float depth_cueing       =   kDefaultDepthCueing;
 
     vec3 light_offset = kDefaultLightOffset;
 
-    int sphere_subdivisions = 2;
-    int cylinder_sectors    = 16;
+    int sphere_subdivisions =  3;
+    int cylinder_sectors    = 24;
 
     bool smooth_shading =  true;
     bool mesh_dirty     = false;
@@ -325,11 +335,11 @@ struct ViewerState {
         glfwSetWindowTitle(window, title.c_str());
     }
 
-    /// Toggles the viewport background color between white and black presets and adjusts outline color.
+    /// Toggles the viewport background color between white and dark slate presets and adjusts outline color.
     void toggleBackground() {
         bool was_dark = (bg_color.x + bg_color.y + bg_color.z) < 1.5f;
 
-        bg_color = was_dark ? vec3(1.0f) : vec3(0.0f);
+        bg_color = was_dark ? vec3(1.0f) : kDefaultBgColor;
 
         outline_color = was_dark ? vec3(0.1f) : vec3(1.0f);
     }
@@ -583,12 +593,15 @@ struct ViewerState {
         mouse.drag_moved     = false;
     }
 
-    /// Restores illumination intensities and light direction offset to default presets.
+    /// Restores illumination intensities, shading parameters, and light direction offset to default presets.
     void resetLighting() {
-        ambient_intensity  =   kDefaultAmbient;
-        diffuse_intensity  =   kDefaultDiffuse;
-        specular_intensity =  kDefaultSpecular;
-        shininess          = kDefaultShininess;
+        ambient_intensity  =       kDefaultAmbient;
+        diffuse_intensity  =       kDefaultDiffuse;
+        specular_intensity =      kDefaultSpecular;
+        shininess          =     kDefaultShininess;
+        hemi_intensity     = kDefaultHemiIntensity;
+        rim_intensity      =  kDefaultRimIntensity;
+        depth_cueing       =   kDefaultDepthCueing;
 
         light_offset = kDefaultLightOffset;
     }
@@ -599,6 +612,7 @@ struct ViewerState {
         bond_radius    =    kDefaultBondRadius;
 
         bond_style     = kDefaultBondStyle;
+        bond_blend     = kDefaultBondBlend;
 
         gradient_bonds = true;
 

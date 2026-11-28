@@ -19,6 +19,7 @@
 #include <cctype>
 #include <ctime>
 #include <iostream>
+#include <limits>
 #include <string>
 
 static const std::string vertex_shader_src = R"(
@@ -33,38 +34,63 @@ layout(location = 7) in vec3  i_color_b;
 uniform mat4  u_view;
 uniform mat4  u_proj;
 
-out vec3 v_position;
-out vec3   v_normal;
-out vec3    v_color;
+out vec3       v_position;
+out vec3         v_normal;
+flat out vec3   v_color_a;
+flat out vec3   v_color_b;
+out float        v_bond_t;
+out float    v_view_depth;
 
 void main() {
     vec4 world_pos = i_model * vec4(i_position, 1.0);
 
-    v_position = world_pos.xyz;
+    vec4 view_pos  = u_view * world_pos;
 
-    v_normal = mat3(i_model) * i_normal;
+    v_position = world_pos.xyz; v_normal = mat3(i_model) * i_normal;
 
-    v_color = mix(i_color_a, i_color_b, clamp(i_position.y * 0.5 + 0.5, 0.0, 1.0));
+    v_color_a = i_color_a;
+    v_color_b = i_color_b;
 
-    gl_Position = u_proj * u_view * world_pos;
+    v_bond_t = clamp(i_position.y * 0.5 + 0.5, 0.0, 1.0); v_view_depth = -view_pos.z;
+
+    gl_Position = u_proj * view_pos;
 }
 )";
 
 static const std::string fragment_shader_src = R"(
 #version 330 core
 
-in vec3 v_position;
-in vec3   v_normal;
-in vec3    v_color;
+in vec3       v_position;
+in vec3         v_normal;
+flat in vec3   v_color_a;
+flat in vec3   v_color_b;
+in float        v_bond_t;
+in float    v_view_depth;
 
-uniform vec3     u_camera;
-uniform vec3  u_light_dir;
-uniform float   u_ambient;
-uniform float   u_diffuse;
-uniform float  u_specular;
-uniform float u_shininess;
+uniform vec3          u_camera;
+uniform vec3       u_light_dir;
+uniform vec3          u_cam_up;
+uniform float        u_ambient;
+uniform float        u_diffuse;
+uniform float       u_specular;
+uniform float      u_shininess;
+uniform float u_hemi_intensity;
+uniform float  u_rim_intensity;
+uniform float     u_bond_blend;
+uniform float      u_fog_start;
+uniform float        u_fog_end;
+uniform float   u_fog_strength;
+uniform vec3        u_bg_color;
 
 out vec4 o_color;
+
+vec3 toLinear(vec3 c) {
+    return pow(max(c, vec3(0.0)), vec3(2.2));
+}
+
+vec3 toSrgb(vec3 c) {
+    return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
+}
 
 void main() {
     vec3 n = normalize(v_normal             );
@@ -72,17 +98,45 @@ void main() {
     vec3 v = normalize(u_camera - v_position);
     vec3 h = normalize(l + v                );
 
-    float diff = max(dot(n, l), 0.0);
+    vec3 col_a = toLinear(v_color_a);
+    vec3 col_b = toLinear(v_color_b);
+
+    float half_w = clamp(u_bond_blend * 0.5, 0.0005, 0.5);
+
+    float mix_t = smoothstep(0.5 - half_w, 0.5 + half_w, v_bond_t);
+
+    vec3 base_color = mix(col_a, col_b, mix_t);
+
+    vec3 up_dir = normalize(u_cam_up); vec3 right_dir = normalize(cross(up_dir, v));
+
+    vec3 l_fill = normalize(-0.75 * right_dir - 0.20 * up_dir + 0.65 * v); float hemi_t = dot(n, up_dir) * 0.5 + 0.5;
+
+    vec3 hemi_fill = mix(vec3(0.06, 0.08, 0.12), vec3(1.00, 0.99, 0.97), hemi_t);
+
+    float diff = max(dot(n, l), 0.0); float fill_diff = max(dot(n, l_fill), 0.0);
 
     float spec = (diff > 0.0 && u_shininess > 0.0) ? pow(max(dot(n, h), 0.0), u_shininess) : 0.0;
 
-    vec3 ambient  = u_ambient * v_color;
+    float rim  = pow(1.0 - max(dot(n, v), 0.0), 4.0) * (0.45 + 0.55 * hemi_t);
 
-    vec3 diffuse  = u_diffuse * diff * v_color;
+    vec3 ambient = u_ambient * mix(vec3(1.0), hemi_fill, u_hemi_intensity) * base_color;
 
+    vec3 fill = (0.08 * hemi_fill + 0.12 * fill_diff * vec3(0.85, 0.92, 1.0)) * u_hemi_intensity * base_color;
+
+    vec3 diffuse  = u_diffuse * diff * base_color;
     vec3 specular = u_specular * spec * vec3(1.0);
 
-    o_color = vec4(ambient + diffuse + specular, 1.0);
+    vec3 rim_col  = u_rim_intensity * rim * mix(base_color, vec3(0.95, 0.97, 1.0), 0.18);
+
+    vec3 color = ambient + fill + diffuse + specular + rim_col;
+
+    if (u_fog_strength > 0.0) {
+        float fog_t = clamp((v_view_depth - u_fog_start) / max(u_fog_end - u_fog_start, 1e-4), 0.0, 1.0) * u_fog_strength;
+
+        color = mix(color, toLinear(u_bg_color), fog_t);
+    }
+
+    o_color = vec4(toSrgb(color), 1.0);
 }
 )";
 
@@ -518,11 +572,44 @@ static void setUniforms(const Shader& shader, const ViewerState& state) {
 
     vec3 light_dir = normalize(-f + state.light_offset.x * r + state.light_offset.y * u + state.light_offset.z * (-f));
 
-    shader.set("u_light_dir",  light_dir               );
-    shader.set("u_ambient",    state.ambient_intensity );
-    shader.set("u_diffuse",    state.diffuse_intensity );
-    shader.set("u_specular",   state.specular_intensity);
-    shader.set("u_shininess",  state.shininess         );
+    shader.set("u_light_dir",      light_dir               );
+    shader.set("u_cam_up",         u                       );
+    shader.set("u_ambient",        state.ambient_intensity );
+    shader.set("u_diffuse",        state.diffuse_intensity );
+    shader.set("u_specular",       state.specular_intensity);
+    shader.set("u_shininess",      state.shininess         );
+    shader.set("u_hemi_intensity", state.hemi_intensity    );
+    shader.set("u_rim_intensity",  state.rim_intensity     );
+    shader.set("u_bond_blend",     state.bond_blend        );
+
+    float fog_start = state.camera.distance * 0.8f;
+    float fog_end   = state.camera.distance * 1.4f;
+
+    if (const Geometry* geom = state.trajectory.currentGeometry()) {
+        const auto& atoms = geom->getAtoms();
+
+        if (!atoms.empty()) {
+            vec3 eye = state.camera.getEye();
+
+            float min_d =  std::numeric_limits<float>::max();
+            float max_d = -std::numeric_limits<float>::max();
+
+            for (const auto& atom : atoms) {
+                float d = dot(atom.position - eye, f);
+
+                min_d = std::min(min_d, d);
+                max_d = std::max(max_d, d);
+            }
+
+            fog_start = std::max(0.05f,            min_d);
+            fog_end   = std::max(fog_start + 1.5f, max_d);
+        }
+    }
+
+    shader.set("u_fog_start",    fog_start         );
+    shader.set("u_fog_end",      fog_end           );
+    shader.set("u_fog_strength", state.depth_cueing);
+    shader.set("u_bg_color",     state.bg_color    );
 }
 
 /// Renders highlighted outline halos around selected atoms using depth-tested and back-to-front ordered stencil passes.
