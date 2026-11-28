@@ -454,7 +454,7 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
             if (shift) {
                 state->bond_style = static_cast<BondStyle>((static_cast<int>(state->bond_style) + 1) % 3);
 
-                state->trajectory.rebind(state->binding_factor, state->bond_radius, state->bond_style);
+                state->trajectory.rebind(state->bond_tolerance, state->bond_radius, state->bond_style);
             }
 
             else {

@@ -206,7 +206,7 @@ struct ViewerState {
     bool show_atom_labels     = false;
     bool show_measurements_3d =  true;
 
-    float binding_factor = kDefaultBindingFactor;
+    float bond_tolerance = kDefaultBondTolerance;
     float bond_radius    =    kDefaultBondRadius;
     float atom_scale     =                1.000f;
 
@@ -266,7 +266,7 @@ struct ViewerState {
 
     /// Loads a new molecular trajectory from disk, recenters the viewport, and recalculates orbital bounding radius.
     bool loadTrajectory(const std::string& new_path) {
-        Trajectory new_traj = Trajectory::Load(new_path, binding_factor, bond_radius, bond_style);
+        Trajectory new_traj = Trajectory::Load(new_path, bond_tolerance, bond_radius, bond_style);
 
         if (new_traj.empty()) {
             std::cerr << "NO MOLECULAR COORDINATES FOUND IN '" << new_path << "' STRUCTURE FILE" << std::endl;
@@ -427,7 +427,7 @@ struct ViewerState {
 
         geom->moveAtoms(selected_atoms, offset);
 
-        geom->rebind(binding_factor, bond_radius, bond_style);
+        geom->rebind(bond_tolerance, bond_radius, bond_style);
     }
 
     /// Checks whether any reversible geometry edits exist on the undo stack.
@@ -527,7 +527,7 @@ struct ViewerState {
 
         int new_idx = geom->addAtom(active_element, new_pos);
 
-        geom->rebind(binding_factor, bond_radius, bond_style);
+        geom->rebind(bond_tolerance, bond_radius, bond_style);
 
         selected_atoms = { new_idx };
 
@@ -555,7 +555,7 @@ struct ViewerState {
 
         geom->removeAtoms(selected_atoms);
 
-        geom->rebind(binding_factor, bond_radius, bond_style);
+        geom->rebind(bond_tolerance, bond_radius, bond_style);
 
         clearSelection();
     }
@@ -570,7 +570,7 @@ struct ViewerState {
 
         geom->resetPositions();
 
-        geom->rebind(binding_factor, bond_radius, bond_style);
+        geom->rebind(bond_tolerance, bond_radius, bond_style);
 
         clearSelection();
     }
@@ -595,7 +595,7 @@ struct ViewerState {
 
     /// Restores covalent bonding parameters, bond style, and bond color to default presets and rebinds trajectories.
     void resetBonds() {
-        binding_factor = kDefaultBindingFactor;
+        bond_tolerance = kDefaultBondTolerance;
         bond_radius    =    kDefaultBondRadius;
 
         bond_style     = kDefaultBondStyle;
@@ -604,7 +604,7 @@ struct ViewerState {
 
         bond_color = kDefaultBondColor;
 
-        trajectory.rebind(binding_factor, bond_radius, bond_style);
+        trajectory.rebind(bond_tolerance, bond_radius, bond_style);
     }
 
     /// Exports the current active molecular geometry frame to an XYZ file on disk.
@@ -649,7 +649,7 @@ private:
 
             geom->setAtoms(snap.atoms);
 
-            geom->rebind(binding_factor, bond_radius, bond_style);
+            geom->rebind(bond_tolerance, bond_radius, bond_style);
         }
 
         selected_atoms = snap.selected_atoms;

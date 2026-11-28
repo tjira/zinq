@@ -309,17 +309,17 @@ void ViewerGui::renderControls(ViewerState& state) {
             if (ImGui::Combo("Bond Style (Shift+Tab)", &bstyle_idx, bond_styles, 3)) {
                 state.bond_style = static_cast<BondStyle>(bstyle_idx);
 
-                state.trajectory.rebind(state.binding_factor, state.bond_radius, state.bond_style);
+                state.trajectory.rebind(state.bond_tolerance, state.bond_radius, state.bond_style);
             }
 
             ImGui::Checkbox("Gradient Split-Color (G)", &state.gradient_bonds);
 
-            if (ImGui::SliderFloat("Binding Factor", &state.binding_factor, 0.005f, 0.035f, "%.4f")) {
-                state.trajectory.rebind(state.binding_factor, state.bond_radius, state.bond_style);
+            if (ImGui::SliderFloat("Bond Tolerance", &state.bond_tolerance, 0.00f, 1.00f, "%.2f A")) {
+                state.trajectory.rebind(state.bond_tolerance, state.bond_radius, state.bond_style);
             }
 
             if (ImGui::SliderFloat("Bond Radius", &state.bond_radius, 0.01f, 0.30f, "%.3f")) {
-                state.trajectory.rebind(state.binding_factor, state.bond_radius, state.bond_style);
+                state.trajectory.rebind(state.bond_tolerance, state.bond_radius, state.bond_style);
             }
 
             if (state.gradient_bonds) ImGui::BeginDisabled();

@@ -8,7 +8,8 @@
 #include <string>
 #include <vector>
 
-inline constexpr float kDefaultBindingFactor = 0.013f;
+inline constexpr float kDefaultBondTolerance = 0.400f;
+inline constexpr float kMinBondDistance      = 0.400f;
 inline constexpr float kDefaultBondRadius    = 0.090f;
 
 inline constexpr vec3  kDefaultBondColor     = vec3(0.65f, 0.65f, 0.65f);
@@ -89,8 +90,8 @@ public:
     /// Restores atom positions to their recorded baseline coordinates.
     void resetPositions();
 
-    /// Computes covalent bond connectivity models based on pairwise covalent radii and active bond style.
-    void rebind(float factor, float bond_size = kDefaultBondRadius, BondStyle bond_style = BondStyle::Single);
+    /// Computes covalent bond connectivity models based on pairwise covalent radii, tolerance, and active bond style.
+    void rebind(float tolerance, float bond_size = kDefaultBondRadius, BondStyle bond_style = kDefaultBondStyle);
 
     /// Sets descriptive comment metadata for the geometry frame.
     void setComment(const std::string& c) { comment = c; }
@@ -139,7 +140,7 @@ public:
     Trajectory() = default;
 
     /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
-    static Trajectory Load(const std::string& filename, float factor = kDefaultBindingFactor, float bond_size = kDefaultBondRadius, BondStyle bond_style = BondStyle::Single);
+    static Trajectory Load(const std::string& filename, float tolerance = kDefaultBondTolerance, float bond_size = kDefaultBondRadius, BondStyle bond_style = kDefaultBondStyle);
 
     /// Checks whether the trajectory contains any geometry frames.
     bool empty() const { return geoms.empty(); }
@@ -181,7 +182,7 @@ public:
     float getMaxRadius() const;
 
     /// Recomputes covalent bond connectivity models across all trajectory frames using given bonding parameters.
-    void rebind(float factor, float bond_size = kDefaultBondRadius, BondStyle bond_style = BondStyle::Single);
+    void rebind(float tolerance, float bond_size = kDefaultBondRadius, BondStyle bond_style = kDefaultBondStyle);
 
     /// Returns a mutable pointer to the active geometry frame or nullptr if empty.
     Geometry* currentGeometry() { return geoms.empty() ? nullptr : &geoms.at(frame); }

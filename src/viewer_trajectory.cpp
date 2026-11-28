@@ -243,8 +243,64 @@ static void perceiveBondOrders(const std::vector<Geometry::Atom>& atoms, std::ve
     }
 }
 
+/// Checks whether two atoms fall within the minimum separation and additive covalent-radii bond cutoff.
+static bool isPairBonded(const Geometry::Atom& a, const Geometry::Atom& b, float dist, float tolerance) {
+    float r_sum = 0.01f * (a.covalent + b.covalent);
+
+    return dist >= kMinBondDistance && dist < r_sum + tolerance;
+}
+
+/// Returns a conservative coordination cap for common light elements, or -1 if uncapped.
+static int getMaxCoordination(const std::string& symbol) {
+    if (symbol == "H" || symbol == "F") return 2;
+
+    if (symbol == "O") return 3;
+
+    if (symbol == "C" || symbol == "N") return 4;
+
+    return -1;
+}
+
+/// Prunes spurious H-H contacts on heavy-bonded hydrogens and caps light-atom over-coordination by bond excess.
+static void filterCovalentBonds(const std::vector<Geometry::Atom>& atoms, std::vector<CovalentBond>& raw_bonds) {
+    if (raw_bonds.empty()) return;
+
+    std::vector<bool> has_heavy_bond(atoms.size(), false);
+
+    for (const auto& b : raw_bonds) {
+        if (atoms[b.i].symbol == "H" && atoms[b.j].symbol != "H") has_heavy_bond[b.i] = true;
+        if (atoms[b.j].symbol == "H" && atoms[b.i].symbol != "H") has_heavy_bond[b.j] = true;
+    }
+
+    std::sort(raw_bonds.begin(), raw_bonds.end(), [&atoms](const CovalentBond& a, const CovalentBond& b) {
+        float ea = a.dist - 0.01f * (atoms[a.i].covalent + atoms[a.j].covalent);
+        float eb = b.dist - 0.01f * (atoms[b.i].covalent + atoms[b.j].covalent);
+
+        return ea < eb;
+    });
+
+    std::vector<int> degree(atoms.size(), 0); std::vector<CovalentBond> filtered;
+
+    filtered.reserve(raw_bonds.size());
+
+    for (const auto& b : raw_bonds) {
+        bool hh_with_heavy = atoms[b.i].symbol == "H" && atoms[b.j].symbol == "H" && (has_heavy_bond[b.i] || has_heavy_bond[b.j]);
+
+        if (hh_with_heavy) continue;
+
+        int max_i = getMaxCoordination(atoms[b.i].symbol);
+        int max_j = getMaxCoordination(atoms[b.j].symbol);
+
+        if ((max_i >= 0 && degree[b.i] >= max_i) || (max_j >= 0 && degree[b.j] >= max_j)) continue;
+
+        degree[b.i]++; degree[b.j]++; filtered.push_back(b);
+    }
+
+    raw_bonds = std::move(filtered);
+}
+
 /// Finds an orthogonal in-plane offset vector for parallel multiple-bond cylinders using bonded neighbors.
-static vec3 findBondOffsetAxis(const std::vector<Geometry::Atom>& atoms, size_t i, size_t j, const vec3& v_norm, float factor) {
+static vec3 findBondOffsetAxis(const std::vector<Geometry::Atom>& atoms, size_t i, size_t j, const vec3& v_norm, float tolerance) {
     for (size_t end_idx : { i, j }) {
         for (size_t k = 0; k < atoms.size(); ++k) {
             if (k == i || k == j) continue;
@@ -253,7 +309,7 @@ static vec3 findBondOffsetAxis(const std::vector<Geometry::Atom>& atoms, size_t 
 
             float d = length(ref);
 
-            if (d > 1e-4f && d < factor * (atoms[end_idx].covalent + atoms[k].covalent)) {
+            if (isPairBonded(atoms[end_idx], atoms[k], d, tolerance)) {
                 vec3 perp = ref - v_norm * dot(ref, v_norm);
 
                 if (length(perp) > 1e-3f) return normalize(perp);
@@ -396,8 +452,8 @@ void Geometry::resetPositions() {
     instances_dirty = true;
 }
 
-/// Computes covalent bond connectivity models based on pairwise covalent radii and active bond style.
-void Geometry::rebind(float factor, float bond_size, BondStyle bond_style) {
+/// Computes covalent bond connectivity models based on pairwise covalent radii, tolerance, and active bond style.
+void Geometry::rebind(float tolerance, float bond_size, BondStyle bond_style) {
     bonds.clear();
 
     instances_dirty = true;
@@ -414,11 +470,13 @@ void Geometry::rebind(float factor, float bond_size, BondStyle bond_style) {
 
             float dist = length(vec);
 
-            if (dist >= 1e-4f && dist < factor * (atoms[i].covalent + atoms[j].covalent)) {
+            if (isPairBonded(atoms[i], atoms[j], dist, tolerance)) {
                 raw_bonds.push_back({ i, j, dist, vec, 1 });
             }
         }
     }
+
+    filterCovalentBonds(atoms, raw_bonds);
 
     if (bond_style == BondStyle::Multiple && !raw_bonds.empty()) perceiveBondOrders(atoms, raw_bonds);
 
@@ -445,7 +503,7 @@ void Geometry::rebind(float factor, float bond_size, BondStyle bond_style) {
         }
 
         else if (bond_style == BondStyle::Multiple && rb.order > 1) {
-            vec3 off_dir = findBondOffsetAxis(atoms, rb.i, rb.j, v_norm, factor);
+            vec3 off_dir = findBondOffsetAxis(atoms, rb.i, rb.j, v_norm, tolerance);
 
             if (rb.order == 2) {
                 vec3 off = off_dir * (bond_size * 0.75f);
@@ -556,7 +614,7 @@ bool Geometry::save(const std::string& filename) const {
 }
 
 /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
-Trajectory Trajectory::Load(const std::string& filename, float factor, float bond_size, BondStyle bond_style) {
+Trajectory Trajectory::Load(const std::string& filename, float tolerance, float bond_size, BondStyle bond_style) {
     Trajectory traj;
 
     std::ifstream file(filename);
@@ -591,7 +649,7 @@ Trajectory Trajectory::Load(const std::string& filename, float factor, float bon
             g.saveInitialPositions();
         }
 
-        traj.rebind(factor, bond_size, bond_style);
+        traj.rebind(tolerance, bond_size, bond_style);
 
         traj.resetClock();
     }
@@ -651,9 +709,9 @@ float Trajectory::getMaxRadius() const {
 }
 
 /// Recomputes covalent bond connectivity models across all trajectory frames using given bonding parameters.
-void Trajectory::rebind(float factor, float bond_size, BondStyle bond_style) {
+void Trajectory::rebind(float tolerance, float bond_size, BondStyle bond_style) {
     for (auto& g : geoms) {
-        g.rebind(factor, bond_size, bond_style);
+        g.rebind(tolerance, bond_size, bond_style);
     }
 }
 
