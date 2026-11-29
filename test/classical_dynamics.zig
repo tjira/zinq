@@ -56,12 +56,12 @@ test "Diabatic Landau--Zener on Tully's First Potential" {
     defer output.deinit(std.testing.allocator);
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(output.observables.pos.?.at(0), 10.4102050656993903, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.mom.?.at(0), 12.7282698987647933, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.pos.?.at(0), 10.4143803999973970, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.mom.?.at(0), 12.7332390820248110, TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(output.observables.pop.?.at(0),  0.6000000000000000, TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(output.observables.pop.?.at(1),  0.4000000000000000, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.epot.?,       0.0019998953645219, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.ekin.?,       0.0418823550035157, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.epot.?,       0.0019998953617614, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.ekin.?,       0.0419197890252760, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -116,12 +116,12 @@ test "Diabatic Landau--Zener on Tully's Second Potential" {
     defer output.deinit(std.testing.allocator);
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(output.observables.pos.?.at(0), 12.5004176736399657, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.mom.?.at(0), 14.5927482922727982, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.pop.?.at(0),  1.0000000000000000, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.pos.?.at(0), 12.5341518417860430, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.mom.?.at(0), 14.6354277998366080, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.pop.?.at(0),  0.9999999999999999, TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(output.observables.pop.?.at(1),  0.0000000000000000, TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(output.observables.epot.?,       0.0000000000000000, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.ekin.?,       0.0536100151621981, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.ekin.?,       0.0539195693266239, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -296,12 +296,12 @@ test "Diabatic Fewest Switches on Tully's First Potential" {
     defer output.deinit(std.testing.allocator);
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(output.observables.pos.?.at(0), 11.4462517262895229, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.mom.?.at(0), 14.0675748664262166, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.pos.?.at(0), 11.5357163896262730, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.mom.?.at(0), 14.2897657346154060, TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(output.observables.pop.?.at(0),  0.1000000000000000, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.pop.?.at(1),  0.9000000000000000, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.epot.?,      -0.0079999981562800, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.ekin.?,       0.0508921161863623, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.pop.?.at(1),  0.8999999999999999, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.epot.?,      -0.0080000052214347, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.ekin.?,       0.0519196483436765, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -356,12 +356,12 @@ test "Diabatic Fewest Switches on Tully's Second Potential" {
     defer output.deinit(std.testing.allocator);
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(output.observables.pos.?.at(0),  9.8316493874426403, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.mom.?.at(0), 10.7497391119596024, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.pop.?.at(0),  0.9000000000000000, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.pop.?.at(1),  0.1000000000000000, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.epot.?,       0.0049999999999527, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.ekin.?,       0.0440895818063596, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.pos.?.at(0), 12.1726621514971040, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.mom.?.at(0), 14.6354230268728500, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.pop.?.at(0),  0.9999999999999999, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.pop.?.at(1),  0.0000000000000000, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.epot.?,       0.0000000000000000, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.ekin.?,       0.0539195349674644, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -416,12 +416,12 @@ test "Diabatic Fewest Switches on Tully's Third Potential" {
     defer output.deinit(std.testing.allocator);
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(output.observables.pos.?.at(0), 11.9222407208208416, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.mom.?.at(0), 14.6354276821528622, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.pos.?.at(0), 12.0136810097444170, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.mom.?.at(0), 14.7197383447530630, TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(output.observables.pop.?.at(0),  0.5000000000000000, TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(output.observables.pop.?.at(1),  0.5000000000000000, TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(output.observables.epot.?,       0.0000000000000000, TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(output.observables.ekin.?,       0.0539195684542596, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.ekin.?,       0.0545195684542597, TEST_TOLERANCE);
     // zig fmt: on
 }
 

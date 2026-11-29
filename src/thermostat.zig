@@ -4,6 +4,8 @@ const std = @import("std");
 
 const Matrix = @import("tensor.zig").Matrix;
 
+const seededPrng = @import("tensor.zig").seededPrng;
+
 const AU2K = @import("constants.zig").AU2K;
 
 /// Tagged union for thermostat configuration options.
@@ -75,9 +77,7 @@ pub fn Langevin(comptime T: type) type {
 
         /// Initializes Langevin thermal parameters and pseudo-random number generator.
         pub fn init(opt: LangevinOptions, dt: T) @This() {
-            var split_mix = std.Random.SplitMix64.init(opt.seed);
-
-            const rng = std.Random.DefaultPrng.init(split_mix.next());
+            const rng = seededPrng(opt.seed);
 
             return .{ .gamma_dt = opt.gamma * dt, .target_t = opt.temperature / AU2K, .rng = rng };
         }

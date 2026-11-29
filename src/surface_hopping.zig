@@ -13,6 +13,8 @@ const Matrix = @import("tensor.zig").Matrix;
 
 const CouplingOptions = @import("electronic_propagation.zig").CouplingOptions;
 
+const seededPrng = @import("tensor.zig").seededPrng;
+
 /// Options for selecting Fewest Switches Tully hopping or Landau-Zener hopping models.
 pub const Options = union(enum) {
     fewest_switches: FewestSwitchesOptions,
@@ -81,9 +83,7 @@ pub fn SurfaceHopping(comptime T: type) type {
                 inline else => false,
             };
 
-            var split_mix = std.Random.SplitMix64.init(seed);
-
-            const rng = std.Random.DefaultPrng.init(split_mix.next());
+            const rng = seededPrng(seed);
 
             var method: Method = switch (options) {
                 .fewest_switches => |opt| .{
@@ -153,7 +153,7 @@ pub fn SurfaceHopping(comptime T: type) type {
                 self.calcTargetStates(ensemble);
             }
 
-            const any_hop = self.applyTargets(ensemble, W, grad_V);
+            const any_hop = self.applyTargets(ensemble, V, W, grad_V, is_td);
 
             if (self.adia_alg) {
                 self.applyDecoherence(ensemble, dt);
@@ -185,36 +185,38 @@ pub fn SurfaceHopping(comptime T: type) type {
             }
         }
 
-        /// Applies state transitions with momentum rescaling along coupling vectors or isotropically.
-        fn applyTargets(self: *@This(), ensemble: *Ensemble(T), W: Matrix(T), grad_V: Matrix(T)) bool {
+        /// Applies energy-conserving hops: adiabatic along the coupling vector, diabatic isotropically unless explicitly time-dependent.
+        fn applyTargets(self: *@This(), ensemble: *Ensemble(T), V: Matrix(T), W: Matrix(T), grad_V: Matrix(T), is_td: bool) bool {
             var any_hop, const nstate = .{ false, W.ncol() };
 
             for (0..ensemble.s.length()) |i| {
-                const c = ensemble.s.at(i);
+                const c, const target = .{ ensemble.s.at(i), self.targets[i] };
 
-                if (self.adia_alg and self.targets[i] != c) {
-                    const target = self.targets[i];
+                if (target == c) continue;
 
+                var enough_energy: bool = false;
+
+                if (self.adia_alg) {
                     const dE = W.at(i, target) - W.at(i, c);
 
-                    const enough_energy = rescaleMomentum(T, ensemble, i, c, target, dE, grad_V, nstate, self.reflect_frustrated);
-
-                    if (enough_energy) {
-                        ensemble.s.ptr(i).* = target;
-
-                        self.targets[i], any_hop = .{ c, true };
-                    }
-
-                    if (!enough_energy) {
-                        self.targets[i] = c;
-                    }
+                    enough_energy = rescaleMomentum(T, ensemble, i, c, target, dE, grad_V, nstate, self.reflect_frustrated);
                 }
 
-                if (!self.adia_alg and self.targets[i] != c) {
-                    ensemble.s.ptr(i).* = self.targets[i];
-
-                    self.targets[i], any_hop = .{ c, true };
+                if (!self.adia_alg and is_td) {
+                    enough_energy = true;
                 }
+
+                if (!self.adia_alg and !is_td) {
+                    enough_energy = rescaleMomentumIsotropic(T, ensemble, i, V.at(i, target * nstate + target) - V.at(i, c * nstate + c));
+                }
+
+                if (enough_energy) {
+                    ensemble.s.ptr(i).* = target;
+
+                    any_hop = true;
+                }
+
+                self.targets[i] = c;
             }
 
             return any_hop;
@@ -515,7 +517,7 @@ fn computeDecoherenceTime(comptime T: type, delta_e: T, ekin: T, alpha: T) T {
     return (1 + alpha / ekin) / delta_e;
 }
 
-/// Damps non-active electronic state amplitudes and renormalizes active state population.
+/// Damps inactive amplitudes by exp(-dt/2tau_j) and rescales the active one so that the total electronic population is exactly one.
 fn dampStateAmplitudes(comptime T: type, coefs: []Complex(T), ham: []const T, c: usize, ekin: T, alpha: T, dt: T) void {
     if (ekin <= 1e-4) return;
 
@@ -523,30 +525,22 @@ fn dampStateAmplitudes(comptime T: type, coefs: []Complex(T), ham: []const T, c:
 
     if (rho_cc < 1e-14) return;
 
-    const e_curr = ham[c];
+    var rho_inactive: T = 0;
 
-    var delta_rho: T = 0;
+    for (0..coefs.len) |j| if (j != c) {
+        const delta_e = @abs(ham[j] - ham[c]);
 
-    for (0..coefs.len) |j| {
-        if (j == c) continue;
+        if (delta_e >= 1e-14) {
+            const d = std.math.exp(-0.5 * dt / computeDecoherenceTime(T, delta_e, ekin, alpha));
 
-        const delta_e = @abs(ham[j] - e_curr);
+            coefs[j].re *= d;
+            coefs[j].im *= d;
+        }
 
-        if (delta_e < 1e-14) continue;
+        rho_inactive += coefs[j].squaredMagnitude();
+    };
 
-        const tau = computeDecoherenceTime(T, delta_e, ekin, alpha);
-
-        const d = std.math.exp(-0.5 * dt / tau);
-
-        const rho_j = coefs[j].squaredMagnitude();
-
-        delta_rho += rho_j * (1 - d * d);
-
-        coefs[j].re *= d;
-        coefs[j].im *= d;
-    }
-
-    const renorm = std.math.sqrt((rho_cc + delta_rho) / rho_cc);
+    const renorm = std.math.sqrt(@max(0, 1 - rho_inactive) / rho_cc);
 
     coefs[c].re *= renorm;
     coefs[c].im *= renorm;

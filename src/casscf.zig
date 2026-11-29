@@ -41,7 +41,7 @@ const generateCasDets = @import("determinant.zig").generateCasDets;
 const printDeterminants = @import("determinant.zig").printDeterminants;
 const printf = @import("read_write.zig").printf;
 const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
-const syevd = @import("linear_algebra.zig").syevd;
+const symmetricMatrixFunction = @import("linear_algebra.zig").symmetricMatrixFunction;
 
 /// Configurations for CASSCF active space dimensions, iterations, and derivative calculations.
 pub const Options = struct {
@@ -115,33 +115,15 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     var timer = std.Io.Timestamp.now(io, .real);
 
-    const nel, const nact_el = .{ hfres.ints.sys.nel, opt.active_electrons };
-
-    if (nact_el > nel or (nel - nact_el) % 2 != 0) {
-        std.log.err("ACTIVE ELECTRONS MUST BE LESS THAN OR EQUAL TO TOTAL ELECTRONS WITH CLOSED SHELL CORE", .{});
-
-        return error.InvalidInput;
-    }
-
-    const space: CasSpace = .{
-        .ncore = (nel - nact_el) / 2,
-        .nact = opt.active_orbitals,
-        .nmo = hfres.C_mo.ncol(),
-    };
-
-    if (space.nocc() > space.nmo) {
-        std.log.err("ACTIVE PLUS CORE ORBITALS EXCEED MOLECULAR ORBITAL COUNT", .{});
-
-        return error.InvalidInput;
-    }
+    const space = try CasSpace.init(hfres.ints.sys.nel, opt.active_electrons, opt.active_orbitals, hfres.C_mo.ncol());
 
     if (log) {
         const fmt = "\nHARTREE-FOCK CYCLE TIME: {f}\n\nCASSCF SPACE: CAS({d}, {d})\n\n";
 
-        try printf(io, fmt, .{ timer.untilNow(io, .real), nact_el, space.nact });
+        try printf(io, fmt, .{ timer.untilNow(io, .real), opt.active_electrons, space.nact });
     }
 
-    var dets = try generateCasDets(space.ncore, space.nact, nact_el, opt.multiplicity, gpa);
+    var dets = try generateCasDets(space.ncore, space.nact, opt.active_electrons, opt.multiplicity, gpa);
 
     defer {
         for (0..dets.items.len) |i| gpa.free(dets.items[i]);
@@ -388,27 +370,17 @@ fn projectOrbitals(comptime T: type, C: *Matrix(T), guess: Matrix(T), S: Matrix(
 
     gemm(T, &S_mo, guess, tmp, 1, 0, true, false);
 
-    var eigvals = try Vector(T).init(nmo, gpa);
-    defer eigvals.deinit(gpa);
-
-    var U = try Matrix(T).init(nmo, nmo, gpa);
-    defer U.deinit(gpa);
-
-    try syevd(T, &eigvals, &U, S_mo);
-
-    var U_scaled = try Matrix(T).init(nmo, nmo, gpa);
-    defer U_scaled.deinit(gpa);
-
-    for (0..nmo) |i| for (0..nmo) |j| {
-        const ev = @max(1e-12, eigvals.at(j));
-
-        U_scaled.ptr(i, j).* = U.at(i, j) / @sqrt(ev);
-    };
-
-    var S_inv_half = try Matrix(T).init(nmo, nmo, gpa);
+    var S_inv_half = try symmetricMatrixFunction(T, S_mo, flooredInvSqrt(T), 1e-12, gpa);
     defer S_inv_half.deinit(gpa);
 
-    gemm(T, &S_inv_half, U_scaled, U, 1, 0, false, true);
-
     gemm(T, C, guess, S_inv_half, 1, 0, false, false);
+}
+
+/// Returns the scalar map w -> 1/sqrt(max(floor, w)) used for Lowdin orthogonalization of a possibly near-singular overlap.
+fn flooredInvSqrt(comptime T: type) fn (T, T) T {
+    return struct {
+        fn f(w: T, floor: T) T {
+            return 1 / @sqrt(@max(floor, w));
+        }
+    }.f;
 }

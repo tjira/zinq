@@ -698,9 +698,7 @@ pub fn runRandom(comptime T: type, io: std.Io, opt: RandomOptions, log: bool, gp
 
     const seed = if (opt.seed == 0) @as(u64, @truncate(@as(u96, @bitCast(sw.start.nanoseconds)))) else opt.seed;
 
-    var split_mix = std.Random.SplitMix64.init(seed);
-
-    var rng = std.Random.DefaultPrng.init(split_mix.next());
+    var rng = seededPrng(seed);
 
     const random = rng.random();
 
@@ -734,6 +732,13 @@ pub fn runRandom(comptime T: type, io: std.Io, opt: RandomOptions, log: bool, gp
     try logMatrix(T, io, opt.log.matrix, "\nMATRIX:\n", A);
 
     return try wrapResult(T, &.{A}, gpa);
+}
+
+/// Creates the default pseudorandom generator from a user seed, decorrelating nearby seeds through one SplitMix64 step.
+pub fn seededPrng(seed: u64) std.Random.DefaultPrng {
+    var split_mix = std.Random.SplitMix64.init(seed);
+
+    return std.Random.DefaultPrng.init(split_mix.next());
 }
 
 /// Loads a matrix operator from a storage file or generates it using random distributions.

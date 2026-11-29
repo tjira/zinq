@@ -12,7 +12,7 @@ const dot = @import("linear_algebra.zig").dot;
 const gemm = @import("linear_algebra.zig").gemm;
 const getSymbol = @import("constants.zig").getSymbol;
 const printf = @import("read_write.zig").printf;
-const syevd = @import("linear_algebra.zig").syevd;
+const symmetricMatrixFunction = @import("linear_algebra.zig").symmetricMatrixFunction;
 
 /// Computes Löwdin net atomic charges using symmetric orthogonalization of the overlap matrix.
 pub fn lowdin(comptime T: type, sys: MolecularSystem(T), P: Matrix(T), S: Matrix(T), gpa: Allocator) !Vector(T) {
@@ -132,29 +132,16 @@ fn bondOrders(comptime T: type, sys: MolecularSystem(T), M: Matrix(T), transpose
     return bo;
 }
 
-/// Computes the symmetric square root of a positive semi-definite matrix using spectral decomposition.
+/// Computes the symmetric square root of a positive semi-definite matrix, clamping negative round-off eigenvalues to zero.
 fn matrixSquareRoot(comptime T: type, S: Matrix(T), gpa: Allocator) !Matrix(T) {
-    const n = S.nrow();
+    return symmetricMatrixFunction(T, S, clampedSqrt(T), 0, gpa);
+}
 
-    var eigvals = try Vector(T).init(n, gpa);
-    defer eigvals.deinit(gpa);
-
-    var U = try Matrix(T).init(n, n, gpa);
-    defer U.deinit(gpa);
-
-    try syevd(T, &eigvals, &U, S);
-
-    var U_scaled = try Matrix(T).init(n, n, gpa);
-    defer U_scaled.deinit(gpa);
-
-    for (0..n) |i| for (0..n) |j| {
-        U_scaled.ptr(i, j).* = U.at(i, j) * @sqrt(@max(0, eigvals.at(j)));
-    };
-
-    var Shalf = try Matrix(T).init(n, n, gpa);
-    errdefer Shalf.deinit(gpa);
-
-    gemm(T, &Shalf, U_scaled, U, 1, 0, false, true);
-
-    return Shalf;
+/// Returns the scalar map w -> sqrt(max(floor, w)) used for positive semi-definite square roots.
+fn clampedSqrt(comptime T: type) fn (T, T) T {
+    return struct {
+        fn f(w: T, floor: T) T {
+            return @sqrt(@max(floor, w));
+        }
+    }.f;
 }

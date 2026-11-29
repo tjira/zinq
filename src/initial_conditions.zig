@@ -13,6 +13,7 @@ const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Vector = @import("tensor.zig").Vector;
 
 const calculateNormalModes = @import("frequency_analysis.zig").calculateNormalModes;
+const seededPrng = @import("tensor.zig").seededPrng;
 const stripSecondaryOptions = @import("nuclear_derivative.zig").stripSecondaryOptions;
 
 const AMU2AU = @import("constants.zig").AMU2AU;
@@ -83,8 +84,7 @@ pub fn sampleWignerFromHessian(comptime T: type, ensemble: *Ensemble(T), hess: M
 
     const temp = opt.initial_conditions.distribution.?.wigner.temperature orelse 0;
 
-    var split_mix = std.Random.SplitMix64.init(opt.initial_conditions.seed);
-    var rng = std.Random.DefaultPrng.init(split_mix.next());
+    var rng = seededPrng(opt.initial_conditions.seed);
 
     const sigma_Q = try gpa.alloc(T, ndim);
     defer gpa.free(sigma_Q);

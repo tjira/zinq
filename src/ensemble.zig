@@ -7,6 +7,7 @@ const Allocator = std.mem.Allocator;
 const Matrix = @import("tensor.zig").Matrix;
 const Vector = @import("tensor.zig").Vector;
 
+const seededPrng = @import("tensor.zig").seededPrng;
 const syevd = @import("linear_algebra.zig").syevd;
 
 const AU2K = @import("constants.zig").AU2K;
@@ -135,8 +136,7 @@ pub fn Ensemble(comptime T: type) type {
 
         /// Samples initial positions and momenta from a Wigner-like Gaussian distribution or reference geometry.
         pub fn setGaussian(self: *@This(), ic: anytype, default_pos: ?[]const T) void {
-            var split_mix = std.Random.SplitMix64.init(ic.seed);
-            var rng = std.Random.DefaultPrng.init(split_mix.next());
+            var rng = seededPrng(ic.seed);
 
             for (0..self.s.length()) |i| {
                 self.s.ptr(i).* = ic.state;

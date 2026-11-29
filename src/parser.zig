@@ -171,7 +171,7 @@ pub const Parser = struct {
         \\  --coulomb-3c-d1       CALCULATE 3-CENTER COULOMB DERIVATIVES
         \\  --coulomb-d1          CALCULATE COULOMB REPULSION DERIVATIVES
         \\  --coulomb-ri          CALCULATE RESOLUTION-OF-IDENTITY FITTING TENSOR
-        \\  --coulomb-ri-d1       CALCULATE RI 2C AND 3C INTEGRAL DERIVATIVES
+        \\  --coulomb-ri-d1       CALCULATE RESOLUTION-OF-IDENTITY FITTING TENSOR DERIVATIVES
         \\  --generalized         ENABLE SPIN-ORBITAL BASIS CALCULATION
         \\  --hamiltonian         CALCULATE CORE HAMILTONIAN INTEGRALS
         \\  --hamiltonian-d1      CALCULATE CORE HAMILTONIAN DERIVATIVES
@@ -353,23 +353,11 @@ pub const Parser = struct {
             return if (is_random) error.MissingDimension else error.MissingMatrixFile;
         }
 
-        const eigenvalues_opt = parsed.options.get("-e") orelse parsed.options.get("--eigenvalues");
+        const eigenvalues_opt = try optionValue(io, parsed, Flag.eigenvalues);
 
-        if (eigenvalues_opt) |e| if (e.len == 0) {
-            try printf(io, "MISSING VALUE FOR EIGENVALUES OPTION\n", .{});
+        const eigenvectors_opt = try optionValue(io, parsed, Flag.eigenvectors);
 
-            return error.MissingEigenvaluesValue;
-        };
-
-        const eigenvectors_opt = parsed.options.get("-v") orelse parsed.options.get("--eigenvectors");
-
-        if (eigenvectors_opt) |v| if (v.len == 0) {
-            try printf(io, "MISSING VALUE FOR EIGENVECTORS OPTION\n", .{});
-
-            return error.MissingEigenvectorsValue;
-        };
-
-        const nthreads = try parseNthreads(io, parsed);
+        const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, 1, 1);
 
         const matrix_source: tensor.MatrixSource = if (is_random) blk: {
             const dim = std.fmt.parseInt(usize, parsed.positional[0], 10) catch |err| {
@@ -454,27 +442,9 @@ pub const Parser = struct {
             }
         }
 
-        const output_opt = parsed.options.get("-o") orelse parsed.options.get("--output");
+        const output_opt = try optionValue(io, parsed, Flag.output);
 
-        if (output_opt) |o| if (o.len == 0) {
-            try printf(io, "MISSING VALUE FOR OUTPUT OPTION\n", .{});
-
-            return error.MissingOutputValue;
-        };
-
-        const seed_opt = parsed.options.get("-s") orelse parsed.options.get("--seed");
-
-        if (seed_opt) |s| if (s.len == 0) {
-            try printf(io, "MISSING VALUE FOR SEED OPTION\n", .{});
-
-            return error.MissingSeedValue;
-        };
-
-        const seed = if (seed_opt) |s| std.fmt.parseInt(u64, s, 10) catch |err| {
-            try printf(io, "INVALID VALUE FOR SEED OPTION\n", .{});
-
-            return err;
-        } else 0;
+        const seed = try optionInt(io, parsed, u64, Flag.seed, 0, 0);
 
         var tensor_source: fourier_transform.TensorSource = undefined;
 
@@ -557,13 +527,7 @@ pub const Parser = struct {
             return error.MissingTensorFile;
         }
 
-        const output_opt = parsed.options.get("-o") orelse parsed.options.get("--output");
-
-        if (output_opt) |o| if (o.len == 0) {
-            try printf(io, "MISSING VALUE FOR OUTPUT OPTION\n", .{});
-
-            return error.MissingOutputValue;
-        };
+        const output_opt = try optionValue(io, parsed, Flag.output);
 
         const opt = tensor.FormatOptions{
             .complex = parsed.options.contains("--complex"),
@@ -615,61 +579,15 @@ pub const Parser = struct {
             return error.MissingMoleculeFile;
         }
 
-        const basis_opt = parsed.options.get("-b") orelse parsed.options.get("--basis");
+        const basis_opt = try optionValue(io, parsed, Flag.basis);
 
-        if (basis_opt) |b| if (b.len == 0) {
-            try printf(io, "MISSING VALUE FOR BASIS OPTION\n", .{});
+        const multiplicity = try optionInt(io, parsed, u32, Flag.multiplicity, 1, 1);
 
-            return error.MissingBasisValue;
-        };
-
-        const multiplicity_opt = parsed.options.get("-s") orelse parsed.options.get("--multiplicity");
-
-        if (multiplicity_opt) |s| if (s.len == 0) {
-            try printf(io, "MISSING VALUE FOR MULTIPLICITY OPTION\n", .{});
-
-            return error.MissingMultiplicityValue;
-        };
-
-        const charge_opt = parsed.options.get("-c") orelse parsed.options.get("--charge");
-
-        if (charge_opt) |c| if (c.len == 0) {
-            try printf(io, "MISSING VALUE FOR CHARGE OPTION\n", .{});
-
-            return error.MissingChargeValue;
-        };
-
-        const multiplicity = if (multiplicity_opt) |s| blk: {
-            const val = std.fmt.parseInt(u32, s, 10) catch |err| {
-                try printf(io, "INVALID VALUE FOR MULTIPLICITY OPTION\n", .{});
-
-                return err;
-            };
-
-            if (val == 0) {
-                try printf(io, "INVALID VALUE FOR MULTIPLICITY OPTION\n", .{});
-
-                return error.InvalidMultiplicity;
-            }
-
-            break :blk val;
-        } else 1;
-
-        const charge = if (charge_opt) |c| std.fmt.parseInt(i32, c, 10) catch |err| {
-            try printf(io, "INVALID VALUE FOR CHARGE OPTION\n", .{});
-
-            return err;
-        } else 0;
+        const charge = try optionInt(io, parsed, i32, Flag.charge, 0, std.math.minInt(i32));
 
         const basis_resolved = try std.fmt.allocPrint(arena, "builtin:{s}", .{basis_opt orelse "sto-3g"});
 
-        const aux_basis_opt = parsed.options.get("-a") orelse parsed.options.get("--aux-basis");
-
-        if (aux_basis_opt) |a| if (a.len == 0) {
-            try printf(io, "MISSING VALUE FOR AUX BASIS OPTION\n", .{});
-
-            return error.MissingAuxBasisValue;
-        };
+        const aux_basis_opt = try optionValue(io, parsed, Flag.aux_basis);
 
         const aux_basis_resolved = if (aux_basis_opt) |b| try std.fmt.allocPrint(arena, "builtin:{s}", .{b}) else null;
 
@@ -754,21 +672,9 @@ pub const Parser = struct {
             }
         }
 
-        const alpha_opt = parsed.options.get("-a") orelse parsed.options.get("--alpha");
+        const alpha_opt = try optionValue(io, parsed, Flag.alpha);
 
-        if (alpha_opt) |a| if (a.len == 0) {
-            try printf(io, "MISSING VALUE FOR ALPHA OPTION\n", .{});
-
-            return error.MissingAlphaValue;
-        };
-
-        const output_opt = parsed.options.get("-o") orelse parsed.options.get("--output");
-
-        if (output_opt) |o| if (o.len == 0) {
-            try printf(io, "MISSING VALUE FOR OUTPUT OPTION\n", .{});
-
-            return error.MissingOutputValue;
-        };
+        const output_opt = try optionValue(io, parsed, Flag.output);
 
         const alpha = if (alpha_opt) |a| std.fmt.parseFloat(f64, a) catch |err| {
             try printf(io, "INVALID VALUE FOR ALPHA OPTION\n", .{});
@@ -776,7 +682,7 @@ pub const Parser = struct {
             return err;
         } else 1;
 
-        const nthreads = try parseNthreads(io, parsed);
+        const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, 1, 1);
 
         var source_a: tensor.MatrixSource = undefined;
         var source_b: tensor.MatrixSource = undefined;
@@ -908,27 +814,7 @@ pub const Parser = struct {
             "--multiplicity",
         };
 
-        const allowed_flags = &.{
-            "--coulomb",
-            "--coulomb-2c",
-            "--coulomb-2c-d1",
-            "--coulomb-3c",
-            "--coulomb-3c-d1",
-            "--coulomb-d1",
-            "--coulomb-ri",
-            "--coulomb-ri-d1",
-            "--generalized",
-            "--hamiltonian",
-            "--hamiltonian-d1",
-            "--kinetic",
-            "--kinetic-d1",
-            "--nuclear",
-            "--nuclear-d1",
-            "--output",
-            "--overlap",
-            "--overlap-d1",
-            "--print",
-        };
+        const allowed_flags = comptime &(integralFlags() ++ [_][]const u8{ "--generalized", "--output", "--print" });
 
         const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
 
@@ -950,23 +836,11 @@ pub const Parser = struct {
             return error.MissingMoleculeFile;
         }
 
-        const basis_opt = parsed.options.get("-b") orelse parsed.options.get("--basis");
-
-        if (basis_opt) |b| if (b.len == 0) {
-            try printf(io, "MISSING VALUE FOR BASIS OPTION\n", .{});
-
-            return error.MissingBasisValue;
-        };
+        const basis_opt = try optionValue(io, parsed, Flag.basis);
 
         const basis_resolved = try std.fmt.allocPrint(arena, "builtin:{s}", .{basis_opt orelse "sto-3g"});
 
-        const aux_basis_opt = parsed.options.get("-a") orelse parsed.options.get("--aux-basis");
-
-        if (aux_basis_opt) |a| if (a.len == 0) {
-            try printf(io, "MISSING VALUE FOR AUX BASIS OPTION\n", .{});
-
-            return error.MissingAuxBasisValue;
-        };
+        const aux_basis_opt = try optionValue(io, parsed, Flag.aux_basis);
 
         var aux_basis_resolved: ?[]u8 = null;
 
@@ -974,106 +848,29 @@ pub const Parser = struct {
             aux_basis_resolved = try std.mem.concat(arena, u8, &.{ "builtin:", a });
         }
 
-        const multiplicity_opt = parsed.options.get("-s") orelse parsed.options.get("--multiplicity");
+        const multiplicity = try optionInt(io, parsed, u32, Flag.multiplicity, 1, 1);
 
-        if (multiplicity_opt) |s| if (s.len == 0) {
-            try printf(io, "MISSING VALUE FOR MULTIPLICITY OPTION\n", .{});
+        const charge = try optionInt(io, parsed, i32, Flag.charge, 0, std.math.minInt(i32));
 
-            return error.MissingMultiplicityValue;
-        };
+        const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, 1, 1);
 
-        const multiplicity = if (multiplicity_opt) |s| blk: {
-            const val = std.fmt.parseInt(u32, s, 10) catch |err| {
-                try printf(io, "INVALID VALUE FOR MULTIPLICITY OPTION\n", .{});
+        var calc: molecular_integrals.Calculate = .{};
 
-                return err;
-            };
+        var write: molecular_integrals.Write = .{};
 
-            if (val == 0) {
-                try printf(io, "INVALID VALUE FOR MULTIPLICITY OPTION\n", .{});
+        var log: molecular_integrals.Log = .{};
 
-                return error.InvalidMultiplicity;
-            }
+        const output, const print = .{ parsed.options.contains("--output"), parsed.options.contains("--print") };
 
-            break :blk val;
-        } else 1;
+        inline for (molecular_integrals.integral_table) |entry| {
+            const on = parsed.options.contains("--" ++ comptime kebabCase(entry.name));
 
-        const charge_opt = parsed.options.get("-c") orelse parsed.options.get("--charge");
+            @field(calc, entry.name) = on;
 
-        if (charge_opt) |c| if (c.len == 0) {
-            try printf(io, "MISSING VALUE FOR CHARGE OPTION\n", .{});
+            @field(write, entry.name) = if (output and on) entry.file else null;
 
-            return error.MissingChargeValue;
-        };
-
-        const charge = if (charge_opt) |c| std.fmt.parseInt(i32, c, 10) catch |err| {
-            try printf(io, "INVALID VALUE FOR CHARGE OPTION\n", .{});
-
-            return err;
-        } else 0;
-
-        const nthreads = try parseNthreads(io, parsed);
-
-        const calc = molecular_integrals.Calculate{
-            .coulomb = parsed.options.contains("--coulomb"),
-            .coulomb_2c = parsed.options.contains("--coulomb-2c"),
-            .coulomb_2c_d1 = parsed.options.contains("--coulomb-2c-d1"),
-            .coulomb_3c = parsed.options.contains("--coulomb-3c"),
-            .coulomb_3c_d1 = parsed.options.contains("--coulomb-3c-d1"),
-            .coulomb_d1 = parsed.options.contains("--coulomb-d1"),
-            .coulomb_ri = parsed.options.contains("--coulomb-ri"),
-            .coulomb_ri_d1 = parsed.options.contains("--coulomb-ri-d1"),
-            .hamiltonian = parsed.options.contains("--hamiltonian"),
-            .hamiltonian_d1 = parsed.options.contains("--hamiltonian-d1"),
-            .kinetic = parsed.options.contains("--kinetic"),
-            .kinetic_d1 = parsed.options.contains("--kinetic-d1"),
-            .nuclear = parsed.options.contains("--nuclear"),
-            .nuclear_d1 = parsed.options.contains("--nuclear-d1"),
-            .overlap = parsed.options.contains("--overlap"),
-            .overlap_d1 = parsed.options.contains("--overlap-d1"),
-        };
-
-        const output = parsed.options.contains("--output");
-
-        const write = molecular_integrals.Write{
-            .coulomb = if (output and calc.coulomb) "g.mat" else null,
-            .coulomb_2c = if (output and calc.coulomb_2c) "J.mat" else null,
-            .coulomb_2c_d1 = if (output and calc.coulomb_2c_d1) "dJ.mat" else null,
-            .coulomb_3c = if (output and calc.coulomb_3c) "I.mat" else null,
-            .coulomb_3c_d1 = if (output and calc.coulomb_3c_d1) "dI.mat" else null,
-            .coulomb_d1 = if (output and calc.coulomb_d1) "dg.mat" else null,
-            .coulomb_ri = if (output and calc.coulomb_ri) "B.mat" else null,
-            .coulomb_ri_d1 = if (output and calc.coulomb_ri_d1) "dI_ri.mat" else null,
-            .hamiltonian = if (output and calc.hamiltonian) "H.mat" else null,
-            .hamiltonian_d1 = if (output and calc.hamiltonian_d1) "dH.mat" else null,
-            .kinetic = if (output and calc.kinetic) "T.mat" else null,
-            .kinetic_d1 = if (output and calc.kinetic_d1) "dT.mat" else null,
-            .nuclear = if (output and calc.nuclear) "V.mat" else null,
-            .nuclear_d1 = if (output and calc.nuclear_d1) "dV.mat" else null,
-            .overlap = if (output and calc.overlap) "S.mat" else null,
-            .overlap_d1 = if (output and calc.overlap_d1) "dS.mat" else null,
-        };
-
-        const print = parsed.options.contains("--print");
-
-        const log = molecular_integrals.Log{
-            .coulomb = print and calc.coulomb,
-            .coulomb_2c = print and calc.coulomb_2c,
-            .coulomb_2c_d1 = print and calc.coulomb_2c_d1,
-            .coulomb_3c = print and calc.coulomb_3c,
-            .coulomb_3c_d1 = print and calc.coulomb_3c_d1,
-            .coulomb_d1 = print and calc.coulomb_d1,
-            .coulomb_ri = print and calc.coulomb_ri,
-            .coulomb_ri_d1 = print and calc.coulomb_ri_d1,
-            .hamiltonian = print and calc.hamiltonian,
-            .hamiltonian_d1 = print and calc.hamiltonian_d1,
-            .kinetic = print and calc.kinetic,
-            .kinetic_d1 = print and calc.kinetic_d1,
-            .nuclear = print and calc.nuclear,
-            .nuclear_d1 = print and calc.nuclear_d1,
-            .overlap = print and calc.overlap,
-            .overlap_d1 = print and calc.overlap_d1,
-        };
+            @field(log, entry.name) = print and on;
+        }
 
         const opt = molecular_integrals.Options{
             .aux_basis = aux_basis_resolved,
@@ -1133,75 +930,17 @@ pub const Parser = struct {
             return error.MissingMoleculeFile;
         }
 
-        const basis_opt = parsed.options.get("-b") orelse parsed.options.get("--basis");
+        const basis_opt = try optionValue(io, parsed, Flag.basis);
 
-        if (basis_opt) |b| if (b.len == 0) {
-            try printf(io, "MISSING VALUE FOR BASIS OPTION\n", .{});
+        const order = try optionInt(io, parsed, u32, Flag.order, 2, 0);
 
-            return error.MissingBasisValue;
-        };
+        const multiplicity = try optionInt(io, parsed, u32, Flag.multiplicity, 1, 1);
 
-        const order_opt = parsed.options.get("-o") orelse parsed.options.get("--order");
-
-        if (order_opt) |o| if (o.len == 0) {
-            try printf(io, "MISSING VALUE FOR ORDER OPTION\n", .{});
-
-            return error.MissingOrderValue;
-        };
-
-        const order = std.fmt.parseInt(u32, order_opt orelse "2", 10) catch |err| {
-            try printf(io, "INVALID VALUE FOR ORDER OPTION\n", .{});
-
-            return err;
-        };
-
-        const multiplicity_opt = parsed.options.get("-s") orelse parsed.options.get("--multiplicity");
-
-        if (multiplicity_opt) |s| if (s.len == 0) {
-            try printf(io, "MISSING VALUE FOR MULTIPLICITY OPTION\n", .{});
-
-            return error.MissingMultiplicityValue;
-        };
-
-        const charge_opt = parsed.options.get("-c") orelse parsed.options.get("--charge");
-
-        if (charge_opt) |c| if (c.len == 0) {
-            try printf(io, "MISSING VALUE FOR CHARGE OPTION\n", .{});
-
-            return error.MissingChargeValue;
-        };
-
-        const multiplicity = if (multiplicity_opt) |s| blk: {
-            const val = std.fmt.parseInt(u32, s, 10) catch |err| {
-                try printf(io, "INVALID VALUE FOR MULTIPLICITY OPTION\n", .{});
-
-                return err;
-            };
-
-            if (val == 0) {
-                try printf(io, "INVALID VALUE FOR MULTIPLICITY OPTION\n", .{});
-
-                return error.InvalidMultiplicity;
-            }
-
-            break :blk val;
-        } else 1;
-
-        const charge = if (charge_opt) |c| std.fmt.parseInt(i32, c, 10) catch |err| {
-            try printf(io, "INVALID VALUE FOR CHARGE OPTION\n", .{});
-
-            return err;
-        } else 0;
+        const charge = try optionInt(io, parsed, i32, Flag.charge, 0, std.math.minInt(i32));
 
         const basis_resolved = try std.fmt.allocPrint(arena, "builtin:{s}", .{basis_opt orelse "sto-3g"});
 
-        const aux_basis_opt = parsed.options.get("-a") orelse parsed.options.get("--aux-basis");
-
-        if (aux_basis_opt) |a| if (a.len == 0) {
-            try printf(io, "MISSING VALUE FOR AUX BASIS OPTION\n", .{});
-
-            return error.MissingAuxBasisValue;
-        };
+        const aux_basis_opt = try optionValue(io, parsed, Flag.aux_basis);
 
         const aux_basis_resolved = if (aux_basis_opt) |b| try std.fmt.allocPrint(arena, "builtin:{s}", .{b}) else null;
 
@@ -1263,21 +1002,7 @@ pub const Parser = struct {
             return error.MissingShapeArgument;
         }
 
-        const output_opt = parsed.options.get("-o") orelse parsed.options.get("--output");
-
-        if (output_opt) |o| if (o.len == 0) {
-            try printf(io, "MISSING VALUE FOR OUTPUT OPTION\n", .{});
-
-            return error.MissingOutputValue;
-        };
-
-        const seed_opt = parsed.options.get("-s") orelse parsed.options.get("--seed");
-
-        if (seed_opt) |s| if (s.len == 0) {
-            try printf(io, "MISSING VALUE FOR SEED OPTION\n", .{});
-
-            return error.MissingSeedValue;
-        };
+        const output_opt = try optionValue(io, parsed, Flag.output);
 
         const rows = std.fmt.parseInt(usize, parsed.positional[0], 10) catch |err| {
             try printf(io, "INVALID VALUE FOR ROWS ARGUMENT\n", .{});
@@ -1303,11 +1028,7 @@ pub const Parser = struct {
             return error.InvalidDimension;
         }
 
-        const seed = if (seed_opt) |s| std.fmt.parseInt(u64, s, 10) catch |err| {
-            try printf(io, "INVALID VALUE FOR SEED OPTION\n", .{});
-
-            return err;
-        } else 0;
+        const seed = try optionInt(io, parsed, u64, Flag.seed, 0, 0);
 
         const opt = tensor.RandomOptions{
             .distribution = .{ .normal = .{} },
@@ -1496,26 +1217,59 @@ pub const Parser = struct {
         return .{ .positional = try positional.toOwnedSlice(allocator), .options = options };
     }
 
-    /// Parses and validates the thread count parameter from command options.
-    fn parseNthreads(io: std.Io, parsed: ParsedArgs) !u32 {
-        const opt = parsed.options.get("-n") orelse parsed.options.get("--nthreads") orelse return 1;
+    /// Lists the command-line flag of every molecular integral, spelled as the integral table name in --kebab-case.
+    fn integralFlags() [molecular_integrals.integral_table.len][]const u8 {
+        const fields = @typeInfo(molecular_integrals.Calculate).@"struct".field_names;
 
-        if (opt.len == 0) {
-            try printf(io, "MISSING VALUE FOR NTHREADS OPTION\n", .{});
+        if (fields.len != molecular_integrals.integral_table.len) @compileError("INTEGRAL TABLE MUST COVER EVERY CALCULATE FIELD");
 
-            return error.MissingNthreadsValue;
+        var flags: [molecular_integrals.integral_table.len][]const u8 = undefined;
+
+        for (molecular_integrals.integral_table, 0..) |entry, i| flags[i] = "--" ++ kebabCase(entry.name);
+
+        return flags;
+    }
+
+    /// Converts a snake_case identifier to kebab-case at compile time.
+    fn kebabCase(comptime name: []const u8) *const [name.len]u8 {
+        comptime {
+            var buf: [name.len]u8 = undefined;
+
+            for (name, 0..) |c, i| buf[i] = if (c == '_') '-' else c;
+
+            const out = buf;
+
+            return &out;
+        }
+    }
+
+    /// Returns the value of an option given by its short or long flag, or null when absent, rejecting a flag passed without a value.
+    fn optionValue(io: std.Io, parsed: ParsedArgs, comptime flag: Flag) !?[]const u8 {
+        const val = parsed.options.get(flag.short) orelse parsed.options.get(flag.long) orelse return null;
+
+        if (val.len == 0) {
+            try printf(io, "MISSING VALUE FOR " ++ flag.label ++ " OPTION\n", .{});
+
+            return error.MissingOptionValue;
         }
 
-        const val = std.fmt.parseInt(u32, opt, 10) catch |err| {
-            try printf(io, "INVALID VALUE FOR NTHREADS OPTION\n", .{});
+        return val;
+    }
+
+    /// Parses an integer option, returning the default when absent and rejecting malformed values or values below the minimum.
+    fn optionInt(io: std.Io, parsed: ParsedArgs, comptime I: type, comptime flag: Flag, default: I, min: I) !I {
+        const str = try optionValue(io, parsed, flag) orelse return default;
+
+        const val = std.fmt.parseInt(I, str, 10) catch |err| {
+            try printf(io, "INVALID VALUE FOR " ++ flag.label ++ " OPTION\n", .{});
 
             return err;
         };
 
-        if (val == 0) {
-            try printf(io, "INVALID VALUE FOR NTHREADS OPTION\n", .{});
+        if (val < min) {
+            try printf(io, "INVALID VALUE FOR " ++ flag.label ++ " OPTION\n", .{});
 
-            return error.InvalidNthreads;
+            return error.InvalidOptionValue;
         }
 
         return val;
@@ -1539,4 +1293,23 @@ pub const Subcommand = enum {
 pub const SubcommandAction = struct {
     name: Subcommand,
     args: []const []const u8,
+};
+
+/// Command-line option identified by its short and long spelling, with the label used in its error messages.
+const Flag = struct {
+    short: []const u8,
+    long: []const u8,
+    label: []const u8,
+
+    const alpha: Flag = .{ .short = "-a", .long = "--alpha", .label = "ALPHA" };
+    const aux_basis: Flag = .{ .short = "-a", .long = "--aux-basis", .label = "AUX BASIS" };
+    const basis: Flag = .{ .short = "-b", .long = "--basis", .label = "BASIS" };
+    const charge: Flag = .{ .short = "-c", .long = "--charge", .label = "CHARGE" };
+    const eigenvalues: Flag = .{ .short = "-e", .long = "--eigenvalues", .label = "EIGENVALUES" };
+    const eigenvectors: Flag = .{ .short = "-v", .long = "--eigenvectors", .label = "EIGENVECTORS" };
+    const multiplicity: Flag = .{ .short = "-s", .long = "--multiplicity", .label = "MULTIPLICITY" };
+    const nthreads: Flag = .{ .short = "-n", .long = "--nthreads", .label = "NTHREADS" };
+    const order: Flag = .{ .short = "-o", .long = "--order", .label = "ORDER" };
+    const output: Flag = .{ .short = "-o", .long = "--output", .label = "OUTPUT" };
+    const seed: Flag = .{ .short = "-s", .long = "--seed", .label = "SEED" };
 };

@@ -23,17 +23,17 @@
 - [x] Add support for numerical Hessians for all electronic structure methods.
 - [x] Implement frequency analysis for the electronic structure methods.
 - [x] Implement mulliken population analysis for the electronic structure methods.
-- [ ] Implement 1RDM for post-HF methods.
+- [ ] Expose relaxed and unrelaxed MPn one-particle density matrices and natural orbitals (CI and CASSCF RDMs already exist).
 - [x] Add support for more atoms in constant.zig.
 - [x] Add tests for numerical gradients.
 - [x] Implement the ability to optimize the geometry of a molecule.
 - [x] Add charge and multiplicity to the input file for electronic structure calculations.
 - [x] Implement providing guess density for electronic structure calculations.
-- [ ] Implement Wolfe conditions for BFGS optimization.
+- [ ] Add a line search satisfying the Wolfe conditions to BFGS optimization to replace the current heuristic of halving the step and resetting the Hessian on energy increase.
 - [x] Add an option to specify path to export molecule.
 - [x] Fix the allocation issue with the sys field in result structs.
 - [x] Implement Ehrenfest dynamics in the classical dynamics code.
-- [ ] Implement Newton-Raphson optimization for geometry optimization.
+- [ ] Implement Newton-Raphson geometry optimization using the existing numerical Hessians (analytic Hessians are not required).
 - [ ] Implement second derivatives of integrals over atomic orbitals.
 - [ ] Implement analytical Hessian for HF method.
 - [x] Partial wave simulation sometimes fail to initialize, probably due to parallelism issues.
@@ -79,19 +79,21 @@
 - [x] Implement NPI for TDC calculation using the logarithm of the overlap matrix.
 - [ ] Add trajectory bond hysteresis or a lock-frame-0-bonds option in the molecular viewer to prevent bond flickering during dynamics playback.
 - [ ] Implement analytic gradients and CPHF response for RIJCOSX.
-- [ ] Solve the full coupled orbital–CI Z-vector (CP-MCSCF) for SA-CASSCF gradients; the current orbital-only response is approximate for nstate > 1
+- [ ] Fix SA-CASSCF gradients for nstate > 1 by solving the full coupled orbital–CI Z-vector (CP-MCSCF); the current orbital-only response gives incorrect gradients.
 - [ ] Replace the dense n_grid × n_grid COSX Coulomb kernel with analytic pointwise potential integrals (libint nuclear operator with a unit charge at each grid point).
 - [ ] Interpolate the electronic Hamiltonian between t and t + dt across electronic substeps in FSSH and Ehrenfest propagation.
-- [ ] Conserve energy for diabatic surface hops (momentum rescaling and frustrated-hop rejection).
-- [ ] Enforce det(P) = +1 (phase-align columns) before the NPI matrix logarithm and handle eigenvalue −1 in logmOrthogonal; remove the dead non-orthogonal logm branch.
-- [ ] Align the Granucci–Persico renormalization and substep application with the documented formula.
+- [x] Conserve energy for diabatic surface hops by isotropic momentum rescaling with the diabatic diagonal gap and rejecting frustrated hops.
+- [x] Enforce det(P) = +1 (phase-align columns) before the NPI matrix logarithm and handle eigenvalue −1 in logmOrthogonal.
+- [x] Remove the unreachable non-orthogonal branch of logmSliceWithWorkspace in matrix_logarithm.zig.
+- [x] Align the Granucci–Persico correction: damp once per nuclear step (documentation fixed) and renormalize the active state with the documented formula.
 - [x] Complete the Bragg–Slater radius table beyond argon for DFT and COSX grids.
 - [x] Catch C++ exceptions at the extern "C" boundary in libint.cpp and exprtk.cpp.
-- [ ] Produce a fitted derivative for coulomb_ri_d1 in molecular_integrals (it currently aliases the raw dI).
-- [ ] Avoid materializing the full nmo⁴ rotated integral tensor per orbital pair in buildOrbitalHessian.
+- [x] Make the coulomb_ri_d1 molecular integrals output the true fitted derivative dB and let Hartree–Fock request the raw 2-center and 3-center derivatives explicitly.
+- [x] Avoid materializing the full nmo⁴ rotated integral tensor per orbital pair in buildOrbitalHessian.
 - [ ] Precompute determinant pair differences and phases once for RDMs (all states in one pass), CI gradients, and CASSCF gradients.
-- [ ] Use per-slice GEMMs instead of full N⁴ permutations in ao2mo_2e and ao2mo_oovv.
-- [ ] Fix cache-hostile loop orders in contractFockDerivative, contractGradient, and contractResponseHessian.
+- [x] Use per-slice GEMMs instead of full N⁴ permutations in ao2mo_2e and ao2mo_oovv.
+- [x] Fix cache-hostile loop orders in contractFockDerivative, contractGradient, and contractResponseHessian.
 - [x] Hoist loop invariants and the forward FFT out of the per-dimension loop in flux analysis; hoist per-dimension work out of the lerp corner loop.
-- [ ] Deduplicate CASSCF active-space contractions (v_core, v_act, W, Q_aux), spin-orbital integral scattering, CAS validation, PRNG seeding, and matrix powers into shared helpers.
-- [ ] Factor the repeated option parsing in parser.zig into helpers and generate molint flags from the Calculate fields.
+- [x] Deduplicate CASSCF active-space contractions (v_core, v_act, W, Q_aux), spin-orbital integral scattering, CAS validation, PRNG seeding, and matrix powers into shared helpers.
+- [x] Factor the repeated option parsing in parser.zig into helpers and generate molint flags from the Calculate fields.
+- [ ] Add a spin penalty to the casscf.json and casci.json examples (and to configuration-interaction.json once excitation-based CI supports it) so their NACV requests couple S0/S1 instead of S0/T1.

@@ -2,6 +2,8 @@
 
 const std = @import("std");
 
+const Allocator = std.mem.Allocator;
+
 const cblas = @import("cimport.zig").cblas;
 const lapacke = @import("cimport.zig").lapacke;
 
@@ -166,6 +168,20 @@ pub fn nrm2(comptime T: type, x: Vector(T)) T {
     return nrm2Slice(T, x.data);
 }
 
+/// Assembles the symmetric matrix function F = U diag(f(w_k, c)) U^T from an eigendecomposition A = U diag(w) U^T.
+pub fn spectralMatrix(comptime T: type, F: *Matrix(T), U: Matrix(T), W: Vector(T), comptime f: fn (T, T) T, c: T, gpa: Allocator) !void {
+    const n = U.nrow();
+
+    var U_scaled = try Matrix(T).init(n, n, gpa);
+    defer U_scaled.deinit(gpa);
+
+    for (0..n) |i| for (0..n) |k| {
+        U_scaled.ptr(i, k).* = U.at(i, k) * f(W.at(k), c);
+    };
+
+    gemm(T, F, U_scaled, U, 1, 0, false, true);
+}
+
 /// Computes eigenvalues and eigenvectors of a real symmetric matrix via divide-and-conquer.
 pub fn syevd(comptime T: type, W: *Vector(T), U: *Matrix(T), V: Matrix(T)) !void {
     std.debug.assert(V.ncol() == W.length());
@@ -203,6 +219,26 @@ pub fn sygvd(comptime T: type, W: *Vector(T), U: *Matrix(T), V: Matrix(T), B: *M
     std.debug.assert(B.ncol() == V.ncol());
 
     try sygvdSlice(T, W.data, U.data, V.data, B.data);
+}
+
+/// Diagonalizes the symmetric matrix A and returns the matrix function U diag(f(w_k, c)) U^T, such as A^{1/2} or A^{-1/2}.
+pub fn symmetricMatrixFunction(comptime T: type, A: Matrix(T), comptime f: fn (T, T) T, c: T, gpa: Allocator) !Matrix(T) {
+    const n = A.nrow();
+
+    var W = try Vector(T).init(n, gpa);
+    defer W.deinit(gpa);
+
+    var U = try Matrix(T).init(n, n, gpa);
+    defer U.deinit(gpa);
+
+    try syevd(T, &W, &U, A);
+
+    var F = try Matrix(T).init(n, n, gpa);
+    errdefer F.deinit(gpa);
+
+    try spectralMatrix(T, &F, U, W, f, c, gpa);
+
+    return F;
 }
 
 /// Performs the AXPY operation (y = alpha * x + y) on contiguous slices using CBLAS daxpy or zaxpy.

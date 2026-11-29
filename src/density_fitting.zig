@@ -13,6 +13,7 @@ const dot = @import("linear_algebra.zig").dot;
 const gemm = @import("linear_algebra.zig").gemm;
 const gemv = @import("linear_algebra.zig").gemv;
 const geru = @import("linear_algebra.zig").geru;
+const spectralMatrix = @import("linear_algebra.zig").spectralMatrix;
 const syevd = @import("linear_algebra.zig").syevd;
 
 /// Configuration flags selecting memory allocation for density fitting workspace buffers.
@@ -41,27 +42,12 @@ pub fn MetricDecomposition(comptime T: type) type {
             var U = try Matrix(T).init(naux, naux, gpa);
             errdefer U.deinit(gpa);
 
-            var work = try Matrix(T).init(naux, naux, gpa);
-            defer work.deinit(gpa);
-
             var J_inv_half = try Matrix(T).initZero(naux, naux, gpa);
             errdefer J_inv_half.deinit(gpa);
 
             try syevd(T, &W, &U, J);
 
-            const cutoff = metricCutoff(T, W);
-
-            for (0..naux) |p| {
-                for (0..naux) |k| {
-                    const w_val = W.at(k);
-
-                    const scale = if (w_val > cutoff) 1.0 / @sqrt(w_val) else 0.0;
-
-                    work.ptr(p, k).* = U.at(p, k) * scale;
-                }
-            }
-
-            gemm(T, &J_inv_half, work, U, 1, 0, false, true);
+            try spectralMatrix(T, &J_inv_half, U, W, truncatedInvSqrt(T), metricCutoff(T, W), gpa);
 
             return .{ .J_inv_half = J_inv_half, .U = U, .W = W };
         }
@@ -675,4 +661,13 @@ fn metricCutoff(comptime T: type, W: Vector(T)) T {
     for (W.data) |w| w_max = @max(w_max, w);
 
     return @max(1e-14, 1e-10 * w_max);
+}
+
+/// Returns the scalar map w -> 1/sqrt(w) for w above the cutoff and zero otherwise, discarding linearly dependent metric directions.
+fn truncatedInvSqrt(comptime T: type) fn (T, T) T {
+    return struct {
+        fn f(w: T, cutoff: T) T {
+            return if (w > cutoff) 1 / @sqrt(w) else 0;
+        }
+    }.f;
 }

@@ -82,29 +82,7 @@ fn checkCasscf(opt: casscf.Options) !void {
         }
     }
 
-    if (opt.active_electrons == 0 or opt.active_orbitals == 0) {
-        std.log.err("CASSCF ACTIVE ELECTRONS AND ACTIVE ORBITALS MUST BE GREATER THAN 0", .{});
-
-        return error.InvalidInput;
-    }
-
-    if (opt.multiplicity == 0) {
-        std.log.err("CASSCF MULTIPLICITY MUST BE GREATER THAN 0", .{});
-
-        return error.InvalidInput;
-    }
-
-    if ((opt.active_electrons + opt.multiplicity - 1) % 2 != 0) {
-        std.log.err("CASSCF ACTIVE ELECTRONS AND MULTIPLICITY ARE INCOMPATIBLE", .{});
-
-        return error.InvalidInput;
-    }
-
-    if (opt.spin_penalty) |pen| if (pen < 0 or std.math.isNan(pen)) {
-        std.log.err("CASSCF SPIN PENALTY MUST BE NON-NEGATIVE", .{});
-
-        return error.InvalidInput;
-    };
+    try checkActiveSpace("CASSCF", opt);
 
     const nt, const ni, const ns = .{ opt.nthreads == 0, opt.iterations == 0, opt.nstate == 0 };
 
@@ -744,29 +722,7 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
                 return error.InvalidInput;
             }
 
-            if (c.active_electrons == 0 or c.active_orbitals == 0) {
-                std.log.err("CASCI ACTIVE ELECTRONS AND ACTIVE ORBITALS MUST BE GREATER THAN 0", .{});
-
-                return error.InvalidInput;
-            }
-
-            if (c.multiplicity == 0) {
-                std.log.err("CASCI MULTIPLICITY MUST BE GREATER THAN 0", .{});
-
-                return error.InvalidInput;
-            }
-
-            if ((c.active_electrons + c.multiplicity - 1) % 2 != 0) {
-                std.log.err("CASCI ACTIVE ELECTRONS AND MULTIPLICITY ARE INCOMPATIBLE", .{});
-
-                return error.InvalidInput;
-            }
-
-            if (c.spin_penalty) |pen| if (pen < 0 or std.math.isNan(pen)) {
-                std.log.err("CASCI SPIN PENALTY MUST BE NON-NEGATIVE", .{});
-
-                return error.InvalidInput;
-            };
+            try checkActiveSpace("CASCI", c);
         },
         .excitations => |ex| {
             if (ex.len == 0) {
@@ -1521,5 +1477,32 @@ fn isLebedevSize(points: usize) bool {
     return switch (points) {
         50, 74, 110, 302, 590, 974 => true,
         else => false,
+    };
+}
+
+/// Validates the active space shared by CASSCF and CASCI: non-empty, positive multiplicity, parity-compatible spin, and valid penalty.
+fn checkActiveSpace(comptime label: []const u8, cas: anytype) !void {
+    if (cas.active_electrons == 0 or cas.active_orbitals == 0) {
+        std.log.err(label ++ " ACTIVE ELECTRONS AND ACTIVE ORBITALS MUST BE GREATER THAN 0", .{});
+
+        return error.InvalidInput;
+    }
+
+    if (cas.multiplicity == 0) {
+        std.log.err(label ++ " MULTIPLICITY MUST BE GREATER THAN 0", .{});
+
+        return error.InvalidInput;
+    }
+
+    if ((cas.active_electrons + cas.multiplicity - 1) % 2 != 0) {
+        std.log.err(label ++ " ACTIVE ELECTRONS AND MULTIPLICITY ARE INCOMPATIBLE", .{});
+
+        return error.InvalidInput;
+    }
+
+    if (cas.spin_penalty) |pen| if (pen < 0 or std.math.isNan(pen)) {
+        std.log.err(label ++ " SPIN PENALTY MUST BE NON-NEGATIVE", .{});
+
+        return error.InvalidInput;
     };
 }

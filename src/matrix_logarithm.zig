@@ -1,4 +1,4 @@
-//! Matrix logarithm evaluations for general and orthogonal matrices using real Schur decomposition.
+//! Skew-symmetric matrix logarithm of orthogonal matrices using real Schur decomposition.
 
 const std = @import("std");
 
@@ -17,7 +17,7 @@ pub fn logmOrthogonalWithWorkspace(comptime T: type, L: *Matrix(T), A: Matrix(T)
 
     std.debug.assert(work.len >= logmWorkspaceSize(A.nrow()));
 
-    return logmSliceWithWorkspace(T, L.data, A.data, work, true);
+    return logmSliceWithWorkspace(T, L.data, A.data, work);
 }
 
 /// Computes the required workspace slice length for real Schur matrix logarithm evaluations.
@@ -25,9 +25,9 @@ pub fn logmWorkspaceSize(n: usize) usize {
     return if (n <= 2) 0 else 2 * n * n + 2 * n;
 }
 
-/// Computes matrix logarithm on contiguous slices using real Schur decomposition and workspace memory.
-fn logmSliceWithWorkspace(comptime T: type, L: []T, A: []const T, work: []T, comptime orthogonal: bool) !void {
-    ensureF64(T, if (orthogonal) "logmOrthogonal" else "logm");
+/// Computes the orthogonal matrix logarithm on contiguous slices, where every Schur block is a pure rotation by its angle.
+fn logmSliceWithWorkspace(comptime T: type, L: []T, A: []const T, work: []T) !void {
+    ensureF64(T, "logmOrthogonal");
 
     const n = std.math.sqrt(A.len);
 
@@ -36,15 +36,15 @@ fn logmSliceWithWorkspace(comptime T: type, L: []T, A: []const T, work: []T, com
     if (n == 0) return;
 
     if (n == 1) {
-        L[0] = try scalarLog(T, A[0], orthogonal);
+        L[0] = 0;
 
         return;
     }
 
     if (n == 2) {
-        const ln_r, const theta = try blockLog(T, A[0], A[1], A[2], A[3], orthogonal);
+        const theta = blockAngle(T, A[0], A[1], A[2], A[3]);
 
-        L[0], L[1], L[2], L[3] = .{ ln_r, -theta, theta, ln_r };
+        L[0], L[1], L[2], L[3] = .{ 0, -theta, theta, 0 };
 
         return;
     }
@@ -68,37 +68,44 @@ fn logmSliceWithWorkspace(comptime T: type, L: []T, A: []const T, work: []T, com
 
     try gees(T, &T_mat, &Z_mat, &wr_vec, &wi_vec, A_mat);
 
-    var k: usize = 0;
+    var k: usize, var unpaired: ?usize = .{ 0, null };
 
     while (k < n) {
-        const wik = wi[k];
-
-        if (wik == 0) {
-            const ln_val = try scalarLog(T, T_slice[k * n + k], orthogonal);
+        if (wi[k] == 0) {
+            const negative = T_slice[k * n + k] < 0;
 
             @memset(T_slice[k * n .. (k + 1) * n], 0);
 
-            T_slice[k * n + k] = ln_val;
+            const m = unpaired;
+
+            if (negative and m != null) {
+                T_slice[m.? * n + k], T_slice[k * n + m.?], unpaired = .{ -std.math.pi, std.math.pi, null };
+            }
+
+            if (negative and m == null) {
+                unpaired = k;
+            }
 
             k += 1;
+
+            continue;
         }
 
-        if (wik != 0) {
-            const idx0, const idx1 = .{ k * n + k, (k + 1) * n + k };
+        const idx0, const idx1 = .{ k * n + k, (k + 1) * n + k };
 
-            const ln_r, const theta = try blockLog(T, T_slice[idx0], T_slice[idx0 + 1], T_slice[idx1], T_slice[idx1 + 1], orthogonal);
+        const theta = blockAngle(T, T_slice[idx0], T_slice[idx0 + 1], T_slice[idx1], T_slice[idx1 + 1]);
 
-            @memset(T_slice[k * n .. (k + 2) * n], 0);
+        @memset(T_slice[k * n .. (k + 2) * n], 0);
 
-            T_slice[idx0 + 0] = ln_r;
+        T_slice[idx0 + 1], T_slice[idx1] = .{ -theta, theta };
 
-            T_slice[idx0 + 1] = 0 - theta;
-            T_slice[idx1 + 0] = 0 + theta;
+        k += 2;
+    }
 
-            T_slice[idx1 + 1] = ln_r;
+    if (unpaired != null) {
+        std.log.err("ORTHOGONAL MATRIX HAS AN ODD NUMBER OF '-1' EIGENVALUES AND NO REAL LOGARITHM, ITS DETERMINANT MUST BE +1", .{});
 
-            k += 2;
-        }
+        return error.InvalidInput;
     }
 
     var L_mat = Matrix(T){ .data = L, .shape = .{ n, n } };
@@ -107,42 +114,18 @@ fn logmSliceWithWorkspace(comptime T: type, L: []T, A: []const T, work: []T, com
 
     gemm(T, &T_mat, L_mat, Z_mat, 1, 0, false, true);
 
-    if (orthogonal) {
-        for (0..n) |i| {
-            L[i * n + i] = 0;
+    for (0..n) |i| {
+        L[i * n + i] = 0;
 
-            for (i + 1..n) |j| {
-                const val = 0.5 * (T_slice[i * n + j] - T_slice[j * n + i]);
+        for (i + 1..n) |j| {
+            const val = 0.5 * (T_slice[i * n + j] - T_slice[j * n + i]);
 
-                L[i * n + j] = 0 + val;
-                L[j * n + i] = 0 - val;
-            }
+            L[i * n + j], L[j * n + i] = .{ val, -val };
         }
     }
-
-    if (!orthogonal) {
-        @memcpy(L, T_slice);
-    }
 }
 
-/// Computes the principal scalar logarithm or returns zero for orthogonal matrices.
-fn scalarLog(comptime T: type, val: T, comptime orthogonal: bool) !T {
-    if (orthogonal) return 0;
-
-    if (val <= 0) return error.LapackError;
-
-    return std.math.ln(val);
-}
-
-/// Computes radial log and rotation angle for 2x2 real quasi-triangular Schur blocks.
-fn blockLog(comptime T: type, a: T, b: T, c: T, d: T, comptime orthogonal: bool) !struct { T, T } {
-    const theta = std.math.atan2(c - b, a + d);
-
-    if (orthogonal) return .{ 0, theta };
-
-    const det_val = a * d - b * c;
-
-    if (det_val <= 0) return error.LapackError;
-
-    return .{ 0.5 * std.math.ln(det_val), theta };
+/// Computes the rotation angle of a 2x2 real Schur block of an orthogonal matrix.
+fn blockAngle(comptime T: type, a: T, b: T, c: T, d: T) T {
+    return std.math.atan2(c - b, a + d);
 }

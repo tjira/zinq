@@ -6,6 +6,7 @@ const cblas = @import("cimport.zig").cblas;
 
 const Allocator = std.mem.Allocator;
 
+const FittingDerivativeWorkspace = @import("density_fitting.zig").FittingDerivativeWorkspace;
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Tensor = @import("tensor.zig").Tensor;
@@ -117,6 +118,7 @@ pub fn Result(comptime T: type) type {
         dH: ?Tensor(T, 3) = null,
         dJ: ?Tensor(T, 3) = null,
         dI: ?Tensor(T, 4) = null,
+        dB: ?Tensor(T, 4) = null,
         dg: ?Tensor(T, 5) = null,
 
         /// Deallocates the computed one-electron and two-electron molecular integral tensors stored in the Result struct.
@@ -141,29 +143,30 @@ pub fn Result(comptime T: type) type {
             if (self.dH) |*dH| dH.deinit(gpa);
             if (self.dJ) |*dJ| dJ.deinit(gpa);
             if (self.dI) |*dI| dI.deinit(gpa);
+            if (self.dB) |*dB| dB.deinit(gpa);
             if (self.dg) |*dg| dg.deinit(gpa);
         }
     };
 }
 
-/// Maps each calculate/log/write flag name to its result field, output label, and whether it is written flattened.
-const integral_table = [_]struct { name: []const u8, field: []const u8, label: []const u8, flat: bool = false }{
-    .{ .name = "overlap", .field = "S", .label = "OVERLAP INTEGRALS" },
-    .{ .name = "kinetic", .field = "K", .label = "KINETIC INTEGRALS" },
-    .{ .name = "nuclear", .field = "V", .label = "NUCLEAR INTEGRALS" },
-    .{ .name = "hamiltonian", .field = "H", .label = "HMATRIX INTEGRALS" },
-    .{ .name = "coulomb", .field = "g", .label = "COULOMB INTEGRALS" },
-    .{ .name = "coulomb_2c", .field = "J", .label = "COULOMB 2C MATRIX" },
-    .{ .name = "coulomb_3c", .field = "I", .label = "COULOMB 3C TENSOR" },
-    .{ .name = "coulomb_ri", .field = "B", .label = "FITTING INTEGRALS" },
-    .{ .name = "overlap_d1", .field = "dS", .label = "OVERLAP DERIVATIVE INTEGRALS", .flat = true },
-    .{ .name = "kinetic_d1", .field = "dK", .label = "KINETIC DERIVATIVE INTEGRALS", .flat = true },
-    .{ .name = "nuclear_d1", .field = "dV", .label = "NUCLEAR DERIVATIVE INTEGRALS", .flat = true },
-    .{ .name = "hamiltonian_d1", .field = "dH", .label = "HMATRIX DERIVATIVE INTEGRALS" },
-    .{ .name = "coulomb_d1", .field = "dg", .label = "COULOMB DERIVATIVE INTEGRALS" },
-    .{ .name = "coulomb_2c_d1", .field = "dJ", .label = "COULOMB 2C DERIVATIVE MATRIX" },
-    .{ .name = "coulomb_3c_d1", .field = "dI", .label = "COULOMB 3C DERIVATIVE TENSOR" },
-    .{ .name = "coulomb_ri_d1", .field = "dI", .label = "FITTING INTEGRALS DERIVATIVE" },
+/// Maps each calculate/log/write flag name to its result field, output label, and default file name.
+pub const integral_table = [_]struct { name: []const u8, field: []const u8, label: []const u8, file: []const u8 }{
+    .{ .name = "overlap", .field = "S", .file = "S.mat", .label = "OVERLAP INTEGRALS" },
+    .{ .name = "kinetic", .field = "K", .file = "T.mat", .label = "KINETIC INTEGRALS" },
+    .{ .name = "nuclear", .field = "V", .file = "V.mat", .label = "NUCLEAR INTEGRALS" },
+    .{ .name = "hamiltonian", .field = "H", .file = "H.mat", .label = "HMATRIX INTEGRALS" },
+    .{ .name = "coulomb", .field = "g", .file = "g.mat", .label = "COULOMB INTEGRALS" },
+    .{ .name = "coulomb_2c", .field = "J", .file = "J.mat", .label = "COULOMB 2C MATRIX" },
+    .{ .name = "coulomb_3c", .field = "I", .file = "I.mat", .label = "COULOMB 3C TENSOR" },
+    .{ .name = "coulomb_ri", .field = "B", .file = "B.mat", .label = "FITTING INTEGRALS" },
+    .{ .name = "overlap_d1", .field = "dS", .file = "dS.mat", .label = "OVERLAP DERIVATIVE INTEGRALS" },
+    .{ .name = "kinetic_d1", .field = "dK", .file = "dT.mat", .label = "KINETIC DERIVATIVE INTEGRALS" },
+    .{ .name = "nuclear_d1", .field = "dV", .file = "dV.mat", .label = "NUCLEAR DERIVATIVE INTEGRALS" },
+    .{ .name = "hamiltonian_d1", .field = "dH", .file = "dH.mat", .label = "HMATRIX DERIVATIVE INTEGRALS" },
+    .{ .name = "coulomb_d1", .field = "dg", .file = "dg.mat", .label = "COULOMB DERIVATIVE INTEGRALS" },
+    .{ .name = "coulomb_2c_d1", .field = "dJ", .file = "dJ.mat", .label = "COULOMB 2C DERIVATIVE MATRIX" },
+    .{ .name = "coulomb_3c_d1", .field = "dI", .file = "dI.mat", .label = "COULOMB 3C DERIVATIVE TENSOR" },
+    .{ .name = "coulomb_ri_d1", .field = "dB", .file = "dB.mat", .label = "FITTING INTEGRALS DERIVATIVE" },
 };
 
 /// Computes molecular integrals and nuclear derivatives from a geometry file and basis set path.
@@ -272,9 +275,17 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: Options, sys: MolecularS
 
         if (c.coulomb_3c_d1) try sw.lap("COULOMB 3C DERIVATIVE TENSOR: ");
 
-        if (c.coulomb_ri_d1 and ints.I == null) ints.I = try sys.coulomb3c(aux, nt, gpa);
+        if (c.coulomb_ri_d1) {
+            if (ints.I == null) ints.I = try sys.coulomb3c(aux, nt, gpa);
 
-        if (c.coulomb_ri_d1) try sw.lap("FITTING INTEGRALS DERIVATIVE: ");
+            if (ints.J == null) ints.J = try sys.coulomb2c(aux, nt, gpa);
+
+            ints.dB = try fittingDerivative(T, ints, gpa);
+
+            releaseRiParts(T, &ints, c, gpa);
+
+            try sw.lap("FITTING INTEGRALS DERIVATIVE: ");
+        }
     }
 
     if (c.hamiltonian_d1) ints.dH = try sumIntegrals(Tensor(T, 3), ints.dK.?, ints.dV.?, gpa);
@@ -282,6 +293,52 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: Options, sys: MolecularS
     try exportIntegrals(T, io, opt, ints, log);
 
     return ints;
+}
+
+/// Assembles the fitted 3-center derivative dB = dI J^{-1/2} + I d(J^{-1/2}) per nuclear coordinate via Daleckii-Krein.
+fn fittingDerivative(comptime T: type, ints: Result(T), gpa: Allocator) !Tensor(T, 4) {
+    const I, const dI, const dJ = .{ ints.I.?, ints.dI.?, ints.dJ.? };
+
+    var ws = try FittingDerivativeWorkspace(T).init(ints.J.?, I.shape, gpa);
+    defer ws.deinit(gpa);
+
+    var dB = try Tensor(T, 4).init(dI.shape, gpa);
+    errdefer dB.deinit(gpa);
+
+    for (0..dI.shape[0]) |coord| {
+        try ws.evaluate(dJ.slice(coord).asMatrix(), dI.slice(coord), I, gpa);
+
+        @memcpy(dB.slice(coord).data, ws.dB_ao.data);
+    }
+
+    return dB;
+}
+
+/// Frees the raw metric and 3-center integrals used only to assemble the fitted derivative when no other output requests them.
+fn releaseRiParts(comptime T: type, ints: *Result(T), c: Calculate, gpa: Allocator) void {
+    if (!c.coulomb_2c_d1) if (ints.dJ) |*dJ| {
+        dJ.deinit(gpa);
+
+        ints.dJ = null;
+    };
+
+    if (!c.coulomb_3c_d1) if (ints.dI) |*dI| {
+        dI.deinit(gpa);
+
+        ints.dI = null;
+    };
+
+    if (!c.coulomb_3c) if (ints.I) |*I| {
+        I.deinit(gpa);
+
+        ints.I = null;
+    };
+
+    if (!c.coulomb_2c and !c.coulomb_ri) if (ints.J) |*J| {
+        J.deinit(gpa);
+
+        ints.J = null;
+    };
 }
 
 /// Returns true if any boolean or optional field of a flag struct is set, restricted to derivative or value fields.
@@ -319,7 +376,7 @@ fn exportIntegrals(comptime T: type, io: std.Io, opt: Options, ints: Result(T), 
                 if (comptime @TypeOf(val) == Matrix(T)) try writeMatrix(T, io, fname, val);
 
                 if (comptime @TypeOf(val) != Matrix(T)) {
-                    if (entry.flat) try writeMatrix(T, io, fname, val.asMatrix()) else try writeTensor(T, val.shape.len, io, fname, val);
+                    try writeTensor(T, val.shape.len, io, fname, val);
                 }
 
                 try sw.lap(entry.label ++ " WRITING: ");

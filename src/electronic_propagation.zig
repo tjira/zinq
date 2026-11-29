@@ -331,7 +331,7 @@ pub fn nacvCoupling(comptime T: type, sigma: []T, grad_V: []const T, p: []const 
 
 /// Computes the required workspace slice length for norm-preserving interpolation.
 pub fn npiWorkspaceSize(nstate: usize) usize {
-    return logmWorkspaceSize(nstate) + nstate * nstate;
+    return logmWorkspaceSize(nstate) + 2 * nstate * nstate;
 }
 
 /// Computes time-derivative couplings via norm-preserving interpolation using the overlap matrix logarithm.
@@ -348,12 +348,16 @@ pub fn normPreservingInterpolation(comptime T: type, sigma: []T, U_new: []const 
         var p01 = U_old[0] * U_new[1] + U_old[2] * U_new[3];
         var p11 = U_old[1] * U_new[1] + U_old[3] * U_new[3];
 
-        const p00 = U_old[0] * U_new[0] + U_old[2] * U_new[2];
-        const p10 = U_old[1] * U_new[0] + U_old[3] * U_new[2];
+        var p00 = U_old[0] * U_new[0] + U_old[2] * U_new[2];
+        var p10 = U_old[1] * U_new[0] + U_old[3] * U_new[2];
 
         if (@abs(p01) > 0.5 and @abs(p10) > 0.5 and p01 * p10 > 0) {
             p01 = -p01;
             p11 = -p11;
+        }
+
+        if (p00 * p11 - p01 * p10 < 0) {
+            if (@abs(p00) < @abs(p11)) p00, p10 = .{ -p00, -p10 } else p01, p11 = .{ -p01, -p11 };
         }
 
         const theta = std.math.atan2(p10 - p01, p00 + p11);
@@ -369,7 +373,9 @@ pub fn normPreservingInterpolation(comptime T: type, sigma: []T, U_new: []const 
 
     std.debug.assert(work.len >= npiWorkspaceSize(nstate));
 
-    const P, const logm_work = .{ work[0 .. nstate * nstate], work[nstate * nstate ..] };
+    const nn = nstate * nstate;
+
+    const P, const lu, const logm_work = .{ work[0..nn], work[nn .. 2 * nn], work[2 * nn ..] };
 
     for (0..nstate) |i| for (0..nstate) |j| {
         var sum: T = 0;
@@ -392,6 +398,16 @@ pub fn normPreservingInterpolation(comptime T: type, sigma: []T, U_new: []const 
         }
     };
 
+    if (determinant(T, P, lu) < 0) {
+        var j_min: usize = 0;
+
+        for (1..nstate) |j| if (@abs(P[j * nstate + j]) < @abs(P[j_min * nstate + j_min])) {
+            j_min = j;
+        };
+
+        for (0..nstate) |row| P[row * nstate + j_min] = -P[row * nstate + j_min];
+    }
+
     var L_mat = Matrix(T){ .data = sigma, .shape = .{ nstate, nstate } };
 
     const P_matrix = Matrix(T){ .data = P, .shape = .{ nstate, nstate } };
@@ -403,4 +419,39 @@ pub fn normPreservingInterpolation(comptime T: type, sigma: []T, U_new: []const 
     for (sigma) |*elem| {
         elem.* *= inv_dt;
     }
+}
+
+/// Computes the determinant of a row-major square matrix by Gaussian elimination with partial pivoting in the scratch slice.
+fn determinant(comptime T: type, A: []const T, lu: []T) T {
+    const n = std.math.sqrt(A.len);
+
+    @memcpy(lu, A);
+
+    var d: T = 1;
+
+    for (0..n) |k| {
+        var piv = k;
+
+        for (k + 1..n) |i| if (@abs(lu[i * n + k]) > @abs(lu[piv * n + k])) {
+            piv = i;
+        };
+
+        if (lu[piv * n + k] == 0) return 0;
+
+        if (piv != k) {
+            for (0..n) |j| std.mem.swap(T, &lu[k * n + j], &lu[piv * n + j]);
+
+            d = -d;
+        }
+
+        d *= lu[k * n + k];
+
+        for (k + 1..n) |i| {
+            const f = lu[i * n + k] / lu[k * n + k];
+
+            for (k..n) |j| lu[i * n + j] -= f * lu[k * n + j];
+        }
+    }
+
+    return d;
 }

@@ -6,6 +6,7 @@ const cblas = @import("cimport.zig").cblas;
 
 const Allocator = std.mem.Allocator;
 
+const CasSpace = @import("casscf_orbital.zig").CasSpace;
 const CubeWrite = @import("cube.zig").CubeWrite;
 const DualMatrix = @import("dual.zig").DualMatrix;
 const DualTensor = @import("dual.zig").DualTensor;
@@ -35,6 +36,8 @@ const generateCasDets = @import("determinant.zig").generateCasDets;
 const generateDets = @import("determinant.zig").generateDets;
 const printDeterminants = @import("determinant.zig").printDeterminants;
 const printf = @import("read_write.zig").printf;
+const scatterSpatialToSpin = @import("integral_transform.zig").scatterSpatialToSpin;
+const scatterSpatialToSpin1e = @import("integral_transform.zig").scatterSpatialToSpin1e;
 const slater = @import("slater_condon.zig").slater;
 const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
 const syevd = @import("linear_algebra.zig").syevd;
@@ -194,20 +197,14 @@ pub fn computeCasCi(comptime T: type, dets: anytype, h_mo: Matrix(T), two_e: any
     var h_ms = try Matrix(T).initZero(nsp, nsp, gpa);
     defer h_ms.deinit(gpa);
 
-    for (0..nocc) |p| for (0..nocc) |q| {
-        h_ms.ptr(2 * p, 2 * q).*, h_ms.ptr(2 * p + 1, 2 * q + 1).* = .{ h_mo.at(p, q), h_mo.at(p, q) };
-    };
+    scatterSpatialToSpin1e(&h_ms, h_mo, nocc);
 
     var g_ms = try Tensor(T, 4).initZero(.{ nsp, nsp, nsp, nsp }, gpa);
     defer g_ms.deinit(gpa);
 
     if (comptime two_e.shape.len == 3) try b2ms(T, &g_ms, two_e, gpa);
 
-    if (comptime two_e.shape.len == 4) for (0..nocc) |p| for (0..nocc) |q| for (0..nocc) |r| for (0..nocc) |t| {
-        const val = two_e.at(.{ p, q, r, t });
-
-        for (0..2) |a| for (0..2) |b| g_ms.set(.{ 2 * p + a, 2 * q + b, 2 * r + a, 2 * t + b }, val);
-    };
+    if (comptime two_e.shape.len == 4) scatterSpatialToSpin(&g_ms, two_e, nocc);
 
     return try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, sp, s2, gpa);
 }
@@ -258,7 +255,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     const nmo = if (generalized) hfres.C_mo.ncol() / 2 else hfres.C_mo.ncol();
 
-    try validateSpaceOptions(opt, nel, nmo);
+    if (opt.space == .cas) _ = try CasSpace.init(nel, opt.space.cas.active_electrons, opt.space.cas.active_orbitals, nmo);
 
     if (log) {
         switch (opt.space) {
@@ -397,29 +394,6 @@ pub fn solveEigenvalueProblem(comptime T: type, H_ci: Matrix(T), VN: T, gpa: All
     }
 
     return .{ E, C_ci };
-}
-
-/// Validates orbital space partitioning consistency for Complete Active Space calculations.
-fn validateSpaceOptions(opt: Options, nel: usize, nmo: usize) !void {
-    if (opt.space == .cas) {
-        const c = opt.space.cas;
-
-        const nact_el, const nact = .{ c.active_electrons, c.active_orbitals };
-
-        if (nact_el > nel or (nel - nact_el) % 2 != 0) {
-            std.log.err("ACTIVE ELECTRONS MUST BE LESS THAN OR EQUAL TO TOTAL ELECTRONS WITH CLOSED SHELL CORE", .{});
-
-            return error.InvalidInput;
-        }
-
-        const ncore = (nel - nact_el) / 2;
-
-        if (ncore + nact > nmo) {
-            std.log.err("ACTIVE PLUS CORE ORBITALS EXCEED MOLECULAR ORBITAL COUNT", .{});
-
-            return error.InvalidInput;
-        }
-    }
 }
 
 /// Computes analytic nuclear gradients of CI state energies from two-electron integrals or fitting tensors.

@@ -14,6 +14,7 @@ const printf = @import("read_write.zig").printf;
 const printTensor = @import("read_write.zig").printTensor;
 const readTensor = @import("read_write.zig").readTensor;
 const readTensorRank = @import("read_write.zig").readTensorRank;
+const seededPrng = @import("tensor.zig").seededPrng;
 const writeTensor = @import("read_write.zig").writeTensor;
 
 /// Configuration parameters for loading, executing, and saving discrete Fourier transforms.
@@ -234,8 +235,7 @@ fn randomComplexTensor(comptime T: type, comptime N: usize, io: std.Io, opt: Ran
 
     const seed = if (opt.seed == 0) @as(u64, @truncate(@as(u96, @bitCast(now.nanoseconds)))) else opt.seed;
 
-    var split_mix = std.Random.SplitMix64.init(seed);
-    var rng = std.Random.DefaultPrng.init(split_mix.next());
+    var rng = seededPrng(seed);
 
     const random = rng.random();
 

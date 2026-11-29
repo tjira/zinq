@@ -14,6 +14,19 @@ const gemm = @import("linear_algebra.zig").gemm;
 const isDual = @import("value.zig").isDual;
 const isDualTensor = @import("value.zig").isDualTensor;
 
+/// Views the pair-index matrix G_(pr),(qs) = (pr|qs) as the physicist-ordered tensor <pq|rs>.
+fn PairMatrixView(comptime M: type) type {
+    return struct {
+        G: M,
+        n: usize,
+
+        /// Returns <pq|rs> as the (pr),(qs) element of the pair matrix.
+        pub fn at(self: @This(), idx: [4]usize) @TypeOf(self.G.at(0, 0)) {
+            return self.G.at(idx[0] * self.n + idx[2], idx[1] * self.n + idx[3]);
+        }
+    };
+}
+
 /// Transforms a one-electron operator matrix from atomic orbital to molecular orbital basis using BLAS.
 pub fn ao2mo_1e(comptime T: type, A_mo: anytype, A_ao: anytype, C: anytype, gpa: Allocator) !void {
     var W = try @TypeOf(A_ao).init(A_ao.nrow(), C.ncol(), gpa);
@@ -29,6 +42,8 @@ pub fn ao2mo_2e(comptime T: type, g_mo: anytype, g_ao: anytype, C: anytype, gpa:
     const N, const M = .{ C.shape[0], C.shape[1] };
 
     std.debug.assert(g_ao.shape[1] == N and g_ao.shape[2] == N and g_ao.shape[3] == N);
+
+    if (comptime !isDualTensor(@TypeOf(g_ao))) return quarterTransform(T, g_mo, g_ao, .{ C, C, C, C }, gpa);
 
     var g_1mo = try @TypeOf(g_ao).init(.{ M, N, N, N }, gpa);
     defer g_1mo.deinit(gpa);
@@ -80,6 +95,8 @@ pub fn ao2mo_oovv(comptime T: type, g_oovv: anytype, g_ao: anytype, C: anytype, 
     for (0..N) |mu| for (0..nvir) |a| {
         C_vir.set(mu, a, C.at(mu, nocc + a));
     };
+
+    if (comptime !isDualTensor(@TypeOf(g_ao))) return quarterTransform(T, g_oovv, g_ao, .{ C_occ, C_occ, C_vir, C_vir }, gpa);
 
     var g_1mo = try @TypeOf(g_ao).init(.{ nocc, N, N, N }, gpa);
     defer g_1mo.deinit(gpa);
@@ -180,7 +197,7 @@ pub fn b2ms(comptime T: type, g_ms: anytype, B_mo: anytype, gpa: Allocator) !voi
 
     gemm(T, &G, M, M, 1, 0, false, true);
 
-    scatterSpatialToSpin(g_ms, G, n);
+    scatterSpatialToSpin(g_ms, PairMatrixView(@TypeOf(G)){ .G = G, .n = n }, n);
 }
 
 /// Computes atomic orbital response matrix from molecular orbital rotations and coefficients using BLAS.
@@ -238,10 +255,7 @@ pub fn transformInts(comptime T: type, mo: anytype, H: anytype, g: anytype, gpa:
         var h_ms = try MatType.initZero(nsp, nsp, gpa);
         errdefer h_ms.deinit(gpa);
 
-        for (0..nmo) |p| for (0..nmo) |q| {
-            h_ms.set(2 * p + 0, 2 * q + 0, h_mo.at(p, q));
-            h_ms.set(2 * p + 1, 2 * q + 1, h_mo.at(p, q));
-        };
+        scatterSpatialToSpin1e(&h_ms, h_mo, nmo);
 
         var g_mo = try TenType.init(.{ nmo, nmo, nmo, nmo }, gpa);
         defer g_mo.deinit(gpa);
@@ -251,16 +265,7 @@ pub fn transformInts(comptime T: type, mo: anytype, H: anytype, g: anytype, gpa:
         var g_ms = try TenType.initZero(.{ nsp, nsp, nsp, nsp }, gpa);
         errdefer g_ms.deinit(gpa);
 
-        for (0..nmo) |p| for (0..nmo) |r| {
-            for (0..nmo) |q| for (0..nmo) |s| {
-                const val = g_mo.at(.{ p, q, r, s });
-
-                g_ms.set(.{ 2 * p + 0, 2 * q + 0, 2 * r + 0, 2 * s + 0 }, val);
-                g_ms.set(.{ 2 * p + 0, 2 * q + 1, 2 * r + 0, 2 * s + 1 }, val);
-                g_ms.set(.{ 2 * p + 1, 2 * q + 0, 2 * r + 1, 2 * s + 0 }, val);
-                g_ms.set(.{ 2 * p + 1, 2 * q + 1, 2 * r + 1, 2 * s + 1 }, val);
-            };
-        };
+        scatterSpatialToSpin(&g_ms, g_mo, nmo);
 
         return .{ h_ms, g_ms };
     }
@@ -301,10 +306,7 @@ pub fn transformIntsRi(comptime T: type, mo: anytype, H: anytype, B: anytype, gp
         var h_ms = try MatType.initZero(nsp, nsp, gpa);
         errdefer h_ms.deinit(gpa);
 
-        for (0..nmo) |p| for (0..nmo) |q| {
-            h_ms.set(2 * p + 0, 2 * q + 0, h_mo.at(p, q));
-            h_ms.set(2 * p + 1, 2 * q + 1, h_mo.at(p, q));
-        };
+        scatterSpatialToSpin1e(&h_ms, h_mo, nmo);
 
         var B_mo = try Ten3Type.initZero(.{ nmo, nmo, naux }, gpa);
         defer B_mo.deinit(gpa);
@@ -402,18 +404,56 @@ fn copyOrbitalBlock(dst: anytype, src: anytype, n: usize, stride: usize, naux: u
     };
 }
 
-/// Scatters spatial two-electron integrals to molecular spin-orbital block components.
-fn scatterSpatialToSpin(g_ms: anytype, G: anytype, n: usize) void {
-    for (0..n) |p| for (0..n) |r| {
-        const pr = p * n + r;
+/// Scatters physicist-ordered spatial integrals <pq|rs> into the same-spin blocks of the spin-orbital tensor.
+pub fn scatterSpatialToSpin(g_ms: anytype, g_mo: anytype, n: usize) void {
+    for (0..n) |p| for (0..n) |r| for (0..n) |q| for (0..n) |s| {
+        const val = g_mo.at(.{ p, q, r, s });
 
-        for (0..n) |q| for (0..n) |s| {
-            const val = G.at(pr, q * n + s);
-
-            g_ms.set(.{ 2 * p + 0, 2 * q + 0, 2 * r + 0, 2 * s + 0 }, val);
-            g_ms.set(.{ 2 * p + 0, 2 * q + 1, 2 * r + 0, 2 * s + 1 }, val);
-            g_ms.set(.{ 2 * p + 1, 2 * q + 0, 2 * r + 1, 2 * s + 0 }, val);
-            g_ms.set(.{ 2 * p + 1, 2 * q + 1, 2 * r + 1, 2 * s + 1 }, val);
-        };
+        g_ms.set(.{ 2 * p + 0, 2 * q + 0, 2 * r + 0, 2 * s + 0 }, val);
+        g_ms.set(.{ 2 * p + 0, 2 * q + 1, 2 * r + 0, 2 * s + 1 }, val);
+        g_ms.set(.{ 2 * p + 1, 2 * q + 0, 2 * r + 1, 2 * s + 0 }, val);
+        g_ms.set(.{ 2 * p + 1, 2 * q + 1, 2 * r + 1, 2 * s + 1 }, val);
     };
+}
+
+/// Scatters a spatial one-electron matrix into the alpha-alpha and beta-beta blocks of the spin-orbital matrix.
+pub fn scatterSpatialToSpin1e(h_ms: anytype, h_mo: anytype, n: usize) void {
+    for (0..n) |p| for (0..n) |q| {
+        h_ms.set(2 * p + 0, 2 * q + 0, h_mo.at(p, q));
+        h_ms.set(2 * p + 1, 2 * q + 1, h_mo.at(p, q));
+    };
+}
+
+/// Transforms (mn|ls) to (ij|ab) by four quarter transformations: flat GEMMs over the outer indices and per-slice GEMMs inside.
+fn quarterTransform(comptime T: type, g_out: anytype, g_ao: Tensor(T, 4), C: [4]Matrix(T), gpa: Allocator) !void {
+    const N, const m0, const m1, const m2 = .{ g_ao.shape[0], C[0].ncol(), C[1].ncol(), C[2].ncol() };
+
+    var g_1 = try Tensor(T, 4).init(.{ m0, N, N, N }, gpa);
+    defer g_1.deinit(gpa);
+
+    var g_2 = try Tensor(T, 4).init(.{ m0, m1, N, N }, gpa);
+    defer g_2.deinit(gpa);
+
+    var g_3 = try Tensor(T, 4).init(.{ m0, m1, m2, N }, gpa);
+    defer g_3.deinit(gpa);
+
+    var g_1_mat = g_1.matrixView(m0, N * N * N);
+
+    gemm(T, &g_1_mat, C[0], g_ao.matrixView(N, N * N * N), 1, 0, true, false);
+
+    for (0..m0) |i| {
+        var out = Matrix(T).fromSlice(m1, N * N, g_2.data[i * m1 * N * N ..][0 .. m1 * N * N]);
+
+        gemm(T, &out, C[1], Matrix(T).fromSlice(N, N * N, g_1.data[i * N * N * N ..][0 .. N * N * N]), 1, 0, true, false);
+    }
+
+    for (0..m0 * m1) |ij| {
+        var out = Matrix(T).fromSlice(m2, N, g_3.data[ij * m2 * N ..][0 .. m2 * N]);
+
+        gemm(T, &out, C[2], Matrix(T).fromSlice(N, N, g_2.data[ij * N * N ..][0 .. N * N]), 1, 0, true, false);
+    }
+
+    var g_out_mat = g_out.matrixView(m0 * m1 * m2, C[3].ncol());
+
+    gemm(T, &g_out_mat, g_3.matrixView(m0 * m1 * m2, N), C[3], 1, 0, false, false);
 }

@@ -28,6 +28,8 @@ const buildOrbitalHessian = @import("casscf_orbital.zig").buildOrbitalHessian;
 const buildStateAveragedActRdm = @import("reduced_density_matrix.zig").buildStateAveragedActRdm;
 const getrf = @import("linear_algebra.zig").getrf;
 const getrs = @import("linear_algebra.zig").getrs;
+const scatterSpatialToSpin = @import("integral_transform.zig").scatterSpatialToSpin;
+const scatterSpatialToSpin1e = @import("integral_transform.zig").scatterSpatialToSpin1e;
 const slater = @import("slater_condon.zig").slater;
 
 /// Computes analytic nuclear gradients of CASSCF state energies using dual number differentiation and CP-MCSCF response.
@@ -197,10 +199,7 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
 
         h_ms.zero();
 
-        for (0..nocc) |p| for (0..nocc) |q| {
-            h_ms.ptr(2 * p + 0, 2 * q + 0).* = h_mo_d.der.at(p, q);
-            h_ms.ptr(2 * p + 1, 2 * q + 1).* = h_mo_d.der.at(p, q);
-        };
+        scatterSpatialToSpin1e(&h_ms, h_mo_d.der, nocc);
 
         if (is_ri) {
             try ao2mo_3c(T, &B_mo_d, try deriv_ws.?.evaluateCoord(hfres.ints, coord, gpa), C_d, gpa);
@@ -213,14 +212,7 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
 
             g_ms.zero();
 
-            for (0..nocc) |p| for (0..nocc) |r| for (0..nocc) |q| for (0..nocc) |s| {
-                const val = g_mo_d.der.at(.{ p, q, r, s });
-
-                g_ms.ptr(.{ 2 * p + 0, 2 * q + 0, 2 * r + 0, 2 * s + 0 }).* = val;
-                g_ms.ptr(.{ 2 * p + 0, 2 * q + 1, 2 * r + 0, 2 * s + 1 }).* = val;
-                g_ms.ptr(.{ 2 * p + 1, 2 * q + 0, 2 * r + 1, 2 * s + 0 }).* = val;
-                g_ms.ptr(.{ 2 * p + 1, 2 * q + 1, 2 * r + 1, 2 * s + 1 }).* = val;
-            };
+            scatterSpatialToSpin(&g_ms, g_mo_d.der, nocc);
         }
 
         var g_ms_der: Tensor(T, 4) = undefined;

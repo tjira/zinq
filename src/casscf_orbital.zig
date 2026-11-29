@@ -24,6 +24,25 @@ pub const CasSpace = struct {
 
     nmo: usize,
 
+    /// Splits nel electrons into a closed-shell core and nact_el active electrons, rejecting spaces that exceed nmo orbitals.
+    pub fn init(nel: usize, nact_el: usize, nact: usize, nmo: usize) !@This() {
+        if (nact_el > nel or (nel - nact_el) % 2 != 0) {
+            std.log.err("ACTIVE ELECTRONS MUST BE LESS THAN OR EQUAL TO TOTAL ELECTRONS WITH CLOSED SHELL CORE", .{});
+
+            return error.InvalidInput;
+        }
+
+        const space: @This() = .{ .ncore = (nel - nact_el) / 2, .nact = nact, .nmo = nmo };
+
+        if (space.nocc() > nmo) {
+            std.log.err("ACTIVE PLUS CORE ORBITALS EXCEED MOLECULAR ORBITAL COUNT", .{});
+
+            return error.InvalidInput;
+        }
+
+        return space;
+    }
+
     /// Returns the total number of occupied spatial orbitals including core and active subspaces.
     pub fn nocc(self: @This()) usize {
         return self.ncore + self.nact;
@@ -111,54 +130,22 @@ pub fn GeneralizedFockRiWorkspace(comptime T: type) type {
             var v_core = try Vector(T).initZero(naux, gpa);
             errdefer v_core.deinit(gpa);
 
-            for (0..space.ncore) |i| for (0..naux) |P| {
-                v_core.ptr(P).* += 2 * B_mo.at(.{ i, i, P });
-            };
+            accumulateCoreAux(T, &v_core, B_mo, space.ncore);
 
             var v_act = try Vector(T).initZero(naux, gpa);
             errdefer v_act.deinit(gpa);
 
-            for (0..nact) |u| for (0..nact) |v| {
-                const val_D = D_act.at(u, v);
-
-                if (val_D == 0) continue;
-
-                const U, const V = .{ space.ncore + u, space.ncore + v };
-
-                for (0..naux) |P| {
-                    v_act.ptr(P).* += val_D * B_mo.at(.{ U, V, P });
-                }
-            };
+            accumulateActiveAux(T, &v_act, B_mo, D_act, space);
 
             var W = try Tensor(T, 3).initZero(.{ nact, space.ncore, naux }, gpa);
             errdefer W.deinit(gpa);
 
-            for (0..nact) |u| for (0..nact) |v| {
-                const val_D = D_act.at(u, v);
-
-                if (val_D == 0) continue;
-
-                const U = space.ncore + u;
-
-                for (0..space.ncore) |j| for (0..naux) |P| {
-                    W.ptr(.{ v, j, P }).* += val_D * B_mo.at(.{ U, j, P });
-                };
-            };
+            accumulateExchangeAux(T, &W, B_mo, D_act, space);
 
             var Q = try Tensor(T, 3).initZero(.{ nact, nact, naux }, gpa);
             errdefer Q.deinit(gpa);
 
-            for (0..nact) |u| for (0..nact) |v| for (0..nact) |w| for (0..nact) |x| {
-                const val_d = d_act.at(.{ u, v, w, x });
-
-                if (val_d == 0) continue;
-
-                const W_idx, const X_idx = .{ space.ncore + w, space.ncore + x };
-
-                for (0..naux) |P| {
-                    Q.ptr(.{ u, v, P }).* += val_d * B_mo.at(.{ W_idx, X_idx, P });
-                }
-            };
+            accumulateRdmAux(T, &Q, B_mo, d_act, space);
 
             return .{ .v_core = v_core, .v_act = v_act, .W = W, .Q = Q };
         }
@@ -171,6 +158,43 @@ pub fn GeneralizedFockRiWorkspace(comptime T: type) type {
             self.Q.deinit(gpa);
 
             self.v_act.deinit(gpa);
+        }
+    };
+}
+
+/// Two-electron integrals differentiated by the orbital rotation generator E_pq - E_qp, evaluated lazily from the unrotated tensor.
+fn RotatedIntegrals(comptime T: type) type {
+    return struct {
+        g: Tensor(T, 4),
+
+        p: usize,
+        q: usize,
+
+        shape: [4]usize,
+
+        /// Returns the rotated element as the sum over index positions of g with p replaced by q, minus g with q replaced by p.
+        pub fn at(self: @This(), idx: [4]usize) T {
+            var sum: T = 0;
+
+            inline for (0..4) |k| {
+                if (idx[k] == self.p) {
+                    var j = idx;
+
+                    j[k] = self.q;
+
+                    sum += self.g.at(j);
+                }
+
+                if (idx[k] == self.q) {
+                    var j = idx;
+
+                    j[k] = self.p;
+
+                    sum -= self.g.at(j);
+                }
+            }
+
+            return sum;
         }
     };
 }
@@ -231,9 +255,7 @@ pub fn buildCoreFock(comptime T: type, F_core: *Matrix(T), h_mo: Matrix(T), two_
     var v_core = try Vector(T).initZero(naux, gpa);
     defer v_core.deinit(gpa);
 
-    for (0..space.ncore) |i| for (0..naux) |P| {
-        v_core.ptr(P).* += 2 * two_e.at(.{ i, i, P });
-    };
+    accumulateCoreAux(T, &v_core, two_e, space.ncore);
 
     for (0..nmo) |p| for (0..nmo) |q| {
         var sum = h_mo.at(p, q);
@@ -390,9 +412,6 @@ pub fn buildOrbitalHessian(comptime T: type, A: *Matrix(T), h_mo: Matrix(T), two
     defer dF_gen.deinit(gpa);
 
     if (two_e.shape.len == 4) {
-        var dg = try Tensor(T, 4).initZero(.{ nmo, nmo, nmo, nmo }, gpa);
-        defer dg.deinit(gpa);
-
         for (pairs, 0..) |pair_j, j| {
             const p, const q = .{ pair_j.p, pair_j.q };
 
@@ -405,23 +424,7 @@ pub fn buildOrbitalHessian(comptime T: type, A: *Matrix(T), h_mo: Matrix(T), two
                 dh.ptr(idx, q).* -= h_mo.at(idx, p);
             }
 
-            @memset(dg.data, 0);
-
-            for (0..nmo) |idx_a| for (0..nmo) |idx_b| for (0..nmo) |idx_c| {
-                dg.ptr(.{ p, idx_a, idx_b, idx_c }).* += two_e.at(.{ q, idx_a, idx_b, idx_c });
-                dg.ptr(.{ q, idx_a, idx_b, idx_c }).* -= two_e.at(.{ p, idx_a, idx_b, idx_c });
-
-                dg.ptr(.{ idx_a, p, idx_b, idx_c }).* += two_e.at(.{ idx_a, q, idx_b, idx_c });
-                dg.ptr(.{ idx_a, q, idx_b, idx_c }).* -= two_e.at(.{ idx_a, p, idx_b, idx_c });
-
-                dg.ptr(.{ idx_a, idx_b, p, idx_c }).* += two_e.at(.{ idx_a, idx_b, q, idx_c });
-                dg.ptr(.{ idx_a, idx_b, q, idx_c }).* -= two_e.at(.{ idx_a, idx_b, p, idx_c });
-
-                dg.ptr(.{ idx_a, idx_b, idx_c, p }).* += two_e.at(.{ idx_a, idx_b, idx_c, q });
-                dg.ptr(.{ idx_a, idx_b, idx_c, q }).* -= two_e.at(.{ idx_a, idx_b, idx_c, p });
-            };
-
-            @memset(dF_gen.data, 0);
+            const dg = RotatedIntegrals(T){ .g = two_e, .p = p, .q = q, .shape = two_e.shape };
 
             try buildGeneralizedFock(T, &dF_gen, dh, dg, D_act, d_act, space, gpa);
 
@@ -556,7 +559,7 @@ pub fn computeOrbitalGradient(comptime T: type, g_orb: *Matrix(T), F_gen: Matrix
 }
 
 /// Constructs active subspace columns of the generalized Fock matrix from active 1- and 2-RDM contractions.
-fn buildActColumns(comptime T: type, F_gen: *Matrix(T), F_core: Matrix(T), g_mo: Tensor(T, 4), D_act: Matrix(T), d_act: Tensor(T, 4), space: CasSpace) void {
+fn buildActColumns(comptime T: type, F_gen: *Matrix(T), F_core: Matrix(T), g_mo: anytype, D_act: Matrix(T), d_act: Tensor(T, 4), space: CasSpace) void {
     const nmo, const nact = .{ space.nmo, space.nact };
 
     for (0..nmo) |p| for (0..nact) |u| {
@@ -585,17 +588,7 @@ fn buildActColumnsRi(comptime T: type, F_gen: *Matrix(T), F_core: Matrix(T), B_m
     var Q_aux = try Tensor(T, 3).initZero(.{ nact, nact, naux }, gpa);
     defer Q_aux.deinit(gpa);
 
-    for (0..nact) |u| for (0..nact) |v| for (0..nact) |w| for (0..nact) |x| {
-        const val_d = d_act.at(.{ u, v, w, x });
-
-        if (val_d == 0) continue;
-
-        const W, const X = .{ space.ncore + w, space.ncore + x };
-
-        for (0..naux) |P| {
-            Q_aux.ptr(.{ u, v, P }).* += val_d * B_mo.at(.{ W, X, P });
-        }
-    };
+    accumulateRdmAux(T, &Q_aux, B_mo, d_act, space);
 
     for (0..nmo) |p| for (0..nact) |u| {
         const U, var sum: T = .{ space.ncore + u, 0 };
@@ -613,7 +606,7 @@ fn buildActColumnsRi(comptime T: type, F_gen: *Matrix(T), F_core: Matrix(T), B_m
 }
 
 /// Constructs core subspace columns of the generalized Fock matrix from active 1-RDM contractions.
-fn buildCoreColumns(comptime T: type, F_gen: *Matrix(T), F_core: Matrix(T), g_mo: Tensor(T, 4), D_act: Matrix(T), space: CasSpace) void {
+fn buildCoreColumns(comptime T: type, F_gen: *Matrix(T), F_core: Matrix(T), g_mo: anytype, D_act: Matrix(T), space: CasSpace) void {
     const nmo, const nact = .{ space.nmo, space.nact };
 
     for (0..nmo) |p| for (0..space.ncore) |j| {
@@ -638,32 +631,12 @@ fn buildCoreColumnsRi(comptime T: type, F_gen: *Matrix(T), F_core: Matrix(T), B_
     var v_act = try Vector(T).initZero(naux, gpa);
     defer v_act.deinit(gpa);
 
-    for (0..nact) |u| for (0..nact) |v| {
-        const val_D = D_act.at(u, v);
-
-        if (val_D == 0) continue;
-
-        const U, const V = .{ space.ncore + u, space.ncore + v };
-
-        for (0..naux) |P| {
-            v_act.ptr(P).* += val_D * B_mo.at(.{ U, V, P });
-        }
-    };
+    accumulateActiveAux(T, &v_act, B_mo, D_act, space);
 
     var W = try Tensor(T, 3).initZero(.{ nact, space.ncore, naux }, gpa);
     defer W.deinit(gpa);
 
-    for (0..nact) |u| for (0..nact) |v| {
-        const val_D = D_act.at(u, v);
-
-        if (val_D == 0) continue;
-
-        const U = space.ncore + u;
-
-        for (0..space.ncore) |j| for (0..naux) |P| {
-            W.ptr(.{ v, j, P }).* += val_D * B_mo.at(.{ U, j, P });
-        };
-    };
+    accumulateExchangeAux(T, &W, B_mo, D_act, space);
 
     for (0..nmo) |p| for (0..space.ncore) |j| {
         var sum = F_core.at(p, j);
@@ -723,9 +696,7 @@ fn buildCoreFockDerivRi(comptime T: type, dF_core: *Matrix(T), dh: Matrix(T), b:
     var dv_core = try Vector(T).initZero(naux, gpa);
     defer dv_core.deinit(gpa);
 
-    for (0..space.ncore) |i| for (0..naux) |P| {
-        dv_core.ptr(P).* += 2 * dB_mo.at(.{ i, i, P });
-    };
+    accumulateCoreAux(T, &dv_core, dB_mo, space.ncore);
 
     for (0..nmo) |p| for (0..nmo) |q| {
         var sum = dh.at(p, q);
@@ -753,32 +724,12 @@ fn buildCoreColumnsDerivRi(comptime T: type, dF: *Matrix(T), dF_core: Matrix(T),
     var dv_act = try Vector(T).initZero(naux, gpa);
     defer dv_act.deinit(gpa);
 
-    for (0..nact) |u| for (0..nact) |v| {
-        const val_D = D_act.at(u, v);
-
-        if (val_D == 0) continue;
-
-        const U, const V = .{ sp.ncore + u, sp.ncore + v };
-
-        for (0..naux) |P| {
-            dv_act.ptr(P).* += val_D * dB_mo.at(.{ U, V, P });
-        }
-    };
+    accumulateActiveAux(T, &dv_act, dB_mo, D_act, sp);
 
     var dW = try Tensor(T, 3).initZero(.{ nact, sp.ncore, naux }, gpa);
     defer dW.deinit(gpa);
 
-    for (0..nact) |u| for (0..nact) |v| {
-        const val_D = D_act.at(u, v);
-
-        if (val_D == 0) continue;
-
-        const U = sp.ncore + u;
-
-        for (0..sp.ncore) |j| for (0..naux) |P| {
-            dW.ptr(.{ v, j, P }).* += val_D * dB_mo.at(.{ U, j, P });
-        };
-    };
+    accumulateExchangeAux(T, &dW, dB_mo, D_act, sp);
 
     for (0..nmo) |p| for (0..sp.ncore) |j| {
         var sum = dF_core.at(p, j);
@@ -806,17 +757,7 @@ fn buildActColumnsDerivRi(comptime T: type, dF: *Matrix(T), dF_core: Matrix(T), 
     var dQ_aux = try Tensor(T, 3).initZero(.{ nact, nact, naux }, gpa);
     defer dQ_aux.deinit(gpa);
 
-    for (0..nact) |u| for (0..nact) |v| for (0..nact) |w| for (0..nact) |x| {
-        const val_d = d_act.at(.{ u, v, w, x });
-
-        if (val_d == 0) continue;
-
-        const W_idx, const X_idx = .{ space.ncore + w, space.ncore + x };
-
-        for (0..naux) |P| {
-            dQ_aux.ptr(.{ u, v, P }).* += val_d * dB_mo.at(.{ W_idx, X_idx, P });
-        }
-    };
+    accumulateRdmAux(T, &dQ_aux, dB_mo, d_act, space);
 
     for (0..nmo) |p| for (0..nact) |u| {
         const U, var sum: T = .{ space.ncore + u, 0 };
@@ -832,5 +773,53 @@ fn buildActColumnsDerivRi(comptime T: type, dF: *Matrix(T), dF_core: Matrix(T), 
         };
 
         dF.ptr(p, U).* = sum;
+    };
+}
+
+/// Accumulates the closed-shell core density fitted onto the auxiliary basis, v_P += 2 sum_i B_iiP.
+fn accumulateCoreAux(comptime T: type, v: *Vector(T), B: Tensor(T, 3), ncore: usize) void {
+    for (0..ncore) |i| for (0..v.shape[0]) |P| {
+        v.ptr(P).* += 2 * B.at(.{ i, i, P });
+    };
+}
+
+/// Accumulates the active 1-RDM fitted onto the auxiliary basis, v_P += sum_uv D_uv B_UVP.
+fn accumulateActiveAux(comptime T: type, v: *Vector(T), B: Tensor(T, 3), D_act: Matrix(T), space: CasSpace) void {
+    for (0..space.nact) |u| for (0..space.nact) |w| {
+        const val_D = D_act.at(u, w);
+
+        if (val_D == 0) continue;
+
+        for (0..v.shape[0]) |P| {
+            v.ptr(P).* += val_D * B.at(.{ space.ncore + u, space.ncore + w, P });
+        }
+    };
+}
+
+/// Accumulates the active-core exchange intermediate, W_vjP += sum_u D_uv B_UjP.
+fn accumulateExchangeAux(comptime T: type, W: *Tensor(T, 3), B: Tensor(T, 3), D_act: Matrix(T), space: CasSpace) void {
+    for (0..space.nact) |u| for (0..space.nact) |v| {
+        const val_D = D_act.at(u, v);
+
+        if (val_D == 0) continue;
+
+        for (0..space.ncore) |j| for (0..W.shape[2]) |P| {
+            W.ptr(.{ v, j, P }).* += val_D * B.at(.{ space.ncore + u, j, P });
+        };
+    };
+}
+
+/// Accumulates the active 2-RDM contracted with fitting integrals, Q_uvP += sum_wx d_uvwx B_WXP.
+fn accumulateRdmAux(comptime T: type, Q: *Tensor(T, 3), B: Tensor(T, 3), d_act: Tensor(T, 4), space: CasSpace) void {
+    const nact = space.nact;
+
+    for (0..nact) |u| for (0..nact) |v| for (0..nact) |w| for (0..nact) |x| {
+        const val_d = d_act.at(.{ u, v, w, x });
+
+        if (val_d == 0) continue;
+
+        for (0..Q.shape[2]) |P| {
+            Q.ptr(.{ u, v, P }).* += val_d * B.at(.{ space.ncore + w, space.ncore + x, P });
+        }
     };
 }
