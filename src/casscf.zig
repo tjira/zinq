@@ -8,6 +8,7 @@ const Allocator = std.mem.Allocator;
 
 const CasSpace = @import("casscf_orbital.zig").CasSpace;
 const CasState = @import("casscf_orbital.zig").CasState;
+const CubeWrite = @import("cube.zig").CubeWrite;
 const FrequencyOptions = @import("frequency_analysis.zig").Options;
 const HartreeFockOptions = @import("hartree_fock.zig").Options;
 const HartreeFockResult = @import("hartree_fock.zig").Result;
@@ -102,6 +103,7 @@ const NacvNumericOptions = struct {
 
 /// Output file destinations for CASSCF geometry, gradients, Hessians, NACV, and orbitals.
 const Write = struct {
+    cube: CubeWrite = .{},
     geometry: ?[]const u8 = null,
     gradient: ?[]const u8 = null,
     hessian: ?[]const u8 = null,

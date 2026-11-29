@@ -19,10 +19,11 @@ struct FileDialogSpec {
 };
 
 static constexpr FileDialogSpec kDialogs[] = {
-    { "xyz",             "Open Molecular Structure / Trajectory", ".xyz,.*", nullptr,          ImGuiFileDialogFlags_None             },
-    { "screenshot",      "Save Molecular View Screenshot",        ".png",    "screenshot.png", ImGuiFileDialogFlags_ConfirmOverwrite },
-    { "save_geometry",   "Save Molecular Geometry",               ".xyz",    "geometry.xyz",   ImGuiFileDialogFlags_ConfirmOverwrite },
-    { "save_trajectory", "Save Molecular Trajectory",             ".xyz",    "trajectory.xyz", ImGuiFileDialogFlags_ConfirmOverwrite },
+    { "xyz",             "Open Structure / Trajectory / Cube", ".xyz,.cube,.*", nullptr,          ImGuiFileDialogFlags_None             },
+    { "screenshot",      "Save Molecular View Screenshot",     ".png",          "screenshot.png", ImGuiFileDialogFlags_ConfirmOverwrite },
+    { "save_geometry",   "Save Molecular Geometry",            ".xyz",          "geometry.xyz",   ImGuiFileDialogFlags_ConfirmOverwrite },
+    { "save_trajectory", "Save Molecular Trajectory",          ".xyz",          "trajectory.xyz", ImGuiFileDialogFlags_ConfirmOverwrite },
+    { "cube",            "Load Orbital / Density Cube",        ".cube,.*",      nullptr,          ImGuiFileDialogFlags_None             },
 };
 
 ViewerGui::~ViewerGui() {
@@ -372,10 +373,73 @@ void ViewerGui::renderControls(ViewerState& state) {
             ImGui::Text("Target: (%.2f, %.2f, %.2f)", state.camera.target.x, state.camera.target.y, state.camera.target.z);
         }
 
-        renderSelectionInspector(state);
+        renderOrbitalControls(state); renderSelectionInspector(state);
     }
 
     ImGui::End();
+}
+
+void ViewerGui::renderOrbitalControls(ViewerState& state) {
+    if (!ImGui::CollapsingHeader("Orbitals & Surfaces", ImGuiTreeNodeFlags_DefaultOpen)) return;
+
+    bool has_cube = !state.cube.empty();
+
+    float btn_w = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+
+    if (ImGui::Button("Load Cube (.cube)", ImVec2(btn_w, 0.0f))) openDialog(FileDialogKind::OpenCube);
+
+    ImGui::SameLine();
+
+    if (!has_cube) ImGui::BeginDisabled();
+
+    if (ImGui::Button("Clear Cube", ImVec2(btn_w, 0.0f))) state.clearCube();
+
+    if (!has_cube) {
+        ImGui::EndDisabled();
+
+        ImGui::TextDisabled("No volumetric cube loaded");
+
+        return;
+    }
+
+    ImGui::Checkbox("Show Orbital (O)", &state.show_orbital);
+
+    int nfields = static_cast<int>(state.cube.fields.size());
+
+    if (nfields > 0) {
+        const char* preview = state.cube.fields[state.active_cube_field].label.c_str();
+
+        if (ImGui::BeginCombo("Active Field", preview)) {
+            for (int k = 0; k < nfields; ++k) {
+                bool selected = (k == state.active_cube_field);
+
+                if (ImGui::Selectable(state.cube.fields[k].label.c_str(), selected)) {
+                    state.active_cube_field = k; state.orbital_mesh_dirty = true;
+                }
+
+                if (selected) ImGui::SetItemDefaultFocus();
+            }
+
+            ImGui::EndCombo();
+        }
+
+        if (nfields > 1) {
+            if (ImGui::Button(" < Prev MO ")) state.stepCubeField(-1);
+
+            ImGui::SameLine();
+
+            if (ImGui::Button(" Next MO > ")) state.stepCubeField(1);
+        }
+    }
+
+    if (ImGui::SliderFloat("Isovalue", &state.orbital_isovalue, 0.002f, 0.200f, "%.4f")) {
+        state.orbital_mesh_dirty = true;
+    }
+
+    ImGui::SliderFloat("Opacity", &state.orbital_opacity, 0.05f, 1.00f, "%.2f");
+
+    ImGui::ColorEdit3("Positive Lobe", &state.pos_lobe_color.x);
+    ImGui::ColorEdit3("Negative Lobe", &state.neg_lobe_color.x);
 }
 
 void ViewerGui::renderFileDialogs(ViewerState& state) {
@@ -391,10 +455,11 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
                 std::string path = ImGuiFileDialog::Instance()->GetFilePathName();
 
                 switch (static_cast<FileDialogKind>(i)) {
-                    case FileDialogKind::Open:           state.loadTrajectory(path);           break;
+                    case FileDialogKind::Open:           state.loadFile(path);                 break;
                     case FileDialogKind::Screenshot:     state.pending_screenshot_path = path; break;
                     case FileDialogKind::SaveGeometry:   state.saveGeometry(path);             break;
                     case FileDialogKind::SaveTrajectory: state.saveTrajectory(path);           break;
+                    case FileDialogKind::OpenCube:       state.loadCube(path);                 break;
                 }
             }
 

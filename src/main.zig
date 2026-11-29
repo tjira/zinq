@@ -15,6 +15,7 @@ pub const classical_dynamics = @import("classical_dynamics.zig");
 pub const classical_forces = @import("classical_forces.zig");
 pub const configuration_interaction = @import("configuration_interaction.zig");
 pub const constants = @import("constants.zig");
+pub const cube = @import("cube.zig");
 pub const density_functional_theory = @import("density_functional_theory.zig");
 pub const determinant = @import("determinant.zig");
 pub const diis = @import("diis.zig");

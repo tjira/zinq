@@ -644,6 +644,8 @@ Trajectory Trajectory::Load(const std::string& filename, float tolerance, float 
     if (!traj.geoms.empty()) {
         vec3 offset = -traj.geoms[0].getCenter();
 
+        traj.center_offset = offset;
+
         for (auto& g : traj.geoms) {
             g.moveBy(offset);
             g.saveInitialPositions();
@@ -653,6 +655,21 @@ Trajectory Trajectory::Load(const std::string& filename, float tolerance, float 
 
         traj.resetClock();
     }
+
+    return traj;
+}
+
+/// Wraps a single pre-centered molecular geometry into a single-frame trajectory with connectivity.
+Trajectory Trajectory::FromGeometry(Geometry geom, const vec3& offset, float tolerance, float bond_size, BondStyle bond_style) {
+    Trajectory traj;
+
+    traj.center_offset = offset;
+
+    geom.rebind(tolerance, bond_size, bond_style);
+
+    traj.geoms.push_back(std::move(geom));
+
+    traj.resetClock();
 
     return traj;
 }
@@ -731,6 +748,8 @@ Geometry* Trajectory::ensureCurrentGeometry() {
 /// Removes all geometry frames and resets trajectory playback state to an empty timeline.
 void Trajectory::clear() {
     geoms.clear();
+
+    center_offset = vec3(0.0f);
 
     frame = 0; paused = false; direction = 1;
 

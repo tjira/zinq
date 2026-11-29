@@ -81,6 +81,7 @@ uniform float      u_fog_start;
 uniform float        u_fog_end;
 uniform float   u_fog_strength;
 uniform vec3        u_bg_color;
+uniform float          u_alpha;
 
 out vec4 o_color;
 
@@ -136,7 +137,7 @@ void main() {
         color = mix(color, toLinear(u_bg_color), fog_t);
     }
 
-    o_color = vec4(toSrgb(color), 1.0);
+    o_color = vec4(toSrgb(color), u_alpha);
 }
 )";
 
@@ -155,6 +156,7 @@ void main() {
 /// Manages GLFW window and context lifecycle with automated resource reclamation.
 struct WindowContext {
     GLFWwindow* window = nullptr;
+    bool glfw_ready    =   false;
 
     /// Releases GLFW window resources and shuts down the GLFW subsystem.
     ~WindowContext() {
@@ -162,7 +164,7 @@ struct WindowContext {
             glfwSetWindowUserPointer(window, nullptr); glfwDestroyWindow(window);
         }
 
-        glfwTerminate();
+        if (glfw_ready) glfwTerminate();
     }
 };
 
@@ -475,18 +477,7 @@ static void resizeCallback(GLFWwindow* window, int width, int height) {
     }
 }
 
-/// Checks whether a file path ends with the .xyz extension case-insensitively.
-static bool hasXyzExtension(const std::string& path) {
-    if (path.size() < 4) return false;
-
-    std::string ext = path.substr(path.size() - 4);
-
-    for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-
-    return ext == ".xyz";
-}
-
-/// Handles OS file drag-and-drop events onto the viewport window to load XYZ structures or trajectories.
+/// Handles OS file drag-and-drop events onto the viewport window to load XYZ or cube files.
 static void dropCallback(GLFWwindow* window, int path_count, const char* paths[]) {
     auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window));
 
@@ -497,8 +488,8 @@ static void dropCallback(GLFWwindow* window, int path_count, const char* paths[]
 
         std::string path(paths[i]);
 
-        if (hasXyzExtension(path)) {
-            if (state->loadTrajectory(path)) {
+        if (ViewerState::hasExtension(path, ".xyz") || ViewerState::hasExtension(path, ".cube")) {
+            if (state->loadFile(path)) {
                 state->gui.closeDialog(); state->updateTitle(window);
             }
 
@@ -507,7 +498,7 @@ static void dropCallback(GLFWwindow* window, int path_count, const char* paths[]
     }
 
     if (paths[0]) {
-        std::cerr << "DROPPED FILE '" << paths[0] << "' IS NOT AN XYZ STRUCTURE FILE" << std::endl;
+        std::cerr << "DROPPED FILE '" << paths[0] << "' IS NOT AN XYZ OR CUBE FILE" << std::endl;
     }
 }
 
@@ -624,6 +615,12 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
             state->show_atom_labels = !state->show_atom_labels; break;
         case GLFW_KEY_M:
             state->show_measurements_3d = !state->show_measurements_3d; break;
+        case GLFW_KEY_O:
+            state->show_orbital = !state->show_orbital; break;
+        case GLFW_KEY_LEFT_BRACKET:
+            state->stepCubeField(-1); break;
+        case GLFW_KEY_RIGHT_BRACKET:
+            state->stepCubeField(1); break;
         case GLFW_KEY_TAB:
             if (shift) {
                 state->bond_style = static_cast<BondStyle>((static_cast<int>(state->bond_style) + 1) % 3);
@@ -730,6 +727,7 @@ static void setUniforms(const Shader& shader, const ViewerState& state, int view
     shader.set("u_fog_end",      fog_end           );
     shader.set("u_fog_strength", state.depth_cueing);
     shader.set("u_bg_color",     state.bg_color    );
+    shader.set("u_alpha",        1.0f              );
 }
 
 /// Renders highlighted outline halos around selected atoms using depth-tested and back-to-front ordered stencil passes.
@@ -809,6 +807,35 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
     }
 }
 
+/// Renders translucent positive and negative orbital isosurface meshes in back-then-front passes.
+static void renderOrbitalSurfaces(const RenderPipeline& pipe, const ViewerState& state) {
+    if (!state.show_orbital || state.cube.empty()) return;
+
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    glDepthMask(GL_FALSE);
+
+    pipe.shader.use();
+
+    pipe.shader.set("u_alpha", state.orbital_opacity);
+
+    InstanceData pos_inst = { mat4(1.0f), state.pos_lobe_color, state.pos_lobe_color };
+    InstanceData neg_inst = { mat4(1.0f), state.neg_lobe_color, state.neg_lobe_color };
+
+    for (unsigned int face : { GL_FRONT, GL_BACK }) {
+        glCullFace(face);
+
+        state.pos_lobe_mesh.renderInstanced(&pos_inst, 1);
+        state.neg_lobe_mesh.renderInstanced(&neg_inst, 1);
+    }
+
+    glCullFace(GL_BACK); glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+
+    if (state.style == ViewStyle::Wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+}
+
 /// Executes the 3D molecular geometry, bond, and selection-outline render pass for a target viewport.
 static void renderMolecularScene(const RenderPipeline& pipe, const ViewerState& state, int view_w, int view_h) {
     vec3 bg = state.bg_color; float alpha = state.transparent_bg ? 0.0f : 1.0f;
@@ -830,6 +857,8 @@ static void renderMolecularScene(const RenderPipeline& pipe, const ViewerState& 
     }
 
     renderSelectionOutlines(pipe.sphere, pipe.outline_shader, state, view_w, view_h);
+
+    renderOrbitalSurfaces(pipe, state);
 }
 
 /// Computes target screenshot pixel dimensions from framebuffer size, scale factor, and GPU renderbuffer limits.
@@ -890,13 +919,16 @@ static bool captureScaledScreenshot(const RenderPipeline& pipe, const ViewerStat
 extern "C" {
     /// Opens an interactive OpenGL viewport rendering the molecular system or trajectory at the given file path.
     bool viewer_open_window(const char *filename) {
+        WindowContext ctx;
         ViewerState state;
 
-        if (filename && filename[0] != '\0' && !state.loadTrajectory(filename)) {
+        if (filename && filename[0] != '\0' && !state.loadFile(filename)) {
             return false;
         }
 
         if (!glfwInit()) return false;
+
+        ctx.glfw_ready = true;
 
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
@@ -908,8 +940,6 @@ extern "C" {
 #ifdef __APPLE__
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
-
-        WindowContext ctx;
 
         ctx.window = glfwCreateWindow(state.width, state.height, "Zinq Viewer", nullptr, nullptr);
 
@@ -941,6 +971,8 @@ extern "C" {
                   << "  G                     TOGGLE GRADIENT BONDS\n"
                   << "  L                     TOGGLE GLOBAL ATOM LABELS\n"
                   << "  M                     TOGGLE 3D MEASUREMENTS\n"
+                  << "  O                     TOGGLE ORBITAL SURFACE\n"
+                  << "  [ / ]                 PREVIOUS / NEXT ORBITAL\n"
                   << "  C                     CLEAR ATOM SELECTION\n"
                   << "  Delete / Backspace    DELETE SELECTED ATOMS\n"
                   << "  Ctrl+Z                UNDO GEOMETRY EDIT\n"
@@ -997,6 +1029,8 @@ extern "C" {
 
                 state.mesh_dirty = false;
             }
+
+            if (state.orbital_mesh_dirty) state.rebuildOrbitalMeshes();
 
             RenderPipeline pipe{ sphere_mesh, cylinder_mesh, shader, outline_shader };
 

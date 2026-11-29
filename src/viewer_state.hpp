@@ -1,6 +1,8 @@
 #pragma once
 
+#include "viewer_cube.hpp"
 #include "viewer_gui.hpp"
+#include "viewer_isosurface.hpp"
 #include "viewer_math.hpp"
 #include "viewer_ptable.hpp"
 #include "viewer_trajectory.hpp"
@@ -8,6 +10,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -225,6 +228,22 @@ struct ViewerState {
 
     Trajectory trajectory;
 
+    CubeData cube;
+
+    Mesh pos_lobe_mesh;
+    Mesh neg_lobe_mesh;
+
+    bool show_orbital       =  true;
+    bool orbital_mesh_dirty = false;
+
+    int active_cube_field = 0;
+
+    float orbital_isovalue = 0.03f;
+    float orbital_opacity  = 0.55f;
+
+    vec3 pos_lobe_color = vec3(0.23f, 0.53f, 1.00f);
+    vec3 neg_lobe_color = vec3(1.00f, 0.30f, 0.43f);
+
     ViewerGui gui;
 
     int   last_reported_frame =    -1;
@@ -282,7 +301,77 @@ struct ViewerState {
         return { getEffectiveAtomScale(), getFixedAtomRadius(), style != ViewStyle::SpaceFilling, gradient_bonds, bond_color };
     }
 
-    /// Loads a new molecular trajectory from disk, recenters the viewport, and recalculates orbital bounding radius.
+    /// Checks whether a file path ends with the given extension case-insensitively.
+    static bool hasExtension(const std::string& path, const std::string& ext) {
+        if (path.size() < ext.size()) return false;
+
+        std::string tail = path.substr(path.size() - ext.size());
+
+        for (char& ch : tail) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+
+        return tail == ext;
+    }
+
+    /// Loads either a Gaussian cube orbital file or an XYZ structure/trajectory based on file extension.
+    bool loadFile(const std::string& new_path) {
+        return hasExtension(new_path, ".cube") ? loadCube(new_path) : loadTrajectory(new_path);
+    }
+
+    /// Loads a Gaussian cube file, initializing geometry if empty or overlaying onto the active structure.
+    bool loadCube(const std::string& cube_path) {
+        CubeData loaded = CubeData::Load(cube_path);
+
+        if (loaded.empty()) return false;
+
+        if (trajectory.empty()) {
+            Geometry geom = loaded.toGeometry();
+
+            vec3 offset = -geom.getCenter();
+
+            geom.moveBy(offset); geom.saveInitialPositions();
+
+            trajectory = Trajectory::FromGeometry(std::move(geom), offset, bond_tolerance, bond_radius, bond_style);
+
+            loaded.moveBy(offset);
+
+            resetViewportForTrajectory(cube_path);
+        }
+
+        if (!trajectory.empty()) {
+            loaded.moveBy(trajectory.getCenterOffset());
+        }
+
+        cube = std::move(loaded); active_cube_field = 0; show_orbital = true; orbital_mesh_dirty = true;
+
+        return true;
+    }
+
+    /// Clears loaded volumetric cube data and releases orbital isosurface GPU meshes.
+    void clearCube() {
+        cube = CubeData{}; pos_lobe_mesh = Mesh(); neg_lobe_mesh = Mesh();
+
+        active_cube_field = 0; orbital_mesh_dirty = false;
+    }
+
+    /// Rebuilds positive and negative lobe isosurface meshes for the active cube field and isovalue.
+    void rebuildOrbitalMeshes() {
+        buildIsosurfaceMeshes(cube, active_cube_field, orbital_isovalue, pos_lobe_mesh, neg_lobe_mesh);
+
+        orbital_mesh_dirty = false;
+    }
+
+    /// Cycles the active volumetric cube field index by delta with wrap-around.
+    void stepCubeField(int delta) {
+        if (cube.empty()) return;
+
+        int n = static_cast<int>(cube.fields.size());
+
+        active_cube_field = ((active_cube_field + delta) % n + n) % n;
+
+        orbital_mesh_dirty = true;
+    }
+
+    /// Loads a new molecular trajectory from disk, recenters the viewport, and clears previous orbital grids.
     bool loadTrajectory(const std::string& new_path) {
         Trajectory new_traj = Trajectory::Load(new_path, bond_tolerance, bond_radius, bond_style);
 
@@ -294,20 +383,9 @@ struct ViewerState {
 
         trajectory = std::move(new_traj);
 
-        filename = new_path;
+        clearCube();
 
-        float camera_dist = std::max(6.0f, trajectory.getMaxRadius() * 2.5f);
-
-        camera.distance         = camera_dist;
-        camera.initial_distance = camera_dist;
-
-        camera.reset();
-
-        last_reported_frame = -1;
-
-        add_mode = false;
-
-        clearHistory(); clearSelection();
+        resetViewportForTrajectory(new_path);
 
         return true;
     }
@@ -642,6 +720,24 @@ struct ViewerState {
     }
 
 private:
+    /// Resets camera framing, filename, and editing history after loading a molecular structure or cube file.
+    void resetViewportForTrajectory(const std::string& new_path) {
+        filename = new_path;
+
+        float camera_dist = std::max(6.0f, trajectory.getMaxRadius() * 2.5f);
+
+        camera.distance         = camera_dist;
+        camera.initial_distance = camera_dist;
+
+        camera.reset();
+
+        last_reported_frame = -1;
+
+        add_mode = false;
+
+        clearHistory(); clearSelection();
+    }
+
     /// Captures the active trajectory frame atoms and selection indices into a history snapshot.
     HistorySnapshot captureSnapshot() const {
         HistorySnapshot snap;

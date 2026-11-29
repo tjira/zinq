@@ -9,6 +9,7 @@ const Allocator = std.mem.Allocator;
 
 const ChainOfSpheres = @import("chain_of_spheres.zig").ChainOfSpheres;
 const CosxOptions = @import("chain_of_spheres.zig").Options;
+const CubeWrite = @import("cube.zig").CubeWrite;
 const DftPotential = @import("density_functional_theory.zig").DftPotential;
 const Diis = @import("diis.zig").Diis;
 const FrequencyOptions = @import("frequency_analysis.zig").Options;
@@ -131,6 +132,7 @@ const ResponseOptions = struct {
 /// File paths for exporting computed SCF matrices, molecular integrals, and geometries.
 const Write = struct {
     coefficients: ?[]const u8 = null,
+    cube: CubeWrite = .{},
     density: ?[]const u8 = null,
     fock: ?[]const u8 = null,
     geometry: ?[]const u8 = null,

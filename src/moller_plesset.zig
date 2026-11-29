@@ -6,6 +6,7 @@ const cblas = @import("cimport.zig").cblas;
 
 const Allocator = std.mem.Allocator;
 
+const CubeWrite = @import("cube.zig").CubeWrite;
 const DualMatrix = @import("dual.zig").DualMatrix;
 const DualTensor = @import("dual.zig").DualTensor;
 const DualVector = @import("dual.zig").DualVector;
@@ -74,6 +75,7 @@ const HessianNumericOptions = struct {
 
 /// Destination paths for outputting Moller-Plesset geometries, gradients, and Hessians.
 const Write = struct {
+    cube: CubeWrite = .{},
     geometry: ?[]const u8 = null,
     gradient: ?[]const u8 = null,
     hessian: ?[]const u8 = null,

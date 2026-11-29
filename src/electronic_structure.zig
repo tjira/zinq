@@ -22,6 +22,7 @@ const calculateNumericalGradient = @import("nuclear_derivative.zig").calculateNu
 const calculateNumericalHessian = @import("nuclear_derivative.zig").calculateNumericalHessian;
 const calculateNumericalNacv = @import("nuclear_derivative.zig").calculateNumericalNacv;
 const calculateThermochemistry = @import("frequency_analysis.zig").calculateThermochemistry;
+const exportCubes = @import("cube.zig").exportCubes;
 const generateCasDets = @import("determinant.zig").generateCasDets;
 const generateDets = @import("determinant.zig").generateDets;
 const printGeometry = @import("read_write.zig").printGeometry;
@@ -256,7 +257,7 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: anytype, sys: anytype, P
         try evaluateNacvs(T, io, opt, sys, &result, log, gpa);
     }
 
-    try exportOutputs(T, io, opt, sys, result, gpa);
+    try exportOutputs(T, io, opt, sys, result, log, gpa);
 
     return result;
 }
@@ -404,8 +405,8 @@ fn evaluateNacvs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
     result.nacv = nacv;
 }
 
-/// Exports computed molecular geometries, energy gradients, Hessians, and nonadiabatic couplings to disk.
-fn exportOutputs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSystem(T), result: anytype, gpa: Allocator) !void {
+/// Exports computed molecular geometries, energy gradients, Hessians, nonadiabatic couplings, and cubes to disk.
+fn exportOutputs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSystem(T), result: anytype, log: bool, gpa: Allocator) !void {
     if (opt.write.geometry) |fname| {
         try writeXyzFile(T, io, fname, sys.atoms, sys.coors);
     }
@@ -467,6 +468,10 @@ fn exportOutputs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
         if (opt.write.orbitals) |fname| {
             try writeMatrix(T, io, fname, result.C_mo);
         }
+    }
+
+    if (@hasField(@TypeOf(opt.write), "cube")) {
+        try exportCubes(T, io, opt, sys.*, getOrbitals(T, result), getDensity(T, result), log, gpa);
     }
 }
 

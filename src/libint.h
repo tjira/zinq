@@ -88,6 +88,9 @@ void libint_update_coords(SystemData *sys, const double *coords);
 /// Evaluates molecular orbital basis function amplitudes at a Cartesian spatial coordinate.
 void libint_evaluate_basis_v(double *phi, double x, double y, double z, SystemData *sys);
 
+/// Evaluates contracted basis function amplitudes across a 2D Cartesian YZ grid plane in parallel.
+void libint_evaluate_basis_plane(double *phi, double x, double y0, double z0, double step, size_t ny, size_t nz, SystemData *sys, size_t nthreads);
+
 /// Evaluates basis function amplitudes and spatial gradient components at a Cartesian coordinate.
 void libint_evaluate_basis_vg(double *phi, double *dphi_dx, double *dphi_dy, double *dphi_dz, double x, double y, double z, SystemData *sys);
 

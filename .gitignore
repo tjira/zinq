@@ -23,6 +23,7 @@
 /zigcpp
 /zigranlib
 
+/*.cube
 /*.data
 /*.exe
 /*.hdf

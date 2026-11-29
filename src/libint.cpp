@@ -1493,6 +1493,22 @@ extern "C" {
         }
     }
 
+    /// Evaluates contracted basis function amplitudes across a 2D Cartesian YZ grid plane in parallel.
+    void libint_evaluate_basis_plane(double *phi, double x, double y0, double z0, double step, size_t ny, size_t nz, SystemData *sys, size_t nthreads) {
+        if (!sys) return;
+
+        size_t nbf = sys->obs.nbf(); nthreads = std::max<size_t>(1, nthreads);
+
+        #ifdef _OPENMP
+        #pragma omp parallel for schedule(static) num_threads(nthreads)
+        #endif
+        for (size_t idx = 0; idx < ny * nz; idx++) {
+            size_t iy = idx / nz, iz = idx % nz;
+
+            libint_evaluate_basis_v(phi + idx * nbf, x, y0 + iy * step, z0 + iz * step, sys);
+        }
+    }
+
     /// Evaluates basis function amplitudes and spatial gradient components at a Cartesian coordinate.
     void libint_evaluate_basis_vg(double *phi, double *dphi_dx, double *dphi_dy, double *dphi_dz, double x, double y, double z, SystemData *sys) {
         if (!sys) return;

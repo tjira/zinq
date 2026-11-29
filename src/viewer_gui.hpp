@@ -9,7 +9,8 @@ enum class FileDialogKind {
     Open           = 0,
     Screenshot     = 1,
     SaveGeometry   = 2,
-    SaveTrajectory = 3
+    SaveTrajectory = 3,
+    OpenCube       = 4
 };
 
 /// Manages Dear ImGui context lifecycle, HUD overlay rendering, and user parameter bindings for molecular viewing.
@@ -80,6 +81,9 @@ private:
 
     /// Constructs the collapsible selection inspector and detailed measurement section inside the controls panel.
     void renderSelectionInspector(ViewerState& state);
+
+    /// Constructs the collapsible orbital and volumetric cube isosurface controls section.
+    void renderOrbitalControls(ViewerState& state);
 
     /// Renders 3D dashed guides, angle arcs, and metric pills in the viewport for 2 to 4 selected atoms.
     void renderMeasurementOverlays3D(const ViewerState& state, const Geometry& geom);

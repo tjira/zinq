@@ -1419,4 +1419,43 @@ fn checkWriteCalculated(opt: anytype) !void {
             return error.InvalidInput;
         }
     }
+
+    if (comptime @hasField(@TypeOf(opt.write), "cube")) {
+        try checkCubeWrite(opt.write.cube);
+    }
+}
+
+/// Validates Gaussian cube grid spacing, padding, output paths, and orbital index specifications.
+fn checkCubeWrite(cube: anytype) !void {
+    if (cube.spacing <= 0 or std.math.isNan(cube.spacing)) {
+        std.log.err("CUBE GRID SPACING MUST BE GREATER THAN 0", .{});
+
+        return error.InvalidInput;
+    }
+
+    if (cube.padding < 0 or std.math.isNan(cube.padding)) {
+        std.log.err("CUBE GRID PADDING MUST BE NON-NEGATIVE", .{});
+
+        return error.InvalidInput;
+    }
+
+    if (cube.density) |path| if (path.len == 0) {
+        std.log.err("CUBE DENSITY OUTPUT PATH CANNOT BE EMPTY", .{});
+
+        return error.InvalidInput;
+    };
+
+    if (cube.orbitals) |orb| {
+        if (orb.path.len == 0) {
+            std.log.err("CUBE ORBITALS OUTPUT PATH CANNOT BE EMPTY", .{});
+
+            return error.InvalidInput;
+        }
+
+        if (orb.indices) |ids| if (ids.len == 0) {
+            std.log.err("CUBE ORBITAL INDICES LIST CANNOT BE EMPTY", .{});
+
+            return error.InvalidInput;
+        };
+    }
 }

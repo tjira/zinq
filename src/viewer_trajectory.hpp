@@ -142,6 +142,12 @@ public:
     /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
     static Trajectory Load(const std::string& filename, float tolerance = kDefaultBondTolerance, float bond_size = kDefaultBondRadius, BondStyle bond_style = kDefaultBondStyle);
 
+    /// Wraps a single pre-centered molecular geometry into a single-frame trajectory with connectivity.
+    static Trajectory FromGeometry(Geometry geom, const vec3& offset, float tolerance, float bond_size, BondStyle bond_style);
+
+    /// Returns the world-space centering translation applied when the trajectory was loaded.
+    const vec3& getCenterOffset() const { return center_offset; }
+
     /// Checks whether the trajectory contains any geometry frames.
     bool empty() const { return geoms.empty(); }
 
@@ -212,6 +218,8 @@ private:
     std::chrono::high_resolution_clock::time_point timestamp;
 
     std::vector<Geometry> geoms;
+
+    vec3 center_offset = vec3(0.0f);
 
     bool paused = false; float wait_ms = 16.0f; int frame = 0;
 
