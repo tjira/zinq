@@ -85,13 +85,13 @@
 - [ ] Conserve energy for diabatic surface hops (momentum rescaling and frustrated-hop rejection).
 - [ ] Enforce det(P) = +1 (phase-align columns) before the NPI matrix logarithm and handle eigenvalue −1 in logmOrthogonal; remove the dead non-orthogonal logm branch.
 - [ ] Align the Granucci–Persico renormalization and substep application with the documented formula.
-- [ ] Complete the Bragg–Slater radius table beyond argon for DFT and COSX grids.
-- [ ] Catch C++ exceptions at the extern "C" boundary in libint.cpp and exprtk.cpp.
+- [x] Complete the Bragg–Slater radius table beyond argon for DFT and COSX grids.
+- [x] Catch C++ exceptions at the extern "C" boundary in libint.cpp and exprtk.cpp.
 - [ ] Produce a fitted derivative for coulomb_ri_d1 in molecular_integrals (it currently aliases the raw dI).
 - [ ] Avoid materializing the full nmo⁴ rotated integral tensor per orbital pair in buildOrbitalHessian.
 - [ ] Precompute determinant pair differences and phases once for RDMs (all states in one pass), CI gradients, and CASSCF gradients.
 - [ ] Use per-slice GEMMs instead of full N⁴ permutations in ao2mo_2e and ao2mo_oovv.
 - [ ] Fix cache-hostile loop orders in contractFockDerivative, contractGradient, and contractResponseHessian.
-- [ ] Hoist loop invariants and the forward FFT out of the per-dimension loop in flux analysis; hoist per-dimension work out of the lerp corner loop.
+- [x] Hoist loop invariants and the forward FFT out of the per-dimension loop in flux analysis; hoist per-dimension work out of the lerp corner loop.
 - [ ] Deduplicate CASSCF active-space contractions (v_core, v_act, W, Q_aux), spin-orbital integral scattering, CAS validation, PRNG seeding, and matrix powers into shared helpers.
 - [ ] Factor the repeated option parsing in parser.zig into helpers and generate molint flags from the Calculate fields.

@@ -626,8 +626,17 @@ fn File(comptime T: type) type {
         U: Matrix(T),
         ndims: usize,
 
+        /// Largest grid dimensionality for multilinear interpolation, bounded so the 2^n corner count fits in usize.
+        pub const max_ndim = @bitSizeOf(usize) - 1;
+
         /// Reads the potential grid data from the given file path.
         pub fn init(ndims: usize, path: []const u8, io: std.Io, gpa: Allocator) !@This() {
+            if (ndims > max_ndim) {
+                std.log.err("POTENTIAL FILE DIMENSION '{d}' EXCEEDS THE MAXIMUM OF '{d}' INTERPOLATION DIMENSIONS", .{ ndims, max_ndim });
+
+                return error.InvalidInput;
+            }
+
             var U = try readMatrix(T, io, path, gpa);
             errdefer U.deinit(gpa);
 
@@ -651,6 +660,12 @@ fn File(comptime T: type) type {
 
         /// Evaluates the potential via multilinear interpolation of grid values.
         pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
+            if (r.len != self.ndim()) {
+                std.log.err("COORDINATE DIMENSION '{d}' DOES NOT MATCH POTENTIAL FILE DIMENSION '{d}'", .{ r.len, self.ndim() });
+
+                return error.InvalidInput;
+            }
+
             for (0..self.nstate()) |i| for (0..self.nstate()) |j| {
                 const col = i * self.nstate() + j;
 
@@ -1141,40 +1156,45 @@ fn gridSize(npoint: usize, ndim: usize) usize {
     return @intFromFloat(@round(std.math.pow(f64, @floatFromInt(npoint), 1 / @as(f64, @floatFromInt(ndim)))));
 }
 
-/// Performs multilinear interpolation on a rectangular coordinate grid.
+/// Performs multilinear interpolation on a rectangular coordinate grid, bracketing each coordinate once before summing the 2^n corners.
 fn lerp(comptime T: type, comptime U: type, grid: Matrix(T), column: usize, r: []const U) U {
-    std.debug.assert(column < grid.ncol());
+    const nmax = File(T).max_ndim;
+
+    std.debug.assert(column < grid.ncol() and r.len <= nmax);
 
     const size = gridSize(grid.nrow(), r.len);
 
+    var lower: [nmax]usize, var stride: [nmax]usize, var wgh: [nmax]Value(U) = .{ undefined, undefined, undefined };
+
+    for (0..r.len) |k| {
+        stride[k] = std.math.pow(usize, size, r.len - k - 1);
+
+        const r_k = if (comptime isDual(U)) r[k].val else r[k];
+
+        var low: usize, var high: usize, var mid: usize = .{ 0, size, size / 2 };
+
+        while (low < high) : (mid = (low + high) / 2) {
+            if (grid.at(mid * stride[k], k) <= r_k) low = mid + 1 else high = mid;
+        }
+
+        lower[k] = @min(@max(low, 1), size - 1) - 1;
+
+        const x0, const x1 = .{ grid.at(lower[k] * stride[k], k), grid.at((lower[k] + 1) * stride[k], k) };
+
+        wgh[k] = Value(U).init(r[k]).sub(Value(U).fromFloat(x0)).muls(1 / (x1 - x0));
+    }
+
     var result = Value(U).fromFloat(0);
 
-    for (0..@as(usize, 1) << @as(u5, @intCast(r.len))) |i| {
+    for (0..@as(usize, 1) << @as(std.math.Log2Int(usize), @intCast(r.len))) |i| {
         var w, var j: usize = .{ Value(U).fromFloat(1), 0 };
 
         for (0..r.len) |k| {
-            const stride = std.math.pow(usize, size, r.len - k - 1);
+            const use_upper = ((i >> @as(std.math.Log2Int(usize), @intCast(r.len - k - 1))) & 1) == 1;
 
-            var low: usize, var high: usize, var mid: usize = .{ 0, size, size / 2 };
+            const wmul = if (use_upper) wgh[k] else Value(U).fromFloat(1).sub(wgh[k]);
 
-            while (low < high) : (mid = (low + high) / 2) {
-                const r_k = if (comptime isDual(U)) r[k].val else r[k];
-
-                if (grid.at(mid * stride, k) <= r_k) low = mid + 1 else high = mid;
-            }
-
-            const idx = @min(@max(low, 1), size - 1);
-
-            const x0 = grid.at((idx - 1) * stride, k);
-            const x1 = grid.at((idx - 0) * stride, k);
-
-            const wgh = Value(U).init(r[k]).sub(Value(U).fromFloat(x0)).muls(1 / (x1 - x0));
-
-            const use_upper = ((i >> @as(u5, @intCast(r.len - k - 1))) & 1) == 1;
-
-            const wmul = if (use_upper) wgh else Value(U).fromFloat(1).sub(wgh);
-
-            w, j = .{ w.mul(wmul), j + (if (use_upper) idx else idx - 1) * stride };
+            w, j = .{ w.mul(wmul), j + (lower[k] + @intFromBool(use_upper)) * stride[k] };
         }
 
         result = result.add(w.muls(grid.at(j, column)));

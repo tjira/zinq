@@ -3,6 +3,8 @@
 #include <libint2/chemistry/sto3g_atomic_density.h>
 
 #include <array>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 
@@ -15,6 +17,19 @@ inline int omp_get_thread_num() { return 0; }
 struct SystemData {
     std::vector<libint2::Atom> atoms; libint2::BasisSet obs;
 };
+
+/// Reports the in-flight C++ exception and aborts so that no exception ever unwinds through the calling Zig frames.
+[[noreturn]] static void abort_on_exception(const char *name) noexcept {
+    try { throw; } catch (const std::exception &err) {
+        std::fprintf(stderr, "\nLIBINT ROUTINE '%s' FAILED WITH '%s' EXCEPTION\n", name, err.what());
+    }
+
+    catch (...) {
+        std::fprintf(stderr, "\nLIBINT ROUTINE '%s' FAILED WITH AN UNKNOWN EXCEPTION\n", name);
+    }
+
+    std::abort();
+}
 
 /// Parses a Gaussian 94 format basis set stream into Libint shell specifications.
 static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istream& is) {
@@ -141,7 +156,7 @@ extern "C" {
     }
 
     /// Constructs the initial Superposition of Atomic Densities (SAD) guess density matrix.
-    void libint_soad_density(double *D, SystemData *sys) {
+    void libint_soad_density(double *D, SystemData *sys) try {
         if (!sys) return;
 
         size_t nao = sys->obs.nbf();
@@ -161,7 +176,7 @@ extern "C" {
                 D[ao_offset * nao + ao_offset] = occ; ++ao_offset;
             }
         }
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Returns the number of contracted basis functions in the auxiliary basis set.
     size_t libint_aux_nbf(SystemData *sys, const char *aux_basis) {
@@ -191,7 +206,7 @@ extern "C" {
     }
 
     /// Maps each basis function index to its parent atom index in the molecular system.
-    void libint_bf2at(int *map, SystemData *sys) {
+    void libint_bf2at(int *map, SystemData *sys) try {
         if (!sys) return;
 
         auto sh2bf = sys->obs.shell2bf(); auto sh2at = sys->obs.shell2atom(sys->atoms);
@@ -199,10 +214,10 @@ extern "C" {
         for (size_t i = 0; i < sys->obs.size(); i++) for (size_t j = 0; j < sys->obs.at(i).size(); j++) {
             map[sh2bf.at(i) + j] = sh2at.at(i);
         }
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Updates nuclear Cartesian coordinates and recalculates basis shell center origins.
-    void libint_update_coords(SystemData *sys, const double *coords) {
+    void libint_update_coords(SystemData *sys, const double *coords) try {
         if (!sys) return;
 
         auto sh2at = sys->obs.shell2atom(sys->atoms);
@@ -218,7 +233,7 @@ extern "C" {
             const_cast<double&>(sys->obs[i].O[1]) = sys->atoms[sh2at[i]].y;
             const_cast<double&>(sys->obs[i].O[2]) = sys->atoms[sh2at[i]].z;
         }
-    }
+    } catch (...) { abort_on_exception(__func__); }
 }
 
 using DensityList = std::vector<const double *>; using MatrixList = std::vector<std::vector<double>>; using Shells4 = std::array<size_t, 4>;
@@ -411,7 +426,7 @@ extern "C" {
     using namespace libint2;
 
     /// Computes four-center two-electron repulsion integrals stored in physicist order <pr|qs> = (pq|rs).
-    void libint_coulomb(double *I, SystemData *sys, size_t nthreads) {
+    void libint_coulomb(double *I, SystemData *sys, size_t nthreads) try {
         if (!sys) return; size_t n = sys->obs.nbf();
 
         Engine engine(Operator::coulomb, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
@@ -419,10 +434,10 @@ extern "C" {
         for_each_quartet(sys->obs, engine, nthreads, [&](int, const auto &res, const Shells4 &, const Shells4 &b, size_t idx) {
             for_each_image(b, [&](size_t p, size_t q, size_t r, size_t t) { I[((p * n + r) * n + q) * n + t] = res[0][idx]; });
         });
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes first nuclear derivatives of the four-center integrals in physicist order for every Cartesian coordinate.
-    void libint_coulomb_deriv(double *I, SystemData *sys, size_t nthreads) {
+    void libint_coulomb_deriv(double *I, SystemData *sys, size_t nthreads) try {
         if (!sys) return; size_t n = sys->obs.nbf(), n4 = n * n * n * n; auto sh2at = shell_atoms(sys->obs, sys->atoms);
 
         Engine engine(Operator::coulomb, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
@@ -436,10 +451,10 @@ extern "C" {
                 }
             });
         });
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes the restricted Hartree-Fock two-electron Fock contribution J[P] - exch_factor K[P].
-    void libint_fock_rhf(double *F, const double *P, double exch_factor, SystemData *sys, size_t nthreads) {
+    void libint_fock_rhf(double *F, const double *P, double exch_factor, SystemData *sys, size_t nthreads) try {
         if (!sys) return; size_t n = sys->obs.nbf();
 
         std::vector<double> J; MatrixList K;
@@ -449,10 +464,10 @@ extern "C" {
         for (size_t i = 0; i < n; i++) for (size_t j = 0; j < n; j++) {
             F[i * n + j] += 0.5 * (J[i * n + j] + J[j * n + i] + K[0][i * n + j] + K[0][j * n + i]);
         }
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes the generalized Hartree-Fock two-electron Fock contribution including all spin blocks of the exchange.
-    void libint_fock_ghf(double *F, const double *P, double exch_factor, SystemData *sys, size_t nthreads) {
+    void libint_fock_ghf(double *F, const double *P, double exch_factor, SystemData *sys, size_t nthreads) try {
         if (!sys) return; size_t n = sys->obs.nbf(), nsp = 2 * n; auto B = spin_blocks(P, n);
 
         std::vector<double> J; MatrixList K;
@@ -468,19 +483,19 @@ extern "C" {
 
             F[i * nsp + j + n] += K[2][i * n + j]; F[(i + n) * nsp + j] += K[2][j * n + i];
         }
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes the restricted Hartree-Fock two-electron energy gradient with respect to nuclear coordinates.
-    void libint_coulomb_gradient_rhf(double *G, const double *P, double exch_factor, SystemData *sys, size_t nthreads) {
+    void libint_coulomb_gradient_rhf(double *G, const double *P, double exch_factor, SystemData *sys, size_t nthreads) try {
         if (sys) gradient_kernel(G, P, { P }, exch_factor, sys, nthreads);
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes the generalized Hartree-Fock two-electron energy gradient with respect to nuclear coordinates.
-    void libint_coulomb_gradient_ghf(double *G, const double *P, double exch_factor, SystemData *sys, size_t nthreads) {
+    void libint_coulomb_gradient_ghf(double *G, const double *P, double exch_factor, SystemData *sys, size_t nthreads) try {
         if (!sys) return; auto B = spin_blocks(P, sys->obs.nbf());
 
         gradient_kernel(G, B[0].data(), { B[1].data(), B[2].data(), B[3].data(), B[4].data() }, exch_factor, sys, nthreads);
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes one-electron integral matrices of the given operator over a basis set using the shell-pair iterator.
     static void oneelec(double *I, Engine &engine, const BasisSet &obs, size_t nthreads) {
@@ -507,49 +522,49 @@ extern "C" {
     }
 
     /// Computes one-electron kinetic energy integrals over contracted basis functions.
-    void libint_kinetic(double *I, SystemData *sys, size_t nthreads) {
+    void libint_kinetic(double *I, SystemData *sys, size_t nthreads) try {
         if (!sys) return; Engine engine(Operator::kinetic, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
 
         oneelec(I, engine, sys->obs, nthreads);
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes one-electron nuclear attraction integrals over contracted basis functions.
-    void libint_nuclear(double *I, SystemData *sys, size_t nthreads) {
+    void libint_nuclear(double *I, SystemData *sys, size_t nthreads) try {
         if (!sys) return; Engine engine(Operator::nuclear, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
 
         engine.set_params(make_point_charges(sys->atoms)); oneelec(I, engine, sys->obs, nthreads);
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes one-electron overlap integrals between contracted basis functions.
-    void libint_overlap(double *I, SystemData *sys, size_t nthreads) {
+    void libint_overlap(double *I, SystemData *sys, size_t nthreads) try {
         if (!sys) return; Engine engine(Operator::overlap, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
 
         oneelec(I, engine, sys->obs, nthreads);
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes first geometric derivatives of one-electron kinetic energy integrals.
-    void libint_kinetic_deriv(double *I, SystemData *sys, size_t nthreads) {
+    void libint_kinetic_deriv(double *I, SystemData *sys, size_t nthreads) try {
         if (!sys) return; Engine engine(Operator::kinetic, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
 
         oneelec_deriv(I, engine, sys->obs, sys->atoms, nthreads);
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes first geometric derivatives of one-electron nuclear attraction integrals.
-    void libint_nuclear_deriv(double *I, SystemData *sys, size_t nthreads) {
+    void libint_nuclear_deriv(double *I, SystemData *sys, size_t nthreads) try {
         if (!sys) return; Engine engine(Operator::nuclear, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
 
         engine.set_params(make_point_charges(sys->atoms)); oneelec_deriv(I, engine, sys->obs, sys->atoms, nthreads);
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes first geometric derivatives of one-electron overlap integrals.
-    void libint_overlap_deriv(double *I, SystemData *sys, size_t nthreads) {
+    void libint_overlap_deriv(double *I, SystemData *sys, size_t nthreads) try {
         if (!sys) return; Engine engine(Operator::overlap, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
 
         oneelec_deriv(I, engine, sys->obs, sys->atoms, nthreads);
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes the overlap integral matrix between basis sets of two distinct molecular systems.
-    void libint_overlap_2sys(double *I, SystemData *sys1, SystemData *sys2, size_t nthreads) {
+    void libint_overlap_2sys(double *I, SystemData *sys1, SystemData *sys2, size_t nthreads) try {
         if (!sys1 || !sys2) return; size_t n2 = sys2->obs.nbf();
 
         size_t max_prim = std::max(sys1->obs.max_nprim(), sys2->obs.max_nprim());
@@ -561,10 +576,10 @@ extern "C" {
         for_each_pair(sys1->obs, sys2->obs, false, engine, nthreads, [&](const auto &res, size_t, size_t, size_t p, size_t q, size_t idx) {
             I[p * n2 + q] = res[0][idx];
         });
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes two-center Coulomb metric integrals (P|Q) over auxiliary basis functions.
-    void libint_coulomb_2c(double *J, SystemData *sys, const char *aux_basis, size_t nthreads) {
+    void libint_coulomb_2c(double *J, SystemData *sys, const char *aux_basis, size_t nthreads) try {
         if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis)); size_t n = aux.nbf();
 
         Engine engine(Operator::coulomb, aux.max_nprim(), aux.max_l(), 0, 1e-14, default_params(Operator::coulomb), BraKet::xs_xs);
@@ -572,10 +587,10 @@ extern "C" {
         for_each_pair(aux, aux, true, engine, nthreads, [&](const auto &res, size_t, size_t, size_t p, size_t q, size_t idx) {
             J[p * n + q] = J[q * n + p] = res[0][idx];
         });
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes first nuclear derivatives of the two-center Coulomb metric integrals.
-    void libint_coulomb_2c_deriv(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) {
+    void libint_coulomb_2c_deriv(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) try {
         if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis)); size_t n = aux.nbf(), nat = sys->atoms.size();
 
         auto sh2at = shell_atoms(aux, sys->atoms);
@@ -589,10 +604,10 @@ extern "C" {
                 I[(3 * c + d) * n * n + p * n + q] = I[(3 * c + d) * n * n + q * n + p] = center_derivative(res, at, 2, c, d, idx);
             }
         });
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes three-center Coulomb integrals (pq|P) over orbital and auxiliary bases with the aux index fastest.
-    void libint_coulomb_3c(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) {
+    void libint_coulomb_3c(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) try {
         if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis)); const BasisSet &obs = sys->obs;
 
         size_t n = obs.nbf(), naux = aux.nbf(); auto aux_bf = aux.shell2bf();
@@ -621,10 +636,10 @@ extern "C" {
                 }
             }
         }
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes first nuclear derivatives of the three-center Coulomb integrals with the aux index fastest.
-    void libint_coulomb_3c_deriv(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) {
+    void libint_coulomb_3c_deriv(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) try {
         if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis)); const BasisSet &obs = sys->obs;
 
         size_t n = obs.nbf(), naux = aux.nbf(), nat = sys->atoms.size();
@@ -663,7 +678,7 @@ extern "C" {
                 }
             }
         }
-    }
+    } catch (...) { abort_on_exception(__func__); }
 }
 
 /// Evaluates contracted basis functions at a point with gradients (ORDER >= 1) and Laplacians (ORDER == 2).
@@ -737,22 +752,22 @@ extern "C" {
     using namespace libint2; using namespace libint2::solidharmonics;
 
     /// Evaluates molecular orbital basis function amplitudes at a Cartesian spatial coordinate.
-    void libint_evaluate_basis_v(double *phi, double x, double y, double z, SystemData *sys) {
+    void libint_evaluate_basis_v(double *phi, double x, double y, double z, SystemData *sys) try {
         if (sys) evaluate_basis<0>(phi, nullptr, nullptr, nullptr, nullptr, x, y, z, sys);
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Evaluates basis function amplitudes and spatial gradient components at a Cartesian coordinate.
-    void libint_evaluate_basis_vg(double *phi, double *dphi_dx, double *dphi_dy, double *dphi_dz, double x, double y, double z, SystemData *sys) {
+    void libint_evaluate_basis_vg(double *phi, double *dphi_dx, double *dphi_dy, double *dphi_dz, double x, double y, double z, SystemData *sys) try {
         if (sys) evaluate_basis<1>(phi, dphi_dx, dphi_dy, dphi_dz, nullptr, x, y, z, sys);
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Evaluates basis function amplitudes, spatial gradients, and Laplacian values at a point.
-    void libint_evaluate_basis_vgl(double *phi, double *dphi_dx, double *dphi_dy, double *dphi_dz, double *lapl_phi, double x, double y, double z, SystemData *sys) {
+    void libint_evaluate_basis_vgl(double *phi, double *dphi_dx, double *dphi_dy, double *dphi_dz, double *lapl_phi, double x, double y, double z, SystemData *sys) try {
         if (sys) evaluate_basis<2>(phi, dphi_dx, dphi_dy, dphi_dz, lapl_phi, x, y, z, sys);
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Evaluates contracted basis functions on a YZ grid plane by factorizing primitive Gaussians into tabulated x, y, z exponentials.
-    void libint_evaluate_basis_plane(double *phi, double x, double y0, double z0, double step, size_t ny, size_t nz, SystemData *sys, size_t nthreads) {
+    void libint_evaluate_basis_plane(double *phi, double x, double y0, double z0, double step, size_t ny, size_t nz, SystemData *sys, size_t nthreads) try {
         if (!sys || ny == 0 || nz == 0) return;
 
         const auto& obs = sys->obs; size_t nbf = obs.nbf(), nsh = obs.size(); nthreads = std::max<size_t>(1, nthreads);
@@ -857,5 +872,5 @@ extern "C" {
                 }
             }
         }
-    }
+    } catch (...) { abort_on_exception(__func__); }
 }

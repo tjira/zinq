@@ -137,119 +137,111 @@ pub fn FluxAnalysis(comptime T: type) type {
 
         /// Computes transition probabilities by integrating flux of energy-resolved wavefunctions at a dividing surface.
         pub fn run(self: @This(), grid: Grid(T), wfn_init: Matrix(Complex(T)), flux_acc: Matrix(Complex(T)), gpa: Allocator) !Matrix(T) {
-            const npoint = grid.npoint;
-
             var sigma = try Matrix(T).initZero(self.npoint, wfn_init.nrow(), gpa);
             errdefer sigma.deinit(gpa);
 
-            var temp_phi = try gpa.alloc(Complex(T), grid.nrow());
-            defer gpa.free(temp_phi);
+            const bounds = try gpa.alloc([2]usize, grid.ncol());
+            defer gpa.free(bounds);
+
+            const dx = try gpa.alloc(T, grid.ncol());
+            defer gpa.free(dx);
+
+            try self.gridBounds(grid, bounds, dx);
+
+            const phi_k = try gpa.alloc(Complex(T), grid.nrow());
+            defer gpa.free(phi_k);
+
+            const dphi = try gpa.alloc(Complex(T), grid.nrow());
+            defer gpa.free(dphi);
 
             const shape = try gpa.alloc(usize, grid.ncol());
             defer gpa.free(shape);
 
-            @memset(shape, npoint);
+            @memset(shape, grid.npoint);
 
-            const scratch = try gpa.alloc(Complex(T), if (grid.ncol() > 1) npoint else 0);
+            const scratch = try gpa.alloc(Complex(T), if (grid.ncol() > 1) grid.npoint else 0);
             defer gpa.free(scratch);
 
+            for (0..self.npoint) |ei| {
+                const E_local = self.getCollisionEnergy(ei) - self.asymptotic_offset;
+
+                if (E_local <= 0) continue;
+
+                const k_inc = std.math.sqrt(2 * self.mass[0] * E_local);
+
+                const exp_arg = -std.math.pow(T, k_inc - self.initk, @as(T, 2)) / (self.gmma[0]);
+                const ak = std.math.sqrt(4 * std.math.pi / self.gmma[0]) * std.math.exp(exp_arg);
+
+                if (ak / (std.mem.min(T, dx) * std.mem.min(T, dx)) < 1e-3) continue;
+
+                for (0..wfn_init.nrow()) |f| {
+                    const row = f * self.npoint + ei;
+
+                    for (0..grid.nrow()) |j| phi_k[j] = flux_acc.at(row, j);
+
+                    if (grid.ncol() == 1) fft(T, phi_k, phi_k, -1) else fftn(T, phi_k, phi_k, shape, -1, scratch);
+
+                    for (0..grid.ncol()) |d| if (ak / (dx[d] * dx[d]) >= 1e-3) {
+                        for (0..grid.nrow()) |m| dphi[m] = phi_k[m].mul(Complex(T).init(0, grid.getK(m, d)));
+
+                        if (grid.ncol() == 1) fft(T, dphi, dphi, 1) else fftn(T, dphi, dphi, shape, 1, scratch);
+
+                        const factor = grid.dr * k_inc * self.dt * self.dt * self.weight / (self.mass[0] * self.mass[d] * dx[d] * ak);
+
+                        sigma.ptr(ei, f).* += factor * surfaceFlux(grid, flux_acc.rowSlice(row), dphi, bounds, d);
+                    };
+                }
+            }
+
+            return sigma;
+        }
+
+        /// Converts the flux dividing-surface coordinates into grid plane indices and spacings per dimension, rejecting out-of-grid bounds.
+        fn gridBounds(self: @This(), grid: Grid(T), bounds: [][2]usize, dx: []T) !void {
             for (0..grid.ncol()) |d| {
-                const s_d = std.math.pow(usize, npoint, grid.ncol() - 1 - d);
+                dx[d] = grid.getR(std.math.pow(usize, grid.npoint, grid.ncol() - 1 - d), d) - grid.getR(0, d);
 
-                const dx_d = grid.getR(s_d, d) - grid.getR(0, d);
+                const n_min_f = (self.flux_bounds[d][0] - grid.getR(0, d)) / dx[d];
+                const n_max_f = (self.flux_bounds[d][1] - grid.getR(0, d)) / dx[d];
 
-                const n_min_f = (self.flux_bounds[d][0] - grid.getR(0, d)) / dx_d;
-                const n_max_f = (self.flux_bounds[d][1] - grid.getR(0, d)) / dx_d;
-
-                if (n_min_f < -0.5 or n_max_f >= @as(T, @floatFromInt(npoint)) - 0.5) {
+                if (n_min_f < -0.5 or n_max_f >= @as(T, @floatFromInt(grid.npoint)) - 0.5) {
                     std.log.err("FLUX BOUNDS MUST LIE WITHIN THE GRID BOUNDS", .{});
 
                     return error.InvalidInput;
                 }
 
-                const n_min: usize = @intFromFloat(@round(n_min_f));
-                const n_max: usize = @intFromFloat(@round(n_max_f));
+                bounds[d] = .{ @intFromFloat(@round(n_min_f)), @intFromFloat(@round(n_max_f)) };
+            }
+        }
 
-                for (0..self.npoint) |ei| {
-                    const E_local = self.getCollisionEnergy(ei) - self.asymptotic_offset;
+        /// Sums Im(psi* dpsi) over the outgoing minus incoming dividing planes along d, restricted to the flux box in the other dimensions.
+        fn surfaceFlux(grid: Grid(T), psi: []const Complex(T), dpsi: []const Complex(T), bounds: []const [2]usize, d: usize) T {
+            var sum: T = 0;
 
-                    if (E_local <= 0) {
-                        continue;
+            for (0..grid.nrow()) |i| {
+                var in_bounds = true;
+
+                for (0..grid.ncol()) |k| if (k != d) {
+                    const n_k = (i / std.math.pow(usize, grid.npoint, grid.ncol() - 1 - k)) % grid.npoint;
+
+                    if (n_k < bounds[k][0] or n_k > bounds[k][1]) {
+                        in_bounds = false;
+
+                        break;
                     }
+                };
 
-                    const k_inc = std.math.sqrt(2 * self.mass[0] * E_local);
+                if (!in_bounds) continue;
 
-                    const exp_arg = -std.math.pow(T, k_inc - self.initk, @as(T, 2)) / (self.gmma[0]);
-                    const ak = std.math.sqrt(4 * std.math.pi / self.gmma[0]) * std.math.exp(exp_arg);
+                const n_d = (i / std.math.pow(usize, grid.npoint, grid.ncol() - 1 - d)) % grid.npoint;
 
-                    if (ak / (dx_d * dx_d) < 1e-3) {
-                        continue;
-                    }
+                const val = psi[i].conjugate().mul(dpsi[i]).im;
 
-                    for (0..wfn_init.nrow()) |f| {
-                        const row, var sum: T = .{ f * self.npoint + ei, 0 };
-
-                        for (0..grid.nrow()) |j| {
-                            temp_phi[j] = flux_acc.at(row, j);
-                        }
-
-                        if (grid.ncol() == 1) {
-                            fft(T, temp_phi, temp_phi, -1);
-                        }
-
-                        if (grid.ncol() > 1) {
-                            fftn(T, temp_phi, temp_phi, shape, -1, scratch);
-                        }
-
-                        for (0..grid.nrow()) |m_idx| {
-                            temp_phi[m_idx] = temp_phi[m_idx].mul(Complex(T).init(0, grid.getK(m_idx, d)));
-                        }
-
-                        if (grid.ncol() == 1) {
-                            fft(T, temp_phi, temp_phi, 1);
-                        }
-
-                        if (grid.ncol() > 1) {
-                            fftn(T, temp_phi, temp_phi, shape, 1, scratch);
-                        }
-
-                        const factor = grid.dr * k_inc * self.dt * self.dt / (self.mass[0] * self.mass[d] * dx_d * ak);
-
-                        for (0..grid.nrow()) |i| {
-                            var in_bounds = true;
-
-                            for (0..grid.ncol()) |k| {
-                                if (k == d) continue;
-
-                                const s_k = std.math.pow(usize, npoint, grid.ncol() - 1 - k);
-
-                                const n_min_k_f = (self.flux_bounds[k][0] - grid.getR(0, k)) / (grid.getR(s_k, k) - grid.getR(0, k));
-                                const n_max_k_f = (self.flux_bounds[k][1] - grid.getR(0, k)) / (grid.getR(s_k, k) - grid.getR(0, k));
-
-                                const n_min_k: usize = @intFromFloat(@round(n_min_k_f));
-                                const n_max_k: usize = @intFromFloat(@round(n_max_k_f));
-
-                                if ((i / s_k) % npoint < n_min_k or (i / s_k) % npoint > n_max_k) {
-                                    in_bounds = false;
-
-                                    break;
-                                }
-                            }
-
-                            if (!in_bounds) continue;
-
-                            const val = flux_acc.at(row, i).conjugate().mul(temp_phi[i]).im;
-
-                            if ((i / s_d) % npoint == n_max) sum += factor * val * self.weight;
-                            if ((i / s_d) % npoint == n_min) sum -= factor * val * self.weight;
-                        }
-
-                        sigma.ptr(ei, f).* += sum;
-                    }
-                }
+                if (n_d == bounds[d][1]) sum += val;
+                if (n_d == bounds[d][0]) sum -= val;
             }
 
-            return sigma;
+            return sum;
         }
     };
 }
