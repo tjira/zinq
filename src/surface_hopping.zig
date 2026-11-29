@@ -537,7 +537,7 @@ fn dampStateAmplitudes(comptime T: type, coefs: []Complex(T), ham: []const T, c:
 
         const tau = computeDecoherenceTime(T, delta_e, ekin, alpha);
 
-        const d = std.math.exp(-dt / tau);
+        const d = std.math.exp(-0.5 * dt / tau);
 
         const rho_j = coefs[j].squaredMagnitude();
 
