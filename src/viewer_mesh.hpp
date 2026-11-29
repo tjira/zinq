@@ -24,6 +24,9 @@ public:
     /// Allocates GPU buffers and uploads vertex coordinate and normal data.
     Mesh(const std::vector<Vertex>& data);
 
+    /// Allocates GPU buffers and uploads indexed vertex and triangle element buffers.
+    Mesh(const std::vector<Vertex>& vertices, const std::vector<unsigned int>& indices);
+
     /// Destroys OpenGL buffer objects and releases GPU memory.
     ~Mesh();
 
@@ -54,6 +57,7 @@ public:
 private:
     unsigned int vao          = 0;
     unsigned int vbo          = 0;
+    unsigned int ebo          = 0;
     unsigned int instance_vbo = 0;
 
     size_t count = 0;
@@ -62,6 +66,9 @@ private:
 
     mutable const void* last_instances = nullptr;
     mutable size_t last_instance_count =       0;
+
+    /// Configures vertex and instanced attribute bindings on the active VAO and uploads vertex data.
+    void upload(const std::vector<Vertex>& vertices, const std::vector<unsigned int>* indices);
 
     /// Deletes GPU vertex array and vertex buffer resources.
     void destroy();

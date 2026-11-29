@@ -6,9 +6,20 @@
 #include <string>
 #include <vector>
 
+/// Stores minimum and maximum scalar bounds over a coarse 8x8x8 voxel macrocell for fast isosurface culling.
+struct MacroCell {
+    float min_val = 0.0f; float max_val = 0.0f;
+};
+
 /// Stores a single named 3D volumetric scalar field evaluated on the parent cube grid.
 struct CubeField {
     std::string label; std::vector<float> values;
+
+    mutable std::vector<MacroCell> blocks;
+
+    mutable int block_nx = 0;
+    mutable int block_ny = 0;
+    mutable int block_nz = 0;
 };
 
 /// Stores parsed Gaussian cube nuclear coordinates, voxel grid geometry, and volumetric orbital or density fields.

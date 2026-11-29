@@ -1495,17 +1495,115 @@ extern "C" {
 
     /// Evaluates contracted basis function amplitudes across a 2D Cartesian YZ grid plane in parallel.
     void libint_evaluate_basis_plane(double *phi, double x, double y0, double z0, double step, size_t ny, size_t nz, SystemData *sys, size_t nthreads) {
-        if (!sys) return;
+        if (!sys || ny == 0 || nz == 0) return;
 
         size_t nbf = sys->obs.nbf(); nthreads = std::max<size_t>(1, nthreads);
 
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(static) num_threads(nthreads)
-        #endif
-        for (size_t idx = 0; idx < ny * nz; idx++) {
-            size_t iy = idx / nz, iz = idx % nz;
+        if (step <= 0) {
 
-            libint_evaluate_basis_v(phi + idx * nbf, x, y0 + iy * step, z0 + iz * step, sys);
+            #ifdef _OPENMP
+            #pragma omp parallel for schedule(static) num_threads(nthreads)
+            #endif
+            for (size_t idx = 0; idx < ny * nz; idx++) {
+                libint_evaluate_basis_v(phi + idx * nbf, x, y0 + (idx / nz) * step, z0 + (idx % nz) * step, sys);
+            }
+
+            return;
+        }
+
+        double inv_step = 1.0 / step; int max_l = sys->obs.max_l(); size_t max_nprim = static_cast<size_t>(sys->obs.max_nprim());
+
+        #ifdef _OPENMP
+        #pragma omp parallel for schedule(dynamic, 1) num_threads(nthreads)
+        #endif
+        for (size_t iy = 0; iy < ny; iy++) {
+            thread_local std::vector<double> exp_xy, c_xy, px, py, pz, crt_vals;
+
+            exp_xy.resize(max_nprim); c_xy.resize(max_nprim);
+
+            px.resize(max_l + 1); py.resize(max_l + 1); pz.resize(max_l + 1);
+
+            crt_vals.resize((max_l + 1) * (max_l + 2) / 2);
+
+            double *phi_row = phi + iy * nz * nbf; double y = y0 + static_cast<double>(iy) * step;
+
+            std::fill_n(phi_row, nz * nbf, 0.0);
+
+            size_t sh_bf = 0;
+
+            for (const auto& sh : sys->obs) {
+                size_t nprim = sh.alpha.size(), nsh = sh.size();
+
+                double dx = x - sh.O[0], dy = y - sh.O[1], r_xy2 = dx * dx + dy * dy;
+
+                double alpha_min = sh.alpha[0]; int sh_l = 0;
+
+                for (size_t p = 1; p < nprim; p++) alpha_min = std::min(alpha_min, sh.alpha[p]);
+
+                for (const auto& c : sh.contr) sh_l = std::max(sh_l, c.l);
+
+                double r_cut2 = (45.0 + 2.0 * static_cast<double>(sh_l)) / alpha_min;
+
+                if (r_xy2 > r_cut2) { sh_bf += nsh; continue; }
+
+                double r_z = std::sqrt(r_cut2 - r_xy2);
+
+                long iz0 = std::max<long>(0, static_cast<long>(std::floor((sh.O[2] - r_z - z0) * inv_step)));
+
+                long iz1 = std::min<long>(static_cast<long>(nz), static_cast<long>(std::ceil((sh.O[2] + r_z - z0) * inv_step)) + 1);
+
+                if (iz0 >= iz1) { sh_bf += nsh; continue; }
+
+                for (size_t p = 0; p < nprim; p++) exp_xy[p] = std::exp(-sh.alpha[p] * r_xy2);
+
+                px[0] = 1.0; py[0] = 1.0; pz[0] = 1.0;
+
+                for (int l = 1; l <= sh_l; l++) { px[l] = px[l - 1] * dx; py[l] = py[l - 1] * dy; }
+
+                size_t bf_idx = sh_bf;
+
+                for (const auto& contr : sh.contr) {
+                    int L = contr.l, nbf_c = contr.pure ? (2 * L + 1) : ((L + 1) * (L + 2) / 2);
+
+                    const auto *coefs = contr.pure ? &SolidHarmonicsCoefficients<double>::instance(L) : nullptr;
+
+                    for (size_t p = 0; p < nprim; p++) c_xy[p] = contr.coeff[p] * exp_xy[p];
+
+                    for (long iz = iz0; iz < iz1; iz++) {
+                        double dz = (z0 + static_cast<double>(iz) * step) - sh.O[2], dz2 = dz * dz, sum = 0.0;
+
+                        for (size_t p = 0; p < nprim; p++) sum += c_xy[p] * std::exp(-sh.alpha[p] * dz2);
+
+                        for (int l = 1; l <= L; l++) pz[l] = pz[l - 1] * dz;
+
+                        for (int j = L, c = 0; j >= 0; j--) for (int k = L - j; k >= 0; k--) {
+                            crt_vals[c++] = sum * px[j] * py[k] * pz[L - j - k];
+                        }
+
+                        double *dst = phi_row + static_cast<size_t>(iz) * nbf + bf_idx;
+
+                        if (coefs) {
+                            for (int j = 0; j < nbf_c; j++) {
+                                double val = 0.0;
+
+                                for (unsigned int k = 0; k < coefs->nnz(j); k++) {
+                                    val += coefs->row_values(j)[k] * crt_vals[coefs->row_idx(j)[k]];
+                                }
+
+                                dst[j] = val;
+                            }
+                        }
+
+                        if (!coefs) {
+                            for (int j = 0; j < nbf_c; j++) dst[j] = crt_vals[j];
+                        }
+                    }
+
+                    bf_idx += static_cast<size_t>(nbf_c);
+                }
+
+                sh_bf += nsh;
+            }
         }
     }
 

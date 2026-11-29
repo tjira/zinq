@@ -9,83 +9,160 @@
 #include <iostream>
 #include <type_traits>
 
-static constexpr float kBohr2Ang = 0.529177210544f;
+static constexpr float  kBohr2Ang = 0.529177210544f;
 
-/// Reads a whole text line from an in-memory character buffer, advancing the cursor.
-static bool nextLine(const char*& p, const char* end, std::string& out) {
-    if (p >= end) return false;
+/// Streams ASCII lines and numeric tokens from a Gaussian cube file through a fixed-size sliding buffer.
+struct BufferedCubeStream {
+    std::ifstream     file;
+    std::vector<char>  buf;
 
-    const char* nl = static_cast<const char*>(std::memchr(p, '\n', static_cast<size_t>(end - p)));
+    size_t pos = 0;
+    size_t len = 0;
 
-    out.assign(p, nl ? nl : end);
+    bool eof = false;
 
-    p = nl ? (nl + 1) : end;
+    /// Opens a cube file stream and allocates the fixed-size sliding read buffer.
+    BufferedCubeStream(const std::string& filepath) : file(filepath, std::ios::binary), buf(256 * 1024) {}
 
-    return true;
-}
+    /// Checks whether the underlying file stream opened successfully.
+    bool isOpen() const { return file.is_open(); }
 
-/// Skips whitespace and parses one numeric token from an in-memory buffer using std::from_chars.
-template <typename T>
-static bool nextNum(const char*& p, const char* end, T& out) {
-    while (p < end && static_cast<unsigned char>(*p) <= ' ') ++p;
+    /// Compacts unparsed tail bytes and refills the sliding read buffer from disk.
+    bool refill() {
+        if (eof) return false;
 
-    if (p < end && *p == '+') ++p;
+        size_t rem = len - pos;
 
-    if constexpr (std::is_floating_point_v<T>) {
-        double tmp = 0.0;
+        if (rem > 0 && pos > 0) std::memmove(buf.data(), buf.data() + pos, rem);
 
-        auto res = std::from_chars(p, end, tmp);
+        pos = 0; len = rem;
 
-        if (res.ec == std::errc::result_out_of_range && res.ptr > p) {
-            out = T(0); p = res.ptr; return true;
+        file.read(buf.data() + rem, static_cast<std::streamsize>(buf.size() - rem));
+
+        std::streamsize got = file.gcount();
+
+        if (got <= 0) {
+            eof = true; return len > 0;
         }
+
+        len += static_cast<size_t>(got);
+
+        return true;
+    }
+
+    /// Reads one newline-terminated line from the buffered stream without retaining the whole file.
+    bool nextLine(std::string& out) {
+        out.clear();
+
+        while (true) {
+            if (pos >= len && !refill()) return !out.empty();
+
+            const char* p = buf.data() + pos; size_t rem = len - pos;
+
+            const char* nl = static_cast<const char*>(std::memchr(p, '\n', rem));
+
+            if (nl) {
+                out.append(p, static_cast<size_t>(nl - p));
+
+                pos += static_cast<size_t>(nl - p) + 1;
+
+                return true;
+            }
+
+            out.append(p, rem); pos = len;
+        }
+    }
+
+    /// Parses one numeric token from a contiguous character range using std::from_chars.
+    template <typename T>
+    static bool parseToken(const char* p, const char* end, T& out, const char*& ptr_out) {
+        if constexpr (std::is_floating_point_v<T>) {
+            double tmp = 0.0;
+
+            auto res = std::from_chars(p, end, tmp);
+
+            if (res.ec == std::errc::result_out_of_range && res.ptr > p) {
+                out = T(0); ptr_out = res.ptr; return true;
+            }
+
+            if (res.ec != std::errc{}) return false;
+
+            out = static_cast<T>(tmp); ptr_out = res.ptr; return true;
+        }
+
+        auto res = std::from_chars(p, end, out);
 
         if (res.ec != std::errc{}) return false;
 
-        out = static_cast<T>(tmp); p = res.ptr; return true;
+        ptr_out = res.ptr; return true;
     }
 
-    auto res = std::from_chars(p, end, out);
+    /// Skips whitespace and parses the next numeric token across buffer boundaries.
+    template <typename T>
+    bool nextNum(T& out) {
+        while (true) {
+            while (pos < len && static_cast<unsigned char>(buf[pos]) <= ' ') ++pos;
 
-    if (res.ec != std::errc{}) return false;
+            if (pos < len) break;
 
-    p = res.ptr;
+            if (!refill()) return false;
+        }
 
-    return true;
-}
+        if (len - pos < 128 && !eof) refill();
 
-/// Parses a single- or multi-MO Gaussian cube file from disk, converting Bohr coordinates to Angstroms.
+        if (pos < len && buf[pos] == '+') ++pos;
+
+        if (pos >= len && !refill()) return false;
+
+        const char* start = buf.data() + pos;
+        const char* end   = buf.data() + len;
+
+        const char* after = nullptr;
+
+        if (parseToken(start, end, out, after) && (after < end || eof)) {
+            pos = static_cast<size_t>(after - buf.data());
+
+            return true;
+        }
+
+        std::string tok;
+
+        while (true) {
+            while (pos < len && static_cast<unsigned char>(buf[pos]) > ' ') tok.push_back(buf[pos++]);
+
+            if (pos < len || !refill()) break;
+        }
+
+        if (tok.empty()) return false;
+
+        return parseToken(tok.data(), tok.data() + tok.size(), out, after) && after == tok.data() + tok.size();
+    }
+};
+
+/// Parses a single- or multi-MO Gaussian cube file by streaming, converting Bohr coordinates to Angstroms.
 CubeData CubeData::Load(const std::string& filepath) {
-    CubeData cube;
+    BufferedCubeStream stream(filepath);
 
-    std::ifstream file(filepath, std::ios::binary | std::ios::ate);
-
-    std::streamsize file_sz = file ? static_cast<std::streamsize>(file.tellg()) : -1;
-
-    if (file_sz <= 0) {
+    if (!stream.isOpen()) {
         std::cerr << "\nFAILED TO OPEN '" << filepath << "' CUBE FILE" << std::endl;
 
-        return cube;
+        return CubeData{};
     }
-
-    std::string buf(static_cast<size_t>(file_sz), '\0');
-
-    file.seekg(0); file.read(buf.data(), static_cast<std::streamsize>(buf.size()));
-
-    const char* p = buf.data(); const char* end = p + buf.size();
 
     std::string comment1, comment2;
 
-    if (!nextLine(p, end, comment1) || !nextLine(p, end, comment2)) return cube;
+    if (!stream.nextLine(comment1) || !stream.nextLine(comment2)) return CubeData{};
 
     int nat_raw = 0, nx_raw = 0, ny_raw = 0, nz_raw = 0;
 
     vec3 orig, sx, sy, sz;
 
-    if (!nextNum(p, end, nat_raw) || !nextNum(p, end, orig.x) || !nextNum(p, end, orig.y) || !nextNum(p, end, orig.z)) return cube;
-    if (!nextNum(p, end, nx_raw)  || !nextNum(p, end, sx.x)   || !nextNum(p, end, sx.y)   || !nextNum(p, end, sx.z))   return cube;
-    if (!nextNum(p, end, ny_raw)  || !nextNum(p, end, sy.x)   || !nextNum(p, end, sy.y)   || !nextNum(p, end, sy.z))   return cube;
-    if (!nextNum(p, end, nz_raw)  || !nextNum(p, end, sz.x)   || !nextNum(p, end, sz.y)   || !nextNum(p, end, sz.z))   return cube;
+    if (!stream.nextNum(nat_raw) || !stream.nextNum(orig.x) || !stream.nextNum(orig.y) || !stream.nextNum(orig.z)) return CubeData{};
+    if (!stream.nextNum(nx_raw)  || !stream.nextNum(sx.x)   || !stream.nextNum(sx.y)   || !stream.nextNum(sx.z))   return CubeData{};
+    if (!stream.nextNum(ny_raw)  || !stream.nextNum(sy.x)   || !stream.nextNum(sy.y)   || !stream.nextNum(sy.z))   return CubeData{};
+    if (!stream.nextNum(nz_raw)  || !stream.nextNum(sz.x)   || !stream.nextNum(sz.y)   || !stream.nextNum(sz.z))   return CubeData{};
+
+    CubeData cube;
 
     float unit = (nx_raw < 0) ? 1.0f : kBohr2Ang;
 
@@ -102,11 +179,11 @@ CubeData CubeData::Load(const std::string& filepath) {
     for (int i = 0; i < natoms; ++i) {
         int z = 0; float chg = 0.0f; vec3 pos;
 
-        if (!nextNum(p, end, z) || !nextNum(p, end, chg) || !nextNum(p, end, pos.x) || !nextNum(p, end, pos.y) || !nextNum(p, end, pos.z)) {
+        if (!stream.nextNum(z) || !stream.nextNum(chg) || !stream.nextNum(pos.x) || !stream.nextNum(pos.y) || !stream.nextNum(pos.z)) {
             return CubeData{};
         }
 
-        const AtomInfo& info = get_atom_info(std::to_string(z));
+        const AtomInfo& info = (z >= 1 && z <= 118) ? kPeriodicTable[z - 1] : get_atom_info("");
 
         cube.atoms.push_back({ pos * unit, info.color, 0.007f * info.radius, info.covalent, info.symbol });
     }
@@ -114,11 +191,11 @@ CubeData CubeData::Load(const std::string& filepath) {
     int nfields = 1; std::vector<int> mo_ids;
 
     if (multi_mo) {
-        if (!nextNum(p, end, nfields) || nfields <= 0) return CubeData{};
+        if (!stream.nextNum(nfields) || nfields <= 0) return CubeData{};
 
         mo_ids.resize(nfields);
 
-        for (int k = 0; k < nfields; ++k) if (!nextNum(p, end, mo_ids[k])) return CubeData{};
+        for (int k = 0; k < nfields; ++k) if (!stream.nextNum(mo_ids[k])) return CubeData{};
     }
 
     size_t npts = static_cast<size_t>(cube.nx) * static_cast<size_t>(cube.ny) * static_cast<size_t>(cube.nz);
@@ -136,7 +213,7 @@ CubeData CubeData::Load(const std::string& filepath) {
     }
 
     for (size_t idx = 0; idx < npts; ++idx) {
-        for (int k = 0; k < nfields; ++k) if (!nextNum(p, end, cube.fields[k].values[idx])) return CubeData{};
+        for (int k = 0; k < nfields; ++k) if (!stream.nextNum(cube.fields[k].values[idx])) return CubeData{};
     }
 
     return cube;

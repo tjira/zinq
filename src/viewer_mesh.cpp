@@ -8,18 +8,28 @@
 #include <vector>
 
 /// Allocates GPU buffers and uploads vertex coordinate and normal data.
-Mesh::Mesh(const std::vector<Vertex>& data) : count(data.size()) {
-    if (!data.empty()) {
-        vec3 bmin = data[0].position, bmax = data[0].position;
+Mesh::Mesh(const std::vector<Vertex>& data) {
+    if (!data.empty()) upload(data, nullptr);
+}
 
-        for (const auto& v : data) {
-            bmin.x = std::min(bmin.x, v.position.x); bmax.x = std::max(bmax.x, v.position.x);
-            bmin.y = std::min(bmin.y, v.position.y); bmax.y = std::max(bmax.y, v.position.y);
-            bmin.z = std::min(bmin.z, v.position.z); bmax.z = std::max(bmax.z, v.position.z);
-        }
+/// Allocates GPU buffers and uploads indexed vertex and triangle element buffers.
+Mesh::Mesh(const std::vector<Vertex>& vertices, const std::vector<unsigned int>& indices) {
+    if (!vertices.empty() && !indices.empty()) upload(vertices, &indices);
+}
 
-        center = (bmin + bmax) * 0.5f;
+/// Configures vertex and instanced attribute bindings on the active VAO and uploads vertex data.
+void Mesh::upload(const std::vector<Vertex>& vertices, const std::vector<unsigned int>* indices) {
+    count = indices ? indices->size() : vertices.size();
+
+    vec3 bmin = vertices[0].position, bmax = vertices[0].position;
+
+    for (const auto& v : vertices) {
+        bmin.x = std::min(bmin.x, v.position.x); bmax.x = std::max(bmax.x, v.position.x);
+        bmin.y = std::min(bmin.y, v.position.y); bmax.y = std::max(bmax.y, v.position.y);
+        bmin.z = std::min(bmin.z, v.position.z); bmax.z = std::max(bmax.z, v.position.z);
     }
+
+    center = (bmin + bmax) * 0.5f;
 
     glGenVertexArrays(1, &vao         );
     glGenBuffers     (1, &vbo         );
@@ -29,14 +39,20 @@ Mesh::Mesh(const std::vector<Vertex>& data) : count(data.size()) {
 
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
 
+    glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(Vertex), vertices.data(), GL_STATIC_DRAW);
+
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)offsetof(Vertex, position));
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)offsetof(Vertex, normal  ));
 
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
 
-    if (!data.empty()) {
-        glBufferData(GL_ARRAY_BUFFER, data.size() * sizeof(Vertex), data.data(), GL_STATIC_DRAW);
+    if (indices) {
+        glGenBuffers(1, &ebo);
+
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
+
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices->size() * sizeof(unsigned int), indices->data(), GL_STATIC_DRAW);
     }
 
     glBindBuffer(GL_ARRAY_BUFFER, instance_vbo);
@@ -79,8 +95,9 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
     if (this != &other) {
         destroy();
 
-        vao = other.vao;
-        vbo = other.vbo;
+        vao          = other.vao;
+        vbo          = other.vbo;
+        ebo          = other.ebo;
 
         instance_vbo = other.instance_vbo;
 
@@ -92,6 +109,7 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
 
         other.vao          = 0;
         other.vbo          = 0;
+        other.ebo          = 0;
         other.instance_vbo = 0;
 
         other.last_instances      = nullptr;
@@ -106,17 +124,10 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
 
 /// Deletes GPU vertex array and vertex buffer resources.
 void Mesh::destroy() {
-    if (instance_vbo) {
-        glDeleteBuffers(1, &instance_vbo); instance_vbo = 0;
-    }
-
-    if (vbo) {
-        glDeleteBuffers(1, &vbo); vbo = 0;
-    }
-
-    if (vao) {
-        glDeleteVertexArrays(1, &vao); vao = 0;
-    }
+    if (instance_vbo) { glDeleteBuffers(1, &instance_vbo); instance_vbo = 0; }
+    if (ebo)          { glDeleteBuffers(1, &ebo);          ebo          = 0; }
+    if (vbo)          { glDeleteBuffers(1, &vbo);          vbo          = 0; }
+    if (vao)          { glDeleteVertexArrays(1, &vao);     vao          = 0; }
 
     count  =          0;
     center = vec3(0.0f);
@@ -139,6 +150,12 @@ void Mesh::renderInstanced(const InstanceData* instances, size_t instance_count,
     }
 
     glBindVertexArray(vao);
+
+    if (ebo) {
+        glDrawElementsInstanced(GL_TRIANGLES, static_cast<GLsizei>(count), GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instance_count));
+
+        return;
+    }
 
     glDrawArraysInstanced(GL_TRIANGLES, 0, static_cast<GLsizei>(count), static_cast<GLsizei>(instance_count));
 }
