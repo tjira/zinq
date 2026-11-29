@@ -176,23 +176,27 @@ void ViewerGui::renderControls(ViewerState& state) {
 
         if (!has_traj) ImGui::EndDisabled();
 
-        if (!state.canUndo()) ImGui::BeginDisabled();
+        bool disable_undo = !state.canUndo();
+
+        if (disable_undo) ImGui::BeginDisabled();
 
         if (ImGui::Button("Undo (Ctrl+Z)", ImVec2(btn_w, 0.0f))) {
             state.undo();
         }
 
-        if (!state.canUndo()) ImGui::EndDisabled();
+        if (disable_undo) ImGui::EndDisabled();
 
         ImGui::SameLine();
 
-        if (!state.canRedo()) ImGui::BeginDisabled();
+        bool disable_redo = !state.canRedo();
+
+        if (disable_redo) ImGui::BeginDisabled();
 
         if (ImGui::Button("Redo (Ctrl+Y)", ImVec2(btn_w, 0.0f))) {
             state.redo();
         }
 
-        if (!state.canRedo()) ImGui::EndDisabled();
+        if (disable_redo) ImGui::EndDisabled();
 
         std::string add_label = state.add_mode ? ("Mode: Add " + state.active_element + " (Esc)") : "Mode: Select / Move";
 
