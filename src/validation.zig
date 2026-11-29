@@ -783,6 +783,20 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
 
 /// Validates self-consistent field convergence parameters, spin multiplicity, and integral direct settings.
 fn checkHartreeFock(opt: hartree_fock.Options) !void {
+    if (opt.cosx != null) {
+        if (opt.gradient) |g| if (g == .analytic) {
+            std.log.err("ANALYTIC GRADIENTS ARE NOT SUPPORTED WITH COSX EXCHANGE, USE NUMERIC GRADIENTS", .{});
+
+            return error.InvalidInput;
+        };
+
+        if (opt.response != null) {
+            std.log.err("CPHF RESPONSE PROPERTIES ARE NOT SUPPORTED WITH COSX EXCHANGE", .{});
+
+            return error.InvalidInput;
+        }
+    }
+
     if (opt.integral_direct and opt.aux_basis != null) {
         std.log.err("INTEGRAL DIRECT AND DENSITY FITTING (RI) ARE MUTUALLY EXCLUSIVE", .{});
 

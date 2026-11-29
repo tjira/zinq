@@ -10,18 +10,20 @@ const CasSpace = @import("casscf_orbital.zig").CasSpace;
 const CasState = @import("casscf_orbital.zig").CasState;
 const CubeWrite = @import("cube.zig").CubeWrite;
 const FrequencyOptions = @import("frequency_analysis.zig").Options;
+const GradientOptions = @import("nuclear_derivative.zig").GradientOptions(true);
+const HessianOptions = @import("nuclear_derivative.zig").HessianOptions(true);
+const NacvOptions = @import("nuclear_derivative.zig").NacvOptions;
 const HartreeFockOptions = @import("hartree_fock.zig").Options;
 const HartreeFockResult = @import("hartree_fock.zig").Result;
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(GradientOptions);
 const PrintOptions = @import("determinant.zig").PrintOptions;
-const Tensor = @import("tensor.zig").Tensor;
+const Stopwatch = @import("read_write.zig").Stopwatch;
+const TwoElectron = @import("casscf_orbital.zig").TwoElectron;
 const Vector = @import("tensor.zig").Vector;
 
 const ao2mo_1e = @import("integral_transform.zig").ao2mo_1e;
-const ao2mo_2e = @import("integral_transform.zig").ao2mo_2e;
-const ao2mo_3c = @import("integral_transform.zig").ao2mo_3c;
 const applyCayleyTransform = @import("casscf_orbital.zig").applyCayleyTransform;
 const buildCoreFock = @import("casscf_orbital.zig").buildCoreFock;
 const buildDiagonalFock = @import("casscf_orbital.zig").buildDiagonalFock;
@@ -31,9 +33,9 @@ const buildOrbitalRotationGenerator = @import("casscf_orbital.zig").buildOrbital
 const buildStateAveragedActRdm = @import("reduced_density_matrix.zig").buildStateAveragedActRdm;
 const calculateCasscfGradient = @import("casscf_gradient.zig").calculateCasscfGradient;
 const canonicalizeOrbitals = @import("casscf_orbital.zig").canonicalizeOrbitals;
-const computeCasCiRi = @import("configuration_interaction.zig").computeCasCiRi;
-const computeCi = @import("configuration_interaction.zig").computeCi;
+const computeCasCi = @import("configuration_interaction.zig").computeCasCi;
 const computeOrbitalGradient = @import("casscf_orbital.zig").computeOrbitalGradient;
+const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
 const generateCasDets = @import("determinant.zig").generateCasDets;
 const printDeterminants = @import("determinant.zig").printDeterminants;
@@ -60,45 +62,6 @@ pub const Options = struct {
     threshold: f64 = 1e-8,
     weights: ?[]const f64 = null,
     write: Write = .{},
-};
-
-/// Options for computing CASSCF energy gradients analytically or numerically for a target electronic state.
-pub const GradientOptions = union(enum) {
-    analytic: GradientAnalyticOptions,
-    numeric: GradientNumericOptions,
-};
-
-/// Tagged union specifying CASSCF nuclear Hessian calculation methods.
-pub const HessianOptions = union(enum) {
-    numeric: HessianNumericOptions,
-};
-
-/// Tagged union specifying CASSCF nonadiabatic coupling vector calculation methods.
-pub const NacvOptions = union(enum) {
-    numeric: NacvNumericOptions,
-};
-
-/// Analytical nuclear gradient evaluation settings for specific electronic states.
-const GradientAnalyticOptions = struct {
-    states: ?[]const u32 = null,
-};
-
-/// Finite difference displacement settings for numerical gradient evaluation.
-const GradientNumericOptions = struct {
-    states: ?[]const u32 = null,
-    step: f64 = 1e-5,
-};
-
-/// Finite difference displacement step for numerical Hessian evaluation.
-const HessianNumericOptions = struct {
-    states: ?[]const u32 = null,
-    step: f64 = 1e-5,
-};
-
-/// Finite difference displacement step for numerical nonadiabatic coupling vector evaluation.
-const NacvNumericOptions = struct {
-    pairs: ?[]const [2]u32 = null,
-    step: f64 = 1e-5,
 };
 
 /// Output file destinations for CASSCF geometry, gradients, Hessians, NACV, and orbitals.
@@ -133,23 +96,9 @@ pub fn Result(comptime T: type) type {
             self.C_ci.deinit(gpa);
             gpa.free(self.energy);
 
-            for (0..self.grad.len) |i| {
-                self.grad[i].deinit(gpa);
-            }
-
-            if (self.grad.len > 0) gpa.free(self.grad);
-
-            for (0..self.hess.len) |i| {
-                self.hess[i].deinit(gpa);
-            }
-
-            if (self.hess.len > 0) gpa.free(self.hess);
-
-            for (0..self.nacv.len) |i| {
-                self.nacv[i].deinit(gpa);
-            }
-
-            if (self.nacv.len > 0) gpa.free(self.nacv);
+            freeMatrices(T, self.grad, gpa);
+            freeMatrices(T, self.hess, gpa);
+            freeMatrices(T, self.nacv, gpa);
         }
     };
 }
@@ -249,31 +198,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     try canonicalizeOrbitals(T, &C, hfres.ints, space, gpa);
 
-    const nrep = try hfres.ints.sys.nrep();
+    const cas: CasState(T) = .{ .dets = dets.items, .weights = weights, .space = space };
 
-    const s_target = 0.5 * @as(f64, @floatFromInt(opt.multiplicity - 1));
-
-    const s2_target = s_target * (s_target + 1.0);
-
-    var final_energies: Vector(T), var final_C_ci: Matrix(T) = .{ undefined, undefined };
-
-    if (opt.aux_basis != null) {
-        var h_mo = try Matrix(T).init(space.nmo, space.nmo, gpa);
-        defer h_mo.deinit(gpa);
-
-        try ao2mo_1e(T, &h_mo, hfres.ints.H.?, C, gpa);
-
-        var B_mo = try Tensor(T, 3).initZero(.{ space.nmo, space.nmo, hfres.ints.B.?.shape[2] }, gpa);
-        defer B_mo.deinit(gpa);
-
-        try ao2mo_3c(T, &B_mo, hfres.ints.B.?, C, gpa);
-
-        final_energies, final_C_ci = try computeCasCiRi(T, dets.items, h_mo, B_mo, nrep, opt.spin_penalty, s2_target, space.nocc(), gpa);
-    }
-
-    if (opt.aux_basis == null) {
-        final_energies, final_C_ci = try computeCi(T, null, C, hfres.ints, dets.items, nrep, false, opt.spin_penalty, s2_target, gpa);
-    }
+    var final_energies, var final_C_ci = try solveCasCi(T, hfres.ints, C, cas, opt, gpa);
 
     errdefer {
         final_energies.deinit(gpa);
@@ -309,11 +236,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     var grad: []Matrix(T) = &.{};
 
-    errdefer {
-        for (0..grad.len) |k| grad[k].deinit(gpa);
-
-        if (grad.len > 0) gpa.free(grad);
-    }
+    errdefer freeMatrices(T, grad, gpa);
 
     if (opt.gradient) |g| switch (g) {
         .analytic => |a| {
@@ -341,53 +264,35 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, cas: CasState(T), opt: Options, log: bool, gpa: Allocator) !void {
     const dets, const weights, const space = .{ cas.dets, cas.weights, cas.space };
 
-    const nmo, var prev_energy: T = .{ space.nmo, 0 };
-
-    const s_target = 0.5 * @as(f64, @floatFromInt(opt.multiplicity - 1));
-
-    const s2_target = s_target * (s_target + 1.0);
+    const nmo, var prev_energy: T, const nrep = .{ space.nmo, 0, try ints.sys.nrep() };
 
     for (0..opt.iterations) |iter| {
-        var iter_timer = std.Io.Timestamp.now(io, .real);
+        var sw = Stopwatch.init(io, log);
 
         var h_mo = try Matrix(T).init(nmo, nmo, gpa);
         defer h_mo.deinit(gpa);
 
         try ao2mo_1e(T, &h_mo, ints.H.?, C.*, gpa);
 
-        var B_mo: Tensor(T, 3) = undefined;
+        var two_e = try TwoElectron(T).transform(ints, C.*, gpa);
+        defer two_e.deinit(gpa);
 
-        if (ints.B != null) {
-            B_mo = try Tensor(T, 3).initZero(.{ nmo, nmo, ints.B.?.shape[2] }, gpa);
+        const s2 = spinTarget(opt.multiplicity);
 
-            try ao2mo_3c(T, &B_mo, ints.B.?, C.*, gpa);
-        }
-
-        defer if (ints.B != null) B_mo.deinit(gpa);
-
-        var all_E: Vector(T), var C_ci: Matrix(T) = .{ undefined, undefined };
-
-        if (ints.B != null) {
-            all_E, C_ci = try computeCasCiRi(T, dets, h_mo, B_mo, try ints.sys.nrep(), opt.spin_penalty, s2_target, space.nocc(), gpa);
-        }
-
-        if (ints.B == null) {
-            all_E, C_ci = try computeCi(T, null, C.*, ints, dets, try ints.sys.nrep(), false, opt.spin_penalty, s2_target, gpa);
-        }
+        var all_E, var C_ci = switch (two_e) {
+            inline else => |t| try computeCasCi(T, dets, h_mo, t, nrep, opt.spin_penalty, s2, space.nocc(), gpa),
+        };
 
         defer {
             all_E.deinit(gpa);
-
             C_ci.deinit(gpa);
         }
 
         var sa_energy: T = 0;
 
-        for (0..opt.nstate) |I| {
-            sa_energy += weights[I] * all_E.at(I);
-        }
+        for (0..opt.nstate) |I| sa_energy += weights[I] * all_E.at(I);
 
-        const e_diff = if (iter == 0) sa_energy else @abs(sa_energy - prev_energy);
+        const e_diff = if (iter == 0) 0 else @abs(sa_energy - prev_energy);
 
         prev_energy = sa_energy;
 
@@ -398,25 +303,11 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
             d_act.deinit(gpa);
         }
 
-        var g_mo: Tensor(T, 4) = undefined;
-
-        if (ints.B == null) {
-            g_mo = try Tensor(T, 4).init(.{ nmo, nmo, nmo, nmo }, gpa);
-
-            try ao2mo_2e(T, &g_mo, ints.g.?, C.*, gpa);
-        }
-
-        defer if (ints.B == null) g_mo.deinit(gpa);
-
         var F_gen = try Matrix(T).initZero(nmo, nmo, gpa);
         defer F_gen.deinit(gpa);
 
-        if (ints.B != null) {
-            try buildGeneralizedFock(T, &F_gen, h_mo, B_mo, D_act, d_act, space, gpa);
-        }
-
-        if (ints.B == null) {
-            try buildGeneralizedFock(T, &F_gen, h_mo, g_mo, D_act, d_act, space, gpa);
+        switch (two_e) {
+            inline else => |t| try buildGeneralizedFock(T, &F_gen, h_mo, t, D_act, d_act, space, gpa),
         }
 
         var g_orb = try Matrix(T).initZero(nmo, nmo, gpa);
@@ -425,47 +316,68 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
         const grad_norm = computeOrbitalGradient(T, &g_orb, F_gen, space);
 
         if (log) {
-            const fmt = "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9}\n";
-
-            const time_str = try std.fmt.allocPrint(gpa, "{f}", .{iter_timer.untilNow(io, .real)});
+            const time_str = try std.fmt.allocPrint(gpa, "{f}", .{sw.start.untilNow(io, .real)});
             defer gpa.free(time_str);
 
-            const de = if (iter == 0) 0 else e_diff;
-
-            try printf(io, fmt, .{ iter + 1, sa_energy, de, grad_norm, time_str });
+            try printf(io, "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9}\n", .{ iter + 1, sa_energy, e_diff, grad_norm, time_str });
         }
 
-        if (iter > 0 and e_diff < opt.threshold and grad_norm < opt.orbital_threshold) {
-            break;
+        if (iter > 0 and e_diff < opt.threshold and grad_norm < opt.orbital_threshold) break;
+
+        if (iter == opt.iterations - 1) continue;
+
+        var F_core = try Matrix(T).init(nmo, nmo, gpa);
+        defer F_core.deinit(gpa);
+
+        var F_diag = try Vector(T).init(nmo, gpa);
+        defer F_diag.deinit(gpa);
+
+        switch (two_e) {
+            inline else => |t| {
+                try buildCoreFock(T, &F_core, h_mo, t, space, gpa);
+
+                try buildDiagonalFock(T, &F_diag, F_core, t, D_act, space, gpa);
+            },
         }
 
-        if (iter < opt.iterations - 1) {
-            var F_core = try Matrix(T).init(nmo, nmo, gpa);
-            defer F_core.deinit(gpa);
+        var kappa = try Matrix(T).initZero(nmo, nmo, gpa);
+        defer kappa.deinit(gpa);
 
-            var F_diag = try Vector(T).init(nmo, gpa);
-            defer F_diag.deinit(gpa);
+        buildOrbitalRotationGenerator(T, &kappa, g_orb, F_diag, D_act, space);
 
-            if (ints.B != null) {
-                try buildCoreFock(T, &F_core, h_mo, B_mo, space, gpa);
-
-                try buildDiagonalFock(T, &F_diag, F_core, B_mo, D_act, space, gpa);
-            }
-
-            if (ints.B == null) {
-                try buildCoreFock(T, &F_core, h_mo, g_mo, space, gpa);
-
-                try buildDiagonalFock(T, &F_diag, F_core, g_mo, D_act, space, gpa);
-            }
-
-            var kappa = try Matrix(T).initZero(nmo, nmo, gpa);
-            defer kappa.deinit(gpa);
-
-            buildOrbitalRotationGenerator(T, &kappa, g_orb, F_diag, D_act, space);
-
-            try applyCayleyTransform(T, C, kappa, gpa);
-        }
+        try applyCayleyTransform(T, C, kappa, gpa);
     } else return error.CasscfDidNotConverge;
+}
+
+/// Solves CAS-CI in the core and active orbitals of C using integrals transformed only to that subspace.
+fn solveCasCi(comptime T: type, ints: anytype, C: Matrix(T), cas: CasState(T), opt: Options, gpa: Allocator) !struct { Vector(T), Matrix(T) } {
+    const nocc = cas.space.nocc();
+
+    var C_occ = try Matrix(T).init(C.nrow(), nocc, gpa);
+    defer C_occ.deinit(gpa);
+
+    for (0..C.nrow()) |mu| @memcpy(C_occ.rowSlice(mu), C.rowSlice(mu)[0..nocc]);
+
+    var h_mo = try Matrix(T).init(nocc, nocc, gpa);
+    defer h_mo.deinit(gpa);
+
+    try ao2mo_1e(T, &h_mo, ints.H.?, C_occ, gpa);
+
+    var two_e = try TwoElectron(T).transform(ints, C_occ, gpa);
+    defer two_e.deinit(gpa);
+
+    const VN, const s2 = .{ try ints.sys.nrep(), spinTarget(opt.multiplicity) };
+
+    return switch (two_e) {
+        inline else => |t| try computeCasCi(T, cas.dets, h_mo, t, VN, opt.spin_penalty, s2, nocc, gpa),
+    };
+}
+
+/// Returns the target total spin eigenvalue S(S+1) for a spin multiplicity 2S+1.
+fn spinTarget(multiplicity: u32) f64 {
+    const s_target = 0.5 * @as(f64, @floatFromInt(multiplicity - 1));
+
+    return s_target * (s_target + 1);
 }
 
 /// Projects and Lowdin-orthogonalizes an orbital guess against the metric overlap matrix S.

@@ -12,8 +12,6 @@ const initial_conditions_mod = @import("initial_conditions.zig");
 const Ehrenfest = @import("ehrenfest_dynamics.zig").Ehrenfest;
 const EhrenfestOptions = @import("ehrenfest_dynamics.zig").Options;
 const Matrix = @import("tensor.zig").Matrix;
-const MethodOptions = @import("potential.zig").MethodOptions;
-const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Potential = @import("potential.zig").Potential;
 const PotentialOptions = @import("potential.zig").Options;
 const SurfaceHopping = @import("surface_hopping.zig").SurfaceHopping;
@@ -26,10 +24,8 @@ const validation = @import("validation.zig");
 const getMass = @import("constants.zig").getMass;
 const getTrajectoryPath = @import("read_write.zig").getTrajectoryPath;
 const printf = @import("read_write.zig").printf;
-const writeMatrixLinspace = @import("read_write.zig").writeMatrixLinspace;
+const writeMatrixGrid = @import("read_write.zig").writeMatrixGrid;
 const writeXyzFrame = @import("read_write.zig").writeXyzFrame;
-const writeXyzMomentumFrame = @import("read_write.zig").writeXyzMomentumFrame;
-const writeXyzMomentumTrajectory = @import("read_write.zig").writeXyzMomentumTrajectory;
 const writeXyzTrajectory = @import("read_write.zig").writeXyzTrajectory;
 
 const AMU2AU = @import("constants.zig").AMU2AU;
@@ -53,7 +49,7 @@ pub const Options = struct {
     mass: ?[]const f64 = null,
     nonadiabatic: ?NonadiabaticOptions = null,
     potential: PotentialOptions,
-    stream: Stream = .{},
+    stream: Write = .{},
     thermostat: ?ThermostatOptions = null,
     time_step: f64,
     trajectories: u32,
@@ -66,20 +62,7 @@ pub const NonadiabaticOptions = union(enum) {
     surface_hopping: SurfaceHoppingOptions,
 };
 
-/// Output file destinations for streaming trajectory observables to disk during dynamics.
-const Stream = struct {
-    kinetic_energy: ?[]const u8 = null,
-    momentum: ?[]const u8 = null,
-    population: ?[]const u8 = null,
-    position: ?[]const u8 = null,
-    potential_energy: ?[]const u8 = null,
-    state_coefficient: ?[]const u8 = null,
-    state_potential_energy: ?[]const u8 = null,
-    temperature: ?[]const u8 = null,
-    total_energy: ?[]const u8 = null,
-};
-
-/// Output paths for recording trajectory observables to disk during dynamics.
+/// Output paths for recording or streaming trajectory observables to disk during dynamics.
 const Write = struct {
     kinetic_energy: ?[]const u8 = null,
     momentum: ?[]const u8 = null,
@@ -104,458 +87,163 @@ pub fn Result(comptime T: type) type {
     };
 }
 
-/// Manages real-time streaming output files for multi-trajectory observable logging during dynamics.
+/// Trajectory observables named after the write and stream option fields that request them.
+const Quantity = enum {
+    kinetic_energy,
+    momentum,
+    population,
+    position,
+    potential_energy,
+    state_coefficient,
+    state_potential_energy,
+    temperature,
+    total_energy,
+
+    /// Returns the field of the averaged observables struct that stores this quantity, if any.
+    fn field(comptime self: @This()) ?[]const u8 {
+        return switch (self) {
+            .kinetic_energy => "ekin",
+            .momentum => "mom",
+            .population => "pop",
+            .position => "pos",
+            .potential_energy => "epot",
+            .state_coefficient => "state_coef",
+            .state_potential_energy => "state_epot",
+            .temperature => "temp",
+            .total_energy => null,
+        };
+    }
+
+    /// Returns true for Cartesian vector quantities written as XYZ frames for molecular systems.
+    fn isCartesian(self: @This()) bool {
+        return self == .position or self == .momentum;
+    }
+
+    /// Returns the number of values per trajectory for this quantity.
+    fn width(self: @This(), ndim: usize, nstate: usize) usize {
+        return switch (self) {
+            .momentum, .position => ndim,
+            .population, .state_coefficient, .state_potential_energy => nstate,
+            else => 1,
+        };
+    }
+};
+
+/// Manages real-time streaming output files, one per trajectory, for every requested observable.
 const StreamWriter = struct {
-    files_ekin: ?[]std.Io.File = null,
-    files_epot: ?[]std.Io.File = null,
-    files_etot: ?[]std.Io.File = null,
-    files_temp: ?[]std.Io.File = null,
+    files: [@typeInfo(Quantity).@"enum".field_names.len]?[]std.Io.File = @splat(null),
 
-    files_mom: ?[]std.Io.File = null,
-    files_pop: ?[]std.Io.File = null,
-    files_pos: ?[]std.Io.File = null,
-
-    files_state_coef: ?[]std.Io.File = null,
-    files_state_epot: ?[]std.Io.File = null,
-
-    /// Initializes and opens trajectory output files on disk for configured properties.
-    pub fn init(io: std.Io, stream: Stream, atoms: []const i32, ndim: usize, ntraj: usize, nstep: usize, nstate: usize, gpa: Allocator) !?@This() {
-        const any_stream = inline for (@typeInfo(Stream).@"struct".field_names) |name| {
-            if (@field(stream, name) != null) break true;
-        } else false;
-
-        if (!any_stream) return null;
-
+    /// Opens trajectory output files for configured observables and writes matrix headers where applicable.
+    pub fn init(io: std.Io, stream: Write, atoms: []const i32, ndim: usize, ntraj: usize, nstep: usize, nstate: usize, gpa: Allocator) !@This() {
         var self = @This(){};
         errdefer self.deinit(io, gpa);
 
-        if (stream.kinetic_energy) |path| {
-            self.files_ekin = try initMatrixFiles(io, path, ntraj, nstep, 2, gpa);
-        }
+        inline for (comptime std.enums.values(Quantity)) |q| if (@field(stream, @tagName(q))) |path| {
+            const files = try gpa.alloc(std.Io.File, ntraj);
+            errdefer gpa.free(files);
 
-        if (stream.momentum) |path| {
-            self.files_mom = if (atoms.len > 0)
-                try initFiles(io, path, ntraj, gpa)
-            else
-                try initMatrixFiles(io, path, ntraj, nstep, ndim + 1, gpa);
-        }
+            var count: usize = 0;
+            errdefer for (files[0..count]) |*f| f.close(io);
 
-        if (stream.population) |path| {
-            self.files_pop = try initMatrixFiles(io, path, ntraj, nstep, nstate + 1, gpa);
-        }
+            var buffer: [1024]u8 = undefined;
 
-        if (stream.position) |path| {
-            self.files_pos = if (atoms.len > 0)
-                try initFiles(io, path, ntraj, gpa)
-            else
-                try initMatrixFiles(io, path, ntraj, nstep, ndim + 1, gpa);
-        }
+            while (count < ntraj) : (count += 1) {
+                const fname = try getTrajectoryPath(path, count, ntraj, gpa);
+                defer if (ntraj > 1) gpa.free(fname);
 
-        if (stream.potential_energy) |path| {
-            self.files_epot = try initMatrixFiles(io, path, ntraj, nstep, 2, gpa);
-        }
+                files[count] = try std.Io.Dir.cwd().createFile(io, fname, .{});
 
-        if (stream.state_coefficient) |path| {
-            self.files_state_coef = try initMatrixFiles(io, path, ntraj, nstep, nstate + 1, gpa);
-        }
+                if (q.isCartesian() and atoms.len > 0) continue;
 
-        if (stream.state_potential_energy) |path| {
-            self.files_state_epot = try initMatrixFiles(io, path, ntraj, nstep, nstate + 1, gpa);
-        }
+                var writer = files[count].writerStreaming(io, &buffer);
 
-        if (stream.temperature) |path| {
-            self.files_temp = try initMatrixFiles(io, path, ntraj, nstep, 2, gpa);
-        }
+                try writer.interface.print("{d} {d}\n", .{ nstep, q.width(ndim, nstate) + 1 });
 
-        if (stream.total_energy) |path| {
-            self.files_etot = try initMatrixFiles(io, path, ntraj, nstep, 2, gpa);
-        }
+                try writer.interface.flush();
+            }
+
+            self.files[@backingInt(q)] = files;
+        };
 
         return self;
     }
 
     /// Closes all trajectory output files and deallocates handles.
     pub fn deinit(self: *@This(), io: std.Io, gpa: Allocator) void {
-        inline for (@typeInfo(@This()).@"struct".field_names) |name| {
-            if (@field(self, name)) |files| {
-                for (files) |*file| file.close(io);
-
-                gpa.free(files);
-            }
-        }
-    }
-
-    /// Appends the current step's energies and temperature to trajectory files.
-    pub fn writeEnergy(self: @This(), io: std.Io, comptime T: type, ensemble: Ensemble(T), gb: GradientBuffer(T), nstate: usize, coefs: ?Matrix(Complex(T)), time: T) !void {
-        const no_e = self.files_ekin == null and self.files_epot == null;
-        if (no_e and self.files_etot == null and self.files_temp == null) return;
-
-        const ntraj = ensemble.r.nrow();
-
-        var buffer: [65536]u8 = undefined;
-
-        for (0..ntraj) |k| {
-            var ekin: T = 0;
-
-            if (self.files_ekin != null or self.files_etot != null or self.files_temp != null) {
-                for (0..ensemble.p.ncol()) |j| {
-                    ekin += ensemble.p.at(k, j) * ensemble.p.at(k, j) / (2 * ensemble.m[j]);
-                }
-            }
-
-            var epot: T = 0;
-
-            if (self.files_epot != null or self.files_etot != null) {
-                if (coefs) |coef| {
-                    if (gb.adia) {
-                        for (0..nstate) |l| {
-                            epot += coef.at(k, l).squaredMagnitude() * gb.W.at(k, l);
-                        }
-                    }
-
-                    if (!gb.adia) {
-                        for (0..nstate) |l| for (0..nstate) |m| {
-                            const rho_lm = coef.at(k, l).conjugate().mul(coef.at(k, m)).re;
-
-                            epot += rho_lm * gb.V.at(k, l * nstate + m);
-                        };
-                    }
-                }
-
-                if (coefs == null and gb.adia) {
-                    epot = gb.W.at(k, ensemble.s.at(k));
-                }
-
-                if (coefs == null and !gb.adia) {
-                    const sk = ensemble.s.at(k);
-
-                    epot = gb.V.at(k, sk * nstate + sk);
-                }
-            }
-
-            if (self.files_ekin) |files| {
-                var writer = files[k].writerStreaming(io, &buffer);
-
-                try writer.interface.print("{d:20.14} {d:20.14}\n", .{ time, ekin });
-
-                try writer.interface.flush();
-            }
-
-            if (self.files_epot) |files| {
-                var writer = files[k].writerStreaming(io, &buffer);
-
-                try writer.interface.print("{d:20.14} {d:20.14}\n", .{ time, epot });
-
-                try writer.interface.flush();
-            }
-
-            if (self.files_temp) |files| {
-                const ndof_t = @as(T, @floatFromInt(ensemble.ndof));
-
-                const temp_val = if (ensemble.ndof == 0) 0 else (2 * ekin / ndof_t) * AU2K;
-
-                var writer = files[k].writerStreaming(io, &buffer);
-
-                try writer.interface.print("{d:20.14} {d:20.14}\n", .{ time, temp_val });
-
-                try writer.interface.flush();
-            }
-
-            if (self.files_etot) |files| {
-                var writer = files[k].writerStreaming(io, &buffer);
-
-                try writer.interface.print("{d:20.14} {d:20.14}\n", .{ time, ekin + epot });
-
-                try writer.interface.flush();
-            }
-        }
-    }
-
-    /// Appends the current step's coordinates to trajectory files in XYZ or space-separated format.
-    pub fn writeFrame(self: @This(), io: std.Io, comptime T: type, atoms: []const i32, r: Matrix(T), s: ?Vector(usize), time: T) !void {
-        if (self.files_pos) |files| {
-            var buffer: [65536]u8 = undefined;
-
-            for (0..files.len) |k| {
-                var writer = files[k].writerStreaming(io, &buffer);
-
-                if (atoms.len > 0) {
-                    const state = if (s) |st| st.at(k) else null;
-
-                    try writeXyzFrame(T, &writer, atoms, r.rowSlice(k), time, state);
-                }
-
-                if (atoms.len == 0) {
-                    try writer.interface.print("{d:20.14}", .{time});
-
-                    for (0..r.ncol()) |j| {
-                        try writer.interface.print(" {d:20.14}", .{r.at(k, j)});
-                    }
-
-                    try writer.interface.print("\n", .{});
-                }
-
-                try writer.interface.flush();
-            }
-        }
-    }
-
-    /// Appends the current step's momentum vectors to trajectory files in XYZ or space-separated format.
-    pub fn writeMomentumFrame(self: @This(), io: std.Io, comptime T: type, atoms: []const i32, p: Matrix(T), s: ?Vector(usize), time: T) !void {
-        if (self.files_mom) |files| {
-            var buffer: [65536]u8 = undefined;
-
-            for (0..files.len) |k| {
-                var writer = files[k].writerStreaming(io, &buffer);
-
-                if (atoms.len > 0) {
-                    const state = if (s) |st| st.at(k) else null;
-
-                    try writeXyzMomentumFrame(T, &writer, atoms, p.rowSlice(k), time, state);
-                }
-
-                if (atoms.len == 0) {
-                    try writer.interface.print("{d:20.14}", .{time});
-
-                    for (0..p.ncol()) |j| {
-                        try writer.interface.print(" {d:20.14}", .{p.at(k, j)});
-                    }
-
-                    try writer.interface.print("\n", .{});
-                }
-
-                try writer.interface.flush();
-            }
-        }
-    }
-
-    /// Appends the current step's electronic state populations to trajectory files.
-    pub fn writePopulation(self: @This(), io: std.Io, comptime T: type, ensemble: Ensemble(T), nstate: usize, coefs: ?Matrix(Complex(T)), time: T) !void {
-        if (self.files_pop) |files| {
-            var buffer: [65536]u8 = undefined;
-
-            for (0..files.len) |k| {
-                var writer = files[k].writerStreaming(io, &buffer);
-
-                try writer.interface.print("{d:20.14}", .{time});
-
-                for (0..nstate) |m| {
-                    var pop_m: T = 0;
-
-                    if (coefs) |coef| {
-                        pop_m = coef.at(k, m).squaredMagnitude();
-                    }
-
-                    if (coefs == null) {
-                        pop_m = if (m == ensemble.s.at(k)) 1 else 0;
-                    }
-
-                    try writer.interface.print(" {d:20.14}", .{pop_m});
-                }
-
-                try writer.interface.print("\n", .{});
-
-                try writer.interface.flush();
-            }
-        }
-    }
-
-    /// Appends the current step's electronic state coefficient magnitudes to trajectory files.
-    pub fn writeStateCoefficient(self: @This(), io: std.Io, comptime T: type, nstate: usize, coefs: ?Matrix(Complex(T)), time: T) !void {
-        if (self.files_state_coef) |files| {
-            var buffer: [65536]u8 = undefined;
-
-            for (0..files.len) |k| {
-                var writer = files[k].writerStreaming(io, &buffer);
-
-                try writer.interface.print("{d:20.14}", .{time});
-
-                for (0..nstate) |m| {
-                    const c2 = if (coefs) |coef| coef.at(k, m).squaredMagnitude() else 0;
-
-                    try writer.interface.print(" {d:20.14}", .{c2});
-                }
-
-                try writer.interface.print("\n", .{});
-
-                try writer.interface.flush();
-            }
-        }
-    }
-
-    /// Appends the current step's electronic state potential energies to trajectory files.
-    pub fn writeStatePotentialEnergy(self: @This(), io: std.Io, comptime T: type, gb: GradientBuffer(T), nstate: usize, time: T) !void {
-        if (self.files_state_epot) |files| {
-            var buffer: [65536]u8 = undefined;
-
-            for (0..files.len) |k| {
-                var writer = files[k].writerStreaming(io, &buffer);
-
-                try writer.interface.print("{d:20.14}", .{time});
-
-                for (0..nstate) |s| {
-                    const epot = if (gb.adia) gb.W.at(k, s) else gb.V.at(k, s * nstate + s);
-
-                    try writer.interface.print(" {d:20.14}", .{epot});
-                }
-
-                try writer.interface.print("\n", .{});
-
-                try writer.interface.flush();
-            }
-        }
-    }
-
-    /// Opens output files for each trajectory in the ensemble.
-    fn initFiles(io: std.Io, path: []const u8, ntraj: usize, gpa: Allocator) ![]std.Io.File {
-        const files = try gpa.alloc(std.Io.File, ntraj);
-        errdefer gpa.free(files);
-
-        var count: usize = 0;
-
-        errdefer for (0..count) |k| files[k].close(io);
-
-        while (count < ntraj) : (count += 1) {
-            const fname = try getTrajectoryPath(path, count, ntraj, gpa);
-            defer if (ntraj > 1) gpa.free(fname);
-
-            files[count] = try std.Io.Dir.cwd().createFile(io, fname, .{});
-        }
-
-        return files;
-    }
-
-    /// Opens trajectory files and writes the matrix dimensions header to each stream.
-    fn initMatrixFiles(io: std.Io, path: []const u8, ntraj: usize, nstep: usize, ncol: usize, gpa: Allocator) ![]std.Io.File {
-        const files = try initFiles(io, path, ntraj, gpa);
-
-        errdefer {
+        for (self.files) |maybe| if (maybe) |files| {
             for (files) |*file| file.close(io);
 
             gpa.free(files);
-        }
+        };
+    }
 
-        var buffer: [1024]u8 = undefined;
+    /// Appends the current step's per-trajectory values of every streamed observable.
+    pub fn write(self: @This(), comptime T: type, io: std.Io, sim: SimulationState(T), atoms: []const i32, time: T) !void {
+        var buffer: [65536]u8 = undefined;
 
-        for (files) |file| {
-            var writer = file.writerStreaming(io, &buffer);
+        const ndim, const nstate = .{ sim.elpoten.ndim(), sim.elpoten.nstate() };
 
-            try writer.interface.print("{d} {d}\n", .{ nstep, ncol });
+        var vals_buf: [4096]T = undefined;
 
-            try writer.interface.flush();
-        }
+        inline for (comptime std.enums.values(Quantity)) |q| if (self.files[@backingInt(q)]) |files| {
+            for (files, 0..) |file, k| {
+                var writer = file.writerStreaming(io, &buffer);
 
-        return files;
+                if (q.isCartesian() and atoms.len > 0) {
+                    const vals = if (q == .position) sim.ensemble.r.rowSlice(k) else sim.ensemble.p.rowSlice(k);
+
+                    const state = if (sim.propag.isSurfaceHopping()) sim.ensemble.s.at(k) else null;
+
+                    try writeXyzFrame(T, &writer.interface, atoms, vals, time, state, if (q == .position) .position else .momentum);
+                }
+
+                if (!q.isCartesian() or atoms.len == 0) {
+                    const vals = vals_buf[0..q.width(ndim, nstate)];
+
+                    trajValues(T, sim, q, k, vals);
+
+                    try writer.interface.print("{d:20.14}", .{time});
+
+                    for (vals) |v| try writer.interface.print(" {d:20.14}", .{v});
+
+                    try writer.interface.writeByte('\n');
+                }
+
+                try writer.interface.flush();
+            }
+        };
     }
 };
 
-/// Accumulates time-dependent expectation values and dynamics trajectories.
+/// Accumulates ensemble-averaged observables at every step for the requested output files.
 fn History(comptime T: type) type {
     return struct {
-        pos: ?Matrix(T) = null,
-        mom: ?Matrix(T) = null,
-        pop: ?Matrix(T) = null,
-
-        state_coef: ?Matrix(T) = null,
-        state_epot: ?Matrix(T) = null,
-
-        epot: ?Matrix(T) = null,
-        ekin: ?Matrix(T) = null,
-        temp: ?Matrix(T) = null,
-        etot: ?Matrix(T) = null,
+        rows: [@typeInfo(Quantity).@"enum".field_names.len]?Matrix(T) = @splat(null),
 
         index: usize = 0,
 
-        /// Allocates memory for storing dynamics history of positions, momenta, and populations.
+        /// Allocates per-quantity history matrices for the requested output files.
         pub fn init(ndim: usize, nstate: usize, iters: usize, write: Write, gpa: Allocator) !@This() {
             var hist = @This(){};
             errdefer hist.deinit(gpa);
 
-            var store_ekin, var store_epot = .{ write.kinetic_energy != null, write.potential_energy != null };
-
-            store_epot = store_epot or write.total_energy != null;
-            store_ekin = store_ekin or write.total_energy != null;
-
-            const store_etot = write.total_energy != null;
-
-            if (write.position != null) hist.pos = try Matrix(T).init(iters, ndim, gpa);
-            if (write.momentum != null) hist.mom = try Matrix(T).init(iters, ndim, gpa);
-
-            if (write.population != null) {
-                hist.pop = try Matrix(T).init(iters, nstate, gpa);
-            }
-
-            if (write.state_coefficient != null) {
-                hist.state_coef = try Matrix(T).init(iters, nstate, gpa);
-            }
-
-            if (write.state_potential_energy != null) {
-                hist.state_epot = try Matrix(T).init(iters, nstate, gpa);
-            }
-
-            if (store_ekin) hist.ekin = try Matrix(T).init(iters, 1, gpa);
-            if (store_epot) hist.epot = try Matrix(T).init(iters, 1, gpa);
-            if (store_etot) hist.etot = try Matrix(T).init(iters, 1, gpa);
-
-            if (write.temperature != null) hist.temp = try Matrix(T).init(iters, 1, gpa);
+            inline for (comptime std.enums.values(Quantity)) |q| if (@field(write, @tagName(q)) != null) {
+                hist.rows[@backingInt(q)] = try Matrix(T).init(iters, q.width(ndim, nstate), gpa);
+            };
 
             return hist;
         }
 
         /// Deallocates history storage arrays.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
-            if (self.pos) |*pos| pos.deinit(gpa);
-            if (self.mom) |*mom| mom.deinit(gpa);
-            if (self.pop) |*pop| pop.deinit(gpa);
-
-            if (self.state_coef) |*state_coef| state_coef.deinit(gpa);
-            if (self.state_epot) |*state_epot| state_epot.deinit(gpa);
-
-            if (self.epot) |*epot| epot.deinit(gpa);
-            if (self.ekin) |*ekin| ekin.deinit(gpa);
-            if (self.temp) |*temp| temp.deinit(gpa);
-            if (self.etot) |*etot| etot.deinit(gpa);
+            for (&self.rows) |*maybe| if (maybe.*) |*m| m.deinit(gpa);
         }
 
-        /// Appends the current step's observables to the simulation history.
-        pub fn append(self: *@This(), obs: Observables(T)) void {
-            const step_idx = self.index;
-
-            if (self.pos) |*pos| if (obs.pos) |v| {
-                for (0..v.length()) |j| pos.ptr(step_idx, j).* = v.at(j);
+        /// Appends the current step's ensemble averages of every recorded quantity.
+        pub fn append(self: *@This(), sim: SimulationState(T)) void {
+            inline for (comptime std.enums.values(Quantity)) |q| if (self.rows[@backingInt(q)]) |m| {
+                ensembleMean(T, sim, q, m.rowSlice(self.index));
             };
-
-            if (self.mom) |*mom| if (obs.mom) |v| {
-                for (0..v.length()) |j| mom.ptr(step_idx, j).* = v.at(j);
-            };
-
-            if (self.pop) |*pop| if (obs.pop) |v| {
-                for (0..v.length()) |j| pop.ptr(step_idx, j).* = v.at(j);
-            };
-
-            if (self.state_coef) |*state_coef| if (obs.state_coef) |v| {
-                for (0..v.length()) |j| state_coef.ptr(step_idx, j).* = v.at(j);
-            };
-
-            if (self.state_epot) |*state_epot| if (obs.state_epot) |v| {
-                for (0..v.length()) |j| state_epot.ptr(step_idx, j).* = v.at(j);
-            };
-
-            if (self.epot) |*epot| {
-                epot.ptr(step_idx, 0).* = obs.epot.?;
-            }
-
-            if (self.ekin) |*ekin| {
-                ekin.ptr(step_idx, 0).* = obs.ekin.?;
-            }
-
-            if (self.temp) |*temp| {
-                temp.ptr(step_idx, 0).* = obs.temp.?;
-            }
-
-            if (self.etot) |*etot| {
-                etot.ptr(step_idx, 0).* = obs.ekin.? + obs.epot.?;
-            }
 
             self.index += 1;
         }
@@ -564,58 +252,18 @@ fn History(comptime T: type) type {
         pub fn exportWrite(self: *@This(), io: std.Io, atoms: []const i32, dt: f64, write: Write) !void {
             const end = dt * @as(T, @floatFromInt(self.index - 1));
 
-            if (write.position) |path| {
-                if (atoms.len > 0) {
-                    try writeXyzTrajectory(T, io, path, atoms, self.pos.?.takeRows(self.index), @floatCast(dt));
-                }
+            inline for (comptime std.enums.values(Quantity)) |q| if (@field(write, @tagName(q))) |path| {
+                const rows = self.rows[@backingInt(q)].?.takeRows(self.index);
 
-                if (atoms.len == 0) {
-                    try writeMatrixLinspace(T, io, path, self.pos.?.takeRows(self.index), 0, end);
-                }
-            }
-
-            if (write.momentum) |path| {
-                if (atoms.len > 0) {
-                    try writeXyzMomentumTrajectory(T, io, path, atoms, self.mom.?.takeRows(self.index), @floatCast(dt));
-                }
-
-                if (atoms.len == 0) {
-                    try writeMatrixLinspace(T, io, path, self.mom.?.takeRows(self.index), 0, end);
-                }
-            }
-
-            if (write.population) |path| {
-                try writeMatrixLinspace(T, io, path, self.pop.?.takeRows(self.index), 0, end);
-            }
-
-            if (write.potential_energy) |path| {
-                try writeMatrixLinspace(T, io, path, self.epot.?.takeRows(self.index), 0, end);
-            }
-
-            if (write.state_coefficient) |path| {
-                try writeMatrixLinspace(T, io, path, self.state_coef.?.takeRows(self.index), 0, end);
-            }
-
-            if (write.state_potential_energy) |path| {
-                try writeMatrixLinspace(T, io, path, self.state_epot.?.takeRows(self.index), 0, end);
-            }
-
-            if (write.kinetic_energy) |path| {
-                try writeMatrixLinspace(T, io, path, self.ekin.?.takeRows(self.index), 0, end);
-            }
-
-            if (write.temperature) |path| {
-                try writeMatrixLinspace(T, io, path, self.temp.?.takeRows(self.index), 0, end);
-            }
-
-            if (write.total_energy) |path| {
-                try writeMatrixLinspace(T, io, path, self.etot.?.takeRows(self.index), 0, end);
-            }
+                if (q.isCartesian() and atoms.len > 0) {
+                    try writeXyzTrajectory(T, io, path, atoms, rows, @floatCast(dt), if (q == .position) .position else .momentum);
+                } else try writeMatrixGrid(T, io, path, rows, 0, end, false);
+            };
         }
     };
 }
 
-/// Holds physical observables evaluated at a specific time step of dynamics.
+/// Holds ensemble-averaged physical observables evaluated at a specific time step of dynamics.
 fn Observables(comptime T: type) type {
     return struct {
         pos: ?Vector(T) = null,
@@ -629,70 +277,43 @@ fn Observables(comptime T: type) type {
         ekin: ?T = null,
         temp: ?T = null,
 
-        /// Computes the physical observables from the current simulation state.
+        /// Computes the ensemble-averaged observables needed for logging or writing from the current simulation state.
         pub fn init(sim: SimulationState(T), write: Write, log: bool, has_thermo: bool, gpa: Allocator) !@This() {
             var obs = @This(){};
             errdefer obs.deinit(gpa);
 
-            const calc_ekin, const calc_epot = .{ write.kinetic_energy != null, write.potential_energy != null };
+            const ndim, const nstate, const etot = .{ sim.elpoten.ndim(), sim.elpoten.nstate(), write.total_energy != null };
 
-            var calc = .{
-                .pos = log or write.position != null,
-                .mom = log or write.momentum != null,
+            inline for (comptime std.enums.values(Quantity)) |q| if (comptime q.field()) |name| {
+                const needed = switch (q) {
+                    .temperature => (log and has_thermo) or write.temperature != null,
+                    .state_coefficient => (log or write.state_coefficient != null) and sim.propag.coefs() != null,
+                    .state_potential_energy => write.state_potential_energy != null,
+                    .kinetic_energy, .potential_energy => log or etot or @field(write, @tagName(q)) != null,
+                    else => log or @field(write, @tagName(q)) != null,
+                };
 
-                .pop = log or write.population != null,
+                if (needed) {
+                    var v = try Vector(T).init(q.width(ndim, nstate), gpa);
 
-                .ekin = log or calc_ekin,
-                .epot = log or calc_epot,
+                    ensembleMean(T, sim, q, v.data);
 
-                .temp = (log and has_thermo) or write.temperature != null,
-            };
+                    if (comptime @FieldType(@This(), name) == ?T) {
+                        defer v.deinit(gpa);
 
-            calc.ekin = calc.ekin or write.total_energy != null;
-            calc.epot = calc.epot or write.total_energy != null;
-
-            if (calc.mom) obs.mom = try sim.ensemble.mom(gpa);
-            if (calc.pos) obs.pos = try sim.ensemble.pos(gpa);
-
-            const nonadia = sim.propag.nonadia_dynamic;
-
-            const coefs = if (nonadia) |n| (if (n == .ehrenfest) n.ehrenfest.coefics else null) else null;
-
-            if (calc.pop) obs.pop = try sim.ensemble.pop(sim.elpoten.nstate(), coefs, gpa);
-
-            if (write.state_coefficient != null or (log and sim.propag.coefs() != null)) {
-                if (sim.propag.coefs()) |c_coefs| {
-                    obs.state_coef = try sim.ensemble.stateCoef(sim.elpoten.nstate(), c_coefs, gpa);
+                        @field(obs, name) = v.at(0);
+                    } else @field(obs, name) = v;
                 }
-            }
-
-            if (write.state_potential_energy != null) {
-                obs.state_epot = try sim.gb.epotState(sim.elpoten.nstate(), gpa);
-            }
-
-            if (calc.ekin) {
-                obs.ekin = sim.ensemble.ekin();
-            }
-
-            if (calc.epot) {
-                obs.epot = sim.gb.epot(sim.ensemble, sim.elpoten.nstate(), coefs);
-            }
-
-            if (calc.temp) {
-                obs.temp = sim.ensemble.temp();
-            }
+            };
 
             return obs;
         }
 
         /// Deallocates arrays stored in the observables struct.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
-            if (self.pos) |*pos| pos.deinit(gpa);
-            if (self.mom) |*mom| mom.deinit(gpa);
-            if (self.pop) |*pop| pop.deinit(gpa);
-
-            if (self.state_coef) |*state_coef| state_coef.deinit(gpa);
-            if (self.state_epot) |*state_epot| state_epot.deinit(gpa);
+            inline for (.{ "pos", "mom", "pop", "state_coef", "state_epot" }) |name| {
+                if (@field(self, name)) |*v| v.deinit(gpa);
+            }
         }
     };
 }
@@ -741,6 +362,16 @@ fn Propagator(comptime T: type) type {
             if (self.nonadia_dynamic) |*namd| switch (namd.*) {
                 inline else => |*n| n.deinit(gpa),
             };
+        }
+
+        /// Returns the Ehrenfest mean-field coefficients that weight forces and populations, if Ehrenfest dynamics is active.
+        pub fn ehrenfestCoefs(self: @This()) ?Matrix(Complex(T)) {
+            return if (self.nonadia_dynamic) |n| (if (n == .ehrenfest) n.ehrenfest.coefics else null) else null;
+        }
+
+        /// Returns true when trajectories carry a discrete active state that hops between surfaces.
+        pub fn isSurfaceHopping(self: @This()) bool {
+            return if (self.nonadia_dynamic) |n| n == .surface_hopping else false;
         }
 
         /// Returns electronic wavefunction coefficients for nonadiabatic dynamics if active.
@@ -843,7 +474,7 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
 
     if (log) try printf(io, "\nCLASSICAL DYNAMICS INIT: {f}\n", .{timer.untilNow(io, .real)});
 
-    var obs = try solve(T, io, .{ .opt = opt, .sim = &sim, .log = log }, gpa, gpa);
+    var obs = try solve(T, io, .{ .opt = opt, .sim = &sim, .log = log }, gpa);
     errdefer obs.deinit(gpa);
 
     if (log) {
@@ -1031,64 +662,21 @@ fn printHeader(io: std.Io, ndim: usize, nstate: usize, has_thermo: bool) !void {
 
 /// Prints the current iteration step's physical observables and elapsed time.
 fn printIteration(comptime T: type, io: std.Io, obs: Observables(T), i: usize, has_thermo: bool, timer: *std.Io.Timestamp) !void {
-    const ekin = obs.ekin orelse std.math.nan(T);
-    const epot = obs.epot orelse std.math.nan(T);
+    const ekin, const epot = .{ obs.ekin orelse std.math.nan(T), obs.epot orelse std.math.nan(T) };
 
-    const etot = ekin + epot;
+    try printf(io, "{d:8} {d:12.6} {d:12.6} {d:12.6} ", .{ i, ekin, epot, ekin + epot });
 
-    try printf(io, "{d:8} {d:12.6} {d:12.6} {d:12.6} ", .{ i, ekin, epot, etot });
+    if (has_thermo) if (obs.temp) |temp| try printf(io, "{d:12.2} ", .{temp});
 
-    if (has_thermo) if (obs.temp) |temp| {
-        try printf(io, "{d:12.2} ", .{temp});
+    inline for (.{ obs.pos, obs.mom, obs.pop }, .{ 10, 10, 9 }) |maybe, width| if (maybe) |v| {
+        try printf(io, "[", .{});
+
+        for (v.data[0..@min(v.length(), 3)], 0..) |x, j| {
+            try printf(io, "{[0]d:[1].4}{[2]s}", .{ x, width, if (j == v.length() - 1) "" else ", " });
+        }
+
+        try printf(io, "{s}] ", .{if (v.length() > 3) "..." else ""});
     };
-
-    if (obs.pos) |pos_vec| {
-        try printf(io, "[", .{});
-
-        const n_show = @min(pos_vec.length(), 3);
-
-        for (0..n_show) |j| {
-            try printf(io, "{d:10.4}{s}", .{ pos_vec.at(j), if (j == pos_vec.length() - 1) "" else ", " });
-        }
-
-        if (pos_vec.length() > 3) {
-            try printf(io, "...", .{});
-        }
-
-        try printf(io, "] ", .{});
-    }
-
-    if (obs.mom) |mom_vec| {
-        try printf(io, "[", .{});
-
-        const n_show = @min(mom_vec.length(), 3);
-
-        for (0..n_show) |j| {
-            try printf(io, "{d:10.4}{s}", .{ mom_vec.at(j), if (j == mom_vec.length() - 1) "" else ", " });
-        }
-
-        if (mom_vec.length() > 3) {
-            try printf(io, "...", .{});
-        }
-
-        try printf(io, "] ", .{});
-    }
-
-    if (obs.pop) |pop_vec| {
-        try printf(io, "[", .{});
-
-        const n_show = @min(pop_vec.length(), 3);
-
-        for (0..n_show) |j| {
-            try printf(io, "{d:9.4}{s}", .{ pop_vec.at(j), if (j == pop_vec.length() - 1) "" else ", " });
-        }
-
-        if (pop_vec.length() > 3) {
-            try printf(io, "...", .{});
-        }
-
-        try printf(io, "] ", .{});
-    }
 
     try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
 
@@ -1096,66 +684,39 @@ fn printIteration(comptime T: type, io: std.Io, obs: Observables(T), i: usize, h
 }
 
 /// Propagates the classical equations of motion over the specified number of time steps.
-fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator, _: Allocator) !Observables(T) {
-    const ndim, const nstate = .{ ctx.sim.elpoten.ndim(), ctx.sim.elpoten.nstate() };
-
-    const has_thermo = ctx.opt.thermostat != null;
+fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Observables(T) {
+    const ndim, const nstate, const has_thermo = .{ ctx.sim.elpoten.ndim(), ctx.sim.elpoten.nstate(), ctx.opt.thermostat != null };
 
     if (ctx.log) try printHeader(io, ndim, nstate, has_thermo);
 
-    const atoms = switch (ctx.sim.elpoten) {
+    const atoms: []const i32 = switch (ctx.sim.elpoten) {
         .ab_initio => |ab| ab.msys.atoms,
-
         inline else => &.{},
     };
 
-    const nrow, const iters = .{ ctx.sim.ensemble.r.nrow(), ctx.opt.iterations + 1 };
+    const iters = ctx.opt.iterations + 1;
 
-    var stream_writer = try StreamWriter.init(io, ctx.opt.stream, atoms, ndim, nrow, iters, nstate, gpa);
-    defer if (stream_writer) |*sw| sw.deinit(io, gpa);
+    var stream_writer = try StreamWriter.init(io, ctx.opt.stream, atoms, ndim, ctx.sim.ensemble.r.nrow(), iters, nstate, gpa);
+    defer stream_writer.deinit(io, gpa);
 
-    var hist = try History(T).init(ndim, nstate, ctx.opt.iterations + 1, ctx.opt.write, gpa);
+    var hist = try History(T).init(ndim, nstate, iters, ctx.opt.write, gpa);
     defer hist.deinit(gpa);
 
     var timer = std.Io.Timestamp.now(io, .real);
 
-    for (0..ctx.opt.iterations + 1) |i| {
+    for (0..iters) |i| {
         const time = @as(T, @floatFromInt(i)) * ctx.opt.time_step;
 
-        if (i > 0) {
-            try ctx.sim.propag.step(&ctx.sim.ensemble, &ctx.sim.gb, ctx.sim.elpoten, time);
-        }
+        if (i > 0) try ctx.sim.propag.step(&ctx.sim.ensemble, &ctx.sim.gb, ctx.sim.elpoten, time);
 
-        if (stream_writer) |sw| {
-            const prop = ctx.sim.propag;
+        try stream_writer.write(T, io, ctx.sim.*, atoms, time);
 
-            const coefs = if (prop.nonadia_dynamic) |n| (if (n == .ehrenfest) n.ehrenfest.coefics else null) else null;
+        hist.append(ctx.sim.*);
 
-            const is_sh = if (prop.nonadia_dynamic) |nd| nd == .surface_hopping else false;
+        if (ctx.log and ((i % ctx.opt.log_interval == 0) or (i == ctx.opt.iterations))) {
+            var obs = try Observables(T).init(ctx.sim.*, .{}, true, has_thermo, gpa);
+            defer obs.deinit(gpa);
 
-            const s = if (is_sh) ctx.sim.ensemble.s else null;
-
-            try sw.writeFrame(io, T, atoms, ctx.sim.ensemble.r, s, time);
-
-            try sw.writeMomentumFrame(io, T, atoms, ctx.sim.ensemble.p, s, time);
-
-            try sw.writeStatePotentialEnergy(io, T, ctx.sim.gb, nstate, time);
-
-            try sw.writeEnergy(io, T, ctx.sim.ensemble, ctx.sim.gb, nstate, coefs, time);
-
-            try sw.writePopulation(io, T, ctx.sim.ensemble, nstate, coefs, time);
-
-            try sw.writeStateCoefficient(io, T, nstate, prop.coefs(), time);
-        }
-
-        const is_log_step = ctx.log and ((i % ctx.opt.log_interval == 0) or (i == ctx.opt.iterations));
-
-        var obs = try Observables(T).init(ctx.sim.*, ctx.opt.write, is_log_step, has_thermo, gpa);
-        defer obs.deinit(gpa);
-
-        hist.append(obs);
-
-        if (is_log_step) {
             try printIteration(T, io, obs, i, has_thermo, &timer);
         }
     }
@@ -1163,4 +724,64 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator, _: 
     try hist.exportWrite(io, atoms, ctx.opt.time_step, ctx.opt.write);
 
     return try Observables(T).init(ctx.sim.*, ctx.opt.write, true, has_thermo, gpa);
+}
+
+/// Averages the per-trajectory values of an observable over the ensemble.
+fn ensembleMean(comptime T: type, sim: SimulationState(T), q: Quantity, out: []T) void {
+    var buf: [4096]T = undefined;
+
+    const ntraj, const vals = .{ sim.ensemble.r.nrow(), buf[0..out.len] };
+
+    @memset(out, 0);
+
+    for (0..ntraj) |k| {
+        trajValues(T, sim, q, k, vals);
+
+        for (out, vals) |*o, v| o.* += v / @as(T, @floatFromInt(ntraj));
+    }
+}
+
+/// Evaluates the values of an observable for a single trajectory k, using Ehrenfest coefficients when they are active.
+fn trajValues(comptime T: type, sim: SimulationState(T), q: Quantity, k: usize, out: []T) void {
+    const ens, const gb, const n = .{ sim.ensemble, sim.gb, sim.elpoten.nstate() };
+
+    const coefs, const s = .{ sim.propag.ehrenfestCoefs(), ens.s.at(k) };
+
+    switch (q) {
+        .position => @memcpy(out, ens.r.rowSlice(k)),
+        .momentum => @memcpy(out, ens.p.rowSlice(k)),
+        .population => for (out, 0..) |*o, m| {
+            o.* = if (coefs) |c| c.at(k, m).squaredMagnitude() else if (m == s) 1 else 0;
+        },
+        .state_coefficient => for (out, 0..) |*o, m| {
+            o.* = if (sim.propag.coefs()) |c| c.at(k, m).squaredMagnitude() else 0;
+        },
+        .state_potential_energy => for (out, 0..) |*o, m| {
+            o.* = if (gb.adia) gb.W.at(k, m) else gb.V.at(k, m * n + m);
+        },
+        .kinetic_energy, .temperature, .total_energy, .potential_energy => {
+            var ekin: T, var epot: T = .{ 0, 0 };
+
+            for (0..ens.p.ncol()) |j| ekin += ens.p.at(k, j) * ens.p.at(k, j) / (2 * ens.m[j]);
+
+            if (coefs) |c| for (0..n) |l| for (0..n) |m| {
+                const rho = c.at(k, l).conjugate().mul(c.at(k, m)).re;
+
+                if (gb.adia and l == m) epot += rho * gb.W.at(k, l);
+
+                if (!gb.adia) epot += rho * gb.V.at(k, l * n + m);
+            };
+
+            if (coefs == null) epot = if (gb.adia) gb.W.at(k, s) else gb.V.at(k, s * n + s);
+
+            const ndof = @as(T, @floatFromInt(ens.ndof));
+
+            out[0] = switch (q) {
+                .kinetic_energy => ekin,
+                .potential_energy => epot,
+                .total_energy => ekin + epot,
+                else => if (ens.ndof == 0) 0 else 2 * ekin / ndof * AU2K,
+            };
+        },
+    }
 }

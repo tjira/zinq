@@ -6,16 +6,15 @@ const Allocator = std.mem.Allocator;
 const Complex = std.math.Complex;
 const Matrix = @import("tensor.zig").Matrix;
 const RandomDistribution = @import("tensor.zig").RandomDistribution;
+const Stopwatch = @import("read_write.zig").Stopwatch;
 const Tensor = @import("tensor.zig").Tensor;
 
-const isComplex = @import("value.zig").isComplex;
 const primType = @import("value.zig").primType;
 const printf = @import("read_write.zig").printf;
-const printComplexTensor = @import("read_write.zig").printComplexTensor;
-const readComplexTensor = @import("read_write.zig").readComplexTensor;
+const printTensor = @import("read_write.zig").printTensor;
 const readTensor = @import("read_write.zig").readTensor;
 const readTensorRank = @import("read_write.zig").readTensorRank;
-const writeComplexTensor = @import("read_write.zig").writeComplexTensor;
+const writeTensor = @import("read_write.zig").writeTensor;
 
 /// Configuration parameters for loading, executing, and saving discrete Fourier transforms.
 pub const Options = struct {
@@ -200,7 +199,7 @@ fn initComplexTensor(comptime T: type, comptime N: usize, io: std.Io, source: Te
     switch (source) {
         .file => |path| {
             if (complex) {
-                return try readComplexTensor(T, N, io, path, gpa);
+                return try readTensor(Complex(primType(T)), N, io, path, gpa);
             }
 
             var real_ten = try readTensor(primType(T), N, io, path, gpa);
@@ -268,68 +267,50 @@ fn randomComplexTensor(comptime T: type, comptime N: usize, io: std.Io, opt: Ran
 
 /// Executes the discrete Fourier transform pipeline for an N-dimensional tensor.
 fn runRank(comptime T: type, comptime N: usize, io: std.Io, opt: Options, log: bool, gpa: Allocator) !Result(T) {
-    if (log) {
-        try printf(io, "\nINITIALIZE TENSOR: ", .{});
-    }
+    const U = primType(T);
 
-    var timer = std.Io.Timestamp.now(io, .real);
+    var sw = Stopwatch.init(io, log);
+
+    try sw.begin("\nINITIALIZE TENSOR: ");
 
     var A = try initComplexTensor(T, N, io, opt.tensor, opt.complex, gpa);
     errdefer A.deinit(gpa);
 
-    if (log) {
-        try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-    }
+    try sw.end();
 
     for (A.shape) |dim| if (!std.math.isPowerOfTwo(dim)) {
-        try printf(io, "TENSOR DIMENSIONS MUST BE POWERS OF TWO\n", .{});
+        std.log.err("TENSOR DIMENSION '{d}' MUST BE A POWER OF TWO", .{dim});
 
         return error.InvalidDimension;
     };
 
-    const dir = @backingInt(opt.direction);
-
-    if (log) {
-        try printf(io, "EXECUTE TRANSFORM: ", .{});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
+    try sw.begin("EXECUTE TRANSFORM: ");
 
     var max_dim: usize = 0;
 
     for (A.shape) |dim| max_dim = @max(max_dim, dim);
 
-    const scratch = try gpa.alloc(Complex(primType(T)), if (N > 1) max_dim else 0);
+    const scratch = try gpa.alloc(Complex(U), if (N > 1) max_dim else 0);
     defer gpa.free(scratch);
 
-    if (dir == -1) {
-        fftn(primType(T), A.data, A.data, &A.shape, -1, scratch);
-    } else {
-        fftn(primType(T), A.data, A.data, &A.shape, 1, scratch);
+    switch (opt.direction) {
+        inline else => |dir| fftn(U, A.data, A.data, &A.shape, @backingInt(dir), scratch),
     }
 
-    if (log) {
-        try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-    }
+    try sw.end();
 
     if (opt.write.tensor) |path| {
-        if (log) {
-            try printf(io, "WRITE TENSOR DATA: ", .{});
-        }
+        try sw.begin("WRITE TENSOR DATA: ");
 
-        timer = std.Io.Timestamp.now(io, .real);
+        try writeTensor(Complex(U), N, io, path, A);
 
-        try writeComplexTensor(primType(T), N, io, path, A);
-
-        if (log) {
-            try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-        }
+        try sw.end();
     }
 
     if (opt.log.tensor) {
         try printf(io, "\nFOURIER TRANSFORM:\n", .{});
 
-        try printComplexTensor(primType(T), N, io, A);
+        try printTensor(Complex(U), N, io, A);
     }
 
     return .{ .matrix = A.asMatrix() };

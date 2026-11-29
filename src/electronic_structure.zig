@@ -23,6 +23,7 @@ const calculateNumericalHessian = @import("nuclear_derivative.zig").calculateNum
 const calculateNumericalNacv = @import("nuclear_derivative.zig").calculateNumericalNacv;
 const calculateThermochemistry = @import("frequency_analysis.zig").calculateThermochemistry;
 const exportCubes = @import("cube.zig").exportCubes;
+const freeMatrices = @import("tensor.zig").freeMatrices;
 const generateCasDets = @import("determinant.zig").generateCasDets;
 const generateDets = @import("determinant.zig").generateDets;
 const printGeometry = @import("read_write.zig").printGeometry;
@@ -49,6 +50,14 @@ pub const SystemParams = struct {
     system: []const u8,
 };
 
+/// Strips pointer indirection from a result type to access its fields.
+fn Deref(comptime R: type) type {
+    return switch (@typeInfo(R)) {
+        .pointer => |p| p.child,
+        else => R,
+    };
+}
+
 /// Generates electronic Slater determinants for complete active space or truncated CI excitation spaces.
 pub fn generateDeterminants(nel: usize, nbf: usize, opt: anytype, gpa: Allocator) !std.ArrayList([]const usize) {
     if (comptime @TypeOf(opt) == casscf.Options) {
@@ -73,10 +82,7 @@ pub fn generateDeterminants(nel: usize, nbf: usize, opt: anytype, gpa: Allocator
 
 /// Extracts the one-particle reduced density matrix from an electronic structure result.
 pub fn getDensity(comptime T: type, result: anytype) Matrix(T) {
-    const ResType = switch (@typeInfo(@TypeOf(result))) {
-        .pointer => |p| p.child,
-        else => @TypeOf(result),
-    };
+    const ResType = Deref(@TypeOf(result));
 
     if (comptime @hasField(ResType, "P_ao")) {
         return result.P_ao;
@@ -105,10 +111,7 @@ pub fn getNacvPath(path: []const u8, p0: u32, p1: u32, gpa: Allocator) ![]const 
 
 /// Extracts molecular orbital coefficient matrices from converged electronic structure results.
 pub fn getOrbitals(comptime T: type, result: anytype) Matrix(T) {
-    const ResType = switch (@typeInfo(@TypeOf(result))) {
-        .pointer => |p| p.child,
-        else => @TypeOf(result),
-    };
+    const ResType = Deref(@TypeOf(result));
 
     if (comptime @hasField(ResType, "C_mo")) {
         return result.C_mo;
@@ -142,10 +145,7 @@ pub fn getStatePath(path: []const u8, state: u32, gpa: Allocator) ![]const u8 {
 
 /// Extracts the molecular system geometry and basis specification from calculation results.
 pub fn getSystem(comptime T: type, result: anytype) MolecularSystem(T) {
-    const ResType = switch (@typeInfo(@TypeOf(result))) {
-        .pointer => |p| p.child,
-        else => @TypeOf(result),
-    };
+    const ResType = Deref(@TypeOf(result));
 
     if (comptime @hasField(ResType, "hartree_fock")) {
         return result.hartree_fock.ints.sys;
@@ -292,7 +292,7 @@ fn evaluateGradients(comptime T: type, io: std.Io, opt: anytype, sys: *Molecular
     switch (opt.gradient.?) {
         .analytic => {
             if (log) {
-                try logGradients(T, io, opt, result.grad, grad_states, true);
+                try logGradients(T, io, opt, result.grad, grad_states, true, gpa);
             }
         },
         .numeric => {
@@ -302,19 +302,13 @@ fn evaluateGradients(comptime T: type, io: std.Io, opt: anytype, sys: *Molecular
 
             const num_grads = try calculateNumericalGradient(T, ctx, runFromSystem, opt, grad_states);
 
-            errdefer {
-                for (0..num_grads.len) |k| num_grads[k].deinit(gpa);
-
-                gpa.free(num_grads);
-            }
+            errdefer freeMatrices(T, num_grads, gpa);
 
             if (log) {
-                try logGradients(T, io, opt, num_grads, grad_states, false);
+                try logGradients(T, io, opt, num_grads, grad_states, false, gpa);
             }
 
-            for (0..result.grad.len) |k| result.grad[k].deinit(gpa);
-
-            if (result.grad.len > 0) gpa.free(result.grad);
+            freeMatrices(T, result.grad, gpa);
 
             result.grad = num_grads;
         },
@@ -333,11 +327,7 @@ fn evaluateHessians(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularS
 
     const hess = try calculateNumericalHessian(T, ctx, runFromSystem, opt, hess_states);
 
-    errdefer {
-        for (0..hess.len) |k| hess[k].deinit(gpa);
-
-        gpa.free(hess);
-    }
+    errdefer freeMatrices(T, hess, gpa);
 
     if (log and opt.frequency != null) {
         const mult = getStateMultiplicity(opt);
@@ -346,7 +336,7 @@ fn evaluateHessians(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularS
             var freqs = try calculateHarmonicFrequencies(T, hess[idx], sys.*, gpa);
             defer freqs.deinit(gpa);
 
-            const method_str = try getHessianMethodLabel(opt, state, gpa);
+            const method_str = try getMethodLabel(opt, state, gpa);
             defer gpa.free(method_str);
 
             try printHarmonicFrequencies(T, io, freqs, method_str);
@@ -359,9 +349,7 @@ fn evaluateHessians(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularS
         }
     }
 
-    for (0..result.hess.len) |k| result.hess[k].deinit(gpa);
-
-    if (result.hess.len > 0) gpa.free(result.hess);
+    freeMatrices(T, result.hess, gpa);
 
     result.hess = hess;
 }
@@ -378,11 +366,7 @@ fn evaluateNacvs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
 
     const nacv = try calculateNumericalNacv(T, ctx, runFromSystem, opt, nacv_pairs);
 
-    errdefer {
-        for (0..nacv.len) |k| nacv[k].deinit(gpa);
-
-        gpa.free(nacv);
-    }
+    errdefer freeMatrices(T, nacv, gpa);
 
     if (log) {
         const method_label = if (comptime getMethodKind(@TypeOf(opt)) == .casscf) "CASSCF" else "CI";
@@ -398,9 +382,7 @@ fn evaluateNacvs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
         }
     }
 
-    for (0..result.nacv.len) |k| result.nacv[k].deinit(gpa);
-
-    if (result.nacv.len > 0) gpa.free(result.nacv);
+    freeMatrices(T, result.nacv, gpa);
 
     result.nacv = nacv;
 }
@@ -484,8 +466,8 @@ fn getGradientStates(opt: anytype) []const u32 {
     };
 }
 
-/// Generates descriptive method labels for printing harmonic vibrational frequency tables.
-fn getHessianMethodLabel(opt: anytype, state: u32, gpa: Allocator) ![]const u8 {
+/// Generates the method label used in gradient and frequency headers, including the state index for multistate methods.
+fn getMethodLabel(opt: anytype, state: u32, gpa: Allocator) ![]const u8 {
     return switch (comptime getMethodKind(@TypeOf(opt))) {
         .casscf => try std.fmt.allocPrint(gpa, "CASSCF STATE {d}", .{state}),
         .configuration_interaction => try std.fmt.allocPrint(gpa, "CI STATE {d}", .{state}),
@@ -524,37 +506,13 @@ fn getNacvPairs(opt: anytype) []const [2]u32 {
 }
 
 /// Formats and prints nuclear energy gradient matrices to standard output.
-fn logGradients(comptime T: type, io: std.Io, opt: anytype, grad: []Matrix(T), grad_states: []const u32, is_analytic: bool) !void {
-    const grad_type_str = if (is_analytic) "ANALYTIC" else "NUMERIC";
+fn logGradients(comptime T: type, io: std.Io, opt: anytype, grad: []Matrix(T), grad_states: []const u32, is_analytic: bool, gpa: Allocator) !void {
+    for (grad, 0..) |g, i| {
+        const label = try getMethodLabel(opt, if (i < grad_states.len) grad_states[i] else @intCast(i), gpa);
+        defer gpa.free(label);
 
-    for (0..grad.len) |i| {
-        switch (comptime getMethodKind(@TypeOf(opt))) {
-            .casscf => {
-                const s = if (i < grad_states.len) grad_states[i] else @as(u32, @intCast(i));
+        try printf(io, "\n{s} {s} NUCLEAR ENERGY GRADIENT (Eh/a0)\n", .{ label, if (is_analytic) "ANALYTIC" else "NUMERIC" });
 
-                try printf(io, "\nCASSCF STATE {d} {s} NUCLEAR ENERGY GRADIENT (Eh/a0)\n", .{ s, grad_type_str });
-            },
-            .configuration_interaction => {
-                const s = if (i < grad_states.len) grad_states[i] else @as(u32, @intCast(i));
-
-                try printf(io, "\nCI STATE {d} {s} NUCLEAR ENERGY GRADIENT (Eh/a0)\n", .{ s, grad_type_str });
-            },
-            .hartree_fock => {
-                const method_str = if (opt.dft != null) "DFT" else "HARTREE-FOCK";
-
-                const hf_type_str = if (is_analytic) "ANALYTICAL" else "NUMERICAL";
-
-                try printf(io, "\n{s} {s} NUCLEAR ENERGY GRADIENT (Eh/a0)\n", .{ method_str, hf_type_str });
-            },
-            .moller_plesset => {
-                const mp_type_str = if (is_analytic) "ANALYTICAL" else "NUMERIC";
-
-                try printf(io, "\nMP{d:02} {s} NUCLEAR ENERGY GRADIENT (Eh/a0)\n", .{ opt.order, mp_type_str });
-            },
-        }
-
-        for (0..grad[i].nrow()) |j| for (0..grad[i].ncol()) |k| {
-            try printf(io, "{d:20.14}{s}", .{ grad[i].at(j, k), if (k == 2) "\n" else " " });
-        };
+        for (0..g.nrow()) |j| try printf(io, "{d:20.14} {d:20.14} {d:20.14}\n", .{ g.at(j, 0), g.at(j, 1), g.at(j, 2) });
     }
 }

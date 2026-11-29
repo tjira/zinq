@@ -2,8 +2,6 @@
 
 const std = @import("std");
 
-const Complex = std.math.Complex;
-
 /// Returns a polymorphic value wrapper providing unified algebraic interfaces for multiple numeric types.
 pub fn Value(comptime T: type) type {
     const U = primType(T);

@@ -5,7 +5,6 @@ const std = @import("std");
 const cblas = @import("cimport.zig").cblas;
 const lapacke = @import("cimport.zig").lapacke;
 
-const DualMatrix = @import("dual.zig").DualMatrix;
 const Matrix = @import("tensor.zig").Matrix;
 const Vector = @import("tensor.zig").Vector;
 

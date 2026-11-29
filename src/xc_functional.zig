@@ -1,7 +1,5 @@
 //! Interface to libxc for evaluating LDA, GGA, and meta-GGA exchange-correlation functionals.
 
-const std = @import("std");
-
 const libxc = @import("cimport.zig").libxc;
 
 const primType = @import("value.zig").primType;
@@ -30,252 +28,74 @@ pub fn XCOutput(comptime T: type) type {
     };
 }
 
-/// Routes evaluation to the appropriate LDA, GGA, or meta-GGA kernel based on functional family.
+/// Density functional rungs distinguished by the density derivatives they depend on.
+pub const Rung = enum {
+    lda,
+    gga,
+    mgga,
+
+    /// Classifies a libxc functional by its family into LDA, GGA, or meta-GGA.
+    pub fn of(func: libxc.xc_func_type) @This() {
+        return switch (func.info.*.family) {
+            libxc.XC_FAMILY_LDA, libxc.XC_FAMILY_HYB_LDA => .lda,
+            libxc.XC_FAMILY_GGA, libxc.XC_FAMILY_HYB_GGA => .gga,
+            libxc.XC_FAMILY_MGGA, libxc.XC_FAMILY_HYB_MGGA => .mgga,
+            else => unreachable,
+        };
+    }
+};
+
+/// Evaluates one functional in batches and accumulates its energy density and potential derivatives into the outputs.
 pub fn evaluateXCFunctional(comptime T: type, out: XCOutput(T), func: libxc.xc_func_type, polarized: bool, inp: XCInput(T)) void {
     if (primType(T) != f64) @compileError("FUNCTIONAL EVALUATION NOW ONLY SUPPORTS F64 NUMBERS");
 
-    if (func.info.*.family == libxc.XC_FAMILY_LDA or func.info.*.family == libxc.XC_FAMILY_HYB_LDA) {
-        return evaluateXCLDA(T, out, func, polarized, inp);
-    }
+    const CHUNK = 512;
 
-    if (func.info.*.family == libxc.XC_FAMILY_GGA or func.info.*.family == libxc.XC_FAMILY_HYB_GGA) {
-        return evaluateXCGGA(T, out, func, polarized, inp);
-    }
+    const ns: usize, const nsig: usize, const rung = .{ if (polarized) 2 else 1, if (polarized) 3 else 1, Rung.of(func) };
 
-    if (func.info.*.family == libxc.XC_FAMILY_MGGA or func.info.*.family == libxc.XC_FAMILY_HYB_MGGA) {
-        return evaluateXCMGGA(T, out, func, polarized, inp);
-    }
+    var e_buf: [CHUNK]T, var r_buf: [2 * CHUNK]T, var s_buf: [3 * CHUNK]T = .{ undefined, undefined, undefined };
 
-    unreachable;
-}
-
-/// Evaluates GGA exchange-correlation energy and potential components using libxc.
-pub fn evaluateXCGGA(comptime T: type, out: XCOutput(T), func: libxc.xc_func_type, polarized: bool, inp: XCInput(T)) void {
-    const CHUNK_SIZE = 512;
-
-    const sig_val_unwrapped = inp.sig_val.?;
-    const sig_pot_unwrapped = out.sig_pot.?;
-
-    var e_xc_tmp: [1 * CHUNK_SIZE]T = undefined;
-    var vrho_tmp: [2 * CHUNK_SIZE]T = undefined;
-    var vsig_tmp: [3 * CHUNK_SIZE]T = undefined;
+    var t_buf: [2 * CHUNK]T, var l_buf: [2 * CHUNK]T = .{ undefined, undefined };
 
     var i: usize = 0;
 
-    while (i < out.exc.len) : (i += @min(CHUNK_SIZE, out.exc.len - i)) {
-        const batch_len = @min(CHUNK_SIZE, out.exc.len - i);
+    while (i < out.exc.len) : (i += CHUNK) {
+        const n = @min(CHUNK, out.exc.len - i);
 
-        const vrho_factor: usize = if (polarized) 2 else 1;
-        const vsig_factor: usize = if (polarized) 3 else 1;
+        const e, const vr, const vs = .{ e_buf[0..n], r_buf[0 .. ns * n], s_buf[0 .. nsig * n] };
 
-        const e_xc_size, const vrho_size = .{ batch_len, batch_len * vrho_factor };
+        const vt, const vl = .{ t_buf[0 .. ns * n], l_buf[0 .. ns * n] };
 
-        const e_xc_batch = e_xc_tmp[0..e_xc_size];
-        const vrho_batch = vrho_tmp[0..vrho_size];
+        inline for (.{ e, vr, vs, vt, vl }) |buf| @memset(buf, 0);
 
-        @memset(e_xc_batch, 0);
-        @memset(vrho_batch, 0);
+        const rho = inp.rho_val[ns * i ..].ptr;
 
-        const vsig_batch = vsig_tmp[0 .. batch_len * vsig_factor];
+        switch (rung) {
+            .lda => libxc.xc_lda_exc_vxc(&func, n, rho, e.ptr, vr.ptr),
+            .gga => libxc.xc_gga_exc_vxc(&func, n, rho, inp.sig_val.?[nsig * i ..].ptr, e.ptr, vr.ptr, vs.ptr),
+            .mgga => {
+                const sig = inp.sig_val.?[nsig * i ..].ptr;
 
-        @memset(vsig_batch, 0);
+                const lap, const tau = .{ inp.lap_val.?[ns * i ..].ptr, inp.tau_val.?[ns * i ..].ptr };
 
-        if (polarized) {
-            const p1 = inp.rho_val[2 * i ..].ptr;
-
-            const p3 = e_xc_batch.ptr;
-            const p4 = vrho_batch.ptr;
-            const p5 = vsig_batch.ptr;
-
-            const p2 = sig_val_unwrapped[3 * i ..].ptr;
-
-            libxc.xc_gga_exc_vxc(&func, batch_len, p1, p2, p3, p4, p5);
-
-            for (0..batch_len) |j| {
-                out.exc[i + j] += e_xc_batch[j];
-
-                out.rho_pot[2 * (i + j) + 0] += vrho_batch[2 * j + 0];
-                out.rho_pot[2 * (i + j) + 1] += vrho_batch[2 * j + 1];
-
-                sig_pot_unwrapped[3 * (i + j) + 0] += vsig_batch[3 * j + 0];
-                sig_pot_unwrapped[3 * (i + j) + 1] += vsig_batch[3 * j + 1];
-                sig_pot_unwrapped[3 * (i + j) + 2] += vsig_batch[3 * j + 2];
-            }
+                libxc.xc_mgga_exc_vxc(&func, n, rho, sig, lap, tau, e.ptr, vr.ptr, vs.ptr, vl.ptr, vt.ptr);
+            },
         }
 
-        if (!polarized) {
-            const p1 = inp.rho_val[i..].ptr;
+        accumulate(T, out.exc[i..], e);
 
-            const p3 = e_xc_batch.ptr;
-            const p4 = vrho_batch.ptr;
-            const p5 = vsig_batch.ptr;
+        accumulate(T, out.rho_pot[ns * i ..], vr);
 
-            const p2 = sig_val_unwrapped[i..].ptr;
+        if (rung != .lda) accumulate(T, out.sig_pot.?[nsig * i ..], vs);
 
-            libxc.xc_gga_exc_vxc(&func, batch_len, p1, p2, p3, p4, p5);
-
-            for (0..batch_len) |j| {
-                const out_rho = out.rho_pot[i + j] + vrho_batch[j];
-
-                out.exc[i + j], out.rho_pot[i + j] = .{ out.exc[i + j] + e_xc_batch[j], out_rho };
-
-                sig_pot_unwrapped[i + j] += vsig_batch[j];
-            }
+        if (rung == .mgga) {
+            accumulate(T, out.tau_pot.?[ns * i ..], vt);
+            accumulate(T, out.lap_pot.?[ns * i ..], vl);
         }
     }
 }
 
-/// Evaluates LDA exchange-correlation energy and potential components using libxc.
-pub fn evaluateXCLDA(comptime T: type, out: XCOutput(T), func: libxc.xc_func_type, polarized: bool, inp: XCInput(T)) void {
-    const CHUNK_SIZE = 512;
-
-    var e_xc_tmp: [1 * CHUNK_SIZE]T = undefined;
-    var vrho_tmp: [2 * CHUNK_SIZE]T = undefined;
-
-    var i: usize = 0;
-
-    while (i < out.exc.len) : (i += @min(CHUNK_SIZE, out.exc.len - i)) {
-        const batch_len = @min(CHUNK_SIZE, out.exc.len - i);
-
-        const exc_size, const vrh_size = .{ batch_len, batch_len * (if (polarized) @as(usize, 2) else 1) };
-
-        const exc_batch = e_xc_tmp[0..exc_size];
-        const vrh_batch = vrho_tmp[0..vrh_size];
-
-        @memset(exc_batch, 0);
-        @memset(vrh_batch, 0);
-
-        if (polarized) {
-            libxc.xc_lda_exc_vxc(&func, batch_len, inp.rho_val[2 * i ..].ptr, exc_batch.ptr, vrh_batch.ptr);
-
-            for (0..batch_len) |j| {
-                out.exc[i + j] += exc_batch[j];
-
-                out.rho_pot[2 * (i + j) + 0] += vrh_batch[2 * j + 0];
-                out.rho_pot[2 * (i + j) + 1] += vrh_batch[2 * j + 1];
-            }
-        }
-
-        if (!polarized) {
-            libxc.xc_lda_exc_vxc(&func, batch_len, inp.rho_val[i..].ptr, exc_batch.ptr, vrh_batch.ptr);
-
-            for (0..batch_len) |j| {
-                out.exc[i + j] += exc_batch[j];
-
-                out.rho_pot[i + j] += vrh_batch[j];
-            }
-        }
-    }
-}
-
-/// Evaluates meta-GGA exchange-correlation energy and potential components using libxc.
-pub fn evaluateXCMGGA(comptime T: type, out: XCOutput(T), func: libxc.xc_func_type, polarized: bool, inp: XCInput(T)) void {
-    const CHUNK_SIZE = 512;
-
-    const sig_val_unwrapped = inp.sig_val.?;
-    const sig_pot_unwrapped = out.sig_pot.?;
-    const tau_val_unwrapped = inp.tau_val.?;
-    const tau_pot_unwrapped = out.tau_pot.?;
-    const lap_val_unwrapped = inp.lap_val.?;
-    const lap_pot_unwrapped = out.lap_pot.?;
-
-    var e_xc_tmp: [1 * CHUNK_SIZE]T = undefined;
-    var vrho_tmp: [2 * CHUNK_SIZE]T = undefined;
-    var vsig_tmp: [3 * CHUNK_SIZE]T = undefined;
-    var vtau_tmp: [2 * CHUNK_SIZE]T = undefined;
-    var lapl_tmp: [2 * CHUNK_SIZE]T = undefined;
-    var vlap_tmp: [2 * CHUNK_SIZE]T = undefined;
-
-    var i: usize = 0;
-
-    while (i < out.exc.len) : (i += @min(CHUNK_SIZE, out.exc.len - i)) {
-        const batch_len = @min(CHUNK_SIZE, out.exc.len - i);
-
-        const vrho_factor: usize = if (polarized) 2 else 1;
-        const vtau_factor: usize = if (polarized) 2 else 1;
-        const vsig_factor: usize = if (polarized) 3 else 1;
-
-        const e_xc_size, const vrho_size = .{ batch_len, batch_len * vrho_factor };
-
-        const vsig_size = batch_len * vsig_factor;
-        const vtau_size = batch_len * vtau_factor;
-
-        const e_xc_batch = e_xc_tmp[0..e_xc_size];
-        const vrho_batch = vrho_tmp[0..vrho_size];
-
-        @memset(e_xc_batch, 0);
-        @memset(vrho_batch, 0);
-
-        const vsig_batch = vsig_tmp[0..vsig_size];
-        const vtau_batch = vtau_tmp[0..vtau_size];
-
-        @memset(vsig_batch, 0);
-        @memset(vtau_batch, 0);
-
-        const lapl_batch = lapl_tmp[0..vrho_size];
-        const vlap_batch = vlap_tmp[0..vrho_size];
-
-        @memset(vlap_batch, 0);
-
-        if (polarized) {
-            @memcpy(lapl_batch, lap_val_unwrapped[2 * i .. 2 * i + vrho_size]);
-
-            const p1 = inp.rho_val[2 * i ..].ptr;
-
-            const p3 = lapl_batch.ptr;
-            const p5 = e_xc_batch.ptr;
-            const p6 = vrho_batch.ptr;
-            const p7 = vsig_batch.ptr;
-            const p8 = vlap_batch.ptr;
-            const p9 = vtau_batch.ptr;
-
-            const p2 = sig_val_unwrapped[3 * i ..].ptr;
-            const p4 = tau_val_unwrapped[2 * i ..].ptr;
-
-            libxc.xc_mgga_exc_vxc(&func, batch_len, p1, p2, p3, p4, p5, p6, p7, p8, p9);
-
-            for (0..batch_len) |j| {
-                out.exc[i + j] += e_xc_batch[j];
-
-                out.rho_pot[2 * (i + j) + 0] += vrho_batch[2 * j + 0];
-                out.rho_pot[2 * (i + j) + 1] += vrho_batch[2 * j + 1];
-
-                sig_pot_unwrapped[3 * (i + j) + 0] += vsig_batch[3 * j + 0];
-                sig_pot_unwrapped[3 * (i + j) + 1] += vsig_batch[3 * j + 1];
-                sig_pot_unwrapped[3 * (i + j) + 2] += vsig_batch[3 * j + 2];
-                tau_pot_unwrapped[2 * (i + j) + 0] += vtau_batch[2 * j + 0];
-                tau_pot_unwrapped[2 * (i + j) + 1] += vtau_batch[2 * j + 1];
-                lap_pot_unwrapped[2 * (i + j) + 0] += vlap_batch[2 * j + 0];
-                lap_pot_unwrapped[2 * (i + j) + 1] += vlap_batch[2 * j + 1];
-            }
-        }
-
-        if (!polarized) {
-            @memcpy(lapl_batch, lap_val_unwrapped[i .. i + vrho_size]);
-
-            const p1 = inp.rho_val[i..].ptr;
-
-            const p3 = lapl_batch.ptr;
-            const p5 = e_xc_batch.ptr;
-            const p6 = vrho_batch.ptr;
-            const p7 = vsig_batch.ptr;
-            const p8 = vlap_batch.ptr;
-            const p9 = vtau_batch.ptr;
-
-            const p2 = sig_val_unwrapped[i..].ptr;
-            const p4 = tau_val_unwrapped[i..].ptr;
-
-            libxc.xc_mgga_exc_vxc(&func, batch_len, p1, p2, p3, p4, p5, p6, p7, p8, p9);
-
-            for (0..batch_len) |j| {
-                const out_rho = out.rho_pot[i + j] + vrho_batch[j];
-
-                out.exc[i + j], out.rho_pot[i + j] = .{ out.exc[i + j] + e_xc_batch[j], out_rho };
-
-                sig_pot_unwrapped[i + j] += vsig_batch[j];
-                tau_pot_unwrapped[i + j] += vtau_batch[j];
-                lap_pot_unwrapped[i + j] += vlap_batch[j];
-            }
-        }
-    }
+/// Adds a batch of functional outputs to the leading elements of an accumulator slice.
+fn accumulate(comptime T: type, dst: []T, src: []const T) void {
+    for (dst[0..src.len], src) |*d, s| d.* += s;
 }

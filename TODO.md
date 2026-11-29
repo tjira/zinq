@@ -78,3 +78,4 @@
 - [x] Implement Superposition of Atomic Densities (SAD) initial guess to accelerate SCF convergence.
 - [x] Implement NPI for TDC calculation using the logarithm of the overlap matrix.
 - [ ] Add trajectory bond hysteresis or a lock-frame-0-bonds option in the molecular viewer to prevent bond flickering during dynamics playback.
+- [ ] Implement analytic gradients and CPHF response for RIJCOSX.

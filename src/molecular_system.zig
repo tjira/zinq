@@ -123,120 +123,48 @@ pub fn MolecularSystem(comptime T: type) type {
             return .{ .ptr = ptr, .nbf = self.nbf, .atoms = atoms, .coors = coors, .bf2at = bf2at, .nel = self.nel };
         }
 
-        /// Calculates the four-center, two-electron Coulomb repulsion integrals over the basis functions.
-        pub fn coulomb(self: @This(), nthreads: usize, gpa: Allocator) !Tensor(T, 4) {
-            const I = try Tensor(T, 4).initZero(.{ self.nbf, self.nbf, self.nbf, self.nbf }, gpa);
-            errdefer I.deinit(gpa);
+        /// Computes four-center two-electron repulsion integrals <pq|rs>, spin-blocked over spin orbitals when requested.
+        pub fn coulomb(self: @This(), spin: bool, nthreads: usize, gpa: Allocator) !Tensor(T, 4) {
+            const n = self.nbf;
+
+            var I = try Tensor(T, 4).initZero(.{ n, n, n, n }, gpa);
 
             libint.libint_coulomb(I.data.ptr, self.ptr, nthreads);
 
-            return I;
+            return if (spin) try spinBlock(4, &I, 4, gpa) else I;
         }
 
-        /// Calculates the two-center Coulomb repulsion integrals over auxiliary basis functions.
+        /// Computes two-center Coulomb metric integrals (P|Q) over auxiliary basis functions.
         pub fn coulomb2c(self: @This(), aux_basis: []const u8, nthreads: usize, gpa: Allocator) !Matrix(T) {
-            const aux_content = try resolveBasis(aux_basis);
+            const J = try self.auxIntegral(2, .c2, aux_basis, nthreads, gpa);
 
-            const aux_c = try gpa.dupeSentinel(u8, aux_content, 0);
-            defer gpa.free(aux_c);
-
-            const naux = libint.libint_aux_nbf(self.ptr, aux_c.ptr);
-
-            var J = try Matrix(T).initZero(naux, naux, gpa);
-            errdefer J.deinit(gpa);
-
-            libint.libint_coulomb_2c(J.data.ptr, self.ptr, aux_c.ptr, nthreads);
-
-            return J;
+            return J.asMatrix();
         }
 
-        /// Computes first-order derivatives of two-center Coulomb integrals over auxiliary basis functions.
+        /// Computes nuclear first derivatives of two-center Coulomb metric integrals over auxiliary basis functions.
         pub fn coulomb2cD1(self: @This(), aux_basis: []const u8, nthreads: usize, gpa: Allocator) !Tensor(T, 3) {
-            const aux_content = try resolveBasis(aux_basis);
-
-            const aux_c = try gpa.dupeSentinel(u8, aux_content, 0);
-            defer gpa.free(aux_c);
-
-            const naux = libint.libint_aux_nbf(self.ptr, aux_c.ptr);
-
-            var J = try Tensor(T, 3).initZero(.{ 3 * libint.libint_nat(self.ptr), naux, naux }, gpa);
-            errdefer J.deinit(gpa);
-
-            libint.libint_coulomb_2c_deriv(J.data.ptr, self.ptr, aux_c.ptr, nthreads);
-
-            return J;
+            return try self.auxIntegral(3, .c2d1, aux_basis, nthreads, gpa);
         }
 
-        /// Calculates three-center two-electron Coulomb repulsion integrals over orbital and auxiliary basis functions.
+        /// Computes three-center Coulomb integrals (pq|P) over orbital and auxiliary basis functions.
         pub fn coulomb3c(self: @This(), aux_basis: []const u8, nthreads: usize, gpa: Allocator) !Tensor(T, 3) {
-            const aux_content = try resolveBasis(aux_basis);
-
-            const aux_c = try gpa.dupeSentinel(u8, aux_content, 0);
-            defer gpa.free(aux_c);
-
-            const naux = libint.libint_aux_nbf(self.ptr, aux_c.ptr);
-
-            var I = try Tensor(T, 3).initZero(.{ self.nbf, self.nbf, naux }, gpa);
-            errdefer I.deinit(gpa);
-
-            libint.libint_coulomb_3c(I.data.ptr, self.ptr, aux_c.ptr, nthreads);
-
-            return I;
+            return try self.auxIntegral(3, .c3, aux_basis, nthreads, gpa);
         }
 
-        /// Computes first-order derivatives of three-center Coulomb integrals over orbital and auxiliary basis functions.
+        /// Computes nuclear first derivatives of three-center Coulomb integrals over orbital and auxiliary basis functions.
         pub fn coulomb3cD1(self: @This(), aux_basis: []const u8, nthreads: usize, gpa: Allocator) !Tensor(T, 4) {
-            const aux_content = try resolveBasis(aux_basis);
-
-            const aux_c = try gpa.dupeSentinel(u8, aux_content, 0);
-            defer gpa.free(aux_c);
-
-            const naux = libint.libint_aux_nbf(self.ptr, aux_c.ptr);
-
-            var I = try Tensor(T, 4).initZero(.{ 3 * libint.libint_nat(self.ptr), self.nbf, self.nbf, naux }, gpa);
-            errdefer I.deinit(gpa);
-
-            libint.libint_coulomb_3c_deriv(I.data.ptr, self.ptr, aux_c.ptr, nthreads);
-
-            return I;
+            return try self.auxIntegral(4, .c3d1, aux_basis, nthreads, gpa);
         }
 
-        /// Computes the first-order derivatives of the two-electron Coulomb integrals with respect to nuclear coordinates.
-        pub fn coulombD1(self: @This(), nthreads: usize, gpa: Allocator) !Tensor(T, 5) {
-            const shape = .{ 3 * libint.libint_nat(self.ptr), self.nbf, self.nbf, self.nbf, self.nbf };
+        /// Computes nuclear first derivatives of two-electron repulsion integrals, spin-blocked when requested.
+        pub fn coulombD1(self: @This(), spin: bool, nthreads: usize, gpa: Allocator) !Tensor(T, 5) {
+            const n = self.nbf;
 
-            const I = try Tensor(T, 5).initZero(shape, gpa);
-            errdefer I.deinit(gpa);
+            var I = try Tensor(T, 5).initZero(.{ 3 * self.atoms.len, n, n, n, n }, gpa);
 
             libint.libint_coulomb_deriv(I.data.ptr, self.ptr, nthreads);
 
-            return I;
-        }
-
-        /// Computes the first-order derivatives of spin-blocked two-electron Coulomb integrals.
-        pub fn coulombD1Spin(self: @This(), nthreads: usize, gpa: Allocator) !Tensor(T, 5) {
-            const nbf = self.nbf;
-
-            var J = try self.coulombD1(nthreads, gpa);
-            defer J.deinit(gpa);
-
-            const shape = .{ 3 * libint.libint_nat(self.ptr), 2 * nbf, 2 * nbf, 2 * nbf, 2 * nbf };
-
-            var I = try Tensor(T, 5).initZero(shape, gpa);
-            errdefer I.deinit(gpa);
-
-            for (0..I.shape[0]) |p| for (0..nbf) |i| for (0..nbf) |j| for (0..nbf) |k| for (0..nbf) |l| {
-                const val = J.at(.{ p, i, j, k, l });
-
-                I.ptr(.{ p, i, j, k, l }).* = val;
-
-                I.ptr(.{ p, i + nbf, j, k + nbf, l }).* = val;
-                I.ptr(.{ p, i, j + nbf, k, l + nbf }).* = val;
-
-                I.ptr(.{ p, i + nbf, j + nbf, k + nbf, l + nbf }).* = val;
-            };
-
-            return I;
+            return if (spin) try spinBlock(5, &I, 4, gpa) else I;
         }
 
         /// Contracts two-electron derivative integrals directly with the GHF density matrix into the nuclear gradient.
@@ -249,30 +177,6 @@ pub fn MolecularSystem(comptime T: type) type {
             libint.libint_coulomb_gradient_rhf(@ptrCast(G.data.ptr), @ptrCast(P.data.ptr), exch_factor, self.ptr, nthreads);
         }
 
-        /// Constructs the spin-blocked four-center two-electron Coulomb repulsion integral tensor.
-        pub fn coulombSpin(self: @This(), nthreads: usize, gpa: Allocator) !Tensor(T, 4) {
-            var J = try self.coulomb(nthreads, gpa);
-            defer J.deinit(gpa);
-
-            const shape = .{ 2 * self.nbf, 2 * self.nbf, 2 * self.nbf, 2 * self.nbf };
-
-            var I = try Tensor(T, 4).initZero(shape, gpa);
-            errdefer I.deinit(gpa);
-
-            for (0..self.nbf) |i| for (0..self.nbf) |j| for (0..self.nbf) |k| for (0..self.nbf) |l| {
-                const val = J.at(.{ i, j, k, l });
-
-                I.ptr(.{ i, j, k, l }).* = val;
-
-                I.ptr(.{ i + self.nbf, j, k + self.nbf, l }).* = val;
-                I.ptr(.{ i, j + self.nbf, k, l + self.nbf }).* = val;
-
-                I.ptr(.{ i + self.nbf, j + self.nbf, k + self.nbf, l + self.nbf }).* = val;
-            };
-
-            return I;
-        }
-
         /// Contracts two-electron integrals with the generalized spin-orbital density matrix into the Fock matrix.
         pub fn fockGhf(self: @This(), F: *Matrix(T), P: Matrix(T), exch_factor: f64, nthreads: usize) void {
             libint.libint_fock_ghf(@ptrCast(F.data.ptr), @ptrCast(P.data.ptr), exch_factor, self.ptr, nthreads);
@@ -283,257 +187,171 @@ pub fn MolecularSystem(comptime T: type) type {
             libint.libint_fock_rhf(@ptrCast(F.data.ptr), @ptrCast(P.data.ptr), exch_factor, self.ptr, nthreads);
         }
 
-        /// Computes the one-electron kinetic energy matrix elements in the molecular basis.
-        pub fn kinetic(self: @This(), nthreads: usize, gpa: Allocator) !Matrix(T) {
-            const I = try Matrix(T).initZero(self.nbf, self.nbf, gpa);
-            errdefer I.deinit(gpa);
-
-            libint.libint_kinetic(I.data.ptr, self.ptr, nthreads);
-
-            return I;
-        }
-
-        /// Computes the first-order derivative of the one-electron kinetic energy matrix with respect to nuclear coordinates.
-        pub fn kineticD1(self: @This(), nthreads: usize, gpa: Allocator) !Tensor(T, 3) {
-            const shape = .{ 3 * libint.libint_nat(self.ptr), self.nbf, self.nbf };
-
-            const I = try Tensor(T, 3).initZero(shape, gpa);
-            errdefer I.deinit(gpa);
-
-            libint.libint_kinetic_deriv(I.data.ptr, self.ptr, nthreads);
-
-            return I;
-        }
-
-        /// Computes the spin-blocked first-order derivative of the kinetic energy matrix.
-        pub fn kineticD1Spin(self: @This(), nthreads: usize, gpa: Allocator) !Tensor(T, 3) {
-            var K = try self.kineticD1(nthreads, gpa);
-            defer K.deinit(gpa);
-
-            const shape = .{ 3 * libint.libint_nat(self.ptr), 2 * self.nbf, 2 * self.nbf };
-
-            var I = try Tensor(T, 3).initZero(shape, gpa);
-            errdefer I.deinit(gpa);
-
-            for (0..I.shape[0]) |k| for (0..self.nbf) |i| for (0..self.nbf) |j| {
-                I.ptr(.{ k, i, j }).* = K.at(.{ k, i, j });
-
-                I.ptr(.{ k, i + self.nbf, j + self.nbf }).* = I.at(.{ k, i, j });
-            };
-
-            return I;
-        }
-
-        /// Constructs the spin-blocked one-electron kinetic energy matrix.
-        pub fn kineticSpin(self: @This(), nthreads: usize, gpa: Allocator) !Matrix(T) {
-            var K = try self.kinetic(nthreads, gpa);
-            defer K.deinit(gpa);
-
-            var I = try Matrix(T).initZero(2 * self.nbf, 2 * self.nbf, gpa);
-            errdefer I.deinit(gpa);
-
-            for (0..self.nbf) |i| for (0..self.nbf) |j| {
-                I.ptr(i, j).* = K.at(i, j);
-
-                I.ptr(i + self.nbf, j + self.nbf).* = I.at(i, j);
-            };
-
-            return I;
-        }
-
         /// Calculates the classical nuclear-nuclear electrostatic repulsion energy of the molecular system.
         pub fn nrep(self: @This()) !T {
-            if (self.atoms.len == 0) return 0;
-
             var energy: T = 0;
 
-            for (0..self.atoms.len) |i| {
-                const Zi = @as(T, @floatFromInt(self.atoms[i]));
+            for (0..self.atoms.len) |i| for (0..i) |j| {
+                const Zij = @as(T, @floatFromInt(self.atoms[i] * self.atoms[j]));
 
-                for (0..i) |j| {
-                    const dx = self.coors[3 * i + 0] - self.coors[3 * j + 0];
-                    const dy = self.coors[3 * i + 1] - self.coors[3 * j + 1];
-                    const dz = self.coors[3 * i + 2] - self.coors[3 * j + 2];
-
-                    energy += (Zi * @as(T, @floatFromInt(self.atoms[j]))) / std.math.sqrt(dx * dx + dy * dy + dz * dz);
-                }
-            }
-
-            return energy;
-        }
-
-        /// Computes the one-electron nuclear-electron attraction potential matrix in the molecular basis.
-        pub fn nuclear(self: @This(), nthreads: usize, gpa: Allocator) !Matrix(T) {
-            const I = try Matrix(T).initZero(self.nbf, self.nbf, gpa);
-            errdefer I.deinit(gpa);
-
-            libint.libint_nuclear(I.data.ptr, self.ptr, nthreads);
-
-            return I;
-        }
-
-        /// Computes the first-order derivative of the nuclear attraction matrix with respect to nuclear coordinates.
-        pub fn nuclearD1(self: @This(), nthreads: usize, gpa: Allocator) !Tensor(T, 3) {
-            const shape = .{ 3 * libint.libint_nat(self.ptr), self.nbf, self.nbf };
-
-            const I = try Tensor(T, 3).initZero(shape, gpa);
-            errdefer I.deinit(gpa);
-
-            libint.libint_nuclear_deriv(I.data.ptr, self.ptr, nthreads);
-
-            return I;
-        }
-
-        /// Computes the spin-blocked first-order derivative of the nuclear attraction matrix.
-        pub fn nuclearD1Spin(self: @This(), nthreads: usize, gpa: Allocator) !Tensor(T, 3) {
-            var V = try self.nuclearD1(nthreads, gpa);
-            defer V.deinit(gpa);
-
-            const shape = .{ 3 * libint.libint_nat(self.ptr), 2 * self.nbf, 2 * self.nbf };
-
-            var I = try Tensor(T, 3).initZero(shape, gpa);
-            errdefer I.deinit(gpa);
-
-            for (0..I.shape[0]) |k| for (0..self.nbf) |i| for (0..self.nbf) |j| {
-                I.ptr(.{ k, i, j }).* = V.at(.{ k, i, j });
-
-                I.ptr(.{ k, i + self.nbf, j + self.nbf }).* = I.at(.{ k, i, j });
+                energy += Zij / self.distance(i, j);
             };
 
-            return I;
+            return energy;
         }
 
         /// Computes the classical Coulomb repulsion gradient between nuclei.
         pub fn nuclearRepulsionGradient(self: @This(), gpa: Allocator) !Matrix(T) {
             var dVN = try Matrix(T).initZero(self.atoms.len, 3, gpa);
-            errdefer dVN.deinit(gpa);
 
-            for (0..self.atoms.len) |A| {
-                const ZA = @as(T, @floatFromInt(self.atoms[A]));
+            for (0..self.atoms.len) |A| for (0..self.atoms.len) |B| if (A != B) {
+                const r = self.distance(A, B);
 
-                for (0..self.atoms.len) |B| {
-                    if (B == A) continue;
+                const factor = @as(T, @floatFromInt(self.atoms[A] * self.atoms[B])) / (r * r * r);
 
-                    const dx = self.coors[3 * A + 0] - self.coors[3 * B + 0];
-                    const dy = self.coors[3 * A + 1] - self.coors[3 * B + 1];
-                    const dz = self.coors[3 * A + 2] - self.coors[3 * B + 2];
-
-                    const dist = std.math.sqrt(dx * dx + dy * dy + dz * dz);
-
-                    const factor = ZA * @as(T, @floatFromInt(self.atoms[B])) / (dist * dist * dist);
-
-                    dVN.ptr(A, 0).* -= dx * factor;
-                    dVN.ptr(A, 1).* -= dy * factor;
-                    dVN.ptr(A, 2).* -= dz * factor;
+                for (0..3) |c| {
+                    dVN.ptr(A, c).* -= (self.coors[3 * A + c] - self.coors[3 * B + c]) * factor;
                 }
-            }
+            };
 
             return dVN;
         }
 
-        /// Constructs the spin-blocked nuclear-electron attraction potential matrix.
-        pub fn nuclearSpin(self: @This(), nthreads: usize, gpa: Allocator) !Matrix(T) {
-            var V = try self.nuclear(nthreads, gpa);
-            defer V.deinit(gpa);
+        /// Computes overlap, kinetic, or nuclear attraction one-electron matrices, spin-blocked when requested.
+        pub fn oneElectron(self: @This(), comptime kind: OneElectron, spin: bool, nthreads: usize, gpa: Allocator) !Matrix(T) {
+            var I = try Tensor(T, 2).initZero(.{ self.nbf, self.nbf }, gpa);
 
-            var I = try Matrix(T).initZero(2 * self.nbf, 2 * self.nbf, gpa);
-            errdefer I.deinit(gpa);
+            kind.integral()(I.data.ptr, self.ptr, nthreads);
 
-            for (0..self.nbf) |i| for (0..self.nbf) |j| {
-                I.ptr(i, j).* = V.at(i, j);
-
-                I.ptr(i + self.nbf, j + self.nbf).* = I.at(i, j);
-            };
-
-            return I;
+            return (if (spin) try spinBlock(2, &I, 2, gpa) else I).asMatrix();
         }
 
-        /// Computes the overlap matrix elements representing the non-orthogonality of the spatial basis functions.
-        pub fn overlap(self: @This(), nthreads: usize, gpa: Allocator) !Matrix(T) {
-            const I = try Matrix(T).initZero(self.nbf, self.nbf, gpa);
-            errdefer I.deinit(gpa);
+        /// Computes nuclear first derivatives of one-electron matrices, spin-blocked when requested.
+        pub fn oneElectronD1(self: @This(), comptime kind: OneElectron, spin: bool, nthreads: usize, gpa: Allocator) !Tensor(T, 3) {
+            var I = try Tensor(T, 3).initZero(.{ 3 * self.atoms.len, self.nbf, self.nbf }, gpa);
 
-            libint.libint_overlap(I.data.ptr, self.ptr, nthreads);
+            kind.derivative()(I.data.ptr, self.ptr, nthreads);
 
-            return I;
+            return if (spin) try spinBlock(3, &I, 2, gpa) else I;
         }
 
-        /// Computes the cross-geometry overlap matrix between two different configurations of the system.
-        pub fn overlapBetween(self: @This(), other: @This(), nthreads: usize, gpa: Allocator) !Matrix(T) {
-            const I = try Matrix(T).initZero(self.nbf, other.nbf, gpa);
-            errdefer I.deinit(gpa);
+        /// Computes the cross-geometry overlap matrix between two configurations, spin-blocked when requested.
+        pub fn overlapBetween(self: @This(), other: @This(), spin: bool, nthreads: usize, gpa: Allocator) !Matrix(T) {
+            var S = try Matrix(T).initZero(self.nbf, other.nbf, gpa);
 
-            libint.libint_overlap_2sys(I.data.ptr, self.ptr, other.ptr, nthreads);
+            libint.libint_overlap_2sys(S.data.ptr, self.ptr, other.ptr, nthreads);
 
-            return I;
-        }
+            if (!spin) return S;
 
-        /// Computes the spin-blocked cross-geometry overlap matrix between two configurations.
-        pub fn overlapBetweenSpin(self: @This(), other: @This(), nthreads: usize, gpa: Allocator) !Matrix(T) {
-            var S = try self.overlapBetween(other, nthreads, gpa);
             defer S.deinit(gpa);
 
             var I = try Matrix(T).initZero(2 * self.nbf, 2 * other.nbf, gpa);
-            errdefer I.deinit(gpa);
 
             for (0..self.nbf) |i| for (0..other.nbf) |j| {
-                I.ptr(i, j).* = S.at(i, j);
-
-                I.ptr(i + self.nbf, j + other.nbf).* = S.at(i, j);
+                I.ptr(i, j).*, I.ptr(i + self.nbf, j + other.nbf).* = .{ S.at(i, j), S.at(i, j) };
             };
 
             return I;
         }
 
-        /// Computes the first-order derivative of the basis function overlap matrix with respect to nuclear coordinates.
-        pub fn overlapD1(self: @This(), nthreads: usize, gpa: Allocator) !Tensor(T, 3) {
-            const shape = .{ 3 * libint.libint_nat(self.ptr), self.nbf, self.nbf };
+        /// Evaluates a Coulomb integral tensor involving the auxiliary basis with its shape fixed by the integral class.
+        fn auxIntegral(self: @This(), comptime N: usize, comptime kind: AuxIntegral, aux_basis: []const u8, nthreads: usize, gpa: Allocator) !Tensor(T, N) {
+            const aux_c = try gpa.dupeSentinel(u8, try resolveBasis(aux_basis), 0);
+            defer gpa.free(aux_c);
 
-            const I = try Tensor(T, 3).initZero(shape, gpa);
-            errdefer I.deinit(gpa);
+            const naux, const nder, const n = .{ libint.libint_aux_nbf(self.ptr, aux_c.ptr), 3 * self.atoms.len, self.nbf };
 
-            libint.libint_overlap_deriv(I.data.ptr, self.ptr, nthreads);
+            const shape: [N]usize = switch (kind) {
+                .c2 => .{ naux, naux },
+                .c2d1 => .{ nder, naux, naux },
+                .c3 => .{ n, n, naux },
+                .c3d1 => .{ nder, n, n, naux },
+            };
+
+            const I = try Tensor(T, N).initZero(shape, gpa);
+
+            switch (kind) {
+                .c2 => libint.libint_coulomb_2c(I.data.ptr, self.ptr, aux_c.ptr, nthreads),
+                .c2d1 => libint.libint_coulomb_2c_deriv(I.data.ptr, self.ptr, aux_c.ptr, nthreads),
+                .c3 => libint.libint_coulomb_3c(I.data.ptr, self.ptr, aux_c.ptr, nthreads),
+                .c3d1 => libint.libint_coulomb_3c_deriv(I.data.ptr, self.ptr, aux_c.ptr, nthreads),
+            }
 
             return I;
         }
 
-        /// Computes the spin-blocked first-order derivative of the basis function overlap matrix.
-        pub fn overlapD1Spin(self: @This(), nthreads: usize, gpa: Allocator) !Tensor(T, 3) {
-            var S = try self.overlapD1(nthreads, gpa);
-            defer S.deinit(gpa);
+        /// Returns the Euclidean distance between nuclei i and j.
+        fn distance(self: @This(), i: usize, j: usize) T {
+            var sum: T = 0;
 
-            const shape = .{ 3 * libint.libint_nat(self.ptr), 2 * self.nbf, 2 * self.nbf };
+            for (0..3) |c| sum += (self.coors[3 * i + c] - self.coors[3 * j + c]) * (self.coors[3 * i + c] - self.coors[3 * j + c]);
 
-            var I = try Tensor(T, 3).initZero(shape, gpa);
-            errdefer I.deinit(gpa);
-
-            for (0..I.shape[0]) |k| for (0..self.nbf) |i| for (0..self.nbf) |j| {
-                I.ptr(.{ k, i, j }).* = S.at(.{ k, i, j });
-
-                I.ptr(.{ k, i + self.nbf, j + self.nbf }).* = I.at(.{ k, i, j });
-            };
-
-            return I;
+            return @sqrt(sum);
         }
 
-        /// Constructs the spin-blocked basis function overlap matrix.
-        pub fn overlapSpin(self: @This(), nthreads: usize, gpa: Allocator) !Matrix(T) {
-            var S = try self.overlap(nthreads, gpa);
-            defer S.deinit(gpa);
+        /// Expands spatial integrals over the trailing 2 or 4 indices into the spin-orbital basis and frees the input.
+        fn spinBlock(comptime N: usize, src: *Tensor(T, N), comptime nidx: usize, gpa: Allocator) !Tensor(T, N) {
+            defer src.deinit(gpa);
 
-            var I = try Matrix(T).initZero(2 * self.nbf, 2 * self.nbf, gpa);
-            errdefer I.deinit(gpa);
+            const n = src.shape[N - 1];
 
-            for (0..self.nbf) |i| for (0..self.nbf) |j| {
-                I.ptr(i, j).* = S.at(i, j);
+            var shape = src.shape;
 
-                I.ptr(i + self.nbf, j + self.nbf).* = I.at(i, j);
+            inline for (N - nidx..N) |d| shape[d] = 2 * n;
+
+            const dst = try Tensor(T, N).initZero(shape, gpa);
+
+            const m, const nlead = .{ 2 * n, src.data.len / std.math.pow(usize, n, nidx) };
+
+            for (0..nlead) |p| for (0..n) |i| for (0..n) |j| {
+                if (nidx == 2) for (0..2) |s| {
+                    dst.data[(p * m + i + s * n) * m + j + s * n] = src.data[(p * n + i) * n + j];
+                };
+
+                if (nidx == 4) for (0..n) |k| for (0..n) |l| for (0..2) |s| for (0..2) |t| {
+                    const I, const J, const K, const L = .{ i + s * n, j + t * n, k + s * n, l + t * n };
+
+                    dst.data[(((p * m + I) * m + J) * m + K) * m + L] = src.data[(((p * n + i) * n + j) * n + k) * n + l];
+                };
             };
 
-            return I;
+            return dst;
         }
     };
 }
+
+/// One-electron operators available from the integral engine with their value and derivative entry points.
+pub const OneElectron = enum {
+    kinetic,
+    nuclear,
+    overlap,
+
+    /// Returns the libint routine evaluating the one-electron integral matrix.
+    fn integral(comptime self: @This()) @TypeOf(libint.libint_kinetic) {
+        return switch (self) {
+            .kinetic => libint.libint_kinetic,
+            .nuclear => libint.libint_nuclear,
+            .overlap => libint.libint_overlap,
+        };
+    }
+
+    /// Returns the libint routine evaluating nuclear first derivatives of the one-electron integrals.
+    fn derivative(comptime self: @This()) @TypeOf(libint.libint_kinetic) {
+        return switch (self) {
+            .kinetic => libint.libint_kinetic_deriv,
+            .nuclear => libint.libint_nuclear_deriv,
+            .overlap => libint.libint_overlap_deriv,
+        };
+    }
+};
+
+/// Classes of Coulomb integrals involving the auxiliary fitting basis and their nuclear derivatives.
+const AuxIntegral = enum {
+    c2,
+    c2d1,
+    c3,
+    c3d1,
+};
 
 /// Resolves an atomic orbital basis set specification into embedded Gaussian 94 data or returns the file path.
 fn resolveBasis(basis: []const u8) ![]const u8 {

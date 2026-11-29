@@ -27,6 +27,7 @@ const CM2AU = @import("constants.zig").CM2AU;
 /// Options for thermochemical analysis specifying the thermodynamic temperature and pressure.
 pub const Options = struct {
     pressure: f64 = 101325.0,
+    symmetry_number: u32 = 1,
     temperature: f64 = 298.15,
 };
 
@@ -59,6 +60,51 @@ pub fn Thermochemistry(comptime T: type) type {
     };
 }
 
+/// Atomic masses, total mass, center of mass, and inertia tensor about the center of mass in amu and bohr.
+fn MassInertia(comptime T: type) type {
+    return struct {
+        masses: []T,
+
+        total: T,
+
+        com: [3]T,
+
+        inertia: [9]T,
+
+        /// Evaluates masses, center of mass, and the inertia tensor of a molecular geometry.
+        fn init(sys: MolecularSystem(T), gpa: Allocator) !@This() {
+            var self: @This() = .{ .masses = try gpa.alloc(T, sys.atoms.len), .total = 0, .com = .{ 0, 0, 0 }, .inertia = @splat(0) };
+
+            for (sys.atoms, 0..) |z, a| {
+                self.masses[a] = try getMass(T, z);
+
+                self.total += self.masses[a];
+
+                for (0..3) |c| self.com[c] += self.masses[a] * sys.coors[3 * a + c];
+            }
+
+            for (0..3) |c| self.com[c] /= self.total;
+
+            for (0..sys.atoms.len) |a| {
+                const r = self.relative(sys, a);
+
+                const r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+
+                for (0..3) |i| for (0..3) |j| {
+                    self.inertia[3 * i + j] += self.masses[a] * ((if (i == j) r2 else 0) - r[i] * r[j]);
+                };
+            }
+
+            return self;
+        }
+
+        /// Returns the position of atom a relative to the center of mass.
+        fn relative(self: @This(), sys: MolecularSystem(T), a: usize) [3]T {
+            return .{ sys.coors[3 * a] - self.com[0], sys.coors[3 * a + 1] - self.com[1], sys.coors[3 * a + 2] - self.com[2] };
+        }
+    };
+}
+
 /// Calculates mass-weighted harmonic vibrational frequencies and projects out translations and rotations.
 pub fn calculateHarmonicFrequencies(comptime T: type, hessian: Matrix(T), sys: MolecularSystem(T), gpa: Allocator) !Vector(T) {
     var nm = try calculateNormalModes(T, hessian, sys, gpa);
@@ -69,242 +115,86 @@ pub fn calculateHarmonicFrequencies(comptime T: type, hessian: Matrix(T), sys: M
 
 /// Calculates mass-weighted harmonic vibrational frequencies and normal modes with translations and rotations projected out.
 pub fn calculateNormalModes(comptime T: type, hessian: Matrix(T), sys: MolecularSystem(T), gpa: Allocator) !NormalModes(T) {
-    std.debug.assert(hessian.nrow() == sys.atoms.len * 3);
+    const n = 3 * sys.atoms.len;
 
-    const atoms = sys.atoms;
-    const coors = sys.coors;
+    std.debug.assert(hessian.nrow() == n);
 
-    var HM = try Matrix(T).init(atoms.len * 3, atoms.len * 3, gpa);
+    const mi = try MassInertia(T).init(sys, gpa);
+    defer gpa.free(mi.masses);
+
+    var HM = try Matrix(T).init(n, n, gpa);
     defer HM.deinit(gpa);
 
-    for (0..atoms.len) |i| for (0..3) |xyz_i| for (0..atoms.len) |j| for (0..3) |xyz_j| {
-        const row = i * 3 + xyz_i;
-        const col = j * 3 + xyz_j;
-
-        const mass_i = try getMass(T, atoms[i]);
-        const mass_j = try getMass(T, atoms[j]);
-
-        HM.ptr(row, col).* = hessian.at(row, col) / std.math.sqrt(mass_i * mass_j);
+    for (0..n) |r| for (0..n) |c| {
+        HM.ptr(r, c).* = hessian.at(r, c) / @sqrt(mi.masses[r / 3] * mi.masses[c / 3]);
     };
 
-    if (atoms.len > 0) {
-        var masses = try gpa.alloc(T, atoms.len);
-        defer gpa.free(masses);
+    var U_tr = try Matrix(T).initZero(n, 6, gpa);
+    defer U_tr.deinit(gpa);
 
-        for (0..atoms.len) |i| {
-            masses[i] = try getMass(T, atoms[i]);
+    var num_tr: usize = 0;
+
+    for (0..6) |k| {
+        for (0..sys.atoms.len) |a| {
+            const r, const sqm = .{ mi.relative(sys, a), @sqrt(mi.masses[a]) };
+
+            const dir: [3]T = switch (k) {
+                0, 1, 2 => .{ if (k == 0) 1 else 0, if (k == 1) 1 else 0, if (k == 2) 1 else 0 },
+                3 => .{ 0, -r[2], r[1] },
+                4 => .{ r[2], 0, -r[0] },
+                else => .{ -r[1], r[0], 0 },
+            };
+
+            for (0..3) |c| U_tr.ptr(3 * a + c, num_tr).* = sqm * dir[c];
         }
 
-        var com = [3]T{ 0, 0, 0 };
-
-        for (0..atoms.len) |i| for (0..3) |c_idx| {
-            com[c_idx] += masses[i] * coors[i * 3 + c_idx];
-        };
-
-        var total_mass: T = 0;
-
-        for (0..atoms.len) |i| {
-            total_mass += masses[i];
-        }
-
-        for (0..3) |c_idx| {
-            com[c_idx] /= total_mass;
-        }
-
-        var I_tensor = [9]T{ 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-
-        for (0..atoms.len) |i| {
-            const x = coors[i * 3 + 0] - com[0];
-            const y = coors[i * 3 + 1] - com[1];
-            const z = coors[i * 3 + 2] - com[2];
-
-            I_tensor[0 * 3 + 0] += masses[i] * (y * y + z * z);
-            I_tensor[1 * 3 + 1] += masses[i] * (x * x + z * z);
-            I_tensor[2 * 3 + 2] += masses[i] * (x * x + y * y);
-
-            I_tensor[0 * 3 + 1] -= masses[i] * x * y;
-            I_tensor[1 * 3 + 0] -= masses[i] * x * y;
-
-            I_tensor[0 * 3 + 2] -= masses[i] * x * z;
-            I_tensor[2 * 3 + 0] -= masses[i] * x * z;
-
-            I_tensor[1 * 3 + 2] -= masses[i] * y * z;
-            I_tensor[2 * 3 + 1] -= masses[i] * y * z;
-        }
-
-        var inertia_ev: [3]T, var inertia_vecs: [9]T = .{ undefined, undefined };
-
-        var ev = Vector(T).fromSlice(&inertia_ev);
-
-        var evec = Matrix(T).fromSlice(3, 3, &inertia_vecs);
-
-        try syevd(T, &ev, &evec, Matrix(T).fromSlice(3, 3, &I_tensor));
-
-        var G = try gpa.alloc(T, atoms.len * 3);
-        defer gpa.free(G);
-
-        for (0..atoms.len) |i| {
-            const rx = coors[i * 3 + 0] - com[0];
-            const ry = coors[i * 3 + 1] - com[1];
-            const rz = coors[i * 3 + 2] - com[2];
-
-            for (0..3) |k| {
-                G[i * 3 + k] = rx * inertia_vecs[0 * 3 + k] + ry * inertia_vecs[1 * 3 + k] + rz * inertia_vecs[2 * 3 + k];
-            }
-        }
-
-        var TR = try gpa.alloc(T, atoms.len * 18);
-        defer gpa.free(TR);
-
-        @memset(TR, 0);
-
-        for (0..atoms.len) |i| {
-            const mass_12 = @sqrt(masses[i]);
-
-            TR[(i * 3 + 0) * 6 + 0] = mass_12;
-            TR[(i * 3 + 1) * 6 + 1] = mass_12;
-            TR[(i * 3 + 2) * 6 + 2] = mass_12;
-
-            const g0, const g1, const g2 = .{ G[i * 3 + 0], G[i * 3 + 1], G[i * 3 + 2] };
-
-            for (0..3) |j| {
-                const v0, const v1, const v2 = .{ inertia_vecs[j * 3 + 0], inertia_vecs[j * 3 + 1], inertia_vecs[j * 3 + 2] };
-
-                TR[(i * 3 + j) * 6 + 3] = mass_12 * (g1 * v2 - g2 * v1);
-                TR[(i * 3 + j) * 6 + 4] = mass_12 * (g2 * v0 - g0 * v2);
-                TR[(i * 3 + j) * 6 + 5] = mass_12 * (g0 * v1 - g1 * v0);
-            }
-        }
-
-        var U_tr = try gpa.alloc(T, atoms.len * 3 * 6);
-        defer gpa.free(U_tr);
-
-        @memset(U_tr, 0);
-
-        var temp = try gpa.alloc(T, atoms.len * 3);
-        defer gpa.free(temp);
-
-        var num_tr: usize = 0;
-
-        for (0..6) |col| {
-            for (0..atoms.len * 3) |row| {
-                temp[row] = TR[row * 6 + col];
-            }
-
-            for (0..num_tr) |j| {
-                var dot: T = 0;
-
-                for (0..atoms.len * 3) |row| {
-                    dot += temp[row] * U_tr[row * 6 + j];
-                }
-
-                for (0..atoms.len * 3) |row| {
-                    temp[row] -= dot * U_tr[row * 6 + j];
-                }
-            }
-
-            var norm: T = 0;
-
-            for (0..atoms.len * 3) |row| {
-                norm += temp[row] * temp[row];
-            }
-
-            norm = @sqrt(norm);
-
-            if (norm > 1e-6) {
-                for (0..atoms.len * 3) |row| {
-                    U_tr[row * 6 + num_tr] = temp[row] / norm;
-                }
-
-                num_tr += 1;
-            }
-        }
-
-        var P_mat = try Matrix(T).init(atoms.len * 3, atoms.len * 3, gpa);
-        defer P_mat.deinit(gpa);
-
-        for (0..atoms.len * 3) |i| for (0..atoms.len * 3) |j| {
-            var sum: T = 0;
-
-            for (0..num_tr) |k| {
-                sum += U_tr[i * 6 + k] * U_tr[j * 6 + k];
-            }
-
-            P_mat.ptr(i, j).* = (if (i == j) @as(T, 1) else @as(T, 0)) - sum;
-        };
-
-        var H_temp = try Matrix(T).init(atoms.len * 3, atoms.len * 3, gpa);
-        defer H_temp.deinit(gpa);
-
-        gemm(T, &H_temp, P_mat, HM, 1, 0, false, false);
-        gemm(T, &HM, H_temp, P_mat, 1, 0, false, false);
+        if (orthonormalizeColumn(T, &U_tr, num_tr)) num_tr += 1;
     }
 
-    var w = try Vector(T).init(atoms.len * 3, gpa);
+    var P_mat = try Matrix(T).init(n, n, gpa);
+    defer P_mat.deinit(gpa);
+
+    for (0..n) |i| for (0..n) |j| {
+        var sum: T = if (i == j) 1 else 0;
+
+        for (0..num_tr) |k| sum -= U_tr.at(i, k) * U_tr.at(j, k);
+
+        P_mat.ptr(i, j).* = sum;
+    };
+
+    var H_temp = try Matrix(T).init(n, n, gpa);
+    defer H_temp.deinit(gpa);
+
+    gemm(T, &H_temp, P_mat, HM, 1, 0, false, false);
+    gemm(T, &HM, H_temp, P_mat, 1, 0, false, false);
+
+    var w = try Vector(T).init(n, gpa);
     errdefer w.deinit(gpa);
 
-    var u = try Matrix(T).init(hessian.nrow(), hessian.nrow(), gpa);
+    var u = try Matrix(T).init(n, n, gpa);
     errdefer u.deinit(gpa);
 
     try syevd(T, &w, &u, HM);
 
-    for (0..hessian.nrow()) |i| {
-        w.ptr(i).* = std.math.sign(w.at(i)) * std.math.sqrt(@abs(w.at(i)));
-    }
+    for (w.data) |*x| x.* = std.math.sign(x.*) * @sqrt(@abs(x.*));
 
     return .{ .freqs = w, .modes = u };
 }
 
 /// Evaluates thermodynamic state functions and partition functions under the ideal gas and RRHO approximations.
 pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSystem(T), freqs: Vector(T), multiplicity: u32, gpa: Allocator) !Thermochemistry(T) {
-    const temp, const pres, var total_mass: T = .{ opt.temperature, opt.pressure, 0 };
+    const temp, const pres = .{ opt.temperature, opt.pressure };
 
-    var masses = try gpa.alloc(T, sys.atoms.len);
-    defer gpa.free(masses);
+    const mi = try MassInertia(T).init(sys, gpa);
+    defer gpa.free(mi.masses);
 
-    for (0..sys.atoms.len) |i| {
-        masses[i] = try getMass(T, sys.atoms[i]);
+    var I_tensor, var inertia_ev: [3]T, var inertia_vecs: [9]T = .{ mi.inertia, undefined, undefined };
 
-        total_mass += masses[i];
-    }
-
-    var com = [3]T{ 0, 0, 0 };
-
-    for (0..sys.atoms.len) |i| for (0..3) |c_idx| {
-        com[c_idx] += masses[i] * sys.coors[i * 3 + c_idx];
-    };
-
-    for (0..3) |c_idx| {
-        com[c_idx] /= total_mass;
-    }
-
-    var I_tensor = [9]T{ 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-
-    for (0..sys.atoms.len) |i| {
-        const x = sys.coors[i * 3 + 0] - com[0];
-        const y = sys.coors[i * 3 + 1] - com[1];
-        const z = sys.coors[i * 3 + 2] - com[2];
-
-        I_tensor[0 * 3 + 0] += masses[i] * (y * y + z * z);
-        I_tensor[1 * 3 + 1] += masses[i] * (x * x + z * z);
-        I_tensor[2 * 3 + 2] += masses[i] * (x * x + y * y);
-
-        I_tensor[0 * 3 + 1] -= masses[i] * x * y;
-        I_tensor[1 * 3 + 0] -= masses[i] * x * y;
-
-        I_tensor[0 * 3 + 2] -= masses[i] * x * z;
-        I_tensor[2 * 3 + 0] -= masses[i] * x * z;
-
-        I_tensor[1 * 3 + 2] -= masses[i] * y * z;
-        I_tensor[2 * 3 + 1] -= masses[i] * y * z;
-    }
-
-    var inertia_ev: [3]T, var inertia_vecs: [9]T = .{ undefined, undefined };
-
-    var ev = Vector(T).fromSlice(&inertia_ev);
-    var evec = Matrix(T).fromSlice(3, 3, &inertia_vecs);
+    var ev, var evec = .{ Vector(T).fromSlice(&inertia_ev), Matrix(T).fromSlice(3, 3, &inertia_vecs) };
 
     try syevd(T, &ev, &evec, Matrix(T).fromSlice(3, 3, &I_tensor));
+
+    const total_mass = mi.total;
 
     const conv_I = mu * a0 * a0;
 
@@ -312,7 +202,7 @@ pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSy
     const I1 = inertia_ev[1] * conv_I;
     const I2 = inertia_ev[2] * conv_I;
 
-    var E_rot: T, var S_rota_over_kB: T = .{ 0, 0 };
+    var E_rot: T, var S_rota_over_kB: T, const sigma_rot: T = .{ 0, 0, @floatFromInt(@max(1, opt.symmetry_number)) };
 
     if (sys.atoms.len > 1) {
         const is_linear = inertia_ev[0] < 1e-4 * inertia_ev[2] or inertia_ev[0] < 1e-6;
@@ -322,7 +212,7 @@ pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSy
 
             const q_rot = (8 * std.math.pi * std.math.pi * I_lin * kB * temp) / (h * h);
 
-            if (q_rot > 0) S_rota_over_kB = @log(q_rot) + 1;
+            if (q_rot > 0) S_rota_over_kB = @log(q_rot / sigma_rot) + 1;
         }
 
         if (!is_linear) {
@@ -330,7 +220,7 @@ pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSy
 
             const q_rot = std.math.sqrt(std.math.pi) * std.math.sqrt(prefactor * prefactor * prefactor * I0 * I1 * I2);
 
-            if (q_rot > 0) S_rota_over_kB = @log(q_rot) + 1.5;
+            if (q_rot > 0) S_rota_over_kB = @log(q_rot / sigma_rot) + 1.5;
         }
     }
 
@@ -380,6 +270,27 @@ pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSy
         .S_tran = S_tran_over_kB * R / CAL2J,
         .S_vibr = S_vibr_over_kB * R / CAL2J,
     };
+}
+
+/// Gram-Schmidt orthonormalizes column k against previous columns, returning false if it is linearly dependent.
+fn orthonormalizeColumn(comptime T: type, U: *Matrix(T), k: usize) bool {
+    for (0..k) |j| {
+        var d: T = 0;
+
+        for (0..U.nrow()) |r| d += U.at(r, k) * U.at(r, j);
+
+        for (0..U.nrow()) |r| U.ptr(r, k).* -= d * U.at(r, j);
+    }
+
+    var norm: T = 0;
+
+    for (0..U.nrow()) |r| norm += U.at(r, k) * U.at(r, k);
+
+    norm = @sqrt(norm);
+
+    for (0..U.nrow()) |r| U.ptr(r, k).* = if (norm > 1e-6) U.at(r, k) / norm else 0;
+
+    return norm > 1e-6;
 }
 
 /// Formats and prints harmonic frequencies in wavenumbers (cm^-1) to the output stream.

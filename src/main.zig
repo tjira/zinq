@@ -84,17 +84,6 @@ const Options = struct {
     },
 };
 
-/// Simulation runner handlers for non-electronic-structure targets.
-const Handlers = struct {
-    pub const classical_dynamics = @import("classical_dynamics.zig");
-    pub const fourier_transform = @import("fourier_transform.zig");
-    pub const molecular_integrals = @import("molecular_integrals.zig");
-    pub const molint = @import("molecular_integrals.zig");
-    pub const potential_plot = @import("potential_plot.zig");
-    pub const quantum_dynamics = @import("quantum_dynamics.zig");
-    pub const tensor = @import("tensor.zig");
-};
-
 /// Main entry point printing library versions and executing molecular simulation targets.
 pub fn main(init: std.process.Init) !void {
     cblas.openblas_set_num_threads(1);
@@ -134,9 +123,12 @@ pub fn run(comptime T: type, io: std.Io, fname: []const u8, gpa: Allocator, aren
                 var result = try electronic_structure.run(T, io, field, true, gpa);
                 defer result.deinit(gpa);
             },
-
+            .molint => |field| {
+                var result = try molecular_integrals.run(T, io, field, true, gpa);
+                defer result.deinit(gpa);
+            },
             inline else => |field, tag| {
-                var result = try @field(Handlers, @tagName(tag)).run(T, io, field, true, gpa);
+                var result = try @field(@This(), @tagName(tag)).run(T, io, field, true, gpa);
                 defer result.deinit(gpa);
             },
         }

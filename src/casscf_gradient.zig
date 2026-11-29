@@ -4,17 +4,16 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
-const CasSpace = @import("casscf_orbital.zig").CasSpace;
 const CasState = @import("casscf_orbital.zig").CasState;
 const DualMatrix = @import("dual.zig").DualMatrix;
 const DualTensor = @import("dual.zig").DualTensor;
 const FittingDerivativeWorkspace = @import("density_fitting.zig").FittingDerivativeWorkspace;
 const FittingDeriv = @import("casscf_orbital.zig").FittingDeriv;
 const GeneralizedFockRiWorkspace = @import("casscf_orbital.zig").GeneralizedFockRiWorkspace;
+const TwoElectron = @import("casscf_orbital.zig").TwoElectron;
 const HartreeFockResult = @import("hartree_fock.zig").Result;
 const Matrix = @import("tensor.zig").Matrix;
 const NonRelaxedOrbitalWorkspace = @import("orbital_response.zig").NonRelaxedOrbitalWorkspace;
-const OrbitalPair = @import("casscf_orbital.zig").OrbitalPair;
 const Tensor = @import("tensor.zig").Tensor;
 
 const ao2mo_1e = @import("integral_transform.zig").ao2mo_1e;
@@ -63,77 +62,54 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
         d_act_sa.deinit(gpa);
     }
 
-    var Z_mat = try gpa.alloc(Matrix(T), states.len);
+    const Z_mat = try gpa.alloc(Matrix(T), states.len);
+
+    var z_done: usize = 0;
 
     defer {
-        for (0..states.len) |k| Z_mat[k].deinit(gpa);
+        for (Z_mat[0..z_done]) |*z| z.deinit(gpa);
 
         gpa.free(Z_mat);
     }
 
-    const is_ri, var naux: usize = .{ hfres.ints.B != null, 0 };
+    const is_ri, const naux: usize = .{ hfres.ints.B != null, if (hfres.ints.B) |B| B.shape[2] else 0 };
 
-    if (is_ri) {
-        naux = hfres.ints.B.?.shape[2];
+    const relax = weights.len > 1 and nrot > 0;
+
+    var h_mo_conv = try Matrix(T).init(nmo, nmo, gpa);
+    defer h_mo_conv.deinit(gpa);
+
+    try ao2mo_1e(T, &h_mo_conv, hfres.ints.H.?, C, gpa);
+
+    var two_e_conv: ?TwoElectron(T) = if (relax) try TwoElectron(T).transform(hfres.ints, C, gpa) else null;
+    defer if (two_e_conv) |*t| t.deinit(gpa);
+
+    for (states, 0..) |_, s_idx| {
+        Z_mat[s_idx] = try Matrix(T).initZero(nrot, 1, gpa);
+
+        z_done += 1;
     }
 
-    var h_mo_conv: Matrix(T) = undefined;
+    if (two_e_conv) |two_e| {
+        var A_LU = try Matrix(T).initZero(nrot, nrot, gpa);
+        defer A_LU.deinit(gpa);
 
-    var B_mo_conv: Tensor(T, 3) = undefined;
-    var g_mo_conv: Tensor(T, 4) = undefined;
-
-    if (weights.len > 1 and nrot > 0) {
-        h_mo_conv = try Matrix(T).init(nmo, nmo, gpa);
-
-        if (is_ri) {
-            B_mo_conv = try Tensor(T, 3).initZero(.{ nmo, nmo, naux }, gpa);
+        switch (two_e) {
+            inline else => |t| try buildOrbitalHessian(T, &A_LU, h_mo_conv, t, .{ D_act_sa, d_act_sa }, pairs, space, gpa),
         }
-
-        if (!is_ri) {
-            g_mo_conv = try Tensor(T, 4).init(.{ nmo, nmo, nmo, nmo }, gpa);
-        }
-    }
-
-    defer if (weights.len > 1 and nrot > 0) {
-        h_mo_conv.deinit(gpa);
-
-        if (is_ri) B_mo_conv.deinit(gpa) else g_mo_conv.deinit(gpa);
-    };
-
-    if (weights.len > 1 and nrot > 0) {
-        try ao2mo_1e(T, &h_mo_conv, hfres.ints.H.?, C, gpa);
-
-        var A_sa = try Matrix(T).initZero(nrot, nrot, gpa);
-        defer A_sa.deinit(gpa);
-
-        if (is_ri) {
-            try ao2mo_3c(T, &B_mo_conv, hfres.ints.B.?, C, gpa);
-
-            try buildOrbitalHessian(T, &A_sa, h_mo_conv, B_mo_conv, .{ D_act_sa, d_act_sa }, pairs, space, gpa);
-        }
-
-        if (!is_ri) {
-            try ao2mo_2e(T, &g_mo_conv, hfres.ints.g.?, C, gpa);
-
-            try buildOrbitalHessian(T, &A_sa, h_mo_conv, g_mo_conv, .{ D_act_sa, d_act_sa }, pairs, space, gpa);
-        }
-
-        var F_gen_s = try Matrix(T).initZero(nmo, nmo, gpa);
-        defer F_gen_s.deinit(gpa);
 
         const ipiv = try gpa.alloc(i32, nrot);
         defer gpa.free(ipiv);
 
-        var A_LU = try Matrix(T).init(nrot, nrot, gpa);
-        defer A_LU.deinit(gpa);
-
-        @memcpy(A_LU.data, A_sa.data);
-
         try getrf(T, &A_LU, ipiv);
 
-        for (states, 0..) |s, s_idx| {
-            Z_mat[s_idx] = try Matrix(T).initZero(nrot, 1, gpa);
+        var F_gen_s = try Matrix(T).initZero(nmo, nmo, gpa);
+        defer F_gen_s.deinit(gpa);
 
+        var neg_g = try Matrix(T).init(nrot, 1, gpa);
+        defer neg_g.deinit(gpa);
+
+        for (states, 0..) |s, s_idx| {
             var D_s, var d_s = try buildActRdm(T, dets, C_ci, s, space.ncore, space.nact, gpa);
 
             defer {
@@ -141,28 +117,15 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
                 d_s.deinit(gpa);
             }
 
-            if (is_ri) {
-                try buildGeneralizedFock(T, &F_gen_s, h_mo_conv, B_mo_conv, D_s, d_s, space, gpa);
+            switch (two_e) {
+                inline else => |t| try buildGeneralizedFock(T, &F_gen_s, h_mo_conv, t, D_s, d_s, space, gpa),
             }
 
-            if (!is_ri) {
-                try buildGeneralizedFock(T, &F_gen_s, h_mo_conv, g_mo_conv, D_s, d_s, space, gpa);
-            }
-
-            var neg_g = try Matrix(T).init(nrot, 1, gpa);
-            defer neg_g.deinit(gpa);
-
-            for (pairs, 0..) |pair, i| {
-                neg_g.ptr(i, 0).* = -2 * (F_gen_s.at(pair.p, pair.q) - F_gen_s.at(pair.q, pair.p));
+            for (pairs, 0..) |pair, k| {
+                neg_g.ptr(k, 0).* = -2 * (F_gen_s.at(pair.p, pair.q) - F_gen_s.at(pair.q, pair.p));
             }
 
             try getrs(T, &Z_mat[s_idx], A_LU, ipiv, neg_g);
-        }
-    }
-
-    if (weights.len <= 1 or nrot == 0) {
-        for (states, 0..) |_, s_idx| {
-            Z_mat[s_idx] = try Matrix(T).initZero(nrot, 1, gpa);
         }
     }
 
@@ -176,9 +139,9 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
 
     var fock_ws: ?GeneralizedFockRiWorkspace(T) = null;
 
-    if (is_ri and weights.len > 1 and nrot > 0) {
-        fock_ws = try GeneralizedFockRiWorkspace(T).init(B_mo_conv, D_act_sa, d_act_sa, space, gpa);
-    }
+    if (two_e_conv) |two_e| if (two_e == .ri) {
+        fock_ws = try GeneralizedFockRiWorkspace(T).init(two_e.ri, D_act_sa, d_act_sa, space, gpa);
+    };
 
     defer if (fock_ws) |*w| w.deinit(gpa);
 
@@ -222,13 +185,8 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
     var g_ms = try Tensor(T, 4).initZero(.{ nsp, nsp, nsp, nsp }, gpa);
     defer g_ms.deinit(gpa);
 
-    var dF_gen: Matrix(T) = undefined;
-
-    if (weights.len > 1 and nrot > 0) {
-        dF_gen = try Matrix(T).initZero(nmo, nmo, gpa);
-    }
-
-    defer if (weights.len > 1 and nrot > 0) dF_gen.deinit(gpa);
+    var dF_gen = try Matrix(T).initZero(nmo, nmo, gpa);
+    defer dF_gen.deinit(gpa);
 
     for (0..3 * natoms) |coord| {
         unrel_ws.evaluate(&dC, C, hfres.ints.dS.?.slice(coord).asMatrix());
@@ -285,9 +243,9 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
             }
         };
 
-        if (weights.len > 1 and nrot > 0) {
+        if (relax) {
             if (is_ri) {
-                const f_deriv: FittingDeriv(T) = .{ .B = B_mo_conv, .dB = B_mo_d.der };
+                const f_deriv: FittingDeriv(T) = .{ .B = two_e_conv.?.ri, .dB = B_mo_d.der };
 
                 try buildGeneralizedFockDerivRi(T, &dF_gen, h_mo_d.der, f_deriv, .{ D_act_sa, d_act_sa }, space, fock_ws.?, gpa);
             }

@@ -6,7 +6,6 @@ const Allocator = std.mem.Allocator;
 
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
-const SpinBlocks = @import("spin_analysis.zig").SpinBlocks;
 const Vector = @import("tensor.zig").Vector;
 
 const dot = @import("linear_algebra.zig").dot;
@@ -46,78 +45,14 @@ pub fn lowdin(comptime T: type, sys: MolecularSystem(T), P: Matrix(T), S: Matrix
     return charges;
 }
 
-/// Computes Mayer bond orders between all pairs of atoms from the density and overlap matrices.
+/// Computes Mayer bond orders B_AB = f sum (PS)_pq (PS)_qp over spin orbitals of atoms A and B, with f = 2 for GHF.
 pub fn mayer(comptime T: type, sys: MolecularSystem(T), P: Matrix(T), S: Matrix(T), gpa: Allocator) !Matrix(T) {
-    const nbf = sys.nbf;
+    var PS = try Matrix(T).init(P.nrow(), P.ncol(), gpa);
+    defer PS.deinit(gpa);
 
-    const is_gen = (P.shape[0] == 2 * nbf);
+    gemm(T, &PS, P, S, 1, 0, false, false);
 
-    var bo = try Matrix(T).initZero(sys.atoms.len, sys.atoms.len, gpa);
-    errdefer bo.deinit(gpa);
-
-    var S_spatial = try Matrix(T).init(nbf, nbf, gpa);
-    defer S_spatial.deinit(gpa);
-
-    for (0..nbf) |mu| for (0..nbf) |nu| {
-        S_spatial.ptr(mu, nu).* = S.at(mu, nu);
-    };
-
-    if (!is_gen) {
-        var PS = try Matrix(T).init(nbf, nbf, gpa);
-        defer PS.deinit(gpa);
-
-        gemm(T, &PS, P, S_spatial, 1, 0, false, false);
-
-        for (0..nbf) |mu| {
-            const A: usize = @intCast(sys.bf2at[mu]);
-
-            for (0..nbf) |nu| {
-                const B: usize = @intCast(sys.bf2at[nu]);
-
-                if (A != B) {
-                    bo.ptr(A, B).* += PS.at(mu, nu) * PS.at(nu, mu);
-                }
-            }
-        }
-    }
-
-    if (is_gen) {
-        var blocks = try SpinBlocks(T).init(P, nbf, gpa);
-        defer blocks.deinit(gpa);
-
-        var PS_a = try Matrix(T).init(nbf, nbf, gpa);
-        defer PS_a.deinit(gpa);
-
-        var PS_b = try Matrix(T).init(nbf, nbf, gpa);
-        defer PS_b.deinit(gpa);
-
-        var PS_ab = try Matrix(T).init(nbf, nbf, gpa);
-        defer PS_ab.deinit(gpa);
-
-        gemm(T, &PS_a, blocks.a, S_spatial, 1, 0, false, false);
-        gemm(T, &PS_b, blocks.b, S_spatial, 1, 0, false, false);
-
-        gemm(T, &PS_ab, blocks.ab, S_spatial, 1, 0, false, false);
-
-        for (0..nbf) |mu| {
-            const A: usize = @intCast(sys.bf2at[mu]);
-
-            for (0..nbf) |nu| {
-                const B: usize = @intCast(sys.bf2at[nu]);
-
-                if (A != B) {
-                    const pa_mununumu = PS_a.at(mu, nu) * PS_a.at(nu, mu);
-                    const pb_mununumu = PS_b.at(mu, nu) * PS_b.at(nu, mu);
-
-                    const pab_mununumu = PS_ab.at(mu, nu) * PS_ab.at(nu, mu);
-
-                    bo.ptr(A, B).* += 2 * (pa_mununumu + pb_mununumu + 2 * pab_mununumu);
-                }
-            }
-        }
-    }
-
-    return bo;
+    return try bondOrders(T, sys, PS, true, gpa);
 }
 
 /// Computes Mulliken net atomic charges by partitioning the electronic density matrix using the overlap matrix.
@@ -187,99 +122,35 @@ pub fn printWibergBondOrders(comptime T: type, io: std.Io, sys: MolecularSystem(
     };
 }
 
-/// Computes Wiberg bond indices between all pairs of atoms in the symmetrically orthogonalized Löwdin basis.
+/// Computes Wiberg bond indices B_AB = f sum (S^1/2 P S^1/2)_pq^2 over spin orbitals of atoms A and B, with f = 2 for GHF.
 pub fn wiberg(comptime T: type, sys: MolecularSystem(T), P: Matrix(T), S: Matrix(T), gpa: Allocator) !Matrix(T) {
-    const nbf = sys.nbf;
-
-    const is_gen = (P.shape[0] == 2 * nbf);
-
-    var S_spatial = try Matrix(T).init(nbf, nbf, gpa);
-    defer S_spatial.deinit(gpa);
-
-    for (0..nbf) |mu| for (0..nbf) |nu| {
-        S_spatial.ptr(mu, nu).* = S.at(mu, nu);
-    };
-
-    var Shalf = try matrixSquareRoot(T, S_spatial, gpa);
+    var Shalf = try matrixSquareRoot(T, S, gpa);
     defer Shalf.deinit(gpa);
 
+    var SP = try Matrix(T).init(P.nrow(), P.ncol(), gpa);
+    defer SP.deinit(gpa);
+
+    gemm(T, &SP, Shalf, P, 1, 0, false, false);
+
+    var P_ortho = try Matrix(T).init(P.nrow(), P.ncol(), gpa);
+    defer P_ortho.deinit(gpa);
+
+    gemm(T, &P_ortho, SP, Shalf, 1, 0, false, false);
+
+    return try bondOrders(T, sys, P_ortho, false, gpa);
+}
+
+/// Accumulates interatomic bond orders f sum M_pq M_qp (Mayer) or f sum M_pq^2 (Wiberg) over spin-orbital pairs.
+fn bondOrders(comptime T: type, sys: MolecularSystem(T), M: Matrix(T), transpose: bool, gpa: Allocator) !Matrix(T) {
+    const factor: T = if (M.nrow() == 2 * sys.nbf) 2 else 1;
+
     var bo = try Matrix(T).initZero(sys.atoms.len, sys.atoms.len, gpa);
-    errdefer bo.deinit(gpa);
 
-    if (!is_gen) {
-        var SP = try Matrix(T).init(nbf, nbf, gpa);
-        defer SP.deinit(gpa);
+    for (0..M.nrow()) |p| for (0..M.ncol()) |q| {
+        const A: usize, const B: usize = .{ @intCast(sys.bf2at[p % sys.nbf]), @intCast(sys.bf2at[q % sys.nbf]) };
 
-        gemm(T, &SP, Shalf, P, 1, 0, false, false);
-
-        var P_ortho = try Matrix(T).init(nbf, nbf, gpa);
-        defer P_ortho.deinit(gpa);
-
-        gemm(T, &P_ortho, SP, Shalf, 1, 0, false, false);
-
-        for (0..nbf) |mu| {
-            const A: usize = @intCast(sys.bf2at[mu]);
-
-            for (0..nbf) |nu| {
-                const B: usize = @intCast(sys.bf2at[nu]);
-
-                if (A != B) {
-                    const p_munu = P_ortho.at(mu, nu);
-
-                    bo.ptr(A, B).* += p_munu * p_munu;
-                }
-            }
-        }
-    }
-
-    if (is_gen) {
-        var blocks = try SpinBlocks(T).init(P, nbf, gpa);
-        defer blocks.deinit(gpa);
-
-        var SP_a = try Matrix(T).init(nbf, nbf, gpa);
-        defer SP_a.deinit(gpa);
-
-        var SP_b = try Matrix(T).init(nbf, nbf, gpa);
-        defer SP_b.deinit(gpa);
-
-        var SP_ab = try Matrix(T).init(nbf, nbf, gpa);
-        defer SP_ab.deinit(gpa);
-
-        gemm(T, &SP_a, Shalf, blocks.a, 1, 0, false, false);
-        gemm(T, &SP_b, Shalf, blocks.b, 1, 0, false, false);
-
-        gemm(T, &SP_ab, Shalf, blocks.ab, 1, 0, false, false);
-
-        var P_ortho_a = try Matrix(T).init(nbf, nbf, gpa);
-        defer P_ortho_a.deinit(gpa);
-
-        var P_ortho_b = try Matrix(T).init(nbf, nbf, gpa);
-        defer P_ortho_b.deinit(gpa);
-
-        var P_ortho_ab = try Matrix(T).init(nbf, nbf, gpa);
-        defer P_ortho_ab.deinit(gpa);
-
-        gemm(T, &P_ortho_a, SP_a, Shalf, 1, 0, false, false);
-        gemm(T, &P_ortho_b, SP_b, Shalf, 1, 0, false, false);
-
-        gemm(T, &P_ortho_ab, SP_ab, Shalf, 1, 0, false, false);
-
-        for (0..nbf) |mu| {
-            const A: usize = @intCast(sys.bf2at[mu]);
-
-            for (0..nbf) |nu| {
-                const B: usize = @intCast(sys.bf2at[nu]);
-
-                if (A != B) {
-                    const pa_munu = P_ortho_a.at(mu, nu);
-                    const pb_munu = P_ortho_b.at(mu, nu);
-                    const pab_munu = P_ortho_ab.at(mu, nu);
-
-                    bo.ptr(A, B).* += 2.0 * (pa_munu * pa_munu + pb_munu * pb_munu + 2.0 * pab_munu * pab_munu);
-                }
-            }
-        }
-    }
+        if (A != B) bo.ptr(A, B).* += factor * M.at(p, q) * (if (transpose) M.at(q, p) else M.at(p, q));
+    };
 
     return bo;
 }

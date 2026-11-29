@@ -12,9 +12,6 @@ const Integrator = @import("integrator.zig").Integrator;
 const Matrix = @import("tensor.zig").Matrix;
 
 const CouplingOptions = @import("electronic_propagation.zig").CouplingOptions;
-const HstOptions = @import("electronic_propagation.zig").HstOptions;
-const NacvOptions = @import("electronic_propagation.zig").NacvOptions;
-const NpiOptions = @import("electronic_propagation.zig").NpiOptions;
 
 /// Options for selecting Fewest Switches Tully hopping or Landau-Zener hopping models.
 pub const Options = union(enum) {

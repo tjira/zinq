@@ -11,21 +11,26 @@ const DualMatrix = @import("dual.zig").DualMatrix;
 const DualTensor = @import("dual.zig").DualTensor;
 const FittingDerivativeWorkspace = @import("density_fitting.zig").FittingDerivativeWorkspace;
 const FrequencyOptions = @import("frequency_analysis.zig").Options;
+const GradientOptions = @import("nuclear_derivative.zig").GradientOptions(true);
+const HessianOptions = @import("nuclear_derivative.zig").HessianOptions(true);
+const NacvOptions = @import("nuclear_derivative.zig").NacvOptions;
 const HartreeFockOptions = @import("hartree_fock.zig").Options;
 const HartreeFockResult = @import("hartree_fock.zig").Result;
-const Integrals = @import("molecular_integrals.zig").Result;
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(GradientOptions);
 const PrintOptions = @import("determinant.zig").PrintOptions;
+const Stopwatch = @import("read_write.zig").Stopwatch;
 const Tensor = @import("tensor.zig").Tensor;
-const Value = @import("value.zig").Value;
 const Vector = @import("tensor.zig").Vector;
+
+const freeMatrices = @import("tensor.zig").freeMatrices;
 
 const applySpinPenalty = @import("slater_condon.zig").applySpinPenalty;
 const b2ms = @import("integral_transform.zig").b2ms;
 const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegrals;
 const buildHamiltonianMatrix = @import("slater_condon.zig").buildHamiltonianMatrix;
+const gemm = @import("linear_algebra.zig").gemm;
 const generateCasDets = @import("determinant.zig").generateCasDets;
 const generateDets = @import("determinant.zig").generateDets;
 const printDeterminants = @import("determinant.zig").printDeterminants;
@@ -57,49 +62,10 @@ pub const CasSpaceOptions = struct {
     spin_penalty: ?f64 = null,
 };
 
-/// Options for computing CI energy gradients analytically or numerically for a specific electronic state.
-pub const GradientOptions = union(enum) {
-    analytic: GradientAnalyticOptions,
-    numeric: GradientNumericOptions,
-};
-
-/// Tagged union specifying CI nuclear Hessian calculation methods.
-pub const HessianOptions = union(enum) {
-    numeric: HessianNumericOptions,
-};
-
-/// Tagged union specifying CI nonadiabatic coupling vector calculation methods.
-pub const NacvOptions = union(enum) {
-    numeric: NacvNumericOptions,
-};
-
 /// Tagged union specifying determinant subspace selection via CAS or excitation levels.
 pub const SpaceOptions = union(enum) {
     cas: CasSpaceOptions,
     excitations: []const u32,
-};
-
-/// Analytical nuclear gradient evaluation settings for specific electronic states.
-const GradientAnalyticOptions = struct {
-    states: ?[]const u32 = null,
-};
-
-/// Finite difference displacement settings for numerical gradient evaluation.
-const GradientNumericOptions = struct {
-    states: ?[]const u32 = null,
-    step: f64 = 1e-5,
-};
-
-/// Finite difference displacement step for numerical Hessian evaluation.
-const HessianNumericOptions = struct {
-    states: ?[]const u32 = null,
-    step: f64 = 1e-5,
-};
-
-/// Finite difference displacement step for numerical nonadiabatic coupling vector evaluation.
-const NacvNumericOptions = struct {
-    pairs: ?[]const [2]u32 = null,
-    step: f64 = 1e-5,
 };
 
 /// Output file destinations for CI geometry, gradients, Hessians, and nonadiabatic coupling vectors.
@@ -131,25 +97,16 @@ pub fn Result(comptime T: type) type {
             self.C_ci.deinit(gpa);
             gpa.free(self.energy);
 
-            for (0..self.grad.len) |i| {
-                self.grad[i].deinit(gpa);
-            }
-
-            if (self.grad.len > 0) gpa.free(self.grad);
-
-            for (0..self.hess.len) |i| {
-                self.hess[i].deinit(gpa);
-            }
-
-            if (self.hess.len > 0) gpa.free(self.hess);
-
-            for (0..self.nacv.len) |i| {
-                self.nacv[i].deinit(gpa);
-            }
-
-            if (self.nacv.len > 0) gpa.free(self.nacv);
+            freeMatrices(T, self.grad, gpa);
+            freeMatrices(T, self.hess, gpa);
+            freeMatrices(T, self.nacv, gpa);
         }
     };
+}
+
+/// CI state energies and determinant coefficient vectors returned by a Hamiltonian diagonalization.
+fn CiSolution(comptime T: type) type {
+    return struct { Vector(T), Matrix(T) };
 }
 
 /// Aligns molecular orbital and CI state phases with a reference step to preserve wavefunction continuity.
@@ -206,10 +163,8 @@ pub fn alignPhases(comptime T: type, C_mo: *Matrix(T), C_ci: *Matrix(T), mo_prev
 }
 
 /// Evaluates Hamiltonian matrix elements in the determinant basis and diagonalizes to get CI state energies.
-pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, dets: anytype, VN: T, gen: bool, sp: ?f64, s2: f64, gpa: Allocator) !struct { Vector(T), Matrix(T) } {
-    const penalty = sp;
-
-    var timer: std.Io.Timestamp = if (io) |out| std.Io.Timestamp.now(out, .real) else undefined;
+pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, dets: anytype, VN: T, gen: bool, sp: ?f64, s2: f64, gpa: Allocator) !CiSolution(T) {
+    var sw = if (io) |out| Stopwatch.init(out, true) else null;
 
     var h_ms: Matrix(T), var g_ms: Tensor(T, 4) = .{ undefined, undefined };
 
@@ -226,107 +181,69 @@ pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, det
         g_ms.deinit(gpa);
     }
 
-    if (io) |out| {
-        try printf(out, " {f}\nCI MATRIX ASSEMBLY TIME:", .{timer.untilNow(out, .real)});
+    if (sw) |*w| try w.lap(" ");
 
-        timer = std.Io.Timestamp.now(out, .real);
-    }
+    if (sw) |*w| try w.begin("CI MATRIX ASSEMBLY TIME:");
 
-    var H_ci = try buildHamiltonianMatrix(T, dets, h_ms, g_ms, gpa);
-    defer H_ci.deinit(gpa);
+    const res = try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, sp, s2, gpa);
 
-    var H_orig = if (penalty != null) try Matrix(T).init(dets.len, dets.len, gpa) else undefined;
-    defer if (penalty != null) H_orig.deinit(gpa);
+    if (sw) |*w| try w.lap(" ");
 
-    if (penalty) |pen| {
-        @memcpy(H_orig.data, H_ci.data);
-
-        applySpinPenalty(T, &H_ci, dets, pen, s2);
-    }
-
-    if (io) |out| {
-        try printf(out, " {f}\nCI DIAGONALIZATION TIME:", .{timer.untilNow(out, .real)});
-
-        timer = std.Io.Timestamp.now(out, .real);
-    }
-
-    var E, var C_ci = try solveEigenvalueProblem(T, H_ci, VN, gpa);
-
-    errdefer {
-        E.deinit(gpa);
-
-        C_ci.deinit(gpa);
-    }
-
-    if (penalty != null) for (0..E.length()) |k| {
-        var phys_e: T = 0;
-
-        for (0..dets.len) |i| for (0..dets.len) |j| {
-            const c_prod = Value(T).init(C_ci.at(i, k)).mul(Value(T).init(C_ci.at(j, k)));
-
-            phys_e = Value(T).init(phys_e).add(c_prod.mul(Value(T).init(H_orig.at(i, j)))).val;
-        };
-
-        E.ptr(k).* = Value(T).init(phys_e).add(Value(T).init(VN)).val;
-    };
-
-    if (io) |out| {
-        try printf(out, " {f}\n", .{timer.untilNow(out, .real)});
-    }
-
-    return .{ E, C_ci };
+    return res;
 }
 
-/// Computes CI state energies and coefficients using density fitting for active-space integrals.
-pub fn computeCasCiRi(comptime T: type, dets: anytype, h: Matrix(T), B: Tensor(T, 3), VN: T, sp: ?f64, s2: f64, nocc: usize, gpa: Allocator) !struct { Vector(T), Matrix(T) } {
-    const h_mo, const B_mo, const penalty = .{ h, B, sp };
-
+/// Computes CAS-CI energies and coefficients from MO integrals restricted to the leading nocc core and active orbitals.
+pub fn computeCasCi(comptime T: type, dets: anytype, h_mo: Matrix(T), two_e: anytype, VN: T, sp: ?f64, s2: f64, nocc: usize, gpa: Allocator) !CiSolution(T) {
     const nsp = 2 * nocc;
 
     var h_ms = try Matrix(T).initZero(nsp, nsp, gpa);
     defer h_ms.deinit(gpa);
 
     for (0..nocc) |p| for (0..nocc) |q| {
-        h_ms.ptr(2 * p, 2 * q).* = h_mo.at(p, q);
-        h_ms.ptr(2 * p + 1, 2 * q + 1).* = h_mo.at(p, q);
+        h_ms.ptr(2 * p, 2 * q).*, h_ms.ptr(2 * p + 1, 2 * q + 1).* = .{ h_mo.at(p, q), h_mo.at(p, q) };
     };
 
     var g_ms = try Tensor(T, 4).initZero(.{ nsp, nsp, nsp, nsp }, gpa);
     defer g_ms.deinit(gpa);
 
-    try b2ms(T, &g_ms, B_mo, gpa);
+    if (comptime two_e.shape.len == 3) try b2ms(T, &g_ms, two_e, gpa);
 
+    if (comptime two_e.shape.len == 4) for (0..nocc) |p| for (0..nocc) |q| for (0..nocc) |r| for (0..nocc) |t| {
+        const val = two_e.at(.{ p, q, r, t });
+
+        for (0..2) |a| for (0..2) |b| g_ms.set(.{ 2 * p + a, 2 * q + b, 2 * r + a, 2 * t + b }, val);
+    };
+
+    return try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, sp, s2, gpa);
+}
+
+/// Builds the determinant Hamiltonian, diagonalizes it with an optional S^2 penalty, and returns penalty-free state energies.
+pub fn diagonalizeHamiltonian(comptime T: type, dets: anytype, h_ms: Matrix(T), g_ms: Tensor(T, 4), VN: T, penalty: ?f64, s2: f64, gpa: Allocator) !CiSolution(T) {
     var H_ci = try buildHamiltonianMatrix(T, dets, h_ms, g_ms, gpa);
     defer H_ci.deinit(gpa);
 
-    var H_orig = if (penalty != null) try Matrix(T).init(dets.len, dets.len, gpa) else undefined;
-    defer if (penalty != null) H_orig.deinit(gpa);
+    const pen = penalty orelse return try solveEigenvalueProblem(T, H_ci, VN, gpa);
 
-    if (penalty) |pen| {
-        @memcpy(H_orig.data, H_ci.data);
+    var H_pen = try H_ci.clone(gpa);
+    defer H_pen.deinit(gpa);
 
-        applySpinPenalty(T, &H_ci, dets, pen, s2);
+    applySpinPenalty(T, &H_pen, dets, pen, s2);
+
+    var E, var C_ci = try solveEigenvalueProblem(T, H_pen, VN, gpa);
+
+    errdefer E.deinit(gpa);
+
+    errdefer C_ci.deinit(gpa);
+
+    gemm(T, &H_pen, H_ci, C_ci, 1, 0, false, false);
+
+    for (0..E.length()) |k| {
+        var e_k: T = VN;
+
+        for (0..dets.len) |i| e_k += C_ci.at(i, k) * H_pen.at(i, k);
+
+        E.ptr(k).* = e_k;
     }
-
-    var E, var C_ci = try solveEigenvalueProblem(T, H_ci, VN, gpa);
-
-    errdefer {
-        E.deinit(gpa);
-
-        C_ci.deinit(gpa);
-    }
-
-    if (penalty != null) for (0..E.length()) |k| {
-        var phys_e: T = 0;
-
-        for (0..dets.len) |i| for (0..dets.len) |j| {
-            const c_prod = Value(T).init(C_ci.at(i, k)).mul(Value(T).init(C_ci.at(j, k)));
-
-            phys_e = Value(T).init(phys_e).add(c_prod.mul(Value(T).init(H_orig.at(i, j)))).val;
-        };
-
-        E.ptr(k).* = Value(T).init(phys_e).add(Value(T).init(VN)).val;
-    };
 
     return .{ E, C_ci };
 }
@@ -455,11 +372,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     var grad: []Matrix(T) = &.{};
 
-    errdefer {
-        for (0..grad.len) |k| grad[k].deinit(gpa);
-
-        if (grad.len > 0) gpa.free(grad);
-    }
+    errdefer freeMatrices(T, grad, gpa);
 
     if (opt.gradient) |g| switch (g) {
         .analytic => |a| {
@@ -483,7 +396,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 }
 
 /// Diagonalizes the CI Hamiltonian matrix to yield state energies and coefficients.
-pub fn solveEigenvalueProblem(comptime T: type, H_ci: Matrix(T), VN: T, gpa: Allocator) !struct { Vector(T), Matrix(T) } {
+pub fn solveEigenvalueProblem(comptime T: type, H_ci: Matrix(T), VN: T, gpa: Allocator) !CiSolution(T) {
     var E = try Vector(T).init(H_ci.shape[0], gpa);
     errdefer E.deinit(gpa);
 

@@ -63,28 +63,13 @@ pub fn SplitOperator(comptime T: type) type {
             if (self.cap_weight) |*cw| cw.deinit(gpa);
         }
 
-        /// Retrieves the absorbing boundary decay coefficient value at a grid coordinate to damp outgoing flux.
+        /// Retrieves the fraction of population absorbed per half step by the boundary potential at a grid point.
         pub fn getCap(self: @This(), grid: Grid(T), capopt: anytype, i: usize) T {
             if (self.cap_weight) |cw| return cw.data[i];
 
-            var cap_sum: T = 0;
+            const decay = self.capDecay(grid, capopt, i);
 
-            if (capopt) |cap| for (0..grid.ncol()) |j| {
-                const r_val = grid.getR(i, j);
-
-                const min_bound = cap.bounds[j][0];
-                const max_bound = cap.bounds[j][1];
-
-                const dist = @max(0, @max(min_bound - r_val, r_val - max_bound));
-
-                if (dist > 0) {
-                    cap_sum += std.math.exp(cap.exponent * dist) - 1;
-                }
-            };
-
-            const cap_decay = std.math.exp(-0.5 * cap_sum * self.dt.magnitude());
-
-            return 1 - cap_decay * cap_decay;
+            return 1 - decay * decay;
         }
 
         /// Retrieves the kinetic propagator phase factor representing momentum-dependent grid transitions.
@@ -94,36 +79,13 @@ pub fn SplitOperator(comptime T: type) type {
             return std.math.complex.exp(Complex(T).init(0, -ham.getK(grid, i)).mul(self.dt));
         }
 
-        /// Retrieves the diabatic propagator row representing potential-induced transitions at a grid point.
+        /// Retrieves the diabatic half-step propagator row U exp(-i W dt/2) U^T, damped by the absorbing boundary, at a grid point.
         pub fn getR(self: @This(), grid: Grid(T), ham: Hamiltonian(T), pot: Potential(T), t: T, capopt: anytype, i: usize) ![]Complex(T) {
             if (self.R) |R| return R.rowSlice(i);
 
-            const nstate, var cap_decay: T = .{ pot.nstate(), 1 };
+            try self.buildR(self.r_buf.?, grid, ham, pot, t, self.capDecay(grid, capopt, i), i);
 
-            if (capopt != null) {
-                cap_decay = std.math.sqrt(@max(0, 1 - self.getCap(grid, capopt, i)));
-            }
-
-            const w, const u, _ = try ham.getTriple(grid, pot, t, i);
-
-            const buffer = self.r_buf.?;
-
-            for (0..nstate) |k| for (0..nstate) |j| {
-                var sum = Complex(T).init(0, 0);
-
-                for (0..nstate) |m| {
-                    const U_km = u[k * nstate + m];
-                    const U_jm = u[j * nstate + m];
-
-                    const phase = std.math.complex.exp(Complex(T).init(0, -0.5 * w[m]).mul(self.dt));
-
-                    sum = sum.add(Complex(T).init(phase.re * U_km * U_jm, phase.im * U_km * U_jm));
-                }
-
-                buffer[k * nstate + j] = sum.mul(Complex(T).init(cap_decay, 0));
-            };
-
-            return buffer;
+            return self.r_buf.?;
         }
 
         /// Propagates the wavepacket by one time step using potential and kinetic operator splits.
@@ -139,51 +101,51 @@ pub fn SplitOperator(comptime T: type) type {
             try self.applyR(sim, capopt, t, gpa);
         }
 
-        /// Updates the potential propagator matrix and absorbing boundary exponential decay.
+        /// Updates the stored potential propagator matrix and absorbing boundary weights at time t.
         pub fn update(self: *@This(), grid: Grid(T), ham: Hamiltonian(T), pot: Potential(T), t: T, capopt: anytype) !void {
-            if (self.R == null) return;
+            const R = self.R orelse return;
 
+            for (0..R.nrow()) |i| {
+                const decay = self.capDecay(grid, capopt, i);
+
+                self.cap_weight.?.ptr(i).* = 1 - decay * decay;
+
+                try self.buildR(R.rowSlice(i), grid, ham, pot, t, decay, i);
+            }
+        }
+
+        /// Writes U exp(-i W dt/2) U^T scaled by the amplitude decay factor into a row buffer for grid point i.
+        fn buildR(self: @This(), out: []Complex(T), grid: Grid(T), ham: Hamiltonian(T), pot: Potential(T), t: T, decay: T, i: usize) !void {
             const nstate = pot.nstate();
 
-            for (0..self.R.?.nrow()) |i| {
-                var cap_sum: T = 0;
+            const w, const u, _ = try ham.getTriple(grid, pot, t, i);
 
-                if (capopt) |cap| for (0..grid.ncol()) |j| {
-                    const r_val = grid.getR(i, j);
+            for (0..nstate) |k| for (0..nstate) |j| {
+                var sum = Complex(T).init(0, 0);
 
-                    const min_bound = cap.bounds[j][0];
-                    const max_bound = cap.bounds[j][1];
+                for (0..nstate) |m| {
+                    const phase = std.math.complex.exp(Complex(T).init(0, -0.5 * w[m]).mul(self.dt));
 
-                    const dist = @max(0, @max(min_bound - r_val, r_val - max_bound));
+                    sum = sum.add(phase.mul(Complex(T).init(u[k * nstate + m] * u[j * nstate + m], 0)));
+                }
 
-                    if (dist > 0) {
-                        cap_sum += std.math.exp(cap.exponent * dist) - 1;
-                    }
-                };
+                out[k * nstate + j] = sum.mul(Complex(T).init(decay, 0));
+            };
+        }
 
-                const cap_decay = std.math.exp(-0.5 * cap_sum * self.dt.magnitude());
+        /// Computes the half-step amplitude decay exp(-|dt| W/2) of the polynomial absorbing potential at grid point i.
+        fn capDecay(self: @This(), grid: Grid(T), capopt: anytype, i: usize) T {
+            var cap_sum: T = 0;
 
-                self.cap_weight.?.ptr(i).* = 1 - cap_decay * cap_decay;
+            if (capopt) |cap| for (0..grid.ncol()) |j| {
+                const r_val = grid.getR(i, j);
 
-                const R_i = try self.getR(grid, ham, pot, t, capopt, i);
+                const dist = @max(0, @max(cap.bounds[j][0] - r_val, r_val - cap.bounds[j][1]));
 
-                const w, const u, _ = try ham.getTriple(grid, pot, t, i);
+                if (dist > 0) cap_sum += std.math.exp(cap.exponent * dist) - 1;
+            };
 
-                for (0..nstate) |k| for (0..nstate) |j| {
-                    var sum = Complex(T).init(0, 0);
-
-                    for (0..nstate) |m| {
-                        const U_km = u[k * nstate + m];
-                        const U_jm = u[j * nstate + m];
-
-                        const phase = std.math.complex.exp(Complex(T).init(0, -0.5 * w[m]).mul(self.dt));
-
-                        sum = sum.add(Complex(T).init(phase.re * U_km * U_jm, phase.im * U_km * U_jm));
-                    }
-
-                    R_i[k * nstate + j] = sum.mul(Complex(T).init(cap_decay, 0));
-                };
-            }
+            return std.math.exp(-0.5 * cap_sum * self.dt.magnitude());
         }
 
         /// Computes and accumulates the population absorbed by the boundary potential.

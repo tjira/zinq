@@ -6,7 +6,6 @@ const Allocator = std.mem.Allocator;
 
 const Matrix = @import("tensor.zig").Matrix;
 const Tensor = @import("tensor.zig").Tensor;
-const Value = @import("value.zig").Value;
 const Vector = @import("tensor.zig").Vector;
 
 const ao2mo_1e = @import("integral_transform.zig").ao2mo_1e;
@@ -54,6 +53,43 @@ pub fn CasState(comptime T: type) type {
 /// Holds 3-center density fitting integrals and their nuclear derivative tensor.
 pub fn FittingDeriv(comptime T: type) type {
     return struct { B: Tensor(T, 3), dB: Tensor(T, 3) };
+}
+
+/// Molecular-orbital two-electron integrals held either as RI fitting tensors B_pq^P or full physicist-order tensors <pq|rs>.
+pub fn TwoElectron(comptime T: type) type {
+    return union(enum) {
+        ri: Tensor(T, 3),
+
+        full: Tensor(T, 4),
+
+        /// Transforms the AO fitting tensor or four-index integrals of the integral set to the MO basis of C.
+        pub fn transform(ints: anytype, C: Matrix(T), gpa: Allocator) !@This() {
+            const nmo = C.ncol();
+
+            if (ints.B) |B| {
+                var B_mo = try Tensor(T, 3).initZero(.{ nmo, nmo, B.shape[2] }, gpa);
+                errdefer B_mo.deinit(gpa);
+
+                try ao2mo_3c(T, &B_mo, B, C, gpa);
+
+                return .{ .ri = B_mo };
+            }
+
+            var g_mo = try Tensor(T, 4).init(.{ nmo, nmo, nmo, nmo }, gpa);
+            errdefer g_mo.deinit(gpa);
+
+            try ao2mo_2e(T, &g_mo, ints.g.?, C, gpa);
+
+            return .{ .full = g_mo };
+        }
+
+        /// Frees the transformed integral tensor.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            switch (self.*) {
+                inline else => |*t| t.deinit(gpa),
+            }
+        }
+    };
 }
 
 /// Intermediate density fitting contractions with active density matrices for generalized Fock derivative evaluations.
@@ -484,22 +520,11 @@ pub fn canonicalizeOrbitals(comptime T: type, C: *Matrix(T), ints: anytype, spac
     var F_core = try Matrix(T).init(nmo, nmo, gpa);
     defer F_core.deinit(gpa);
 
-    if (ints.B != null) {
-        var B_mo = try Tensor(T, 3).initZero(.{ nmo, nmo, ints.B.?.shape[2] }, gpa);
-        defer B_mo.deinit(gpa);
+    var two_e = try TwoElectron(T).transform(ints, C.*, gpa);
+    defer two_e.deinit(gpa);
 
-        try ao2mo_3c(T, &B_mo, ints.B.?, C.*, gpa);
-
-        try buildCoreFock(T, &F_core, h_mo, B_mo, space, gpa);
-    }
-
-    if (ints.B == null) {
-        var g_mo = try Tensor(T, 4).init(.{ nmo, nmo, nmo, nmo }, gpa);
-        defer g_mo.deinit(gpa);
-
-        try ao2mo_2e(T, &g_mo, ints.g.?, C.*, gpa);
-
-        try buildCoreFock(T, &F_core, h_mo, g_mo, space, gpa);
+    switch (two_e) {
+        inline else => |t| try buildCoreFock(T, &F_core, h_mo, t, space, gpa),
     }
 
     try canonicalizeCoreSubspace(T, C, F_core, space.ncore, gpa);

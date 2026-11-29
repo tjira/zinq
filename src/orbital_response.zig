@@ -20,6 +20,9 @@ const gemm = @import("linear_algebra.zig").gemm;
 const mo2ao_1e = @import("integral_transform.zig").mo2ao_1e;
 const printf = @import("read_write.zig").printf;
 
+/// Orbital energy gap below which orbital pairs are treated as degenerate and their rotation fixed by orthonormality alone.
+const DEGENERACY_THRESHOLD = 1e-6;
+
 /// Scratch memory buffers for evaluating non-relaxed perturbed molecular orbital coefficients.
 pub fn NonRelaxedOrbitalWorkspace(comptime T: type) type {
     return struct {
@@ -305,7 +308,7 @@ fn initOrbitalRotations(comptime T: type, U_x: *Matrix(T), F_x_mo: Matrix(T), S_
     for (nocc..nbf) |a| for (0..nocc) |i| {
         const diff = e.at(a) - e.at(i);
 
-        if (@abs(diff) > 1e-12) {
+        if (@abs(diff) > DEGENERACY_THRESHOLD) {
             const u_ai = (e.at(i) * S_x_mo.at(a, i) - F_x_mo.at(a, i)) / diff;
 
             U_x.ptr(a, i).*, U_x.ptr(i, a).* = .{ u_ai, -S_x_mo.at(i, a) - u_ai };
@@ -349,7 +352,7 @@ fn updateOrbitalRotations(comptime T: type, U_x: *Matrix(T), F_x_mo: Matrix(T), 
         const v = V_x_mo.at(a, k);
         const s = S_x_mo.at(a, k);
 
-        U_x.ptr(a, k).* = if (@abs(delta_e) > 1e-12) (e.at(k) * s - f - v) / delta_e else -0.5 * s;
+        U_x.ptr(a, k).* = if (@abs(delta_e) > DEGENERACY_THRESHOLD) (e.at(k) * s - f - v) / delta_e else -0.5 * s;
 
         const diff = U_x.at(a, k) - prev;
 
@@ -376,7 +379,7 @@ fn finalizeCoordinateResponse(comptime T: type, dC: *Tensor(T, 3), de: *Matrix(T
         const v = ws.V_x_mo.at(p, q);
         const s = ws.S_x_mo.at(p, q);
 
-        ws.U_x.ptr(p, q).* = if (@abs(delta_e) > 1e-12) (f + v - e.at(q) * s) / delta_e else -0.5 * s;
+        ws.U_x.ptr(p, q).* = if (@abs(delta_e) > DEGENERACY_THRESHOLD) (f + v - e.at(q) * s) / delta_e else -0.5 * s;
     };
 
     try mo2ao_1e(T, &ws.dC_x, ws.U_x, C);

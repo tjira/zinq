@@ -191,7 +191,7 @@ pub fn PartialWaveContext(comptime T: type) type {
 pub fn estimateMaxJ(comptime T: type, io: std.Io, opt: anytype, gpa: Allocator) !u32 {
     const fa, const npoint = .{ opt.flux_analysis.?, opt.grid.npoint };
 
-    const dr = (opt.grid.bounds[0][1] - opt.grid.bounds[0][0]) / @as(f64, @floatFromInt(npoint - 1));
+    const dr = (opt.grid.bounds[0][1] - opt.grid.bounds[0][0]) / @as(f64, @floatFromInt(npoint));
 
     const r_0, const r_flux = .{ opt.initial_conditions.position[0], fa.flux_bounds[0][1] };
 

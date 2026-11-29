@@ -6,21 +6,19 @@ const cblas = @import("cimport.zig").cblas;
 
 const Allocator = std.mem.Allocator;
 
+const Stopwatch = @import("read_write.zig").Stopwatch;
 const Value = @import("value.zig").Value;
 
 const gemm = @import("linear_algebra.zig").gemm;
-const printComplexTensor = @import("read_write.zig").printComplexTensor;
 const printMatrix = @import("read_write.zig").printMatrix;
-const printRealTensor = @import("read_write.zig").printRealTensor;
+const printTensor = @import("read_write.zig").printTensor;
 const printf = @import("read_write.zig").printf;
-const readComplexTensor = @import("read_write.zig").readComplexTensor;
 const readMatrix = @import("read_write.zig").readMatrix;
-const readRealTensor = @import("read_write.zig").readRealTensor;
+const readTensor = @import("read_write.zig").readTensor;
 const readTensorRank = @import("read_write.zig").readTensorRank;
 const syevd = @import("linear_algebra.zig").syevd;
-const writeComplexTensor = @import("read_write.zig").writeComplexTensor;
 const writeMatrix = @import("read_write.zig").writeMatrix;
-const writeRealTensor = @import("read_write.zig").writeRealTensor;
+const writeTensor = @import("read_write.zig").writeTensor;
 
 /// Configuration options for executing tensor and matrix transformations from data files.
 pub const Options = struct {
@@ -146,57 +144,54 @@ pub fn Matrix(comptime T: type) type {
         data: []T,
         shape: [2]usize,
 
+        /// Shared element-wise container operations bound to this type.
+        const C = Common(@This(), T);
+
         /// Allocates memory for a matrix of size rows * cols.
         pub fn init(rows: usize, cols: usize, gpa: std.mem.Allocator) !@This() {
             return .{ .data = try gpa.alloc(T, rows * cols), .shape = .{ rows, cols } };
         }
 
-        /// Frees the allocated memory of the matrix.
-        pub fn deinit(self: *@This(), gpa: std.mem.Allocator) void {
-            gpa.free(self.data);
-        }
+        /// Frees the allocated memory of the container.
+        pub const deinit = C.deinit;
+
+        /// Flattens the container into a 1D vector view.
+        pub const asVector = C.asVector;
+
+        /// Creates a deep copy of the container.
+        pub const clone = C.clone;
+
+        /// Divides all elements by a scalar in-place.
+        pub const divs = C.divs;
+
+        /// Fills all elements with a uniform scalar value.
+        pub const fill = C.fill;
+
+        /// Returns the maximum absolute value of the elements.
+        pub const max = C.max;
+
+        /// Multiplies all elements by a scalar in-place.
+        pub const muls = C.muls;
+
+        /// Returns the rank (number of dimensions) of the container.
+        pub const rank = C.rank;
+
+        /// Computes the root-mean-square value of the elements.
+        pub const rms = C.rms;
+
+        /// Sets all elements to zero.
+        pub const zero = C.zero;
 
         /// Promotes the 2D matrix to a rank-2 tensor representation.
         pub fn asTensor(self: @This()) Tensor(T, 2) {
             return .{ .data = self.data, .shape = self.shape };
         }
 
-        /// Flattens the 2D matrix into a 1D vector representation.
-        pub fn asVector(self: @This()) Vector(T) {
-            return .{ .data = self.data, .shape = .{self.data.len} };
-        }
-
         /// Returns the matrix element at row i and column j.
         pub fn at(self: @This(), i: usize, j: usize) T {
-            std.debug.assert(i < self.shape[0]);
-            std.debug.assert(j < self.shape[1]);
+            std.debug.assert(i < self.shape[0] and j < self.shape[1]);
 
             return self.data[i * self.shape[1] + j];
-        }
-
-        /// Creates a deep copy of the matrix using the provided allocator.
-        pub fn clone(self: @This(), gpa: std.mem.Allocator) !@This() {
-            var A = try @This().init(self.shape[0], self.shape[1], gpa);
-
-            for (0..self.data.len) |i| {
-                A.data[i] = self.data[i];
-            }
-
-            return A;
-        }
-
-        /// Divides all elements of the matrix by a scalar in-place.
-        pub fn divs(self: *@This(), scalar: T) void {
-            for (0..self.data.len) |i| {
-                self.data[i] = Value(T).init(self.data[i]).div(Value(T).init(scalar)).val;
-            }
-        }
-
-        /// Fills the matrix with a uniform scalar value.
-        pub fn fill(self: *@This(), scalar: T) void {
-            for (0..self.data.len) |i| {
-                self.data[i] = scalar;
-            }
         }
 
         /// Wraps an existing slice into a 2D matrix view of size rows * cols.
@@ -215,21 +210,6 @@ pub fn Matrix(comptime T: type) type {
             return A;
         }
 
-        /// Returns the maximum absolute value (infinity norm candidate) of the matrix elements.
-        pub fn max(self: @This()) T {
-            var max_val: T = 0;
-
-            for (self.data) |x| {
-                const abs_val = Value(T).init(x).abs().val;
-
-                if (abs_val > max_val) {
-                    max_val = abs_val;
-                }
-            }
-
-            return max_val;
-        }
-
         /// Returns the number of columns in the matrix.
         pub fn ncol(self: @This()) usize {
             return self.shape[1];
@@ -242,48 +222,23 @@ pub fn Matrix(comptime T: type) type {
 
         /// Returns a pointer to the matrix element at row i and column j.
         pub fn ptr(self: *@This(), i: usize, j: usize) *T {
-            std.debug.assert(i < self.shape[0]);
-            std.debug.assert(j < self.shape[1]);
+            std.debug.assert(i < self.shape[0] and j < self.shape[1]);
 
             return &self.data[i * self.shape[1] + j];
         }
 
-        /// Returns the rank (number of dimensions) of the matrix.
-        pub fn rank(self: @This()) usize {
-            return self.shape.len;
-        }
-
         /// Reshapes the 2D matrix into a new 2D matrix view of dimensions rows by cols.
         pub fn reshape(self: @This(), rows: usize, cols: usize) @This() {
-            std.debug.assert(rows * cols == self.data.len);
-
             return fromSlice(rows, cols, self.data);
-        }
-
-        /// Computes the root-mean-square value of the matrix elements.
-        pub fn rms(self: @This()) T {
-            var sum_sq: T = 0;
-
-            for (self.data) |x| {
-                const abs_val = Value(T).init(x).abs().val;
-
-                sum_sq += abs_val * abs_val;
-            }
-
-            return @sqrt(sum_sq / @as(T, @floatFromInt(self.data.len)));
         }
 
         /// Returns a 1D vector view of the specified row.
         pub fn row(self: @This(), i: usize) Vector(T) {
-            std.debug.assert(i < self.shape[0]);
-
-            return .{ .data = self.data[i * self.shape[1] .. (i + 1) * self.shape[1]], .shape = .{self.shape[1]} };
+            return Vector(T).fromSlice(self.rowSlice(i));
         }
 
         /// Reshapes the specified row vector into a 2D matrix view of dimensions rows by cols.
         pub fn rowMatrix(self: @This(), i: usize, rows: usize, cols: usize) Matrix(T) {
-            std.debug.assert(rows * cols == self.shape[1]);
-
             return fromSlice(rows, cols, self.rowSlice(i));
         }
 
@@ -303,9 +258,7 @@ pub fn Matrix(comptime T: type) type {
         pub fn sliceRows(self: @This(), start: usize, count: usize) @This() {
             std.debug.assert(start + count <= self.shape[0]);
 
-            const offset, const len = .{ start * self.shape[1], count * self.shape[1] };
-
-            return .{ .data = self.data[offset .. offset + len], .shape = .{ count, self.shape[1] } };
+            return fromSlice(count, self.shape[1], self.data[start * self.shape[1] .. (start + count) * self.shape[1]]);
         }
 
         /// Symmetrizes a square matrix in-place by averaging off-diagonal elements.
@@ -315,19 +268,13 @@ pub fn Matrix(comptime T: type) type {
             for (0..self.shape[0]) |i| for (i + 1..self.shape[1]) |j| {
                 const avg = Value(T).init(self.at(i, j)).add(Value(T).init(self.at(j, i))).divs(2).val;
 
-                self.ptr(i, j).* = avg;
-                self.ptr(j, i).* = avg;
+                self.ptr(i, j).*, self.ptr(j, i).* = .{ avg, avg };
             };
         }
 
         /// Returns a submatrix view consisting of the first n rows.
         pub fn takeRows(self: @This(), n: usize) @This() {
             return self.sliceRows(0, n);
-        }
-
-        /// Sets all elements of the matrix to zero.
-        pub fn zero(self: *@This()) void {
-            self.fill(std.mem.zeroes(T));
         }
     };
 }
@@ -339,9 +286,7 @@ pub fn Result(comptime T: type) type {
 
         /// Deallocates memory associated with the result tensors.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
-            for (self.tensors) |*t| t.deinit(gpa);
-
-            gpa.free(self.tensors);
+            freeMatrices(T, self.tensors, gpa);
         }
     };
 }
@@ -352,36 +297,37 @@ pub fn Tensor(comptime T: type, comptime N: usize) type {
         data: []T,
         shape: [N]usize,
 
+        /// Shared element-wise container operations bound to this type.
+        const C = Common(@This(), T);
+
         /// Allocates memory for a tensor with the given multi-index shape.
         pub fn init(shape: [N]usize, gpa: std.mem.Allocator) !@This() {
-            var size: usize = 1;
-
-            inline for (0..N) |i| {
-                size *= shape[i];
-            }
-
-            return .{ .data = try gpa.alloc(T, size), .shape = shape };
+            return .{ .data = try gpa.alloc(T, shapeSize(N, shape)), .shape = shape };
         }
 
-        /// Frees the allocated memory of the tensor.
-        pub fn deinit(self: *@This(), gpa: std.mem.Allocator) void {
-            gpa.free(self.data);
-        }
+        /// Frees the allocated memory of the container.
+        pub const deinit = C.deinit;
 
-        /// Reshapes the N-dimensional tensor into a 2D matrix representation.
+        /// Flattens the container into a 1D vector view.
+        pub const asVector = C.asVector;
+
+        /// Creates a deep copy of the container.
+        pub const clone = C.clone;
+
+        /// Fills all elements with a uniform scalar value.
+        pub const fill = C.fill;
+
+        /// Returns the rank (number of dimensions) of the container.
+        pub const rank = C.rank;
+
+        /// Sets all elements to zero.
+        pub const zero = C.zero;
+
+        /// Reshapes the N-dimensional tensor into a 2D matrix with the leading half of the axes as rows.
         pub fn asMatrix(self: @This()) Matrix(T) {
-            var rows: usize = 1;
-            var cols: usize = 1;
+            const rows = shapeSize((N + 1) / 2, self.shape[0 .. (N + 1) / 2].*);
 
-            for (0..(N + 1) / 2) |i| {
-                rows *= self.shape[i];
-            }
-
-            for ((N + 1) / 2..N) |i| {
-                cols *= self.shape[i];
-            }
-
-            return .{ .data = self.data, .shape = .{ rows, cols } };
+            return .{ .data = self.data, .shape = .{ rows, self.data.len / @max(rows, 1) } };
         }
 
         /// Promotes the tensor to a tensor representation to satisfy the tensor interface.
@@ -389,37 +335,14 @@ pub fn Tensor(comptime T: type, comptime N: usize) type {
             return self;
         }
 
-        /// Flattens the N-dimensional tensor into a 1D vector representation.
-        pub fn asVector(self: @This()) Vector(T) {
-            return .{ .data = self.data, .shape = .{self.data.len} };
-        }
-
         /// Returns the tensor element at the specified multi-index coordinate.
         pub fn at(self: @This(), indx: [N]usize) T {
-            var idx: usize = 0;
-            var str: usize = 1;
-
-            inline for (0..N) |k| {
-                const j = N - 1 - k;
-
-                std.debug.assert(indx[j] < self.shape[j]);
-
-                idx += indx[j] * str;
-                str *= self.shape[j];
-            }
-
-            return self.data[idx];
+            return self.data[self.offset(indx)];
         }
 
         /// Wraps an existing memory buffer into an N-dimensional tensor view of the given shape.
         pub fn fromSlice(shape: [N]usize, data: []T) @This() {
-            var size: usize = 1;
-
-            inline for (0..N) |i| {
-                size *= shape[i];
-            }
-
-            std.debug.assert(data.len == size);
+            std.debug.assert(data.len == shapeSize(N, shape));
 
             return .{ .data = data, .shape = shape };
         }
@@ -435,31 +358,12 @@ pub fn Tensor(comptime T: type, comptime N: usize) type {
 
         /// Reshapes the N-dimensional tensor into a 2D matrix view of dimensions rows by cols.
         pub fn matrixView(self: @This(), rows: usize, cols: usize) Matrix(T) {
-            std.debug.assert(rows * cols == self.data.len);
-
             return Matrix(T).fromSlice(rows, cols, self.data);
         }
 
         /// Returns a pointer to the tensor element at the specified multi-index coordinate.
         pub fn ptr(self: *@This(), indx: [N]usize) *T {
-            var idx: usize = 0;
-            var str: usize = 1;
-
-            inline for (0..N) |k| {
-                const j = N - 1 - k;
-
-                std.debug.assert(indx[j] < self.shape[j]);
-
-                idx += indx[j] * str;
-                str *= self.shape[j];
-            }
-
-            return &self.data[idx];
-        }
-
-        /// Returns the rank (number of dimensions) of the tensor.
-        pub fn rank(self: @This()) usize {
-            return self.shape.len;
+            return &self.data[self.offset(indx)];
         }
 
         /// Assigns scalar tensor element at multi-dimensional coordinate indx.
@@ -473,24 +377,26 @@ pub fn Tensor(comptime T: type, comptime N: usize) type {
 
             std.debug.assert(i < self.shape[0]);
 
-            var sub_shape: [N - 1]usize, var sub_size: usize = .{ undefined, 1 };
+            const sub_shape: [N - 1]usize = self.shape[1..].*;
 
-            inline for (1..N) |d| {
-                sub_shape[d - 1] = self.shape[d];
+            const sub_size = shapeSize(N - 1, sub_shape);
 
-                sub_size *= self.shape[d];
-            }
-
-            const start = i * sub_size;
-
-            return .{ .data = self.data[start .. start + sub_size], .shape = sub_shape };
+            return .{ .data = self.data[i * sub_size .. (i + 1) * sub_size], .shape = sub_shape };
         }
 
-        /// Sets all elements of the tensor to zero.
-        pub fn zero(self: *@This()) void {
-            for (0..self.data.len) |i| {
-                self.data[i] = std.mem.zeroes(T);
+        /// Computes the row-major linear offset of a multi-index.
+        fn offset(self: @This(), indx: [N]usize) usize {
+            var idx: usize, var str: usize = .{ 0, 1 };
+
+            inline for (0..N) |k| {
+                const j = N - 1 - k;
+
+                std.debug.assert(indx[j] < self.shape[j]);
+
+                idx, str = .{ idx + indx[j] * str, str * self.shape[j] };
             }
+
+            return idx;
         }
     };
 }
@@ -501,15 +407,34 @@ pub fn Vector(comptime T: type) type {
         data: []T,
         shape: [1]usize,
 
+        /// Shared element-wise container operations bound to this type.
+        const C = Common(@This(), T);
+
         /// Allocates memory for a vector of the specified size.
         pub fn init(size: usize, gpa: std.mem.Allocator) !@This() {
             return .{ .data = try gpa.alloc(T, size), .shape = .{size} };
         }
 
-        /// Frees the allocated memory of the vector.
-        pub fn deinit(self: *@This(), gpa: std.mem.Allocator) void {
-            gpa.free(self.data);
-        }
+        /// Frees the allocated memory of the container.
+        pub const deinit = C.deinit;
+
+        /// Creates a deep copy of the container.
+        pub const clone = C.clone;
+
+        /// Divides all elements by a scalar in-place.
+        pub const divs = C.divs;
+
+        /// Fills all elements with a uniform scalar value.
+        pub const fill = C.fill;
+
+        /// Multiplies all elements by a scalar in-place.
+        pub const muls = C.muls;
+
+        /// Returns the rank (number of dimensions) of the container.
+        pub const rank = C.rank;
+
+        /// Sets all elements to zero.
+        pub const zero = C.zero;
 
         /// Promotes the 1D vector to a 2D column matrix (N x 1).
         pub fn asMatrix(self: @This()) Matrix(T) {
@@ -523,16 +448,7 @@ pub fn Vector(comptime T: type) type {
 
         /// Returns the vector element at index i.
         pub fn at(self: @This(), i: usize) T {
-            std.debug.assert(i < self.shape[0]);
-
             return self.data[i];
-        }
-
-        /// Divides all elements of the vector by a scalar in-place.
-        pub fn divs(self: *@This(), scalar: T) void {
-            for (0..self.data.len) |i| {
-                self.data[i] = Value(T).init(self.data[i]).div(Value(T).init(scalar)).val;
-            }
         }
 
         /// Wraps an existing slice into a 1D vector view.
@@ -554,56 +470,101 @@ pub fn Vector(comptime T: type) type {
             return self.shape[0];
         }
 
-        /// Multiplies all elements of the vector by a scalar in-place.
-        pub fn muls(self: *@This(), scalar: T) void {
-            for (0..self.data.len) |i| {
-                self.data[i] = Value(T).init(self.data[i]).mul(Value(T).init(scalar)).val;
-            }
-        }
-
         /// Returns a pointer to the vector element at index i.
         pub fn ptr(self: *@This(), i: usize) *T {
-            std.debug.assert(i < self.shape[0]);
-
             return &self.data[i];
-        }
-
-        /// Returns the rank (number of dimensions) of the vector.
-        pub fn rank(self: @This()) usize {
-            return self.shape.len;
         }
 
         /// Reshapes the 1D vector into a 2D matrix view of dimensions rows by cols.
         pub fn reshape(self: @This(), rows: usize, cols: usize) Matrix(T) {
-            std.debug.assert(rows * cols == self.shape[0]);
-
             return Matrix(T).fromSlice(rows, cols, self.data);
         }
 
         /// Assigns scalar vector element at linear coordinate i.
         pub fn set(self: *@This(), i: usize, val: T) void {
-            self.ptr(i).* = val;
+            self.data[i] = val;
         }
 
         /// Returns a subvector view spanning a contiguous range of elements from start to start + len.
         pub fn slice(self: @This(), start: usize, len: usize) @This() {
-            std.debug.assert(start + len <= self.shape[0]);
-
-            return .{ .data = self.data[start .. start + len], .shape = .{len} };
+            return fromSlice(self.data[start .. start + len]);
         }
 
         /// Returns a subvector view consisting of the first n elements.
         pub fn takeRows(self: @This(), n: usize) @This() {
             return self.slice(0, n);
         }
+    };
+}
 
-        /// Sets all elements of the vector to zero.
-        pub fn zero(self: *@This()) void {
-            for (0..self.data.len) |i| {
-                self.data[i] = std.mem.zeroes(T);
-            }
+/// Element-wise operations shared by all dense containers storing a flat data slice and a shape array.
+fn Common(comptime Self: type, comptime T: type) type {
+    return struct {
+        /// Frees the allocated memory of the container.
+        pub fn deinit(self: *Self, gpa: std.mem.Allocator) void {
+            gpa.free(self.data);
+        }
+
+        /// Flattens the container into a 1D vector view.
+        pub fn asVector(self: Self) Vector(T) {
+            return Vector(T).fromSlice(self.data);
+        }
+
+        /// Creates a deep copy of the container using the provided allocator.
+        pub fn clone(self: Self, gpa: std.mem.Allocator) !Self {
+            return .{ .data = try gpa.dupe(T, self.data), .shape = self.shape };
+        }
+
+        /// Divides all elements by a scalar in-place.
+        pub fn divs(self: *Self, scalar: T) void {
+            for (self.data) |*x| x.* = Value(T).init(x.*).div(Value(T).init(scalar)).val;
+        }
+
+        /// Fills all elements with a uniform scalar value.
+        pub fn fill(self: *Self, scalar: T) void {
+            @memset(self.data, scalar);
+        }
+
+        /// Returns the maximum absolute value of the elements.
+        pub fn max(self: Self) T {
+            var max_val: T = 0;
+
+            for (self.data) |x| max_val = @max(max_val, @abs(x));
+
+            return max_val;
+        }
+
+        /// Multiplies all elements by a scalar in-place.
+        pub fn muls(self: *Self, scalar: T) void {
+            for (self.data) |*x| x.* = Value(T).init(x.*).mul(Value(T).init(scalar)).val;
+        }
+
+        /// Returns the rank (number of dimensions) of the container.
+        pub fn rank(self: Self) usize {
+            return self.shape.len;
+        }
+
+        /// Computes the root-mean-square value of the elements.
+        pub fn rms(self: Self) T {
+            var sum_sq: T = 0;
+
+            for (self.data) |x| sum_sq += x * x;
+
+            return @sqrt(sum_sq / @as(T, @floatFromInt(self.data.len)));
+        }
+
+        /// Sets all elements to zero.
+        pub fn zero(self: *Self) void {
+            @memset(self.data, std.mem.zeroes(T));
         }
     };
+}
+
+/// Frees every matrix in an owned slice and the slice itself when it is non-empty.
+pub fn freeMatrices(comptime T: type, mats: []Matrix(T), gpa: Allocator) void {
+    for (mats) |*m| m.deinit(gpa);
+
+    if (mats.len > 0) gpa.free(mats);
 }
 
 /// Executes tensor or matrix operations specified by options and writes results to files.
@@ -618,19 +579,11 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
 
 /// Computes eigenvalues and eigenvectors of a symmetric matrix from an input file.
 pub fn runEig(comptime T: type, io: std.Io, opt: EigOptions, log: bool, gpa: Allocator) !Result(T) {
-    if (opt.nthreads == 0) {
-        std.log.err("THREAD COUNT MUST BE GREATER THAN 0", .{});
+    try setThreads(opt.nthreads);
 
-        return error.InvalidInput;
-    }
+    var sw = Stopwatch.init(io, log);
 
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
-
-    if (log) {
-        try printf(io, "\nINITIALIZE MATRIX: ", .{});
-    }
-
-    var timer = std.Io.Timestamp.now(io, .real);
+    try sw.begin("\nINITIALIZE MATRIX: ");
 
     var A = try initMatrix(T, io, opt.matrix, gpa);
     defer A.deinit(gpa);
@@ -641,9 +594,7 @@ pub fn runEig(comptime T: type, io: std.Io, opt: EigOptions, log: bool, gpa: All
         return error.InvalidInput;
     }
 
-    if (log) {
-        try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-    }
+    try sw.end();
 
     var W = try Vector(T).init(A.nrow(), gpa);
     errdefer W.deinit(gpa);
@@ -651,82 +602,47 @@ pub fn runEig(comptime T: type, io: std.Io, opt: EigOptions, log: bool, gpa: All
     var U = try Matrix(T).init(A.nrow(), A.ncol(), gpa);
     errdefer U.deinit(gpa);
 
-    if (log) {
-        try printf(io, "\nCOMPUTE EIG: ", .{});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
+    try sw.begin("\nCOMPUTE EIG: ");
 
     try syevd(T, &W, &U, A);
 
-    if (log) {
-        try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-    }
+    try sw.end();
 
     if (opt.write.eigenvalues != null or opt.write.eigenvectors != null) {
-        if (log) {
-            try printf(io, "\nWRITE MATRIX: ", .{});
-        }
+        try sw.begin("\nWRITE MATRIX: ");
 
-        timer = std.Io.Timestamp.now(io, .real);
+        if (opt.write.eigenvalues) |path| try writeMatrix(T, io, path, W.asMatrix());
+        if (opt.write.eigenvectors) |path| try writeMatrix(T, io, path, U);
 
-        if (opt.write.eigenvalues) |path| {
-            try writeMatrix(T, io, path, W.asMatrix());
-        }
-
-        if (opt.write.eigenvectors) |path| {
-            try writeMatrix(T, io, path, U);
-        }
-
-        if (log) {
-            try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-        }
+        try sw.end();
     }
 
-    if (opt.log.eigenvalues) {
-        try printf(io, "\nEIGENVALUES:\n", .{});
+    try logMatrix(T, io, opt.log.eigenvalues, "\nEIGENVALUES:\n", W.asMatrix());
 
-        try printMatrix(T, io, W.asMatrix());
-    }
+    try logMatrix(T, io, opt.log.eigenvectors, "\nEIGENVECTORS:\n", U);
 
-    if (opt.log.eigenvectors) {
-        try printf(io, "\nEIGENVECTORS:\n", .{});
-
-        try printMatrix(T, io, U);
-    }
-
-    const tensors = try gpa.alloc(Matrix(T), 2);
-
-    tensors[0], tensors[1] = .{ W.asMatrix(), U };
-
-    return .{ .tensors = tensors };
+    return try wrapResult(T, &.{ W.asMatrix(), U }, gpa);
 }
 
 /// Formats an input tensor from a file to standardized representation and saves it.
 pub fn runFormat(comptime T: type, io: std.Io, opt: FormatOptions, log: bool, gpa: Allocator) !Result(T) {
-    const rank = try readTensorRank(io, opt.matrix);
+    switch (try readTensorRank(io, opt.matrix)) {
+        inline 1...5 => |N| {
+            if (opt.complex) return try runFormatRank(T, std.math.Complex(T), N, io, opt, log, gpa);
 
-    switch (rank) {
-        inline 1...5 => |N| return try runFormatRank(T, N, io, opt, log, gpa),
+            return try runFormatRank(T, T, N, io, opt, log, gpa);
+        },
         else => return error.UnsupportedRank,
     }
 }
 
 /// Executes matrix-matrix multiplication on input files using BLAS GEMM and exports the product.
 pub fn runMatmul(comptime T: type, io: std.Io, opt: MatmulOptions, log: bool, gpa: Allocator) !Result(T) {
-    if (opt.nthreads == 0) {
-        std.log.err("THREAD COUNT MUST BE GREATER THAN 0", .{});
+    try setThreads(opt.nthreads);
 
-        return error.InvalidInput;
-    }
+    var sw = Stopwatch.init(io, log);
 
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
-
-    if (log) {
-        try printf(io, "\nINITIALIZE MATRICES: ", .{});
-    }
-
-    var timer = std.Io.Timestamp.now(io, .real);
+    try sw.begin("\nINITIALIZE MATRICES: ");
 
     var A = try initMatrix(T, io, opt.a, gpa);
     defer A.deinit(gpa);
@@ -734,53 +650,36 @@ pub fn runMatmul(comptime T: type, io: std.Io, opt: MatmulOptions, log: bool, gp
     var B = try initMatrix(T, io, opt.b, gpa);
     defer B.deinit(gpa);
 
-    if (log) {
-        try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
+    try sw.end();
+
+    const k_a, const k_b = .{ if (opt.trans_a) A.nrow() else A.ncol(), if (opt.trans_b) B.ncol() else B.nrow() };
+
+    if (k_a != k_b) {
+        std.log.err("INNER MATRIX DIMENSIONS '{d}' AND '{d}' DO NOT MATCH FOR MULTIPLICATION", .{ k_a, k_b });
+
+        return error.InvalidInput;
     }
 
-    const m = if (opt.trans_a) A.ncol() else A.nrow();
-    const n = if (opt.trans_b) B.nrow() else B.ncol();
-
-    var C = try Matrix(T).initZero(m, n, gpa);
+    var C = try Matrix(T).initZero(if (opt.trans_a) A.ncol() else A.nrow(), if (opt.trans_b) B.nrow() else B.ncol(), gpa);
     errdefer C.deinit(gpa);
 
-    if (log) {
-        try printf(io, "\nCOMPUTE MATMUL: ", .{});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
+    try sw.begin("\nCOMPUTE MATMUL: ");
 
     gemm(T, &C, A, B, opt.alpha, opt.beta, opt.trans_a, opt.trans_b);
 
-    if (log) {
-        try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-    }
+    try sw.end();
 
     if (opt.write.product) |path| {
-        if (log) {
-            try printf(io, "\nWRITE PRODUCT: ", .{});
-        }
-
-        timer = std.Io.Timestamp.now(io, .real);
+        try sw.begin("\nWRITE PRODUCT: ");
 
         try writeMatrix(T, io, path, C);
 
-        if (log) {
-            try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-        }
+        try sw.end();
     }
 
-    if (opt.log.product) {
-        try printf(io, "\nPRODUCT:\n", .{});
+    try logMatrix(T, io, opt.log.product, "\nPRODUCT:\n", C);
 
-        try printMatrix(T, io, C);
-    }
-
-    const tensors = try gpa.alloc(Matrix(T), 1);
-
-    tensors[0] = C;
-
-    return .{ .tensors = tensors };
+    return try wrapResult(T, &.{C}, gpa);
 }
 
 /// Generates a random matrix with specified dimensions and probability distribution.
@@ -794,13 +693,11 @@ pub fn runRandom(comptime T: type, io: std.Io, opt: RandomOptions, log: bool, gp
     var A = try Matrix(T).init(opt.shape[0], opt.shape[1], gpa);
     errdefer A.deinit(gpa);
 
-    if (log) {
-        try printf(io, "\nINITIALIZE RANDOM MATRIX: ", .{});
-    }
+    var sw = Stopwatch.init(io, log);
 
-    var timer = std.Io.Timestamp.now(io, .real);
+    try sw.begin("\nINITIALIZE RANDOM MATRIX: ");
 
-    const seed = if (opt.seed == 0) @as(u64, @truncate(@as(u96, @bitCast(timer.nanoseconds)))) else opt.seed;
+    const seed = if (opt.seed == 0) @as(u64, @truncate(@as(u96, @bitCast(sw.start.nanoseconds)))) else opt.seed;
 
     var split_mix = std.Random.SplitMix64.init(seed);
 
@@ -809,63 +706,35 @@ pub fn runRandom(comptime T: type, io: std.Io, opt: RandomOptions, log: bool, gp
     const random = rng.random();
 
     switch (opt.distribution) {
-        .normal => |norm_opt| {
-            for (0..A.data.len) |i| {
-                A.data[i] = norm_opt.mean + norm_opt.std * random.floatNorm(T);
-            }
+        .normal => |n| for (A.data) |*x| {
+            x.* = n.mean + n.std * random.floatNorm(T);
         },
-        .uniform => |unif_opt| {
-            const diff = unif_opt.max - unif_opt.min;
-
-            for (0..A.data.len) |i| {
-                A.data[i] = unif_opt.min + diff * random.float(T);
-            }
+        .uniform => |u| for (A.data) |*x| {
+            x.* = u.min + (u.max - u.min) * random.float(T);
         },
     }
 
-    if (log) {
-        try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-    }
+    try sw.end();
 
     if (opt.symmetric) {
-        if (log) {
-            try printf(io, "SYMMETRIZE RANDOM MATRIX: ", .{});
-        }
-
-        timer = std.Io.Timestamp.now(io, .real);
+        try sw.begin("SYMMETRIZE RANDOM MATRIX: ");
 
         A.symmetrize();
 
-        if (log) {
-            try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-        }
+        try sw.end();
     }
 
     if (opt.write.matrix) |path| {
-        if (log) {
-            try printf(io, "\nWRITE MATRIX: ", .{});
-        }
-
-        timer = std.Io.Timestamp.now(io, .real);
+        try sw.begin("\nWRITE MATRIX: ");
 
         try writeMatrix(T, io, path, A);
 
-        if (log) {
-            try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-        }
+        try sw.end();
     }
 
-    if (opt.log.matrix) {
-        try printf(io, "\nMATRIX:\n", .{});
+    try logMatrix(T, io, opt.log.matrix, "\nMATRIX:\n", A);
 
-        try printMatrix(T, io, A);
-    }
-
-    const tensors = try gpa.alloc(Matrix(T), 1);
-
-    tensors[0] = A;
-
-    return .{ .tensors = tensors };
+    return try wrapResult(T, &.{A}, gpa);
 }
 
 /// Loads a matrix operator from a storage file or generates it using random distributions.
@@ -881,88 +750,66 @@ fn initMatrix(comptime T: type, io: std.Io, source: MatrixSource, gpa: Allocator
     }
 }
 
-/// Reads an N-dimensional complex tensor from disk, formats it, and writes to target file.
-fn runFormatComplex(comptime T: type, comptime N: usize, io: std.Io, opt: FormatOptions, log: bool, gpa: Allocator) !Result(T) {
-    if (log) {
-        try printf(io, "\nREAD TENSOR: ", .{});
-    }
+/// Prints a labelled matrix to standard output when the corresponding log flag is enabled.
+fn logMatrix(comptime T: type, io: std.Io, enabled: bool, comptime label: []const u8, A: Matrix(T)) !void {
+    if (!enabled) return;
 
-    var timer = std.Io.Timestamp.now(io, .real);
+    try printf(io, label, .{});
 
-    var A = try readComplexTensor(T, N, io, opt.matrix, gpa);
-    defer A.deinit(gpa);
-
-    if (log) {
-        try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    const output_path = opt.write.matrix orelse opt.matrix;
-
-    if (log) {
-        try printf(io, "SAVE TENSOR: ", .{});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    try writeComplexTensor(T, N, io, output_path, A);
-
-    if (log) {
-        try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    if (opt.log.matrix) {
-        try printf(io, "\nTENSOR:\n", .{});
-
-        try printComplexTensor(T, N, io, A);
-    }
-
-    const tensors = try gpa.alloc(Matrix(T), 0);
-
-    return .{ .tensors = tensors };
+    try printMatrix(T, io, A);
 }
 
-/// Reads an N-dimensional tensor from disk, standardizes formatting, and writes to target file.
-fn runFormatRank(comptime T: type, comptime N: usize, io: std.Io, opt: FormatOptions, log: bool, gpa: Allocator) !Result(T) {
-    if (opt.complex) {
-        return try runFormatComplex(T, N, io, opt, log, gpa);
-    }
+/// Reads an N-dimensional real or complex tensor, rewrites it in standardized format, and optionally prints it.
+fn runFormatRank(comptime T: type, comptime E: type, comptime N: usize, io: std.Io, opt: FormatOptions, log: bool, gpa: Allocator) !Result(T) {
+    var sw = Stopwatch.init(io, log);
 
-    if (log) {
-        try printf(io, "\nREAD TENSOR: ", .{});
-    }
+    try sw.begin("\nREAD TENSOR: ");
 
-    var timer = std.Io.Timestamp.now(io, .real);
+    var A = try readTensor(E, N, io, opt.matrix, gpa);
+    defer if (E != T) A.deinit(gpa);
 
-    var A = try readRealTensor(T, N, io, opt.matrix, gpa);
-    errdefer A.deinit(gpa);
+    errdefer if (E == T) A.deinit(gpa);
 
-    if (log) {
-        try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-    }
+    try sw.end();
 
-    const output_path = opt.write.matrix orelse opt.matrix;
+    try sw.begin("SAVE TENSOR: ");
 
-    if (log) {
-        try printf(io, "SAVE TENSOR: ", .{});
-    }
+    try writeTensor(E, N, io, opt.write.matrix orelse opt.matrix, A);
 
-    timer = std.Io.Timestamp.now(io, .real);
-
-    try writeRealTensor(T, N, io, output_path, A);
-
-    if (log) {
-        try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
-    }
+    try sw.end();
 
     if (opt.log.matrix) {
         try printf(io, "\nTENSOR:\n", .{});
 
-        try printRealTensor(T, N, io, A);
+        try printTensor(E, N, io, A);
     }
 
-    const tensors = try gpa.alloc(Matrix(T), 1);
+    if (E != T) return try wrapResult(T, &.{}, gpa);
 
-    tensors[0] = A.asMatrix();
+    return try wrapResult(T, &.{A.asMatrix()}, gpa);
+}
 
-    return .{ .tensors = tensors };
+/// Sets the BLAS thread count after validating that it is positive.
+fn setThreads(nthreads: u32) !void {
+    if (nthreads == 0) {
+        std.log.err("THREAD COUNT MUST BE GREATER THAN 0", .{});
+
+        return error.InvalidInput;
+    }
+
+    cblas.openblas_set_num_threads(@intCast(nthreads));
+}
+
+/// Computes the number of elements of a tensor with the given shape.
+fn shapeSize(comptime N: usize, shape: [N]usize) usize {
+    var size: usize = 1;
+
+    inline for (0..N) |i| size *= shape[i];
+
+    return size;
+}
+
+/// Moves owned matrices into a newly allocated result container.
+fn wrapResult(comptime T: type, mats: []const Matrix(T), gpa: Allocator) !Result(T) {
+    return .{ .tensors = try gpa.dupe(Matrix(T), mats) };
 }

@@ -5,9 +5,6 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Complex = std.math.Complex;
 
-const Grid = @import("wavepacket.zig").Grid;
-const Hamiltonian = @import("wavepacket.zig").Hamiltonian;
-const Potential = @import("potential.zig").Potential;
 const Vector = @import("tensor.zig").Vector;
 const Wavefunction = @import("wavepacket.zig").Wavefunction;
 

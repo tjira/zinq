@@ -90,71 +90,65 @@ pub fn ChainOfSpheres(comptime T: type) type {
             self.wgh.deinit(gpa);
         }
 
-        /// Evaluates the semi-numerical exchange matrix using occupied MO coefficients and accumulates into F.
+        /// Evaluates the semi-numerical exchange matrix from occupied MO coefficients, resolving GHF spin blocks, and adds it to F.
         pub fn contractExchange(self: *@This(), F: *Matrix(T), C: Matrix(T), nocc: usize, exch_factor: T, gpa: Allocator) !void {
             const n_grid, const nbf = .{ self.phi.shape[0], self.phi.shape[1] };
 
-            const scale: T = if (C.shape[0] != nbf) -exch_factor else -2.0 * exch_factor;
+            const ns = C.shape[0] / nbf;
 
-            var K_tot = try Matrix(T).initZero(nbf, nbf, gpa);
+            var K_tot = try Matrix(T).initZero(ns * nbf, ns * nbf, gpa);
             defer K_tot.deinit(gpa);
 
-            var Psi = try Matrix(T).init(n_grid, nocc, gpa);
+            var Psi = try Matrix(T).init(n_grid, ns * nocc, gpa);
             defer Psi.deinit(gpa);
 
-            const C_spatial = if (C.shape[0] != nbf) C.sliceRows(0, nbf) else C;
-
-            var C_occ = try Matrix(T).init(nbf, nocc, gpa);
+            var C_occ = try Matrix(T).init(nbf, ns * nocc, gpa);
             defer C_occ.deinit(gpa);
 
-            for (0..nbf) |mu| for (0..nocc) |i| {
-                C_occ.ptr(mu, i).* = C_spatial.at(mu, i);
+            for (0..ns) |sigma| for (0..nbf) |mu| for (0..nocc) |i| {
+                C_occ.ptr(mu, sigma * nocc + i).* = C.at(sigma * nbf + mu, i);
             };
 
             gemm(T, &Psi, self.phi, C_occ, 1, 0, false, false);
 
-            var rho_i = try Matrix(T).init(n_grid, nbf, gpa);
-            defer rho_i.deinit(gpa);
+            var rho = try Matrix(T).init(n_grid, nbf, gpa);
+            defer rho.deinit(gpa);
 
-            var A_i = try Matrix(T).init(n_grid, nbf, gpa);
-            defer A_i.deinit(gpa);
+            var A = try Matrix(T).init(n_grid, nbf, gpa);
+            defer A.deinit(gpa);
 
-            var Q_i = try Matrix(T).init(nbf, n_grid, gpa);
-            defer Q_i.deinit(gpa);
+            var Q = try Matrix(T).init(ns * nbf, n_grid, gpa);
+            defer Q.deinit(gpa);
 
             var K_i = try Matrix(T).init(nbf, nbf, gpa);
             defer K_i.deinit(gpa);
 
             for (0..nocc) |i| {
-                for (0..n_grid) |g| {
-                    const psi_val = Psi.at(g, i);
+                for (0..ns) |sigma| for (0..n_grid) |g| for (0..nbf) |nu| {
+                    Q.ptr(sigma * nbf + nu, g).* = self.wgh.at(g) * self.phi.at(g, nu) * Psi.at(g, sigma * nocc + i);
+                };
 
-                    const w_psi = self.wgh.at(g) * psi_val;
+                for (0..ns) |tau| {
+                    for (0..n_grid) |g| for (0..nbf) |nu| {
+                        rho.ptr(g, nu).* = self.phi.at(g, nu) * Psi.at(g, tau * nocc + i);
+                    };
 
-                    for (0..nbf) |nu| {
-                        const phi_val = self.phi.at(g, nu);
+                    gemm(T, &A, self.kernel, rho, 1, 0, false, false);
 
-                        rho_i.ptr(g, nu).*, Q_i.ptr(nu, g).* = .{ phi_val * psi_val, phi_val * w_psi };
+                    for (0..ns) |sigma| {
+                        gemm(T, &K_i, Q.sliceRows(sigma * nbf, nbf), A, 1, 0, false, false);
+
+                        for (0..nbf) |mu| for (0..nbf) |nu| {
+                            K_tot.ptr(sigma * nbf + mu, tau * nbf + nu).* += K_i.at(mu, nu);
+                        };
                     }
                 }
-
-                gemm(T, &A_i, self.kernel, rho_i, 1, 0, false, false);
-
-                gemm(T, &K_i, Q_i, A_i, 1, 0, false, false);
-
-                for (0..nbf) |mu| for (0..nbf) |nu| {
-                    K_tot.ptr(mu, nu).* += K_i.at(mu, nu);
-                };
             }
 
-            for (0..nbf) |mu| for (0..nbf) |nu| {
-                const k_sym = 0.5 * (K_tot.at(mu, nu) + K_tot.at(nu, mu));
+            const scale: T = if (ns == 2) -exch_factor else -2.0 * exch_factor;
 
-                F.ptr(mu, nu).* += scale * k_sym;
-
-                if (C.shape[0] != nbf) {
-                    F.ptr(mu + nbf, nu + nbf).* += scale * k_sym;
-                }
+            for (0..ns * nbf) |p| for (0..ns * nbf) |q| {
+                F.ptr(p, q).* += scale * 0.5 * (K_tot.at(p, q) + K_tot.at(q, p));
             };
         }
     };

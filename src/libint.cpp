@@ -2,8 +2,9 @@
 
 #include <libint2/chemistry/sto3g_atomic_density.h>
 
-#include <sstream>
+#include <array>
 #include <cstring>
+#include <sstream>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -110,6 +111,8 @@ extern "C" {
 
         std::vector<Atom> atoms = read_dotxyz(file, bohr_to_angstrom);
 
+        if (!libint2::initialized()) libint2::initialize();
+
         return new SystemData{atoms, BasisSet(atoms, load_basis(basis))};
     }
 
@@ -165,13 +168,9 @@ extern "C" {
 
     /// Returns the number of contracted basis functions in the auxiliary basis set.
     size_t libint_aux_nbf(SystemData *sys, const char *aux_basis) {
-        if (!sys) return 0; libint2::initialize();
+        if (!sys) return 0;
 
-        BasisSet aux(sys->atoms, load_basis(aux_basis));
-
-        size_t nbf = aux.nbf(); libint2::finalize();
-
-        return nbf;
+        return BasisSet(sys->atoms, load_basis(aux_basis)).nbf();
     }
 
     /// Retrieves atomic numbers for all atoms in the molecular system.
@@ -225,576 +224,336 @@ extern "C" {
     }
 }
 
+using DensityList = std::vector<const double *>; using MatrixList = std::vector<std::vector<double>>; using Shells4 = std::array<size_t, 4>;
+
+/// Maps every shell of a basis set to the index of the atom it is centered on.
+static std::vector<size_t> shell_atoms(const libint2::BasisSet &bs, const std::vector<libint2::Atom> &atoms) {
+    auto map = bs.shell2atom(atoms);
+
+    return std::vector<size_t>(map.begin(), map.end());
+}
+
+/// Returns the number of worker threads to use, collapsing to one when OpenMP is unavailable.
+static size_t thread_count(size_t nthreads) {
+    #ifdef _OPENMP
+    return std::max<size_t>(1, nthreads);
+    #else
+    (void)nthreads; return 1;
+    #endif
+}
+
+/// Evaluates all significant shell pairs of two basis sets in parallel, passing per-thread results and offsets to the body.
+template <typename Body>
+static void for_each_pair(const libint2::BasisSet &a, const libint2::BasisSet &b, bool symmetric, libint2::Engine &engine, size_t nthreads, Body &&body) {
+    nthreads = thread_count(nthreads); std::vector<libint2::Engine> engines(nthreads, engine);
+
+    auto sa = a.shell2bf(), sb = b.shell2bf();
+
+    #ifdef _OPENMP
+    #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
+    #endif
+    for (size_t s1 = 0; s1 < a.size(); s1++) for (size_t s2 = symmetric ? s1 : 0; s2 < b.size(); s2++) {
+        auto &eng = engines.at(omp_get_thread_num()); eng.compute(a.at(s1), b.at(s2));
+
+        const auto &res = eng.results();
+
+        if (res.at(0) == nullptr) continue;
+
+        size_t idx = 0;
+
+        for (size_t f1 = 0; f1 < a.at(s1).size(); f1++) for (size_t f2 = 0; f2 < b.at(s2).size(); f2++, idx++) {
+            body(res, s1, s2, sa.at(s1) + f1, sb.at(s2) + f2, idx);
+        }
+    }
+}
+
+/// Evaluates all unique shell quartets (s1 s2|s3 s4) with s1<=s2, s3<=s4, and (s1,s2)<=(s3,s4) in parallel over functions.
+template <typename Body>
+static void for_each_quartet(const libint2::BasisSet &obs, libint2::Engine &engine, size_t nthreads, Body &&body) {
+    nthreads = thread_count(nthreads); std::vector<libint2::Engine> engines(nthreads, engine);
+
+    auto sh2bf = obs.shell2bf();
+
+    #ifdef _OPENMP
+    #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
+    #endif
+    for (size_t s1 = 0; s1 < obs.size(); s1++) for (size_t s2 = s1; s2 < obs.size(); s2++) for (size_t s3 = s1; s3 < obs.size(); s3++) {
+        for (size_t s4 = (s1 == s3 ? s2 : s3); s4 < obs.size(); s4++) {
+            int id = omp_get_thread_num(); auto &eng = engines.at(id);
+
+            eng.compute(obs.at(s1), obs.at(s2), obs.at(s3), obs.at(s4));
+
+            const auto &res = eng.results();
+
+            if (res.at(0) == nullptr) continue;
+
+            Shells4 s{ s1, s2, s3, s4 }; size_t idx = 0;
+
+            for (size_t f1 = 0; f1 < obs.at(s1).size(); f1++) for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++) {
+                for (size_t f3 = 0; f3 < obs.at(s3).size(); f3++) for (size_t f4 = 0; f4 < obs.at(s4).size(); f4++, idx++) {
+                    body(id, res, s, Shells4{ sh2bf[s1] + f1, sh2bf[s2] + f2, sh2bf[s3] + f3, sh2bf[s4] + f4 }, idx);
+                }
+            }
+        }
+    }
+}
+
+/// Visits the distinct function-index images (pq|rs) of a canonical quartet under the 8-fold permutational symmetry.
+template <typename Body>
+static void for_each_image(const Shells4 &b, Body &&body) {
+    body(b[0], b[1], b[2], b[3]);
+
+    if (b[2] != b[3]) body(b[0], b[1], b[3], b[2]);
+    if (b[0] != b[1]) body(b[1], b[0], b[2], b[3]);
+
+    if (b[0] != b[1] && b[2] != b[3]) body(b[1], b[0], b[3], b[2]);
+
+    if ((b[0] == b[2] && b[1] == b[3]) || (b[0] == b[3] && b[1] == b[2])) return;
+
+    body(b[2], b[3], b[0], b[1]);
+
+    if (b[2] != b[3]) body(b[3], b[2], b[0], b[1]);
+    if (b[0] != b[1]) body(b[2], b[3], b[1], b[0]);
+
+    if (b[0] != b[1] && b[2] != b[3]) body(b[3], b[2], b[1], b[0]);
+}
+
+/// Sums the nuclear derivative components of all centers belonging to one atom from an engine result set.
+static double center_derivative(const libint2::Engine::target_ptr_vec &res, const size_t *atoms, size_t ncenter, size_t atom, size_t d, size_t idx) {
+    double val = 0;
+
+    for (size_t k = 0; k < ncenter; k++) if (atoms[k] == atom) val += res.at(3 * k + d)[idx];
+
+    return val;
+}
+
+/// Accumulates the Coulomb matrix and exchange matrices of several density blocks with 8-fold symmetric quartets.
+static void fock_kernel(const double *P_coul, const DensityList &P_exch, double exch_factor, std::vector<double> &J, MatrixList &K, SystemData *sys, size_t nthreads) {
+    const libint2::BasisSet &obs = sys->obs; size_t nbf = obs.nbf(), nn = nbf * nbf, nb = P_exch.size(); nthreads = thread_count(nthreads);
+
+    libint2::Engine engine(libint2::Operator::coulomb, obs.max_nprim(), obs.max_l(), 0, 1e-14);
+
+    std::vector<double> J_t(nthreads * nn, 0), K_t(nthreads * nb * nn, 0);
+
+    for_each_quartet(obs, engine, nthreads, [&](int id, const auto &res, const Shells4 &s, const Shells4 &b, size_t idx) {
+        if ((s[0] == s[1] && b[0] > b[1]) || (s[2] == s[3] && b[2] > b[3])) return;
+
+        if (s[0] == s[2] && s[1] == s[3] && (b[0] > b[2] || (b[0] == b[2] && b[1] > b[3]))) return;
+
+        double val = res[0][idx], *Jt = &J_t[id * nn];
+
+        for_each_image(b, [&](size_t p, size_t q, size_t r, size_t t) {
+            Jt[p * nbf + q] += P_coul[r * nbf + t] * val;
+
+            for (size_t k = 0; exch_factor != 0 && k < nb; k++) {
+                K_t[(id * nb + k) * nn + p * nbf + t] -= exch_factor * val * P_exch[k][q * nbf + r];
+            }
+        });
+    });
+
+    J.assign(nn, 0); K.assign(nb, std::vector<double>(nn, 0));
+
+    for (size_t t = 0; t < nthreads; t++) for (size_t i = 0; i < nn; i++) {
+        J[i] += J_t[t * nn + i];
+
+        for (size_t k = 0; k < nb; k++) K[k][i] += K_t[(t * nb + k) * nn + i];
+    }
+}
+
+/// Accumulates the two-electron nuclear gradient from derivative quartets contracted with Coulomb and exchange densities.
+static void gradient_kernel(double *G, const double *P_coul, const DensityList &P_exch, double exch_factor, SystemData *sys, size_t nthreads) {
+    const libint2::BasisSet &obs = sys->obs; size_t nbf = obs.nbf(), nat = sys->atoms.size(); nthreads = thread_count(nthreads);
+
+    libint2::Engine engine(libint2::Operator::coulomb, obs.max_nprim(), obs.max_l(), 1, 1e-14); auto sh2at = shell_atoms(obs, sys->atoms);
+
+    std::vector<double> G_t(nthreads * nat * 3, 0);
+
+    for_each_quartet(obs, engine, nthreads, [&](int id, const auto &res, const Shells4 &s, const Shells4 &b, size_t idx) {
+        if ((s[0] == s[1] && b[0] > b[1]) || (s[2] == s[3] && b[2] > b[3])) return;
+
+        if (s[0] == s[2] && s[1] == s[3] && (b[0] > b[2] || (b[0] == b[2] && b[1] > b[3]))) return;
+
+        double total_D = 0;
+
+        for_each_image(b, [&](size_t p, size_t q, size_t r, size_t t) {
+            double exch = 0;
+
+            for (const double *Pb : P_exch) exch += Pb[p * nbf + r] * Pb[q * nbf + t];
+
+            total_D += 0.5 * P_coul[p * nbf + q] * P_coul[r * nbf + t] - 0.5 * exch_factor * exch;
+        });
+
+        if (std::abs(total_D) < 1e-15) return;
+
+        for (size_t k = 0; k < 4; k++) for (size_t d = 0; d < 3; d++) {
+            G_t[(id * nat + sh2at[s[k]]) * 3 + d] += res.at(3 * k + d)[idx] * total_D;
+        }
+    });
+
+    for (size_t t = 0; t < nthreads; t++) for (size_t i = 0; i < nat * 3; i++) G[i] += G_t[t * nat * 3 + i];
+}
+
+/// Splits a spin-orbital density into total, alpha-alpha, beta-beta, alpha-beta, and beta-alpha spatial blocks.
+static std::array<std::vector<double>, 5> spin_blocks(const double *P, size_t nbf) {
+    std::array<std::vector<double>, 5> B; size_t nsp = 2 * nbf;
+
+    for (auto &b : B) b.assign(nbf * nbf, 0);
+
+    for (size_t i = 0; i < nbf; i++) for (size_t j = 0; j < nbf; j++) {
+        double aa = P[i * nsp + j], bb = P[(i + nbf) * nsp + j + nbf];
+
+        B[0][i * nbf + j] = aa + bb; B[1][i * nbf + j] = aa; B[2][i * nbf + j] = bb;
+
+        B[3][i * nbf + j] = P[i * nsp + j + nbf]; B[4][i * nbf + j] = P[(i + nbf) * nsp + j];
+    }
+
+    return B;
+}
+
 extern "C" {
     using namespace libint2;
 
-    /// Evaluates one-electron integrals over basis shells using multithreaded Libint engines.
-    void oneelec(double *I, libint2::Engine &engine, const BasisSet &obs, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
-
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
-
-        std::vector<Engine> engines(nthreads, engine); size_t nbf = obs.nbf(); auto sh2bf = obs.shell2bf();
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < obs.size(); s1++) {
-            auto bf1_first = sh2bf.at(s1);
-
-            for (size_t s2 = s1; s2 < obs.size(); s2++) {
-                int id = omp_get_thread_num(); int idx = 0; auto bf2_first = sh2bf.at(s2);
-
-                engines.at(id).compute(obs.at(s1), obs.at(s2));
-
-                const auto& res = engines.at(id).results();
-
-                if (res.at(0) == nullptr) continue;
-
-                for (size_t f1 = 0; f1 < obs.at(s1).size(); f1++) {
-                    size_t bf1 = f1 + bf1_first;
-
-                    for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++, idx++) {
-                        size_t bf2 = f2 + bf2_first;
-
-                        double val = res[0][idx];
-
-                        I[bf1 * nbf + bf2] = val;
-                        I[bf2 * nbf + bf1] = val;
-                    }
-                }
-            }
-        }
-    }
-
-    /// Evaluates one-electron overlap integrals between two distinct molecular basis sets.
-    void oneelec_2sys(double *I, libint2::Engine &engine, const BasisSet &obs1, const BasisSet &obs2, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
-
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
-
-        std::vector<Engine> engines(nthreads, engine);
-
-        size_t nbf1 = obs1.nbf(); size_t nbf2 = obs2.nbf();
-
-        auto sh2bf1 = obs1.shell2bf(); auto sh2bf2 = obs2.shell2bf();
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < obs1.size(); s1++) {
-            auto bf1_first = sh2bf1.at(s1);
-
-            for (size_t s2 = 0; s2 < obs2.size(); s2++) {
-                int id = omp_get_thread_num(); int idx = 0; auto bf2_first = sh2bf2.at(s2);
-
-                engines.at(id).compute(obs1.at(s1), obs2.at(s2));
-
-                const auto& res = engines.at(id).results();
-
-                if (res.at(0) == nullptr) continue;
-
-                for (size_t f1 = 0; f1 < obs1.at(s1).size(); f1++) {
-                    size_t bf1 = f1 + bf1_first;
-
-                    for (size_t f2 = 0; f2 < obs2.at(s2).size(); f2++, idx++) {
-                        size_t bf2 = f2 + bf2_first;
-
-                        I[bf1 * nbf2 + bf2] = res[0][idx];
-                    }
-                }
-            }
-        }
-    }
-
-    /// Evaluates four-center two-electron Coulomb repulsion integrals over basis shells.
-    void twoelec(double *I, libint2::Engine &engine, const BasisSet &obs, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
-
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
-
-        std::vector<Engine> engines(nthreads, engine); size_t nbf = obs.nbf(); auto sh2bf = obs.shell2bf();
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < obs.size(); s1++) {
-            auto bf1_first = sh2bf.at(s1);
-
-            for (size_t s2 = s1; s2 < obs.size(); s2++) {
-                auto bf2_first = sh2bf.at(s2);
-
-                for (size_t s3 = s1; s3 < obs.size(); s3++) {
-                    auto bf3_first = sh2bf.at(s3);
-
-                    for (size_t s4 = (s1 == s3 ? s2 : s3); s4 < obs.size(); s4++) {
-                        int id = omp_get_thread_num(); int idx = 0; auto bf4_first = sh2bf.at(s4);
-
-                        engines.at(id).compute(obs.at(s1), obs.at(s2), obs.at(s3), obs.at(s4));
-
-                        const auto& res = engines.at(id).results();
-
-                        if (res.at(0) == nullptr) continue;
-
-                        for (size_t f1 = 0; f1 < obs.at(s1).size(); f1++) {
-                            size_t bf1 = f1 + bf1_first;
-
-                            for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++) {
-                                size_t bf2 = f2 + bf2_first;
-
-                                for (size_t f3 = 0; f3 < obs.at(s3).size(); f3++) {
-                                    size_t bf3 = f3 + bf3_first;
-
-                                    for (size_t f4 = 0; f4 < obs.at(s4).size(); f4++, idx++) {
-                                        size_t bf4 = f4 + bf4_first;
-
-                                        double val = res[0][idx];
-
-                                        I[bf1 * nbf * nbf * nbf + bf3 * nbf * nbf + bf2 * nbf + bf4] = val;
-                                        I[bf1 * nbf * nbf * nbf + bf4 * nbf * nbf + bf2 * nbf + bf3] = val;
-                                        I[bf2 * nbf * nbf * nbf + bf3 * nbf * nbf + bf1 * nbf + bf4] = val;
-                                        I[bf2 * nbf * nbf * nbf + bf4 * nbf * nbf + bf1 * nbf + bf3] = val;
-                                        I[bf3 * nbf * nbf * nbf + bf1 * nbf * nbf + bf4 * nbf + bf2] = val;
-                                        I[bf3 * nbf * nbf * nbf + bf2 * nbf * nbf + bf4 * nbf + bf1] = val;
-                                        I[bf4 * nbf * nbf * nbf + bf1 * nbf * nbf + bf3 * nbf + bf2] = val;
-                                        I[bf4 * nbf * nbf * nbf + bf2 * nbf * nbf + bf3 * nbf + bf1] = val;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Evaluates two-center two-electron Coulomb metric integrals over auxiliary basis shells.
-    void twoelec_2c(double *J, libint2::Engine &engine, const BasisSet &aux, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
-
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
-
-        std::vector<Engine> engines(nthreads, engine); size_t naux = aux.nbf(); auto sh2bf = aux.shell2bf();
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < aux.size(); s1++) {
-            auto bf1_first = sh2bf.at(s1);
-
-            for (size_t s2 = s1; s2 < aux.size(); s2++) {
-                int id = omp_get_thread_num(); auto bf2_first = sh2bf.at(s2);
-
-                engines.at(id).compute(aux.at(s1), aux.at(s2));
-
-                const auto& res = engines.at(id).results();
-
-                if (res.at(0) == nullptr) continue;
-
-                int idx = 0;
-
-                for (size_t f1 = 0; f1 < aux.at(s1).size(); f1++) {
-                    size_t bf1 = f1 + bf1_first;
-
-                    for (size_t f2 = 0; f2 < aux.at(s2).size(); f2++, idx++) {
-                        size_t bf2 = f2 + bf2_first;
-
-                        double val = res[0][idx];
-
-                        J[bf1 * naux + bf2] = val;
-                        J[bf2 * naux + bf1] = val;
-                    }
-                }
-            }
-        }
-    }
-
-    /// Evaluates three-center two-electron Coulomb integrals over orbital and auxiliary shells.
-    void twoelec_3c(double *I, libint2::Engine &engine, const BasisSet &obs, const BasisSet &aux, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
-
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
-
-        std::vector<Engine> engines(nthreads, engine); size_t nbf = obs.nbf(); size_t naux = aux.nbf();
-
-        auto obs_sh2bf = obs.shell2bf(); auto aux_sh2bf = aux.shell2bf();
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < obs.size(); s1++) {
-            auto bf1_first = obs_sh2bf.at(s1);
-
-            for (size_t s2 = s1; s2 < obs.size(); s2++) {
-                auto bf2_first = obs_sh2bf.at(s2);
-
-                for (size_t s3 = 0; s3 < aux.size(); s3++) {
-                    int id = omp_get_thread_num(); auto bf3_first = aux_sh2bf.at(s3);
-
-                    engines.at(id).compute(obs.at(s1), obs.at(s2), aux.at(s3));
-
-                    const auto& res = engines.at(id).results();
-
-                    if (res.at(0) == nullptr) continue;
-
-                    int idx = 0;
-
-                    for (size_t f1 = 0; f1 < obs.at(s1).size(); f1++) {
-                        size_t bf1 = f1 + bf1_first;
-
-                        for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++) {
-                            size_t bf2 = f2 + bf2_first;
-
-                            for (size_t f3 = 0; f3 < aux.at(s3).size(); f3++, idx++) {
-                                size_t bf3 = f3 + bf3_first;
-
-                                double val = res[0][idx];
-
-                                I[bf1 * nbf * naux + bf2 * naux + bf3] = val;
-                                I[bf2 * nbf * naux + bf1 * naux + bf3] = val;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Evaluates generalized Hartree-Fock two-electron Coulomb and exchange Fock matrix contributions.
-    void twoelec_fock_ghf(double *F, const double *P, double exch_factor, libint2::Engine &engine, const BasisSet &obs, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
-
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
-
-        std::vector<Engine> engines(nthreads, engine); size_t nbf = obs.nbf(); auto sh2bf = obs.shell2bf();
-
-        size_t nsp = 2 * nbf; std::vector<double> P_tot(nbf * nbf, 0);
-
-        std::vector<double> P_aa(nbf * nbf, 0);
-        std::vector<double> P_bb(nbf * nbf, 0);
-        std::vector<double> P_ab(nbf * nbf, 0);
-
-        for (size_t i = 0; i < nbf; i++) {
-            for (size_t j = 0; j < nbf; j++) {
-                double aa = P[(i + 0 * nbf) * nsp + (j + 0 * nbf)];
-                double bb = P[(i + 1 * nbf) * nsp + (j + 1 * nbf)];
-                double ab = P[(i + 0 * nbf) * nsp + (j + 1 * nbf)];
-
-                P_aa[i * nbf + j] = aa;
-                P_bb[i * nbf + j] = bb;
-                P_ab[i * nbf + j] = ab;
-
-                P_tot[i * nbf + j] = aa + bb;
-            }
-        }
-
-        std::vector<double> J_threads(nthreads * nbf * nbf, 0);
-
-        std::vector<double> G_aa_threads(nthreads * nbf * nbf, 0);
-        std::vector<double> G_bb_threads(nthreads * nbf * nbf, 0);
-        std::vector<double> G_ab_threads(nthreads * nbf * nbf, 0);
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < obs.size(); s1++) {
-            auto bf1_first = sh2bf.at(s1);
-
-            for (size_t s2 = 0; s2 <= s1; s2++) {
-                auto bf2_first = sh2bf.at(s2);
-
-                for (size_t s3 = 0; s3 <= s1; s3++) {
-                    auto bf3_first = sh2bf.at(s3);
-
-                    for (size_t s4 = 0; s4 <= ((s1 == s3) ? s2 : s3); s4++) {
-                        int id = omp_get_thread_num(); int idx = 0; auto bf4_first = sh2bf.at(s4);
-
-                        double s12_deg = (s1 == s2) ? 1 : 2;
-                        double s34_deg = (s3 == s4) ? 1 : 2;
-
-                        double s12_34_deg = (s1 == s3 && s2 == s4) ? 1 : 2;
-
-                        double s1234_deg = s12_deg * s34_deg * s12_34_deg;
-
-                        engines.at(id).compute(obs.at(s1), obs.at(s2), obs.at(s3), obs.at(s4));
-
-                        const auto& res = engines.at(id).results();
-
-                        if (res.at(0) == nullptr) continue;
-
-                        for (size_t f1 = 0; f1 < obs.at(s1).size(); f1++) {
-                            size_t bf1 = f1 + bf1_first;
-
-                            for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++) {
-                                size_t bf2 = f2 + bf2_first;
-
-                                for (size_t f3 = 0; f3 < obs.at(s3).size(); f3++) {
-                                    size_t bf3 = f3 + bf3_first;
-
-                                    for (size_t f4 = 0; f4 < obs.at(s4).size(); f4++, idx++) {
-                                        size_t bf4 = f4 + bf4_first;
-
-                                        double val = res[0][idx];
-
-                                        double val_deg = val * s1234_deg;
-
-                                        J_threads[id * nbf * nbf + bf1 * nbf + bf2] += 0.5 * P_tot[bf3 * nbf + bf4] * val_deg;
-                                        J_threads[id * nbf * nbf + bf3 * nbf + bf4] += 0.5 * P_tot[bf1 * nbf + bf2] * val_deg;
-
-                                        if (exch_factor != 0) {
-                                            double k_val = 0.25 * exch_factor * val * s12_deg * s34_deg;
-
-                                            auto update_k = [&](double *G_b, const auto &P_b) {
-                                                G_b[bf1 * nbf + bf3] -= k_val * P_b[bf2 * nbf + bf4];
-                                                G_b[bf2 * nbf + bf4] -= k_val * P_b[bf1 * nbf + bf3];
-                                                G_b[bf1 * nbf + bf4] -= k_val * P_b[bf2 * nbf + bf3];
-                                                G_b[bf2 * nbf + bf3] -= k_val * P_b[bf1 * nbf + bf4];
-
-                                                if (s1 != s3 || s2 != s4) {
-                                                    G_b[bf3 * nbf + bf1] -= k_val * P_b[bf4 * nbf + bf2];
-                                                    G_b[bf4 * nbf + bf2] -= k_val * P_b[bf3 * nbf + bf1];
-                                                    G_b[bf3 * nbf + bf2] -= k_val * P_b[bf4 * nbf + bf1];
-                                                    G_b[bf4 * nbf + bf1] -= k_val * P_b[bf3 * nbf + bf2];
-                                                }
-                                            };
-
-                                            update_k(&G_aa_threads[id * nbf * nbf], P_aa);
-                                            update_k(&G_bb_threads[id * nbf * nbf], P_bb);
-                                            update_k(&G_ab_threads[id * nbf * nbf], P_ab);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        std::vector<double> J(nbf * nbf, 0);
-
-        std::vector<double> G_aa(nbf * nbf, 0);
-        std::vector<double> G_bb(nbf * nbf, 0);
-        std::vector<double> G_ab(nbf * nbf, 0);
-
-        for (size_t t = 0; t < nthreads; t++) {
-            for (size_t idx = 0; idx < nbf * nbf; idx++) {
-                J[idx] += J_threads[t * nbf * nbf + idx];
-
-                G_aa[idx] += G_aa_threads[t * nbf * nbf + idx];
-                G_bb[idx] += G_bb_threads[t * nbf * nbf + idx];
-                G_ab[idx] += G_ab_threads[t * nbf * nbf + idx];
-            }
-        }
-
-        for (size_t i = 0; i < nbf; i++) {
-            for (size_t j = 0; j < nbf; j++) {
-                double j_val = 0.5 * (J[i * nbf + j] + J[j * nbf + i]);
-
-                double g_aa = 0.5 * (G_aa[i * nbf + j] + G_aa[j * nbf + i]);
-                double g_bb = 0.5 * (G_bb[i * nbf + j] + G_bb[j * nbf + i]);
-
-                F[(i + 0 * nbf) * nsp + (j + 0 * nbf)] += j_val + g_aa;
-                F[(i + 1 * nbf) * nsp + (j + 1 * nbf)] += j_val + g_bb;
-
-                F[i * nsp + (j + nbf)] += G_ab[i * nbf + j];
-                F[(i + nbf) * nsp + j] += G_ab[j * nbf + i];
-            }
-        }
-    }
-
-    /// Evaluates restricted Hartree-Fock two-electron Coulomb and exchange Fock matrix contributions.
-    void twoelec_fock_rhf(double *F, const double *P, double exch_factor, libint2::Engine &engine, const BasisSet &obs, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
-
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
-
-        std::vector<Engine> engines(nthreads, engine); size_t nbf = obs.nbf(); auto sh2bf = obs.shell2bf();
-
-        std::vector<double> G_threads(nthreads * nbf * nbf, 0);
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < obs.size(); s1++) {
-            auto bf1_first = sh2bf.at(s1);
-
-            for (size_t s2 = 0; s2 <= s1; s2++) {
-                auto bf2_first = sh2bf.at(s2);
-
-                for (size_t s3 = 0; s3 <= s1; s3++) {
-                    auto bf3_first = sh2bf.at(s3);
-
-                    for (size_t s4 = 0; s4 <= ((s1 == s3) ? s2 : s3); s4++) {
-                        int id = omp_get_thread_num(); int idx = 0; auto bf4_first = sh2bf.at(s4);
-
-                        double s12_deg = (s1 == s2) ? 1 : 2;
-                        double s34_deg = (s3 == s4) ? 1 : 2;
-
-                        double s12_34_deg = (s1 == s3 && s2 == s4) ? 1 : 2;
-
-                        double s1234_deg = s12_deg * s34_deg * s12_34_deg;
-
-                        engines.at(id).compute(obs.at(s1), obs.at(s2), obs.at(s3), obs.at(s4));
-
-                        const auto& res = engines.at(id).results();
-
-                        if (res.at(0) == nullptr) continue;
-
-                        for (size_t f1 = 0; f1 < obs.at(s1).size(); f1++) {
-                            size_t bf1 = f1 + bf1_first;
-
-                            for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++) {
-                                size_t bf2 = f2 + bf2_first;
-
-                                for (size_t f3 = 0; f3 < obs.at(s3).size(); f3++) {
-                                    size_t bf3 = f3 + bf3_first;
-
-                                    for (size_t f4 = 0; f4 < obs.at(s4).size(); f4++, idx++) {
-                                        size_t bf4 = f4 + bf4_first;
-
-                                        double val = res[0][idx];
-
-                                        double val_deg = val * s1234_deg;
-
-                                        G_threads[id * nbf * nbf + bf1 * nbf + bf2] += 0.5 * P[bf3 * nbf + bf4] * val_deg;
-                                        G_threads[id * nbf * nbf + bf3 * nbf + bf4] += 0.5 * P[bf1 * nbf + bf2] * val_deg;
-
-                                        if (exch_factor != 0) {
-                                            double k_val = 0.25 * exch_factor * val_deg;
-
-                                            G_threads[id * nbf * nbf + bf1 * nbf + bf3] -= k_val * P[bf2 * nbf + bf4];
-                                            G_threads[id * nbf * nbf + bf2 * nbf + bf4] -= k_val * P[bf1 * nbf + bf3];
-                                            G_threads[id * nbf * nbf + bf1 * nbf + bf4] -= k_val * P[bf2 * nbf + bf3];
-                                            G_threads[id * nbf * nbf + bf2 * nbf + bf3] -= k_val * P[bf1 * nbf + bf4];
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        std::vector<double> G(nbf * nbf, 0);
-
-        for (size_t t = 0; t < nthreads; t++) {
-            for (size_t idx = 0; idx < nbf * nbf; idx++) {
-                G[idx] += G_threads[t * nbf * nbf + idx];
-            }
-        }
-
-        for (size_t i = 0; i < nbf; i++) {
-            for (size_t j = 0; j < nbf; j++) {
-                double g_val = 0.5 * (G[i * nbf + j] + G[j * nbf + i]);
-
-                F[i * nbf + j] += g_val;
-            }
-        }
-    }
-
-    /// Computes four-center two-electron electron repulsion integrals over contracted basis functions.
+    /// Computes four-center two-electron repulsion integrals stored in physicist order <pr|qs> = (pq|rs).
     void libint_coulomb(double *I, SystemData *sys, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
+        if (!sys) return; size_t n = sys->obs.nbf();
 
         Engine engine(Operator::coulomb, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
 
-        twoelec(I, engine, sys->obs, nthreads); libint2::finalize();
+        for_each_quartet(sys->obs, engine, nthreads, [&](int, const auto &res, const Shells4 &, const Shells4 &b, size_t idx) {
+            for_each_image(b, [&](size_t p, size_t q, size_t r, size_t t) { I[((p * n + r) * n + q) * n + t] = res[0][idx]; });
+        });
     }
 
-    /// Computes two-center two-electron Coulomb metric integrals over auxiliary basis functions.
-    void libint_coulomb_2c(double *J, SystemData *sys, const char *aux_basis, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
+    /// Computes first nuclear derivatives of the four-center integrals in physicist order for every Cartesian coordinate.
+    void libint_coulomb_deriv(double *I, SystemData *sys, size_t nthreads) {
+        if (!sys) return; size_t n = sys->obs.nbf(), n4 = n * n * n * n; auto sh2at = shell_atoms(sys->obs, sys->atoms);
 
-        BasisSet aux(sys->atoms, load_basis(aux_basis));
+        Engine engine(Operator::coulomb, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
 
-        size_t max_prim = aux.max_nprim();
-        size_t max_l    = aux.max_l(    );
+        for_each_quartet(sys->obs, engine, nthreads, [&](int, const auto &res, const Shells4 &s, const Shells4 &b, size_t idx) {
+            size_t at[4] = { sh2at[s[0]], sh2at[s[1]], sh2at[s[2]], sh2at[s[3]] };
 
-        Engine engine(Operator::coulomb, max_prim, max_l, 0, 1e-14, default_params(Operator::coulomb), BraKet::xs_xs);
-
-        twoelec_2c(J, engine, aux, nthreads); libint2::finalize();
+            for_each_image(b, [&](size_t p, size_t q, size_t r, size_t t) {
+                for (size_t k = 0; k < 4; k++) for (size_t d = 0; d < 3; d++) {
+                    I[(3 * at[k] + d) * n4 + ((p * n + r) * n + q) * n + t] = center_derivative(res, at, 4, at[k], d, idx);
+                }
+            });
+        });
     }
 
-    /// Computes three-center two-electron Coulomb integrals over orbital and auxiliary bases.
-    void libint_coulomb_3c(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
-
-        BasisSet aux(sys->atoms, load_basis(aux_basis));
-
-        size_t max_prim = std::max(sys->obs.max_nprim(), aux.max_nprim());
-        size_t max_l    = std::max(sys->obs.max_l(    ), aux.max_l(    ));
-
-        Engine engine(Operator::coulomb, max_prim, max_l, 0, 1e-14, default_params(Operator::coulomb), BraKet::xx_xs);
-
-        twoelec_3c(I, engine, sys->obs, aux, nthreads); libint2::finalize();
-    }
-
-    /// Computes the generalized Hartree-Fock two-electron Fock matrix from the density matrix.
-    void libint_fock_ghf(double *F, const double *P, double exch_factor, SystemData *sys, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
-
-        Engine engine(Operator::coulomb, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
-
-        twoelec_fock_ghf(F, P, exch_factor, engine, sys->obs, nthreads); libint2::finalize();
-    }
-
-    /// Computes the restricted Hartree-Fock two-electron Fock matrix from the density matrix.
+    /// Computes the restricted Hartree-Fock two-electron Fock contribution J[P] - exch_factor K[P].
     void libint_fock_rhf(double *F, const double *P, double exch_factor, SystemData *sys, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
+        if (!sys) return; size_t n = sys->obs.nbf();
 
-        Engine engine(Operator::coulomb, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
+        std::vector<double> J; MatrixList K;
 
-        twoelec_fock_rhf(F, P, exch_factor, engine, sys->obs, nthreads); libint2::finalize();
+        fock_kernel(P, { P }, exch_factor, J, K, sys, nthreads);
+
+        for (size_t i = 0; i < n; i++) for (size_t j = 0; j < n; j++) {
+            F[i * n + j] += 0.5 * (J[i * n + j] + J[j * n + i] + K[0][i * n + j] + K[0][j * n + i]);
+        }
+    }
+
+    /// Computes the generalized Hartree-Fock two-electron Fock contribution including all spin blocks of the exchange.
+    void libint_fock_ghf(double *F, const double *P, double exch_factor, SystemData *sys, size_t nthreads) {
+        if (!sys) return; size_t n = sys->obs.nbf(), nsp = 2 * n; auto B = spin_blocks(P, n);
+
+        std::vector<double> J; MatrixList K;
+
+        fock_kernel(B[0].data(), { B[1].data(), B[2].data(), B[3].data() }, exch_factor, J, K, sys, nthreads);
+
+        for (size_t i = 0; i < n; i++) for (size_t j = 0; j < n; j++) {
+            double j_val = 0.5 * (J[i * n + j] + J[j * n + i]);
+
+            F[i * nsp + j] += j_val + 0.5 * (K[0][i * n + j] + K[0][j * n + i]);
+
+            F[(i + n) * nsp + j + n] += j_val + 0.5 * (K[1][i * n + j] + K[1][j * n + i]);
+
+            F[i * nsp + j + n] += K[2][i * n + j]; F[(i + n) * nsp + j] += K[2][j * n + i];
+        }
+    }
+
+    /// Computes the restricted Hartree-Fock two-electron energy gradient with respect to nuclear coordinates.
+    void libint_coulomb_gradient_rhf(double *G, const double *P, double exch_factor, SystemData *sys, size_t nthreads) {
+        if (sys) gradient_kernel(G, P, { P }, exch_factor, sys, nthreads);
+    }
+
+    /// Computes the generalized Hartree-Fock two-electron energy gradient with respect to nuclear coordinates.
+    void libint_coulomb_gradient_ghf(double *G, const double *P, double exch_factor, SystemData *sys, size_t nthreads) {
+        if (!sys) return; auto B = spin_blocks(P, sys->obs.nbf());
+
+        gradient_kernel(G, B[0].data(), { B[1].data(), B[2].data(), B[3].data(), B[4].data() }, exch_factor, sys, nthreads);
+    }
+
+    /// Computes one-electron integral matrices of the given operator over a basis set using the shell-pair iterator.
+    static void oneelec(double *I, Engine &engine, const BasisSet &obs, size_t nthreads) {
+        size_t n = obs.nbf();
+
+        for_each_pair(obs, obs, true, engine, nthreads, [&](const auto &res, size_t, size_t, size_t p, size_t q, size_t idx) {
+            I[p * n + q] = I[q * n + p] = res[0][idx];
+        });
+    }
+
+    /// Computes first nuclear derivatives of one-electron integrals, including Hellmann-Feynman operator terms for V.
+    static void oneelec_deriv(double *I, Engine &engine, const BasisSet &obs, const std::vector<Atom> &atoms, size_t nthreads) {
+        size_t n = obs.nbf(), nat = atoms.size(); bool nuclear = engine.oper() == Operator::nuclear; auto sh2at = shell_atoms(obs, atoms);
+
+        for_each_pair(obs, obs, true, engine, nthreads, [&](const auto &res, size_t s1, size_t s2, size_t p, size_t q, size_t idx) {
+            size_t at[2] = { sh2at[s1], sh2at[s2] };
+
+            for (size_t c = 0; c < nat; c++) for (size_t d = 0; d < 3; d++) {
+                double val = center_derivative(res, at, 2, c, d, idx) + (nuclear ? res.at(6 + 3 * c + d)[idx] : 0);
+
+                I[(3 * c + d) * n * n + p * n + q] = I[(3 * c + d) * n * n + q * n + p] = val;
+            }
+        });
     }
 
     /// Computes one-electron kinetic energy integrals over contracted basis functions.
     void libint_kinetic(double *I, SystemData *sys, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
+        if (!sys) return; Engine engine(Operator::kinetic, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
 
-        Engine engine(Operator::kinetic, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
-
-        oneelec(I, engine, sys->obs, nthreads); libint2::finalize();
+        oneelec(I, engine, sys->obs, nthreads);
     }
 
     /// Computes one-electron nuclear attraction integrals over contracted basis functions.
     void libint_nuclear(double *I, SystemData *sys, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
+        if (!sys) return; Engine engine(Operator::nuclear, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
 
-        Engine engine(Operator::nuclear, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
-
-        engine.set_params(make_point_charges(sys->atoms));
-
-        oneelec(I, engine, sys->obs, nthreads); libint2::finalize();
+        engine.set_params(make_point_charges(sys->atoms)); oneelec(I, engine, sys->obs, nthreads);
     }
 
     /// Computes one-electron overlap integrals between contracted basis functions.
     void libint_overlap(double *I, SystemData *sys, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
+        if (!sys) return; Engine engine(Operator::overlap, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
 
-        Engine engine(Operator::overlap, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
+        oneelec(I, engine, sys->obs, nthreads);
+    }
 
-        oneelec(I, engine, sys->obs, nthreads); libint2::finalize();
+    /// Computes first geometric derivatives of one-electron kinetic energy integrals.
+    void libint_kinetic_deriv(double *I, SystemData *sys, size_t nthreads) {
+        if (!sys) return; Engine engine(Operator::kinetic, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
+
+        oneelec_deriv(I, engine, sys->obs, sys->atoms, nthreads);
+    }
+
+    /// Computes first geometric derivatives of one-electron nuclear attraction integrals.
+    void libint_nuclear_deriv(double *I, SystemData *sys, size_t nthreads) {
+        if (!sys) return; Engine engine(Operator::nuclear, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
+
+        engine.set_params(make_point_charges(sys->atoms)); oneelec_deriv(I, engine, sys->obs, sys->atoms, nthreads);
+    }
+
+    /// Computes first geometric derivatives of one-electron overlap integrals.
+    void libint_overlap_deriv(double *I, SystemData *sys, size_t nthreads) {
+        if (!sys) return; Engine engine(Operator::overlap, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
+
+        oneelec_deriv(I, engine, sys->obs, sys->atoms, nthreads);
     }
 
     /// Computes the overlap integral matrix between basis sets of two distinct molecular systems.
     void libint_overlap_2sys(double *I, SystemData *sys1, SystemData *sys2, size_t nthreads) {
-        if (!sys1 || !sys2) return; libint2::initialize();
+        if (!sys1 || !sys2) return; size_t n2 = sys2->obs.nbf();
 
         size_t max_prim = std::max(sys1->obs.max_nprim(), sys2->obs.max_nprim());
 
@@ -802,621 +561,178 @@ extern "C" {
 
         Engine engine(Operator::overlap, max_prim, max_l, 0, 1e-14);
 
-        oneelec_2sys(I, engine, sys1->obs, sys2->obs, nthreads); libint2::finalize();
-    }
-}
-
-extern "C" {
-    using namespace libint2;
-
-    /// Evaluates first geometric derivatives of one-electron integrals with respect to nuclei.
-    void oneelec_deriv(double *I, libint2::Engine &engine, const BasisSet &obs, const std::vector<Atom> &atoms, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
-
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
-
-        std::vector<Engine> engines(nthreads, engine); bool is_nuclear = engine.oper() == Operator::nuclear;
-
-        size_t nbf = obs   .nbf(); auto sh2bf = obs  .shell2bf(     );
-        size_t nat = atoms.size(); auto sh2at = obs.shell2atom(atoms);
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < obs.size(); s1++) {
-            auto bf1_first = sh2bf.at(s1); size_t atom1 = sh2at[s1];
-
-            for (size_t s2 = s1; s2 < obs.size(); s2++) {
-                int id = omp_get_thread_num(); int idx = 0; auto bf2_first = sh2bf.at(s2); size_t atom2 = sh2at[s2];
-
-                engines.at(id).compute(obs.at(s1), obs.at(s2));
-
-                const auto& res = engines.at(id).results();
-
-                if (res.at(0) == nullptr) continue;
-
-                for (size_t f1 = 0; f1 < obs.at(s1).size(); f1++) {
-                    size_t bf1 = f1 + bf1_first;
-
-                    for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++, idx++) {
-                        size_t bf2 = f2 + bf2_first;
-
-                        for (size_t c = 0; c < nat; c++) for (size_t d = 0; d < 3; d++) {
-                            double val = 0;
-
-                            if (is_nuclear) {
-                                val += res.at(6 + 3 * c + d)[idx];
-                            }
-
-                            if (atom1 == c) val += res.at(d + 0)[idx];
-                            if (atom2 == c) val += res.at(d + 3)[idx];
-
-                            I[(3 * c + d) * nbf * nbf + bf1 * nbf + bf2] = val;
-
-                            if (bf1 != bf2) {
-                                I[(3 * c + d) * nbf * nbf + bf2 * nbf + bf1] = val;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        for_each_pair(sys1->obs, sys2->obs, false, engine, nthreads, [&](const auto &res, size_t, size_t, size_t p, size_t q, size_t idx) {
+            I[p * n2 + q] = res[0][idx];
+        });
     }
 
-    /// Evaluates first geometric derivatives of four-center two-electron Coulomb integrals.
-    void twoelec_deriv(double *I, libint2::Engine &engine, const BasisSet &obs, const std::vector<Atom> &atoms, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
+    /// Computes two-center Coulomb metric integrals (P|Q) over auxiliary basis functions.
+    void libint_coulomb_2c(double *J, SystemData *sys, const char *aux_basis, size_t nthreads) {
+        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis)); size_t n = aux.nbf();
 
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
+        Engine engine(Operator::coulomb, aux.max_nprim(), aux.max_l(), 0, 1e-14, default_params(Operator::coulomb), BraKet::xs_xs);
 
-        std::vector<Engine> engines(nthreads, engine);
-
-        size_t nbf = obs   .nbf(); auto sh2bf = obs  .shell2bf(     );
-        size_t nat = atoms.size(); auto sh2at = obs.shell2atom(atoms);
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < obs.size(); s1++) {
-            auto bf1_first = sh2bf.at(s1); size_t atom1 = sh2at[s1];
-
-            for (size_t s2 = s1; s2 < obs.size(); s2++) {
-                auto bf2_first = sh2bf.at(s2); size_t atom2 = sh2at[s2];
-
-                for (size_t s3 = s1; s3 < obs.size(); s3++) {
-                    auto bf3_first = sh2bf.at(s3); size_t atom3 = sh2at[s3];
-
-                    for (size_t s4 = (s1 == s3 ? s2 : s3); s4 < obs.size(); s4++) {
-                        int id = omp_get_thread_num(); int idx = 0; auto bf4_first = sh2bf.at(s4); size_t atom4 = sh2at[s4];
-
-                        engines.at(id).compute(obs.at(s1), obs.at(s2), obs.at(s3), obs.at(s4));
-
-                        const auto& res = engines.at(id).results();
-
-                        if (res.at(0) == nullptr) continue;
-
-                        auto apply = [&](size_t p, size_t q, size_t r, size_t s) {
-                            size_t base_idx = p * nbf * nbf * nbf + q * nbf * nbf + r * nbf + s;
-
-                            for (size_t c = 0; c < nat; c++) for (size_t d = 0; d < 3; d++) {
-                                double val = 0;
-
-                                if (atom1 == c) val += res.at(d + 0)[idx];
-                                if (atom2 == c) val += res.at(d + 3)[idx];
-                                if (atom3 == c) val += res.at(d + 6)[idx];
-                                if (atom4 == c) val += res.at(d + 9)[idx];
-
-                                I[(3 * c + d) * nbf * nbf * nbf * nbf + base_idx] = val;
-                            }
-                        };
-
-                        for (size_t f1 = 0; f1 < obs.at(s1).size(); f1++) {
-                            size_t bf1 = f1 + bf1_first;
-
-                            for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++) {
-                                size_t bf2 = f2 + bf2_first;
-
-                                for (size_t f3 = 0; f3 < obs.at(s3).size(); f3++) {
-                                    size_t bf3 = f3 + bf3_first;
-
-                                    for (size_t f4 = 0; f4 < obs.at(s4).size(); f4++, idx++) {
-                                        size_t bf4 = f4 + bf4_first;
-
-                                        apply(bf1, bf3, bf2, bf4);
-
-                                        if (bf3 != bf4) {
-                                            apply(bf1, bf4, bf2, bf3);
-                                        }
-
-                                        if (bf1 != bf2) {
-                                            apply(bf2, bf3, bf1, bf4);
-                                        }
-
-                                        if (bf1 != bf2 && bf3 != bf4) {
-                                            apply(bf2, bf4, bf1, bf3);
-                                        }
-
-                                        if (!(bf1 == bf3 && bf2 == bf4) && !(bf1 == bf4 && bf2 == bf3)) {
-                                            apply(bf3, bf1, bf4, bf2);
-
-                                            if (bf3 != bf4) {
-                                                apply(bf4, bf1, bf3, bf2);
-                                            }
-
-                                            if (bf1 != bf2) {
-                                                apply(bf3, bf2, bf4, bf1);
-                                            }
-
-                                            if (bf1 != bf2 && bf3 != bf4) {
-                                                apply(bf4, bf2, bf3, bf1);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        for_each_pair(aux, aux, true, engine, nthreads, [&](const auto &res, size_t, size_t, size_t p, size_t q, size_t idx) {
+            J[p * n + q] = J[q * n + p] = res[0][idx];
+        });
     }
 
-    /// Evaluates first geometric derivatives of two-center two-electron Coulomb metric integrals.
-    void twoelec_2c_deriv(double *I, libint2::Engine &engine, const BasisSet &aux, const std::vector<Atom> &atoms, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
-
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
-
-        std::vector<Engine> engines(nthreads, engine);
-
-        size_t naux = aux.nbf(); auto sh2bf = aux.shell2bf();
-        size_t nat = atoms.size(); auto sh2at = aux.shell2atom(atoms);
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < aux.size(); s1++) {
-            auto bf1_first = sh2bf.at(s1); size_t atom1 = sh2at[s1];
-
-            for (size_t s2 = s1; s2 < aux.size(); s2++) {
-                int id = omp_get_thread_num(); auto bf2_first = sh2bf.at(s2); size_t atom2 = sh2at[s2];
-
-                engines.at(id).compute(aux.at(s1), aux.at(s2));
-
-                const auto& res = engines.at(id).results();
-
-                if (res.at(0) == nullptr) continue;
-
-                int idx = 0;
-
-                for (size_t f1 = 0; f1 < aux.at(s1).size(); f1++) {
-                    size_t bf1 = f1 + bf1_first;
-
-                    for (size_t f2 = 0; f2 < aux.at(s2).size(); f2++, idx++) {
-                        size_t bf2 = f2 + bf2_first;
-
-                        for (size_t c = 0; c < nat; c++) for (size_t d = 0; d < 3; d++) {
-                            double val = 0;
-
-                            if (atom1 == c) val += res.at(d + 0)[idx];
-                            if (atom2 == c) val += res.at(d + 3)[idx];
-
-                            I[(3 * c + d) * naux * naux + bf1 * naux + bf2] = val;
-                            I[(3 * c + d) * naux * naux + bf2 * naux + bf1] = val;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Evaluates first geometric derivatives of three-center two-electron Coulomb integrals.
-    void twoelec_3c_deriv(double *I, libint2::Engine &engine, const BasisSet &obs, const BasisSet &aux, const std::vector<Atom> &atoms, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
-
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
-
-        std::vector<Engine> engines(nthreads, engine);
-
-        size_t nbf = obs.nbf(); size_t naux = aux.nbf();
-        size_t nat = atoms.size();
-
-        auto obs_sh2bf = obs.shell2bf(); auto aux_sh2bf = aux.shell2bf();
-        auto obs_sh2at = obs.shell2atom(atoms); auto aux_sh2at = aux.shell2atom(atoms);
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < aux.size(); s1++) {
-            auto bf1_first = aux_sh2bf.at(s1); size_t atom1 = aux_sh2at[s1];
-
-            for (size_t s2 = 0; s2 < obs.size(); s2++) {
-                auto bf2_first = obs_sh2bf.at(s2); size_t atom2 = obs_sh2at[s2];
-
-                for (size_t s3 = s2; s3 < obs.size(); s3++) {
-                    int id = omp_get_thread_num(); auto bf3_first = obs_sh2bf.at(s3); size_t atom3 = obs_sh2at[s3];
-
-                    engines.at(id).compute(aux.at(s1), obs.at(s2), obs.at(s3));
-
-                    const auto& res = engines.at(id).results();
-
-                    if (res.at(0) == nullptr) continue;
-
-                    int idx = 0;
-
-                    for (size_t f1 = 0; f1 < aux.at(s1).size(); f1++) {
-                        size_t bf1 = f1 + bf1_first;
-
-                        for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++) {
-                            size_t bf2 = f2 + bf2_first;
-
-                            for (size_t f3 = 0; f3 < obs.at(s3).size(); f3++, idx++) {
-                                size_t bf3 = f3 + bf3_first;
-
-                                for (size_t c = 0; c < nat; c++) for (size_t d = 0; d < 3; d++) {
-                                    double val = 0;
-
-                                    if (atom1 == c) val += res.at(d + 0)[idx];
-                                    if (atom2 == c) val += res.at(d + 3)[idx];
-                                    if (atom3 == c) val += res.at(d + 6)[idx];
-
-                                    I[(3 * c + d) * nbf * nbf * naux + bf2 * nbf * naux + bf3 * naux + bf1] = val;
-                                    I[(3 * c + d) * nbf * nbf * naux + bf3 * nbf * naux + bf2 * naux + bf1] = val;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Evaluates generalized Hartree-Fock two-electron energy gradient contributions.
-    void twoelec_gradient_ghf(double *G, const double *P, double exch_factor, libint2::Engine &engine, const BasisSet &obs, const std::vector<Atom> &atoms, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
-
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
-
-        std::vector<Engine> engines(nthreads, engine);
-
-        size_t nbf = obs   .nbf(); auto sh2bf = obs  .shell2bf(     );
-        size_t nat = atoms.size(); auto sh2at = obs.shell2atom(atoms);
-
-        size_t nsp = 2 * nbf; std::vector<double> P_tot(nbf * nbf, 0);
-
-        std::vector<double> P_aa(nbf * nbf, 0);
-        std::vector<double> P_bb(nbf * nbf, 0);
-        std::vector<double> P_ab(nbf * nbf, 0);
-        std::vector<double> P_ba(nbf * nbf, 0);
-
-        for (size_t i = 0; i < nbf; i++) {
-            for (size_t j = 0; j < nbf; j++) {
-                double aa = P[(i + 0 * nbf) * nsp + (j + 0 * nbf)];
-                double bb = P[(i + 1 * nbf) * nsp + (j + 1 * nbf)];
-                double ab = P[(i + 0 * nbf) * nsp + (j + 1 * nbf)];
-                double ba = P[(i + 1 * nbf) * nsp + (j + 0 * nbf)];
-
-                P_aa[i * nbf + j] = aa;
-                P_bb[i * nbf + j] = bb;
-                P_ab[i * nbf + j] = ab;
-                P_ba[i * nbf + j] = ba;
-
-                P_tot[i * nbf + j] = aa + bb;
-            }
-        }
-
-        std::vector<double> G_threads(nthreads * nat * 3, 0);
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < obs.size(); s1++) {
-            auto bf1_first = sh2bf.at(s1); size_t atom1 = sh2at[s1];
-
-            for (size_t s2 = s1; s2 < obs.size(); s2++) {
-                auto bf2_first = sh2bf.at(s2); size_t atom2 = sh2at[s2];
-
-                for (size_t s3 = s1; s3 < obs.size(); s3++) {
-                    auto bf3_first = sh2bf.at(s3); size_t atom3 = sh2at[s3];
-
-                    for (size_t s4 = (s1 == s3 ? s2 : s3); s4 < obs.size(); s4++) {
-                        int id = omp_get_thread_num(); int idx = 0; auto bf4_first = sh2bf.at(s4); size_t atom4 = sh2at[s4];
-
-                        engines.at(id).compute(obs.at(s1), obs.at(s2), obs.at(s3), obs.at(s4));
-
-                        const auto& res = engines.at(id).results();
-
-                        if (res.at(0) == nullptr) continue;
-
-                        for (size_t f1 = 0; f1 < obs.at(s1).size(); f1++) {
-                            size_t bf1 = f1 + bf1_first;
-
-                            for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++) {
-                                size_t bf2 = f2 + bf2_first;
-
-                                for (size_t f3 = 0; f3 < obs.at(s3).size(); f3++) {
-                                    size_t bf3 = f3 + bf3_first;
-
-                                    for (size_t f4 = 0; f4 < obs.at(s4).size(); f4++, idx++) {
-                                        size_t bf4 = f4 + bf4_first;
-
-                                        if (s1 == s2 && bf1 > bf2) continue;
-                                        if (s3 == s4 && bf3 > bf4) continue;
-
-                                        if (s1 == s3 && s2 == s4 && (bf1 > bf3 || (bf1 == bf3 && bf2 > bf4))) continue;
-
-                                        double total_D = 0;
-
-                                        auto add_D = [&](size_t u, size_t v, size_t w, size_t x) {
-                                            double coul = 0.5 * P_tot[u * nbf + w] * P_tot[v * nbf + x];
-
-                                            double ec1 = P_aa[u * nbf + v] * P_aa[w * nbf + x];
-                                            double ec2 = P_bb[u * nbf + v] * P_bb[w * nbf + x];
-                                            double ec3 = P_ab[u * nbf + v] * P_ab[w * nbf + x];
-                                            double ec4 = P_ba[u * nbf + v] * P_ba[w * nbf + x];
-
-                                            double exch = ec1 + ec2 + ec3 + ec4;
-
-                                            total_D += coul - 0.5 * exch_factor * exch;
-                                        };
-
-                                        add_D(bf1, bf3, bf2, bf4);
-
-                                        if (bf3 != bf4) {
-                                            add_D(bf1, bf4, bf2, bf3);
-                                        }
-
-                                        if (bf1 != bf2) {
-                                            add_D(bf2, bf3, bf1, bf4);
-                                        }
-
-                                        if (bf1 != bf2 && bf3 != bf4) {
-                                            add_D(bf2, bf4, bf1, bf3);
-                                        }
-
-                                        if (!(bf1 == bf3 && bf2 == bf4) && !(bf1 == bf4 && bf2 == bf3)) {
-                                            add_D(bf3, bf1, bf4, bf2);
-
-                                            if (bf3 != bf4) {
-                                                add_D(bf4, bf1, bf3, bf2);
-                                            }
-
-                                            if (bf1 != bf2) {
-                                                add_D(bf3, bf2, bf4, bf1);
-                                            }
-
-                                            if (bf1 != bf2 && bf3 != bf4) {
-                                                add_D(bf4, bf2, bf3, bf1);
-                                            }
-                                        }
-
-                                        if (std::abs(total_D) < 1e-15) continue;
-
-                                        for (size_t d = 0; d < 3; d++) {
-                                            G_threads[id * nat * 3 + atom1 * 3 + d] += res.at(d + 0)[idx] * total_D;
-                                            G_threads[id * nat * 3 + atom2 * 3 + d] += res.at(d + 3)[idx] * total_D;
-                                            G_threads[id * nat * 3 + atom3 * 3 + d] += res.at(d + 6)[idx] * total_D;
-                                            G_threads[id * nat * 3 + atom4 * 3 + d] += res.at(d + 9)[idx] * total_D;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        for (size_t t = 0; t < nthreads; t++) {
-            for (size_t idx = 0; idx < nat * 3; idx++) {
-                G[idx] += G_threads[t * nat * 3 + idx];
-            }
-        }
-    }
-
-    /// Evaluates restricted Hartree-Fock two-electron energy gradient contributions.
-    void twoelec_gradient_rhf(double *G, const double *P, double exch_factor, libint2::Engine &engine, const BasisSet &obs, const std::vector<Atom> &atoms, size_t nthreads) {
-        nthreads = std::max<size_t>(1, nthreads);
-
-        #ifndef _OPENMP
-        nthreads = 1;
-        #endif
-
-        std::vector<Engine> engines(nthreads, engine);
-
-        size_t nbf = obs   .nbf(); auto sh2bf = obs  .shell2bf(     );
-        size_t nat = atoms.size(); auto sh2at = obs.shell2atom(atoms);
-
-        std::vector<double> G_threads(nthreads * nat * 3, 0);
-
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
-        #endif
-        for (size_t s1 = 0; s1 < obs.size(); s1++) {
-            auto bf1_first = sh2bf.at(s1); size_t atom1 = sh2at[s1];
-
-            for (size_t s2 = s1; s2 < obs.size(); s2++) {
-                auto bf2_first = sh2bf.at(s2); size_t atom2 = sh2at[s2];
-
-                for (size_t s3 = s1; s3 < obs.size(); s3++) {
-                    auto bf3_first = sh2bf.at(s3); size_t atom3 = sh2at[s3];
-
-                    for (size_t s4 = (s1 == s3 ? s2 : s3); s4 < obs.size(); s4++) {
-                        int id = omp_get_thread_num(); int idx = 0; auto bf4_first = sh2bf.at(s4); size_t atom4 = sh2at[s4];
-
-                        engines.at(id).compute(obs.at(s1), obs.at(s2), obs.at(s3), obs.at(s4));
-
-                        const auto& res = engines.at(id).results();
-
-                        if (res.at(0) == nullptr) continue;
-
-                        for (size_t f1 = 0; f1 < obs.at(s1).size(); f1++) {
-                            size_t bf1 = f1 + bf1_first;
-
-                            for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++) {
-                                size_t bf2 = f2 + bf2_first;
-
-                                for (size_t f3 = 0; f3 < obs.at(s3).size(); f3++) {
-                                    size_t bf3 = f3 + bf3_first;
-
-                                    for (size_t f4 = 0; f4 < obs.at(s4).size(); f4++, idx++) {
-                                        size_t bf4 = f4 + bf4_first;
-
-                                        if (s1 == s2 && bf1 > bf2) continue;
-                                        if (s3 == s4 && bf3 > bf4) continue;
-
-                                        if (s1 == s3 && s2 == s4 && (bf1 > bf3 || (bf1 == bf3 && bf2 > bf4))) continue;
-
-                                        double total_D = 0;
-
-                                        auto add_D = [&](size_t u, size_t v, size_t w, size_t x) {
-                                            total_D += 0.5 * P[u * nbf + w] * P[v * nbf + x] - 0.5 * exch_factor * P[u * nbf + v] * P[w * nbf + x];
-                                        };
-
-                                        add_D(bf1, bf3, bf2, bf4);
-
-                                        if (bf3 != bf4) {
-                                            add_D(bf1, bf4, bf2, bf3);
-                                        }
-
-                                        if (bf1 != bf2) {
-                                            add_D(bf2, bf3, bf1, bf4);
-                                        }
-
-                                        if (bf1 != bf2 && bf3 != bf4) {
-                                            add_D(bf2, bf4, bf1, bf3);
-                                        }
-
-                                        if (!(bf1 == bf3 && bf2 == bf4) && !(bf1 == bf4 && bf2 == bf3)) {
-                                            add_D(bf3, bf1, bf4, bf2);
-
-                                            if (bf3 != bf4) {
-                                                add_D(bf4, bf1, bf3, bf2);
-                                            }
-
-                                            if (bf1 != bf2) {
-                                                add_D(bf3, bf2, bf4, bf1);
-                                            }
-
-                                            if (bf1 != bf2 && bf3 != bf4) {
-                                                add_D(bf4, bf2, bf3, bf1);
-                                            }
-                                        }
-
-                                        if (std::abs(total_D) < 1e-15) continue;
-
-                                        for (size_t d = 0; d < 3; d++) {
-                                            G_threads[id * nat * 3 + atom1 * 3 + d] += res.at(d + 0)[idx] * total_D;
-                                            G_threads[id * nat * 3 + atom2 * 3 + d] += res.at(d + 3)[idx] * total_D;
-                                            G_threads[id * nat * 3 + atom3 * 3 + d] += res.at(d + 6)[idx] * total_D;
-                                            G_threads[id * nat * 3 + atom4 * 3 + d] += res.at(d + 9)[idx] * total_D;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        for (size_t t = 0; t < nthreads; t++) {
-            for (size_t idx = 0; idx < nat * 3; idx++) {
-                G[idx] += G_threads[t * nat * 3 + idx];
-            }
-        }
-    }
-
-    /// Computes the generalized Hartree-Fock two-electron energy gradient with respect to nuclear coordinates.
-    void libint_coulomb_gradient_ghf(double *G, const double *P, double exch_factor, SystemData *sys, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
-
-        Engine engine(Operator::coulomb, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
-
-        twoelec_gradient_ghf(G, P, exch_factor, engine, sys->obs, sys->atoms, nthreads); libint2::finalize();
-    }
-
-    /// Computes the restricted Hartree-Fock two-electron energy gradient with respect to nuclear coordinates.
-    void libint_coulomb_gradient_rhf(double *G, const double *P, double exch_factor, SystemData *sys, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
-
-        Engine engine(Operator::coulomb, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
-
-        twoelec_gradient_rhf(G, P, exch_factor, engine, sys->obs, sys->atoms, nthreads); libint2::finalize();
-    }
-
-    /// Computes first geometric derivatives of four-center two-electron Coulomb repulsion integrals.
-    void libint_coulomb_deriv(double *I, SystemData *sys, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
-
-        Engine engine(Operator::coulomb, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
-
-        twoelec_deriv(I, engine, sys->obs, sys->atoms, nthreads); libint2::finalize();
-    }
-
-    /// Computes first geometric derivatives of two-center two-electron Coulomb metric integrals.
+    /// Computes first nuclear derivatives of the two-center Coulomb metric integrals.
     void libint_coulomb_2c_deriv(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
+        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis)); size_t n = aux.nbf(), nat = sys->atoms.size();
 
-        BasisSet aux(sys->atoms, load_basis(aux_basis));
+        auto sh2at = shell_atoms(aux, sys->atoms);
 
         Engine engine(Operator::coulomb, aux.max_nprim(), aux.max_l(), 1, 1e-14, default_params(Operator::coulomb), BraKet::xs_xs);
 
-        twoelec_2c_deriv(I, engine, aux, sys->atoms, nthreads); libint2::finalize();
+        for_each_pair(aux, aux, true, engine, nthreads, [&](const auto &res, size_t s1, size_t s2, size_t p, size_t q, size_t idx) {
+            size_t at[2] = { sh2at[s1], sh2at[s2] };
+
+            for (size_t c = 0; c < nat; c++) for (size_t d = 0; d < 3; d++) {
+                I[(3 * c + d) * n * n + p * n + q] = I[(3 * c + d) * n * n + q * n + p] = center_derivative(res, at, 2, c, d, idx);
+            }
+        });
     }
 
-    /// Computes first geometric derivatives of three-center two-electron Coulomb integrals.
+    /// Computes three-center Coulomb integrals (pq|P) over orbital and auxiliary bases with the aux index fastest.
+    void libint_coulomb_3c(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) {
+        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis)); const BasisSet &obs = sys->obs;
+
+        size_t n = obs.nbf(), naux = aux.nbf(); auto aux_bf = aux.shell2bf();
+
+        size_t max_prim = std::max(obs.max_nprim(), aux.max_nprim()); int max_l = std::max(obs.max_l(), aux.max_l());
+
+        Engine engine(Operator::coulomb, max_prim, max_l, 0, 1e-14, default_params(Operator::coulomb), BraKet::xx_xs);
+
+        std::vector<Engine> engines(thread_count(nthreads), engine); auto obs_bf = obs.shell2bf();
+
+        #ifdef _OPENMP
+        #pragma omp parallel for schedule(dynamic) num_threads(engines.size())
+        #endif
+        for (size_t s1 = 0; s1 < obs.size(); s1++) for (size_t s2 = s1; s2 < obs.size(); s2++) for (size_t s3 = 0; s3 < aux.size(); s3++) {
+            auto &eng = engines.at(omp_get_thread_num()); eng.compute(obs.at(s1), obs.at(s2), aux.at(s3));
+
+            const auto &res = eng.results(); size_t idx = 0;
+
+            if (res.at(0) == nullptr) continue;
+
+            for (size_t f1 = 0; f1 < obs.at(s1).size(); f1++) for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++) {
+                for (size_t f3 = 0; f3 < aux.at(s3).size(); f3++, idx++) {
+                    size_t p = obs_bf[s1] + f1, q = obs_bf[s2] + f2, P = aux_bf[s3] + f3;
+
+                    I[(p * n + q) * naux + P] = I[(q * n + p) * naux + P] = res[0][idx];
+                }
+            }
+        }
+    }
+
+    /// Computes first nuclear derivatives of the three-center Coulomb integrals with the aux index fastest.
     void libint_coulomb_3c_deriv(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
+        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis)); const BasisSet &obs = sys->obs;
 
-        BasisSet aux(sys->atoms, load_basis(aux_basis));
+        size_t n = obs.nbf(), naux = aux.nbf(), nat = sys->atoms.size();
 
-        size_t max_prim = std::max(sys->obs.max_nprim(), aux.max_nprim());
-        size_t max_l    = std::max(sys->obs.max_l(    ), aux.max_l(    ));
+        auto obs_bf = obs.shell2bf(), aux_bf = aux.shell2bf();
 
-        Engine engine(Operator::coulomb, max_prim, max_l, 1, 1e-14,
-                      default_params(Operator::coulomb), BraKet::xs_xx);
+        auto obs_at = shell_atoms(obs, sys->atoms), aux_at = shell_atoms(aux, sys->atoms);
 
-        twoelec_3c_deriv(I, engine, sys->obs, aux, sys->atoms, nthreads); libint2::finalize();
+        size_t max_prim = std::max(obs.max_nprim(), aux.max_nprim()); int max_l = std::max(obs.max_l(), aux.max_l());
+
+        Engine engine(Operator::coulomb, max_prim, max_l, 1, 1e-14, default_params(Operator::coulomb), BraKet::xs_xx);
+
+        std::vector<Engine> engines(thread_count(nthreads), engine);
+
+        #ifdef _OPENMP
+        #pragma omp parallel for schedule(dynamic) num_threads(engines.size())
+        #endif
+        for (size_t s1 = 0; s1 < aux.size(); s1++) for (size_t s2 = 0; s2 < obs.size(); s2++) for (size_t s3 = s2; s3 < obs.size(); s3++) {
+            auto &eng = engines.at(omp_get_thread_num()); eng.compute(aux.at(s1), obs.at(s2), obs.at(s3));
+
+            const auto &res = eng.results(); size_t idx = 0, at[3] = { aux_at[s1], obs_at[s2], obs_at[s3] };
+
+            if (res.at(0) == nullptr) continue;
+
+            for (size_t f1 = 0; f1 < aux.at(s1).size(); f1++) for (size_t f2 = 0; f2 < obs.at(s2).size(); f2++) {
+                for (size_t f3 = 0; f3 < obs.at(s3).size(); f3++, idx++) {
+                    size_t P = aux_bf[s1] + f1, p = obs_bf[s2] + f2, q = obs_bf[s3] + f3;
+
+                    for (size_t c = 0; c < nat; c++) for (size_t d = 0; d < 3; d++) {
+                        double val = center_derivative(res, at, 3, c, d, idx);
+
+                        double *Ic = I + (3 * c + d) * n * n * naux;
+
+                        Ic[(p * n + q) * naux + P] = Ic[(q * n + p) * naux + P] = val;
+                    }
+                }
+            }
+        }
     }
+}
 
-    /// Computes first geometric derivatives of one-electron kinetic energy integrals.
-    void libint_kinetic_deriv(double *I, SystemData *sys, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
+/// Evaluates contracted basis functions at a point with gradients (ORDER >= 1) and Laplacians (ORDER == 2).
+template <int ORDER>
+static void evaluate_basis(double *phi, double *dx_out, double *dy_out, double *dz_out, double *lapl_out, double x, double y, double z, SystemData *sys) {
+    using libint2::solidharmonics::SolidHarmonicsCoefficients;
 
-        Engine engine(Operator::kinetic, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
+    size_t bf = 0; int max_l = sys->obs.max_l(); size_t max_ncart = (max_l + 1) * (max_l + 2) / 2;
 
-        oneelec_deriv(I, engine, sys->obs, sys->atoms, nthreads); libint2::finalize();
-    }
+    thread_local std::vector<double> px, py, pz, vals[5];
 
-    /// Computes first geometric derivatives of one-electron overlap integrals.
-    void libint_overlap_deriv(double *I, SystemData *sys, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
+    px.resize(max_l + 1); py.resize(max_l + 1); pz.resize(max_l + 1);
 
-        Engine engine(Operator::overlap, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
+    for (auto &v : vals) v.resize(max_ncart);
 
-        oneelec_deriv(I, engine, sys->obs, sys->atoms, nthreads); libint2::finalize();
-    }
+    double *out[5] = { phi, dx_out, dy_out, dz_out, lapl_out };
 
-    /// Computes first geometric derivatives of one-electron nuclear attraction integrals.
-    void libint_nuclear_deriv(double *I, SystemData *sys, size_t nthreads) {
-        if (!sys) return; libint2::initialize();
+    for (const auto &shell : sys->obs) {
+        double d[3] = { x - shell.O[0], y - shell.O[1], z - shell.O[2] }, r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
 
-        Engine engine(Operator::nuclear, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
+        for (const auto &contr : shell.contr) {
+            int L = contr.l; double S = 0, Sa = 0, Saa = 0;
 
-        engine.set_params(make_point_charges(sys->atoms));
+            for (size_t j = 0; j < shell.alpha.size(); j++) {
+                double term = contr.coeff[j] * std::exp(-shell.alpha[j] * r2);
 
-        oneelec_deriv(I, engine, sys->obs, sys->atoms, nthreads); libint2::finalize();
+                S += term; Sa += term * shell.alpha[j]; Saa += term * shell.alpha[j] * shell.alpha[j];
+            }
+
+            px[0] = py[0] = pz[0] = 1;
+
+            for (int j = 1; j <= L; j++) { px[j] = px[j - 1] * d[0]; py[j] = py[j - 1] * d[1]; pz[j] = pz[j - 1] * d[2]; }
+
+            for (int i = L, c = 0; i >= 0; i--) for (int k = L - i; k >= 0; k--, c++) {
+                int l = L - i - k; double X = px[i] * py[k] * pz[l];
+
+                vals[0][c] = S * X;
+
+                if (ORDER >= 1) {
+                    vals[1][c] = -2 * d[0] * Sa * X + (i > 0 ? S * i * px[i - 1] * py[k] * pz[l] : 0);
+                    vals[2][c] = -2 * d[1] * Sa * X + (k > 0 ? S * k * px[i] * py[k - 1] * pz[l] : 0);
+                    vals[3][c] = -2 * d[2] * Sa * X + (l > 0 ? S * l * px[i] * py[k] * pz[l - 1] : 0);
+                }
+
+                if (ORDER >= 2) {
+                    double lapl_X = (i >= 2 ? i * (i - 1) * px[i - 2] * py[k] * pz[l] : 0);
+
+                    lapl_X += (k >= 2 ? k * (k - 1) * px[i] * py[k - 2] * pz[l] : 0);
+                    lapl_X += (l >= 2 ? l * (l - 1) * px[i] * py[k] * pz[l - 2] : 0);
+
+                    vals[4][c] = (-6 * Sa + 4 * r2 * Saa) * X - 4 * L * Sa * X + S * lapl_X;
+                }
+            }
+
+            int nout = ORDER == 0 ? 1 : (ORDER == 1 ? 4 : 5), nfn = contr.pure ? 2 * L + 1 : (L + 1) * (L + 2) / 2;
+
+            for (int j = 0; j < nfn; j++, bf++) for (int q = 0; q < nout; q++) {
+                if (!contr.pure) { out[q][bf] = vals[q][j]; continue; }
+
+                const auto &coefs = SolidHarmonicsCoefficients<double>::instance(L); double val = 0;
+
+                for (unsigned int k = 0; k < coefs.nnz(j); k++) val += coefs.row_values(j)[k] * vals[q][coefs.row_idx(j)[k]];
+
+                out[q][bf] = val;
+            }
+        }
     }
 }
 
@@ -1425,72 +741,17 @@ extern "C" {
 
     /// Evaluates molecular orbital basis function amplitudes at a Cartesian spatial coordinate.
     void libint_evaluate_basis_v(double *phi, double x, double y, double z, SystemData *sys) {
-        if (!sys) return;
+        if (sys) evaluate_basis<0>(phi, nullptr, nullptr, nullptr, nullptr, x, y, z, sys);
+    }
 
-        size_t bf_idx = 0; int max_nprim = sys->obs.max_nprim();
+    /// Evaluates basis function amplitudes and spatial gradient components at a Cartesian coordinate.
+    void libint_evaluate_basis_vg(double *phi, double *dphi_dx, double *dphi_dy, double *dphi_dz, double x, double y, double z, SystemData *sys) {
+        if (sys) evaluate_basis<1>(phi, dphi_dx, dphi_dy, dphi_dz, nullptr, x, y, z, sys);
+    }
 
-        thread_local std::vector<double> px, py, pz;
-
-        px.resize(sys->obs.max_l() + 1);
-        py.resize(sys->obs.max_l() + 1);
-        pz.resize(sys->obs.max_l() + 1);
-
-        int max_ncart = (sys->obs.max_l() + 1) * (sys->obs.max_l() + 2) / 2;
-
-        thread_local std::vector<double> exp_vals, crt_vals;
-
-        exp_vals.resize(max_nprim);
-        crt_vals.resize(max_ncart);
-
-        for (const auto& shell : sys->obs) {
-            double dx = x - shell.O[0];
-            double dy = y - shell.O[1];
-            double dz = z - shell.O[2];
-
-            double r2 = dx * dx + dy * dy + dz * dz;
-
-            for (size_t i = 0; i < shell.alpha.size(); i++) {
-                exp_vals[i] = std::exp(-shell.alpha[i] * r2);
-            }
-
-            for (size_t i = 0; i < shell.contr.size(); i++) {
-                int L = shell.contr[i].l; double sum = 0;
-
-                for (size_t j = 0; j < shell.alpha.size(); j++) {
-                    sum += shell.contr[i].coeff[j] * exp_vals[j];
-                }
-
-                px[0] = 1; py[0] = 1; pz[0] = 1;
-
-                for (int j = 1; j <= L; j++) {
-                    px[j] = px[j - 1] * dx;
-                    py[j] = py[j - 1] * dy;
-                    pz[j] = pz[j - 1] * dz;
-                }
-
-                for (int j = L, c = 0; j >= 0; j--) for (int k = L - j; k >= 0; k--) {
-                    crt_vals[c++] = sum * px[j] * py[k] * pz[L - j - k];
-                }
-
-                if (shell.contr[i].pure) {
-                    const auto& coefs = SolidHarmonicsCoefficients<double>::instance(L);
-
-                    for (int j = 0; j < 2 * L + 1; j++) {
-                        double val = 0;
-
-                        for (unsigned int k = 0; k < coefs.nnz(j); k++) {
-                            val += coefs.row_values(j)[k] * crt_vals[coefs.row_idx(j)[k]];
-                        }
-
-                        phi[bf_idx++] = val;
-                    }
-                }
-
-                else for (int j = 0; j < (L + 1) * (L + 2) / 2; j++) {
-                    phi[bf_idx++] = crt_vals[j];
-                }
-            }
-        }
+    /// Evaluates basis function amplitudes, spatial gradients, and Laplacian values at a point.
+    void libint_evaluate_basis_vgl(double *phi, double *dphi_dx, double *dphi_dy, double *dphi_dz, double *lapl_phi, double x, double y, double z, SystemData *sys) {
+        if (sys) evaluate_basis<2>(phi, dphi_dx, dphi_dy, dphi_dz, lapl_phi, x, y, z, sys);
     }
 
     /// Evaluates contracted basis functions on a YZ grid plane by factorizing primitive Gaussians into tabulated x, y, z exponentials.
@@ -1596,230 +857,6 @@ extern "C" {
                     }
 
                     bf_idx += static_cast<size_t>(nbf_c);
-                }
-            }
-        }
-    }
-
-    /// Evaluates basis function amplitudes and spatial gradient components at a Cartesian coordinate.
-    void libint_evaluate_basis_vg(double *phi, double *dphi_dx, double *dphi_dy, double *dphi_dz, double x, double y, double z, SystemData *sys) {
-        if (!sys) return;
-
-        size_t bf_idx = 0; int max_nprim = sys->obs.max_nprim();
-
-        thread_local std::vector<double> px, py, pz;
-
-        px.resize(sys->obs.max_l() + 1);
-        py.resize(sys->obs.max_l() + 1);
-        pz.resize(sys->obs.max_l() + 1);
-
-        int max_ncart = (sys->obs.max_l() + 1) * (sys->obs.max_l() + 2) / 2;
-
-        thread_local std::vector<double> exp_vals, crt_vals, crt_dx, crt_dy, crt_dz;
-
-        exp_vals.resize(max_nprim);
-        crt_vals.resize(max_ncart);
-
-        crt_dx.resize(max_ncart);
-        crt_dy.resize(max_ncart);
-        crt_dz.resize(max_ncart);
-
-        for (const auto& shell : sys->obs) {
-            double dx = x - shell.O[0];
-            double dy = y - shell.O[1];
-            double dz = z - shell.O[2];
-
-            double r2 = dx * dx + dy * dy + dz * dz;
-
-            for (size_t j = 0; j < shell.alpha.size(); j++) {
-                exp_vals[j] = std::exp(-shell.alpha[j] * r2);
-            }
-
-            for (size_t i = 0; i < shell.contr.size(); i++) {
-                int L = shell.contr[i].l; double sum = 0; double sum_alpha = 0;
-
-                for (size_t j = 0; j < shell.alpha.size(); j++) {
-                    double term = shell.contr[i].coeff[j] * exp_vals[j];
-
-                    sum += term; sum_alpha += term * shell.alpha[j];
-                }
-
-                double dS_dx = -2 * dx * sum_alpha;
-                double dS_dy = -2 * dy * sum_alpha;
-                double dS_dz = -2 * dz * sum_alpha;
-
-                px[0] = 1; py[0] = 1; pz[0] = 1;
-
-                for (int j = 1; j <= L; j++) {
-                    px[j] = px[j - 1] * dx;
-                    py[j] = py[j - 1] * dy;
-                    pz[j] = pz[j - 1] * dz;
-                }
-
-                for (int j = L, c = 0; j >= 0; j--) for (int k = L - j; k >= 0; k--) {
-                    int l = L - j - k; double S_px_py_pz = px[j] * py[k] * pz[l];
-
-                    crt_vals[c] = sum * S_px_py_pz;
-
-                    crt_dx[c  ] = dS_dx * S_px_py_pz + (j > 0 ? sum * j * px[j - 1] * py[k] * pz[l] : 0);
-                    crt_dy[c  ] = dS_dy * S_px_py_pz + (k > 0 ? sum * px[j] * k * py[k - 1] * pz[l] : 0);
-                    crt_dz[c++] = dS_dz * S_px_py_pz + (l > 0 ? sum * px[j] * py[k] * l * pz[l - 1] : 0);
-                }
-
-                if (shell.contr[i].pure) {
-                    const auto& coefs = SolidHarmonicsCoefficients<double>::instance(L);
-
-                    for (int j = 0; j < 2 * L + 1; j++) {
-                        double val = 0; double val_x = 0; double val_y = 0; double val_z = 0;
-
-                        for (unsigned int k = 0; k < coefs.nnz(j); k++) {
-                            double coef = coefs.row_values(j)[k];
-
-                            val += coef * crt_vals[coefs.row_idx(j)[k]];
-
-                            val_x += coef * crt_dx[coefs.row_idx(j)[k]];
-                            val_y += coef * crt_dy[coefs.row_idx(j)[k]];
-                            val_z += coef * crt_dz[coefs.row_idx(j)[k]];
-                        }
-
-                        phi[bf_idx] = val;
-
-                        dphi_dx[bf_idx  ] = val_x;
-                        dphi_dy[bf_idx  ] = val_y;
-                        dphi_dz[bf_idx++] = val_z;
-                    }
-                }
-
-                else {
-                    for (int j = 0; j < (L + 1) * (L + 2) / 2; j++) {
-                        phi[bf_idx] = crt_vals[j];
-
-                        dphi_dx[bf_idx  ] = crt_dx[j];
-                        dphi_dy[bf_idx  ] = crt_dy[j];
-                        dphi_dz[bf_idx++] = crt_dz[j];
-                    }
-                }
-            }
-        }
-    }
-
-    /// Evaluates basis function amplitudes, spatial gradients, and Laplacian values at a point.
-    void libint_evaluate_basis_vgl(double *phi, double *dphi_dx, double *dphi_dy, double *dphi_dz, double *lapl_phi, double x, double y, double z, SystemData *sys) {
-        if (!sys) return;
-
-        size_t bf_idx = 0; int max_nprim = sys->obs.max_nprim();
-
-        thread_local std::vector<double> px, py, pz;
-
-        px.resize(sys->obs.max_l() + 1);
-        py.resize(sys->obs.max_l() + 1);
-        pz.resize(sys->obs.max_l() + 1);
-
-        int max_ncart = (sys->obs.max_l() + 1) * (sys->obs.max_l() + 2) / 2;
-
-        thread_local std::vector<double> exp_vals, crt_vals, crt_dx, crt_dy, crt_dz, crt_lapl;
-
-        exp_vals.resize(max_nprim);
-        crt_vals.resize(max_ncart);
-
-        crt_dx.resize(max_ncart);
-        crt_dy.resize(max_ncart);
-        crt_dz.resize(max_ncart);
-
-        crt_lapl.resize(max_ncart);
-
-        for (const auto& shell : sys->obs) {
-            double dx = x - shell.O[0];
-            double dy = y - shell.O[1];
-            double dz = z - shell.O[2];
-
-            double r2 = dx * dx + dy * dy + dz * dz;
-
-            for (size_t j = 0; j < shell.alpha.size(); j++) {
-                exp_vals[j] = std::exp(-shell.alpha[j] * r2);
-            }
-
-            for (size_t i = 0; i < shell.contr.size(); i++) {
-                int L = shell.contr[i].l; double sum = 0; double sum_alpha = 0; double sum_alpha2 = 0;
-
-                for (size_t j = 0; j < shell.alpha.size(); j++) {
-                    double term = shell.contr[i].coeff[j] * exp_vals[j];
-
-                    double t1 = term * shell.alpha[j]; double t2 = t1 * shell.alpha[j];
-
-                    sum += term; sum_alpha += t1; sum_alpha2 += t2;
-                }
-
-                double dS_dx = -2 * dx * sum_alpha;
-                double dS_dy = -2 * dy * sum_alpha;
-                double dS_dz = -2 * dz * sum_alpha;
-
-                double lapl_S = -6 * sum_alpha + 4 * r2 * sum_alpha2;
-
-                px[0] = 1; py[0] = 1; pz[0] = 1;
-
-                for (int j = 1; j <= L; j++) {
-                    px[j] = px[j - 1] * dx;
-                    py[j] = py[j - 1] * dy;
-                    pz[j] = pz[j - 1] * dz;
-                }
-
-                for (int j = L, c = 0; j >= 0; j--) for (int k = L - j; k >= 0; k--) {
-                    int l = L - j - k; double S_px_py_pz = px[j] * py[k] * pz[l];
-
-                    crt_vals[c] = sum * S_px_py_pz;
-
-                    crt_dx[c] = dS_dx * S_px_py_pz + (j > 0 ? sum * j * px[j - 1] * py[k] * pz[l] : 0);
-                    crt_dy[c] = dS_dy * S_px_py_pz + (k > 0 ? sum * px[j] * k * py[k - 1] * pz[l] : 0);
-                    crt_dz[c] = dS_dz * S_px_py_pz + (l > 0 ? sum * px[j] * py[k] * l * pz[l - 1] : 0);
-
-                    double grad_S_dot_grad_X = -2 * L * sum_alpha * S_px_py_pz; double lapl_X = 0;
-
-                    if (j >= 2) lapl_X += j * (j - 1) * px[j - 2] * py[k] * pz[l];
-                    if (k >= 2) lapl_X += k * (k - 1) * px[j] * py[k - 2] * pz[l];
-                    if (l >= 2) lapl_X += l * (l - 1) * px[j] * py[k] * pz[l - 2];
-
-                    crt_lapl[c++] = lapl_S * S_px_py_pz + 2 * grad_S_dot_grad_X + sum * lapl_X;
-                }
-
-                if (shell.contr[i].pure) {
-                    const auto& coefs = SolidHarmonicsCoefficients<double>::instance(L);
-
-                    for (int j = 0; j < 2 * L + 1; j++) {
-                        double val = 0; double val_x = 0; double val_y = 0; double val_z = 0; double val_lapl = 0;
-
-                        for (unsigned int k = 0; k < coefs.nnz(j); k++) {
-                            double coef = coefs.row_values(j)[k];
-
-                            val += coef * crt_vals[coefs.row_idx(j)[k]];
-
-                            val_x += coef * crt_dx[coefs.row_idx(j)[k]];
-                            val_y += coef * crt_dy[coefs.row_idx(j)[k]];
-                            val_z += coef * crt_dz[coefs.row_idx(j)[k]];
-
-                            val_lapl += coef * crt_lapl[coefs.row_idx(j)[k]];
-                        }
-
-                        phi[bf_idx] = val;
-
-                        dphi_dx[bf_idx] = val_x;
-                        dphi_dy[bf_idx] = val_y;
-                        dphi_dz[bf_idx] = val_z;
-
-                        lapl_phi[bf_idx++] = val_lapl;
-                    }
-                }
-
-                else {
-                    for (int j = 0; j < (L + 1) * (L + 2) / 2; j++) {
-                        phi[bf_idx] = crt_vals[j];
-
-                        dphi_dx[bf_idx  ] = crt_dx[j];
-                        dphi_dy[bf_idx  ] = crt_dy[j];
-                        dphi_dz[bf_idx  ] = crt_dz[j];
-
-                        lapl_phi[bf_idx++] = crt_lapl[j];
-                    }
                 }
             }
         }

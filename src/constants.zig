@@ -22,6 +22,7 @@ pub const CM2AU = (1e2 * h * c) / Eh; // CM^-1 TO HARTREE
 pub const CM2EV = (1e2 * h * c) / e; // CM^-1 TO EV
 pub const EV2AU = e / Eh; // EV TO ATOMIC UNIT OF ENERGY
 
+/// Maps element symbols to their atomic numbers.
 pub const AN2SM = std.StaticStringMap(i32).initComptime(.{
     // zig fmt: off
     .{ "H",   1 },
@@ -119,6 +120,7 @@ pub const AN2SM = std.StaticStringMap(i32).initComptime(.{
     // zig fmt: on
 });
 
+/// Maps element symbols to the atomic masses of their most abundant isotopes in atomic mass units.
 pub const AN2M = std.StaticStringMap(f64).initComptime(.{
     // zig fmt: off
     .{ "H",    1.007825 },
@@ -216,7 +218,7 @@ pub const AN2M = std.StaticStringMap(f64).initComptime(.{
     // zig fmt: on
 });
 
-/// Returns the isotope-averaged atomic mass of an element based on its atomic number.
+/// Returns the mass of the most abundant isotope of an element based on its atomic number.
 pub fn getMass(comptime T: type, atomic_number: i32) !T {
     if (std.mem.indexOfScalar(i32, AN2SM.kvs.values[0..AN2SM.kvs.len], atomic_number)) |i| {
         return AN2M.get(AN2SM.kvs.keys[i]) orelse return error.InvalidAtomicNumber;

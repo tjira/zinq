@@ -3,7 +3,6 @@
 const std = @import("std");
 
 const Allocator = std.mem.Allocator;
-const Complex = std.math.Complex;
 
 const Matrix = @import("tensor.zig").Matrix;
 const Vector = @import("tensor.zig").Vector;
@@ -54,66 +53,6 @@ pub fn Ensemble(comptime T: type) type {
             self.s.deinit(gpa);
 
             gpa.free(self.m);
-        }
-
-        /// Calculates the average classical kinetic energy of the ensemble trajectories.
-        pub fn ekin(self: @This()) T {
-            var sum: T = 0;
-
-            for (0..self.p.nrow()) |i| for (0..self.p.ncol()) |j| {
-                sum += self.p.at(i, j) * self.p.at(i, j) / (2 * self.m[j]);
-            };
-
-            return sum / @as(T, @floatFromInt(self.p.nrow()));
-        }
-
-        /// Computes the mean momentum vector averaged over all trajectories in the ensemble.
-        pub fn mom(self: @This(), gpa: Allocator) !Vector(T) {
-            var value = try Vector(T).initZero(self.p.ncol(), gpa);
-
-            for (0..self.p.nrow()) |i| for (0..self.p.ncol()) |j| {
-                value.ptr(j).* += self.p.at(i, j);
-            };
-
-            value.divs(@floatFromInt(self.p.nrow()));
-
-            return value;
-        }
-
-        /// Computes the population fraction of trajectories occupying each electronic state.
-        pub fn pop(self: @This(), nstate: usize, coefs: ?Matrix(Complex(T)), gpa: Allocator) !Vector(T) {
-            var value = try Vector(T).initZero(nstate, gpa);
-
-            if (coefs) |coef| {
-                for (0..coef.nrow()) |i| for (0..nstate) |k| {
-                    value.ptr(k).* += coef.at(i, k).squaredMagnitude();
-                };
-
-                value.divs(@floatFromInt(self.r.nrow()));
-            }
-
-            if (coefs == null) {
-                for (0..self.s.length()) |i| {
-                    value.ptr(self.s.at(i)).* += 1;
-                }
-
-                value.divs(@floatFromInt(self.s.length()));
-            }
-
-            return value;
-        }
-
-        /// Computes the mean position vector averaged over all trajectories in the ensemble.
-        pub fn pos(self: @This(), gpa: Allocator) !Vector(T) {
-            var value = try Vector(T).initZero(self.r.ncol(), gpa);
-
-            for (0..self.r.nrow()) |i| for (0..self.r.ncol()) |j| {
-                value.ptr(j).* += self.r.at(i, j);
-            };
-
-            value.divs(@floatFromInt(self.r.nrow()));
-
-            return value;
         }
 
         /// Projects out overall angular momentum and rotational velocities from the ensemble.
@@ -226,26 +165,6 @@ pub fn Ensemble(comptime T: type) type {
             sampleGaussianCoordinates(T, &self.r, ic.position, default_pos, gamma, random);
 
             sampleMomenta(T, &self.p, ic.momentum, self.m, temperature, gamma, random);
-        }
-
-        /// Computes the ensemble-averaged electronic state coefficient magnitudes for nonadiabatic dynamics.
-        pub fn stateCoef(self: @This(), nstate: usize, coefs: Matrix(Complex(T)), gpa: Allocator) !Vector(T) {
-            var value = try Vector(T).initZero(nstate, gpa);
-
-            for (0..coefs.nrow()) |i| for (0..nstate) |k| {
-                value.ptr(k).* += coefs.at(i, k).squaredMagnitude();
-            };
-
-            value.divs(@floatFromInt(self.r.nrow()));
-
-            return value;
-        }
-
-        /// Calculates the instantaneous kinetic temperature of the ensemble in Kelvin.
-        pub fn temp(self: @This()) T {
-            if (self.ndof == 0) return 0;
-
-            return (2 * self.ekin() / @as(T, @floatFromInt(self.ndof))) * AU2K;
         }
 
         /// Diagonalizes the inertia tensor and projects angular momentum to obtain angular velocity.

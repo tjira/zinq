@@ -9,8 +9,9 @@ const Allocator = std.mem.Allocator;
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Tensor = @import("tensor.zig").Tensor;
-const validation = @import("validation.zig");
+const Stopwatch = @import("read_write.zig").Stopwatch;
 
+const checkInvalidInput = @import("validation.zig").checkInvalidInput;
 const contractMetric = @import("density_fitting.zig").contractMetric;
 const invertMetric = @import("density_fitting.zig").invertMetric;
 const printMatrix = @import("read_write.zig").printMatrix;
@@ -145,504 +146,200 @@ pub fn Result(comptime T: type) type {
     };
 }
 
+/// Maps each calculate/log/write flag name to its result field, output label, and whether it is written flattened.
+const integral_table = [_]struct { name: []const u8, field: []const u8, label: []const u8, flat: bool = false }{
+    .{ .name = "overlap", .field = "S", .label = "OVERLAP INTEGRALS" },
+    .{ .name = "kinetic", .field = "K", .label = "KINETIC INTEGRALS" },
+    .{ .name = "nuclear", .field = "V", .label = "NUCLEAR INTEGRALS" },
+    .{ .name = "hamiltonian", .field = "H", .label = "HMATRIX INTEGRALS" },
+    .{ .name = "coulomb", .field = "g", .label = "COULOMB INTEGRALS" },
+    .{ .name = "coulomb_2c", .field = "J", .label = "COULOMB 2-CENTER INTEGRALS" },
+    .{ .name = "coulomb_3c", .field = "I", .label = "COULOMB 3-CENTER INTEGRALS" },
+    .{ .name = "coulomb_ri", .field = "B", .label = "FITTING INTEGRALS" },
+    .{ .name = "overlap_d1", .field = "dS", .label = "OVERLAP DERIVATIVE INTEGRALS", .flat = true },
+    .{ .name = "kinetic_d1", .field = "dK", .label = "KINETIC DERIVATIVE INTEGRALS", .flat = true },
+    .{ .name = "nuclear_d1", .field = "dV", .label = "NUCLEAR DERIVATIVE INTEGRALS", .flat = true },
+    .{ .name = "hamiltonian_d1", .field = "dH", .label = "HMATRIX DERIVATIVE INTEGRALS" },
+    .{ .name = "coulomb_d1", .field = "dg", .label = "COULOMB DERIVATIVE INTEGRALS" },
+    .{ .name = "coulomb_2c_d1", .field = "dJ", .label = "COULOMB 2-CENTER DERIVATIVE INTEGRALS" },
+    .{ .name = "coulomb_3c_d1", .field = "dI", .label = "COULOMB 3-CENTER DERIVATIVE INTEGRALS" },
+    .{ .name = "coulomb_ri_d1", .field = "dI", .label = "FITTING DERIVATIVE INTEGRALS" },
+};
+
 /// Computes molecular integrals and nuclear derivatives from a geometry file and basis set path.
 pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator) !Result(T) {
-    try validation.checkInvalidInput(opt);
+    try checkInvalidInput(opt);
 
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
-
-    var timer = std.Io.Timestamp.now(io, .real);
+    var sw = Stopwatch.init(io, log);
 
     var sys = try MolecularSystem(T).init(io, opt.system, opt.basis, opt.charge, opt.multiplicity, gpa);
     defer sys.deinit(gpa);
 
-    if (log) try printf(io, "\nSYSTEM INITIALIZATION: {f}\n", .{timer.untilNow(io, .real)});
+    try sw.lap("\nSYSTEM INITIALIZATION: ");
 
     return try runFromSystem(T, io, opt, sys, log, gpa);
 }
 
 /// Evaluates molecular integrals and gradients directly on an initialized molecular system.
 pub fn runFromSystem(comptime T: type, io: std.Io, opt: Options, sys: MolecularSystem(T), log: bool, gpa: Allocator) !Result(T) {
-    try validation.checkInvalidInput(opt);
+    try checkInvalidInput(opt);
 
     cblas.openblas_set_num_threads(@intCast(opt.nthreads));
 
     var ints: Result(T) = .{ .sys = try sys.clone(gpa) };
     errdefer ints.deinit(gpa);
 
-    const any_calc = blk: {
-        inline for (@typeInfo(@TypeOf(opt.calculate)).@"struct".field_names) |f| {
-            if (@field(opt.calculate, f)) break :blk true;
-        }
+    const c, const gen, const nt = .{ opt.calculate, opt.generalized, opt.nthreads };
 
-        break :blk false;
-    };
+    if (log and anyField(c, false)) try printf(io, "\n", .{});
 
-    if (log and any_calc) try std.Io.File.stdout().writeStreamingAll(io, "\n");
+    var sw = Stopwatch.init(io, log);
 
-    var timer = std.Io.Timestamp.now(io, .real);
+    if (c.overlap) ints.S = try sys.oneElectron(.overlap, gen, nt, gpa);
 
-    if (opt.calculate.overlap) {
-        ints.S = if (opt.generalized) try sys.overlapSpin(opt.nthreads, gpa) else try sys.overlap(opt.nthreads, gpa);
+    if (c.overlap) try sw.lap("OVERLAP INTEGRALS: ");
 
-        if (log) try printf(io, "OVERLAP INTEGRALS: {f}\n", .{timer.untilNow(io, .real)});
-    }
+    if (c.kinetic or c.hamiltonian) ints.K = try sys.oneElectron(.kinetic, gen, nt, gpa);
 
-    timer = std.Io.Timestamp.now(io, .real);
+    if (c.kinetic or c.hamiltonian) try sw.lap("KINETIC INTEGRALS: ");
 
-    if (opt.calculate.kinetic or opt.calculate.hamiltonian) {
-        ints.K = if (opt.generalized) try sys.kineticSpin(opt.nthreads, gpa) else try sys.kinetic(opt.nthreads, gpa);
+    if (c.nuclear or c.hamiltonian) ints.V = try sys.oneElectron(.nuclear, gen, nt, gpa);
 
-        if (log) try printf(io, "KINETIC INTEGRALS: {f}\n", .{timer.untilNow(io, .real)});
-    }
+    if (c.nuclear or c.hamiltonian) try sw.lap("NUCLEAR INTEGRALS: ");
 
-    timer = std.Io.Timestamp.now(io, .real);
+    if (c.coulomb) ints.g = try sys.coulomb(gen, nt, gpa);
 
-    if (opt.calculate.nuclear or opt.calculate.hamiltonian) {
-        ints.V = if (opt.generalized) try sys.nuclearSpin(opt.nthreads, gpa) else try sys.nuclear(opt.nthreads, gpa);
+    if (c.coulomb) try sw.lap("COULOMB INTEGRALS: ");
 
-        if (log) try printf(io, "NUCLEAR INTEGRALS: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.calculate.coulomb) {
-        ints.g = if (opt.generalized) try sys.coulombSpin(opt.nthreads, gpa) else try sys.coulomb(opt.nthreads, gpa);
-
-        if (log) try printf(io, "COULOMB INTEGRALS: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    const needs_aux = opt.calculate.coulomb_2c or opt.calculate.coulomb_3c or opt.calculate.coulomb_ri;
-
-    if (needs_aux) {
+    if (c.coulomb_2c or c.coulomb_3c or c.coulomb_ri) {
         const aux = opt.aux_basis orelse return error.AuxiliaryBasisNotSpecified;
 
-        if (opt.calculate.coulomb_2c) {
-            timer = std.Io.Timestamp.now(io, .real);
+        if (c.coulomb_2c or c.coulomb_ri) ints.J = try sys.coulomb2c(aux, nt, gpa);
 
-            ints.J = try sys.coulomb2c(aux, opt.nthreads, gpa);
+        if (c.coulomb_2c) try sw.lap("COULOMB 2C MATRIX: ");
 
-            if (log) try printf(io, "COULOMB 2C MATRIX: {f}\n", .{timer.untilNow(io, .real)});
-        }
+        if (c.coulomb_3c or c.coulomb_ri) ints.I = try sys.coulomb3c(aux, nt, gpa);
 
-        if (opt.calculate.coulomb_3c) {
-            timer = std.Io.Timestamp.now(io, .real);
+        if (c.coulomb_3c) try sw.lap("COULOMB 3C TENSOR: ");
 
-            ints.I = try sys.coulomb3c(aux, opt.nthreads, gpa);
+        if (c.coulomb_ri) {
+            ints.J_inv_half = try invertMetric(T, ints.J.?, gpa);
 
-            if (log) try printf(io, "COULOMB 3C TENSOR: {f}\n", .{timer.untilNow(io, .real)});
-        }
+            ints.B = try Tensor(T, 3).initZero(ints.I.?.shape, gpa);
 
-        if (opt.calculate.coulomb_ri) {
-            timer = std.Io.Timestamp.now(io, .real);
+            contractMetric(T, &ints.B.?, ints.I.?, ints.J_inv_half.?);
 
-            if (ints.J == null) ints.J = try sys.coulomb2c(aux, opt.nthreads, gpa);
+            if (!c.coulomb_3c and !c.coulomb_ri_d1) {
+                ints.I.?.deinit(gpa);
 
-            if (ints.J_inv_half == null) {
-                ints.J_inv_half = try invertMetric(T, ints.J.?, gpa);
+                ints.I = null;
             }
 
-            var I_local: ?Tensor(T, 3) = null;
-            defer if (I_local) |*it| it.deinit(gpa);
-
-            const I_ref = if (ints.I) |it| it else blk: {
-                if (opt.calculate.coulomb_ri_d1 or opt.calculate.coulomb_3c) {
-                    ints.I = try sys.coulomb3c(aux, opt.nthreads, gpa);
-
-                    break :blk ints.I.?;
-                }
-
-                I_local = try sys.coulomb3c(aux, opt.nthreads, gpa);
-
-                break :blk I_local.?;
-            };
-
-            ints.B = try Tensor(T, 3).initZero(I_ref.shape, gpa);
-
-            contractMetric(T, &ints.B.?, I_ref, ints.J_inv_half.?);
-
-            if (log) try printf(io, "FITTING INTEGRALS: {f}\n", .{timer.untilNow(io, .real)});
+            try sw.lap("FITTING INTEGRALS: ");
         }
     }
 
-    if (opt.calculate.hamiltonian) {
-        ints.H = try Matrix(T).init(ints.K.?.nrow(), ints.K.?.ncol(), gpa);
+    if (c.hamiltonian) ints.H = try sumIntegrals(Matrix(T), ints.K.?, ints.V.?, gpa);
 
-        for (0..ints.H.?.nrow()) |i| for (0..ints.H.?.ncol()) |j| {
-            ints.H.?.ptr(i, j).* = ints.K.?.at(i, j) + ints.V.?.at(i, j);
-        };
-    }
+    if (log and anyField(c, true)) try printf(io, "\n", .{});
 
-    const any_deriv_calc = blk: {
-        inline for (@typeInfo(@TypeOf(opt.calculate)).@"struct".field_names) |f| {
-            if (comptime std.mem.endsWith(u8, f, "_d1")) {
-                if (@field(opt.calculate, f)) break :blk true;
-            }
-        }
+    sw.reset();
 
-        break :blk false;
-    };
+    if (c.overlap_d1) ints.dS = try sys.oneElectronD1(.overlap, gen, nt, gpa);
 
-    if (log and any_deriv_calc) try std.Io.File.stdout().writeStreamingAll(io, "\n");
+    if (c.overlap_d1) try sw.lap("OVERLAP INTEGRALS DERIVATIVE: ");
 
-    timer = std.Io.Timestamp.now(io, .real);
+    if (c.kinetic_d1 or c.hamiltonian_d1) ints.dK = try sys.oneElectronD1(.kinetic, gen, nt, gpa);
 
-    if (opt.calculate.overlap_d1) {
-        if (opt.generalized) {
-            ints.dS = try sys.overlapD1Spin(opt.nthreads, gpa);
-        }
+    if (c.kinetic_d1 or c.hamiltonian_d1) try sw.lap("KINETIC INTEGRALS DERIVATIVE: ");
 
-        if (!opt.generalized) {
-            ints.dS = try sys.overlapD1(opt.nthreads, gpa);
-        }
+    if (c.nuclear_d1 or c.hamiltonian_d1) ints.dV = try sys.oneElectronD1(.nuclear, gen, nt, gpa);
 
-        if (log) try printf(io, "OVERLAP INTEGRALS DERIVATIVE: {f}\n", .{timer.untilNow(io, .real)});
-    }
+    if (c.nuclear_d1 or c.hamiltonian_d1) try sw.lap("NUCLEAR INTEGRALS DERIVATIVE: ");
 
-    timer = std.Io.Timestamp.now(io, .real);
+    if (c.coulomb_d1) ints.dg = try sys.coulombD1(gen, nt, gpa);
 
-    if (opt.calculate.kinetic_d1 or opt.calculate.hamiltonian_d1) {
-        if (opt.generalized) {
-            ints.dK = try sys.kineticD1Spin(opt.nthreads, gpa);
-        }
+    if (c.coulomb_d1) try sw.lap("COULOMB INTEGRALS DERIVATIVE: ");
 
-        if (!opt.generalized) {
-            ints.dK = try sys.kineticD1(opt.nthreads, gpa);
-        }
-
-        if (log) try printf(io, "KINETIC INTEGRALS DERIVATIVE: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.calculate.nuclear_d1 or opt.calculate.hamiltonian_d1) {
-        if (opt.generalized) {
-            ints.dV = try sys.nuclearD1Spin(opt.nthreads, gpa);
-        }
-
-        if (!opt.generalized) {
-            ints.dV = try sys.nuclearD1(opt.nthreads, gpa);
-        }
-
-        if (log) try printf(io, "NUCLEAR INTEGRALS DERIVATIVE: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.calculate.coulomb_d1) {
-        if (opt.generalized) {
-            ints.dg = try sys.coulombD1Spin(opt.nthreads, gpa);
-        }
-
-        if (!opt.generalized) {
-            ints.dg = try sys.coulombD1(opt.nthreads, gpa);
-        }
-
-        if (log) try printf(io, "COULOMB INTEGRALS DERIVATIVE: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    const needs_aux_d1 = opt.calculate.coulomb_2c_d1 or opt.calculate.coulomb_3c_d1 or opt.calculate.coulomb_ri_d1;
-
-    if (needs_aux_d1) {
+    if (c.coulomb_2c_d1 or c.coulomb_3c_d1 or c.coulomb_ri_d1) {
         const aux = opt.aux_basis orelse return error.AuxiliaryBasisNotSpecified;
 
-        if (opt.calculate.coulomb_2c_d1) {
-            timer = std.Io.Timestamp.now(io, .real);
+        if (c.coulomb_2c_d1 or c.coulomb_ri_d1) ints.dJ = try sys.coulomb2cD1(aux, nt, gpa);
 
-            ints.dJ = try sys.coulomb2cD1(aux, opt.nthreads, gpa);
+        if (c.coulomb_2c_d1) try sw.lap("COULOMB 2C DERIVATIVE TENSOR: ");
 
-            if (log) try printf(io, "COULOMB 2C DERIVATIVE TENSOR: {f}\n", .{timer.untilNow(io, .real)});
-        }
+        if (c.coulomb_3c_d1 or c.coulomb_ri_d1) ints.dI = try sys.coulomb3cD1(aux, nt, gpa);
 
-        if (opt.calculate.coulomb_3c_d1) {
-            timer = std.Io.Timestamp.now(io, .real);
+        if (c.coulomb_3c_d1) try sw.lap("COULOMB 3C DERIVATIVE TENSOR: ");
 
-            ints.dI = try sys.coulomb3cD1(aux, opt.nthreads, gpa);
+        if (c.coulomb_ri_d1 and ints.I == null) ints.I = try sys.coulomb3c(aux, nt, gpa);
 
-            if (log) try printf(io, "COULOMB 3C DERIVATIVE TENSOR: {f}\n", .{timer.untilNow(io, .real)});
-        }
-
-        if (opt.calculate.coulomb_ri_d1) {
-            timer = std.Io.Timestamp.now(io, .real);
-
-            if (ints.dJ == null) ints.dJ = try sys.coulomb2cD1(aux, opt.nthreads, gpa);
-            if (ints.dI == null) ints.dI = try sys.coulomb3cD1(aux, opt.nthreads, gpa);
-
-            if (ints.I == null) ints.I = try sys.coulomb3c(aux, opt.nthreads, gpa);
-
-            if (log) try printf(io, "FITTING INTEGRALS DERIVATIVE: {f}\n", .{timer.untilNow(io, .real)});
-        }
+        if (c.coulomb_ri_d1) try sw.lap("FITTING INTEGRALS DERIVATIVE: ");
     }
 
-    if (opt.calculate.hamiltonian_d1) {
-        ints.dH = try Tensor(T, 3).init(ints.dK.?.shape, gpa);
+    if (c.hamiltonian_d1) ints.dH = try sumIntegrals(Tensor(T, 3), ints.dK.?, ints.dV.?, gpa);
 
-        for (0..ints.dH.?.shape[0]) |k| for (0..ints.dH.?.shape[1]) |i| for (0..ints.dH.?.shape[2]) |j| {
-            ints.dH.?.ptr(.{ k, i, j }).* = ints.dK.?.at(.{ k, i, j }) + ints.dV.?.at(.{ k, i, j });
-        };
-    }
-
-    try printIntegrals(T, io, opt, ints);
-
-    try writeIntegralsToFiles(T, io, opt, ints, log);
+    try exportIntegrals(T, io, opt, ints, log);
 
     return ints;
 }
 
-/// Prints requested molecular integral matrices and derivative tensors to standard output.
-fn printIntegrals(comptime T: type, io: std.Io, opt: Options, ints: Result(T)) !void {
-    if (opt.log.overlap) {
-        try printf(io, "\nOVERLAP INTEGRALS:\n", .{});
+/// Returns true if any boolean or optional field of a flag struct is set, restricted to derivative or value fields.
+fn anyField(flags: anytype, comptime derivative: bool) bool {
+    inline for (@typeInfo(@TypeOf(flags)).@"struct".field_names) |f| {
+        const val = @field(flags, f);
 
-        try printMatrix(T, io, ints.S orelse return error.OverlapMatrixNotCalculated);
+        const set = if (@TypeOf(val) == bool) val else val != null;
+
+        if (comptime std.mem.endsWith(u8, f, "_d1") == derivative) if (set) return true;
     }
 
-    if (opt.log.kinetic) {
-        try printf(io, "\nKINETIC INTEGRALS:\n", .{});
+    return false;
+}
 
-        try printMatrix(T, io, ints.K orelse return error.KineticMatrixNotCalculated);
-    }
+/// Prints and writes every requested integral according to the shared integral table.
+fn exportIntegrals(comptime T: type, io: std.Io, opt: Options, ints: Result(T), log: bool) !void {
+    inline for (integral_table) |entry| if (@field(opt.log, entry.name)) {
+        const val = @field(ints, entry.field) orelse return notCalculated(entry.name);
 
-    if (opt.log.nuclear) {
-        try printf(io, "\nNUCLEAR INTEGRALS:\n", .{});
+        try printf(io, "\n" ++ entry.label ++ ":\n", .{});
 
-        try printMatrix(T, io, ints.V orelse return error.NuclearMatrixNotCalculated);
-    }
+        if (comptime @TypeOf(val) == Matrix(T)) try printMatrix(T, io, val) else try printTensor(T, val.shape.len, io, val);
+    };
 
-    if (opt.log.coulomb) {
-        try printf(io, "\nCOULOMB INTEGRALS:\n", .{});
+    inline for (.{ false, true }) |derivative| {
+        if (log and anyField(opt.write, derivative)) try printf(io, "\n", .{});
 
-        try printTensor(T, 4, io, ints.g orelse return error.CoulombMatrixNotCalculated);
-    }
+        var sw = Stopwatch.init(io, log);
 
-    if (opt.log.coulomb_2c) {
-        try printf(io, "\nCOULOMB 2-CENTER INTEGRALS:\n", .{});
+        inline for (integral_table) |entry| if (comptime std.mem.endsWith(u8, entry.name, "_d1") == derivative) {
+            if (@field(opt.write, entry.name)) |fname| {
+                const val = @field(ints, entry.field) orelse return notCalculated(entry.name);
 
-        try printMatrix(T, io, ints.J orelse return error.CoulombMatrixNotCalculated);
-    }
+                if (comptime @TypeOf(val) == Matrix(T)) try writeMatrix(T, io, fname, val);
 
-    if (opt.log.coulomb_3c) {
-        try printf(io, "\nCOULOMB 3-CENTER INTEGRALS:\n", .{});
+                if (comptime @TypeOf(val) != Matrix(T)) {
+                    if (entry.flat) try writeMatrix(T, io, fname, val.asMatrix()) else try writeTensor(T, val.shape.len, io, fname, val);
+                }
 
-        try printTensor(T, 3, io, ints.I orelse return error.DensityFittingIntegralsNotCalculated);
-    }
-
-    if (opt.log.coulomb_ri) {
-        try printf(io, "\nFITTING INTEGRALS:\n", .{});
-
-        try printTensor(T, 3, io, ints.B orelse return error.DensityFittingIntegralsNotCalculated);
-    }
-
-    if (opt.log.hamiltonian) {
-        try printf(io, "\nHMATRIX INTEGRALS:\n", .{});
-
-        try printMatrix(T, io, ints.H orelse return error.HamiltonianNotCalculated);
-    }
-
-    if (opt.log.overlap_d1) {
-        try printf(io, "\nOVERLAP DERIVATIVE INTEGRALS:\n", .{});
-
-        try printTensor(T, 3, io, ints.dS orelse return error.OverlapDerivativeMatrixNotCalculated);
-    }
-
-    if (opt.log.kinetic_d1) {
-        try printf(io, "\nKINETIC DERIVATIVE INTEGRALS:\n", .{});
-
-        try printTensor(T, 3, io, ints.dK orelse return error.KineticDerivativeMatrixNotCalculated);
-    }
-
-    if (opt.log.nuclear_d1) {
-        try printf(io, "\nNUCLEAR DERIVATIVE INTEGRALS:\n", .{});
-
-        try printTensor(T, 3, io, ints.dV orelse return error.NuclearDerivativeMatrixNotCalculated);
-    }
-
-    if (opt.log.coulomb_d1) {
-        try printf(io, "\nCOULOMB DERIVATIVE INTEGRALS:\n", .{});
-
-        try printTensor(T, 5, io, ints.dg orelse return error.CoulombDerivativeMatrixNotCalculated);
-    }
-
-    if (opt.log.coulomb_2c_d1) {
-        try printf(io, "\nCOULOMB 2-CENTER DERIVATIVE INTEGRALS:\n", .{});
-
-        try printTensor(T, 3, io, ints.dJ orelse return error.CoulombDerivativeMatrixNotCalculated);
-    }
-
-    if (opt.log.coulomb_3c_d1) {
-        try printf(io, "\nCOULOMB 3-CENTER DERIVATIVE INTEGRALS:\n", .{});
-
-        try printTensor(T, 4, io, ints.dI orelse return error.DensityFittingDerivativeIntegralsNotCalculated);
-    }
-
-    if (opt.log.coulomb_ri_d1) {
-        try printf(io, "\nCOULOMB 2-CENTER DERIVATIVE INTEGRALS:\n", .{});
-
-        try printTensor(T, 3, io, ints.dJ orelse return error.CoulombDerivativeMatrixNotCalculated);
-
-        try printf(io, "\nCOULOMB 3-CENTER DERIVATIVE INTEGRALS:\n", .{});
-
-        try printTensor(T, 4, io, ints.dI orelse return error.DensityFittingDerivativeIntegralsNotCalculated);
-    }
-
-    if (opt.log.hamiltonian_d1) {
-        try printf(io, "\nHMATRIX DERIVATIVE INTEGRALS:\n", .{});
-
-        try printTensor(T, 3, io, ints.dH orelse return error.HamiltonianDerivativeNotCalculated);
+                try sw.lap(entry.label ++ " WRITING: ");
+            }
+        };
     }
 }
 
-/// Exports calculated molecular integral and derivative tensors to target files specified in options.
-fn writeIntegralsToFiles(comptime T: type, io: std.Io, opt: Options, ints: Result(T), log: bool) !void {
-    const any_write = blk: {
-        inline for (@typeInfo(@TypeOf(opt.write)).@"struct".field_names) |f| {
-            if (@field(opt.write, f) != null) break :blk true;
-        }
+/// Logs and returns the error raised when an integral is printed or written without having been calculated.
+fn notCalculated(comptime name: []const u8) error{IntegralNotCalculated} {
+    std.log.err("INTEGRAL '" ++ name ++ "' WAS REQUESTED FOR OUTPUT BUT NOT CALCULATED", .{});
 
-        break :blk false;
-    };
+    return error.IntegralNotCalculated;
+}
 
-    if (log and any_write) try std.Io.File.stdout().writeStreamingAll(io, "\n");
+/// Allocates the element-wise sum of two equally shaped integral containers.
+fn sumIntegrals(comptime M: type, A: M, B: M, gpa: Allocator) !M {
+    const C = try A.clone(gpa);
 
-    var timer = std.Io.Timestamp.now(io, .real);
+    for (C.data, B.data) |*c, b| c.* += b;
 
-    if (opt.write.overlap) |fname| {
-        try writeMatrix(T, io, fname, ints.S orelse return error.OverlapMatrixNotCalculated);
-
-        if (log) try printf(io, "OVERLAP INTEGRALS WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.kinetic) |fname| {
-        try writeMatrix(T, io, fname, ints.K orelse return error.KineticMatrixNotCalculated);
-
-        if (log) try printf(io, "KINETIC INTEGRALS WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.nuclear) |fname| {
-        try writeMatrix(T, io, fname, ints.V orelse return error.NuclearMatrixNotCalculated);
-
-        if (log) try printf(io, "NUCLEAR INTEGRALS WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.coulomb) |fname| {
-        try writeTensor(T, 4, io, fname, ints.g orelse return error.CoulombMatrixNotCalculated);
-
-        if (log) try printf(io, "COULOMB INTEGRALS WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.coulomb_2c) |fname| {
-        try writeMatrix(T, io, fname, ints.J orelse return error.CoulombMatrixNotCalculated);
-
-        if (log) try printf(io, "COULOMB 2C MATRIX WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.coulomb_3c) |fname| {
-        try writeTensor(T, 3, io, fname, ints.I orelse return error.DensityFittingIntegralsNotCalculated);
-
-        if (log) try printf(io, "COULOMB 3C TENSOR WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.coulomb_ri) |fname| {
-        try writeTensor(T, 3, io, fname, ints.B orelse return error.DensityFittingIntegralsNotCalculated);
-
-        if (log) try printf(io, "FITTING INTEGRALS WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    if (opt.write.hamiltonian) |fname| {
-        try writeMatrix(T, io, fname, ints.H orelse return error.HamiltonianNotCalculated);
-
-        if (log) try printf(io, "HMATRIX INTEGRALS WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    const any_deriv_write = blk: {
-        inline for (@typeInfo(@TypeOf(opt.write)).@"struct".field_names) |f| {
-            if (comptime std.mem.endsWith(u8, f, "_d1")) {
-                if (@field(opt.write, f) != null) break :blk true;
-            }
-        }
-
-        break :blk false;
-    };
-
-    if (log and any_deriv_write) try std.Io.File.stdout().writeStreamingAll(io, "\n");
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.overlap_d1) |fname| {
-        const dS = ints.dS orelse return error.OverlapDerivativeMatrixNotCalculated;
-
-        try writeMatrix(T, io, fname, dS.asMatrix());
-
-        if (log) try printf(io, "OVERLAP DERIVATIVE INTEGRALS WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.kinetic_d1) |fname| {
-        const dK = ints.dK orelse return error.KineticDerivativeMatrixNotCalculated;
-
-        try writeMatrix(T, io, fname, dK.asMatrix());
-
-        if (log) try printf(io, "KINETIC DERIVATIVE INTEGRALS WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.nuclear_d1) |fname| {
-        const dV = ints.dV orelse return error.NuclearDerivativeMatrixNotCalculated;
-
-        try writeMatrix(T, io, fname, dV.asMatrix());
-
-        if (log) try printf(io, "NUCLEAR DERIVATIVE INTEGRALS WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.coulomb_d1) |fname| {
-        try writeTensor(T, 5, io, fname, ints.dg orelse return error.CoulombDerivativeMatrixNotCalculated);
-
-        if (log) try printf(io, "COULOMB DERIVATIVE INTEGRALS WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.coulomb_2c_d1) |fname| {
-        try writeTensor(T, 3, io, fname, ints.dJ orelse return error.CoulombDerivativeMatrixNotCalculated);
-
-        if (log) try printf(io, "COULOMB 2C DERIVATIVE WRITING MATRIX: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.coulomb_3c_d1) |fname| {
-        try writeTensor(T, 4, io, fname, ints.dI orelse return error.DensityFittingDerivativeIntegralsNotCalculated);
-
-        if (log) try printf(io, "COULOMB 3C DERIVATIVE WRITING TENSOR: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
-
-    if (opt.write.coulomb_ri_d1) |fname| {
-        try writeTensor(T, 4, io, fname, ints.dI orelse return error.DensityFittingDerivativeIntegralsNotCalculated);
-
-        if (log) try printf(io, "FITTING DERIVATIVE INTEGRALS WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    if (opt.write.hamiltonian_d1) |fname| {
-        try writeTensor(T, 3, io, fname, ints.dH orelse return error.HamiltonianDerivativeNotCalculated);
-
-        if (log) try printf(io, "HMATRIX DERIVATIVE INTEGRALS WRITING: {f}\n", .{timer.untilNow(io, .real)});
-    }
+    return C;
 }

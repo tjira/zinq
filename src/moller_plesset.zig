@@ -12,13 +12,14 @@ const DualTensor = @import("dual.zig").DualTensor;
 const DualVector = @import("dual.zig").DualVector;
 const FittingDerivativeWorkspace = @import("density_fitting.zig").FittingDerivativeWorkspace;
 const FrequencyOptions = @import("frequency_analysis.zig").Options;
+const GradientOptions = @import("nuclear_derivative.zig").GradientOptions(false);
+const HessianOptions = @import("nuclear_derivative.zig").HessianOptions(false);
 const HartreeFockOptions = @import("hartree_fock.zig").Options;
 const HartreeFockResult = @import("hartree_fock.zig").Result;
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(GradientOptions);
 const ScalarDual = @import("dual.zig").ScalarDual;
-const Tensor = @import("tensor.zig").Tensor;
 const Value = @import("value.zig").Value;
 const Vector = @import("tensor.zig").Vector;
 
@@ -26,6 +27,7 @@ const ao2mo_oovv = @import("integral_transform.zig").ao2mo_oovv;
 const ao2mo_ov_3c = @import("integral_transform.zig").ao2mo_ov_3c;
 const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegrals;
 const buildHamiltonianMatrix = @import("slater_condon.zig").buildHamiltonianMatrix;
+const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
 const generateDets = @import("determinant.zig").generateDets;
 const isDual = @import("value.zig").isDual;
@@ -33,8 +35,6 @@ const isDualMatrix = @import("value.zig").isDualMatrix;
 const isDualTensor = @import("value.zig").isDualTensor;
 const printf = @import("read_write.zig").printf;
 const transformInts = @import("integral_transform.zig").transformInts;
-
-const AU2CM = @import("constants.zig").AU2CM;
 
 /// Parameters governing the Møller-Plesset perturbation theory calculation and its derivatives.
 pub const Options = struct {
@@ -47,30 +47,6 @@ pub const Options = struct {
     optimize: ?OptimizeOptions = null,
     order: u32 = 2,
     write: Write = .{},
-};
-
-/// Options for computing Moller-Plesset energy gradients analytically or numerically.
-pub const GradientOptions = union(enum) {
-    analytic: GradientAnalyticOptions,
-    numeric: GradientNumericOptions,
-};
-
-/// Tagged union specifying Moller-Plesset nuclear Hessian calculation methods.
-pub const HessianOptions = union(enum) {
-    numeric: HessianNumericOptions,
-};
-
-/// Analytical nuclear gradient evaluation settings.
-const GradientAnalyticOptions = struct {};
-
-/// Finite difference displacement settings for numerical gradient evaluation.
-const GradientNumericOptions = struct {
-    step: f64 = 1e-5,
-};
-
-/// Finite difference displacement step for numerical Hessian evaluation.
-const HessianNumericOptions = struct {
-    step: f64 = 1e-5,
 };
 
 /// Destination paths for outputting Moller-Plesset geometries, gradients, and Hessians.
@@ -97,17 +73,8 @@ pub fn Result(comptime T: type) type {
 
             gpa.free(self.energy);
 
-            for (0..self.grad.len) |i| {
-                self.grad[i].deinit(gpa);
-            }
-
-            if (self.grad.len > 0) gpa.free(self.grad);
-
-            for (0..self.hess.len) |i| {
-                self.hess[i].deinit(gpa);
-            }
-
-            if (self.hess.len > 0) gpa.free(self.hess);
+            freeMatrices(T, self.grad, gpa);
+            freeMatrices(T, self.hess, gpa);
         }
     };
 }
@@ -145,11 +112,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     var grad: []Matrix(T) = &.{};
 
-    errdefer {
-        for (0..grad.len) |k| grad[k].deinit(gpa);
-
-        if (grad.len > 0) gpa.free(grad);
-    }
+    errdefer freeMatrices(T, grad, gpa);
 
     var grads: ?[]Matrix(T) = null;
 

@@ -13,6 +13,8 @@ const CubeWrite = @import("cube.zig").CubeWrite;
 const DftPotential = @import("density_functional_theory.zig").DftPotential;
 const Diis = @import("diis.zig").Diis;
 const FrequencyOptions = @import("frequency_analysis.zig").Options;
+const GradientOptions = @import("nuclear_derivative.zig").GradientOptions(false);
+const HessianOptions = @import("nuclear_derivative.zig").HessianOptions(false);
 const Integrals = @import("molecular_integrals.zig").Result;
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularIntegralsOptions = @import("molecular_integrals.zig").Options;
@@ -28,10 +30,10 @@ const calculateTotalSpin = @import("spin_analysis.zig").calculateTotalSpin;
 const contractFock = @import("two_electron_contraction.zig").contractFock;
 const contractGradient = @import("two_electron_contraction.zig").contractGradient;
 const dot = @import("linear_algebra.zig").dot;
+const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
 const getrf = @import("linear_algebra.zig").getrf;
 const getrs = @import("linear_algebra.zig").getrs;
-const getSymbol = @import("constants.zig").getSymbol;
 const lowdin = @import("population_analysis.zig").lowdin;
 const mayer = @import("population_analysis.zig").mayer;
 const molecular_integrals_runFromSystem = @import("molecular_integrals.zig").runFromSystem;
@@ -46,9 +48,6 @@ const printf = @import("read_write.zig").printf;
 const sygvd = @import("linear_algebra.zig").sygvd;
 const wiberg = @import("population_analysis.zig").wiberg;
 const writeMatrix = @import("read_write.zig").writeMatrix;
-
-const AN2SM = @import("constants.zig").AN2SM;
-const AU2CM = @import("constants.zig").AU2CM;
 
 /// Parameters governing the self-consistent field (SCF) calculation convergence and method options.
 pub const Options = struct {
@@ -78,21 +77,10 @@ pub const Options = struct {
     write: Write = .{},
 };
 
-/// Options for computing the nuclear gradient analytically or numerically.
-pub const GradientOptions = union(enum) {
-    analytic: GradientAnalyticOptions,
-    numeric: GradientNumericOptions,
-};
-
 /// Initial guess method for the self-consistent field density matrix.
 pub const Guess = enum {
     core,
     sad,
-};
-
-/// Tagged union specifying nuclear Hessian calculation methods.
-pub const HessianOptions = union(enum) {
-    numeric: HessianNumericOptions,
 };
 
 /// Angular and radial grid point specifications for numerical DFT integration.
@@ -107,19 +95,6 @@ const DftOptions = struct {
     exchange: ?[]const u8 = null,
     exchange_correlation: ?[]const u8 = null,
     grid: DftGridOptions = .{},
-};
-
-/// Analytical nuclear gradient evaluation settings.
-const GradientAnalyticOptions = struct {};
-
-/// Finite difference displacement settings for numerical gradient evaluation.
-const GradientNumericOptions = struct {
-    step: f64 = 1e-5,
-};
-
-/// Finite difference displacement step for numerical Hessian evaluation.
-const HessianNumericOptions = struct {
-    step: f64 = 1e-5,
 };
 
 /// Convergence and iterative accelerator settings for coupled-perturbed HF response.
@@ -173,17 +148,8 @@ pub fn Result(comptime T: type) type {
 
             gpa.free(self.energy);
 
-            for (0..self.grad.len) |i| {
-                self.grad[i].deinit(gpa);
-            }
-
-            if (self.grad.len > 0) gpa.free(self.grad);
-
-            for (0..self.hess.len) |i| {
-                self.hess[i].deinit(gpa);
-            }
-
-            if (self.hess.len > 0) gpa.free(self.hess);
+            freeMatrices(T, self.grad, gpa);
+            freeMatrices(T, self.hess, gpa);
 
             if (self.dC_mo) |*dC_mo| dC_mo.deinit(gpa);
             if (self.de_mo) |*de_mo| de_mo.deinit(gpa);
@@ -215,11 +181,7 @@ pub fn calculateNuclearGradient(comptime T: type, ints: Integrals(T), ws: ScfWor
     var G = try ints.sys.nuclearRepulsionGradient(gpa);
     errdefer G.deinit(gpa);
 
-    var exch_factor: T = if (generalized) 1 else 0.5;
-
-    if (dft) |pot| {
-        exch_factor *= pot.a_x;
-    }
+    const exch_factor = exchangeFactor(T, generalized, dft);
 
     var W = try Matrix(T).init(ws.P.shape[0], ws.P.shape[0], gpa);
     defer W.deinit(gpa);
@@ -296,11 +258,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     var grad: []Matrix(T) = &.{};
 
-    errdefer {
-        for (0..grad.len) |k| grad[k].deinit(gpa);
-
-        if (grad.len > 0) gpa.free(grad);
-    }
+    errdefer freeMatrices(T, grad, gpa);
 
     const VN = try sys.nrep();
 
@@ -362,11 +320,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         }
     }
 
-    var exch_factor: T = if (opt.generalized) 1 else 0.5;
-
-    if (dft) |pot| {
-        exch_factor *= pot.a_x;
-    }
+    const exch_factor = exchangeFactor(T, opt.generalized, if (dft) |*d| d else null);
 
     var cosx_ws: ?ChainOfSpheres(T) = null;
 
@@ -445,17 +399,6 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     return result;
 }
 
-/// Evaluates the exchange-correlation potential and adds its contribution to the Fock matrix.
-fn addDftPotential(comptime T: type, F: *Matrix(T), dft: *DftPotential(T), P: Matrix(T), sys: MolecularSystem(T), gpa: Allocator) !void {
-    try dft.evaluate(sys, P, gpa);
-
-    const nbf = F.nrow();
-
-    for (0..nbf) |mu| for (0..nbf) |nu| {
-        F.ptr(mu, nu).* += dft.V_xc.at(mu, nu);
-    };
-}
-
 /// Constructs the initial density matrix and orbitals from the non-interacting one-electron core Hamiltonian.
 fn buildCoreGuess(comptime T: type, P: *Matrix(T), C: *Matrix(T), e: *Vector(T), H: Matrix(T), S: Matrix(T), B: *Matrix(T), nocc: usize, generalized: bool) !void {
     try solveRoothaanHall(T, e, C, H, S, B);
@@ -513,11 +456,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
         ws.F.ptr(mu, nu).* = ints.H.?.at(mu, nu);
     };
 
-    var exch_factor: T = if (opt.generalized) 1 else 0.5;
-
-    if (dft) |pot| {
-        exch_factor *= pot.a_x;
-    }
+    const exch_factor = exchangeFactor(T, opt.generalized, dft);
 
     if (ints.B) |B| {
         if (ws.cosx != null) {
@@ -554,7 +493,9 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
     }
 
     if (dft) |pot| {
-        try addDftPotential(T, ws.F, pot, ws.P.*, ints.sys, gpa);
+        try pot.evaluate(ws.P.*, gpa);
+
+        for (ws.F.data, pot.V_xc.data) |*f, v| f.* += v;
     }
 
     ws.F.symmetrize();
@@ -589,10 +530,10 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
 
     libint.libint_soad_density(P_min.data.ptr, sys_min.ptr);
 
-    var S_cross = try ints.sys.overlapBetween(sys_min, opt.nthreads, gpa);
+    var S_cross = try ints.sys.overlapBetween(sys_min, false, opt.nthreads, gpa);
     defer S_cross.deinit(gpa);
 
-    var S_spatial = try ints.sys.overlap(opt.nthreads, gpa);
+    var S_spatial = try ints.sys.oneElectron(.overlap, false, opt.nthreads, gpa);
     defer S_spatial.deinit(gpa);
 
     var S_copy = try S_spatial.clone(gpa);
@@ -761,22 +702,30 @@ fn exportMatrices(comptime T: type, io: std.Io, write: Write, C: Matrix(T), P: M
     }
 }
 
-/// Extracts occupied molecular orbitals from a density matrix guess by solving the generalized eigenproblem PS = SC.
+/// Returns the exact-exchange scaling of the Fock build: 1/2 for restricted densities and the hybrid fraction for DFT.
+fn exchangeFactor(comptime T: type, generalized: bool, dft: anytype) T {
+    const base: T = if (generalized) 1 else 0.5;
+
+    return if (dft) |pot| base * pot.a_x else base;
+}
+
+/// Extracts natural orbitals ordered by decreasing occupation from a density guess by solving SPS C = S C n.
 fn extractOrbitalsFromDensity(comptime T: type, C: *Matrix(T), e: *Vector(T), P: Matrix(T), S: Matrix(T), B: *Matrix(T)) !void {
-    @memcpy(B.data, S.data);
-
-    try sygvd(T, e, C, P, B);
-
     const n = C.shape[0];
 
-    for (0..n) |i| {
-        for (0..n / 2) |j| {
-            const temp = C.at(i, j);
+    gemm(T, C, P, S, 1, 0, false, false);
 
-            C.ptr(i, j).* = C.at(i, n - 1 - j);
+    gemm(T, B, S, C.*, 1, 0, false, false);
 
-            C.ptr(i, n - 1 - j).* = temp;
-        }
+    @memcpy(C.data, B.data);
+    @memcpy(B.data, S.data);
+
+    try sygvd(T, e, C, C.*, B);
+
+    for (0..n / 2) |j| {
+        std.mem.swap(T, e.ptr(j), e.ptr(n - 1 - j));
+
+        for (0..n) |i| std.mem.swap(T, C.ptr(i, j), C.ptr(i, n - 1 - j));
     }
 }
 

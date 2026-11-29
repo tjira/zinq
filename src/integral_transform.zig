@@ -24,29 +24,27 @@ pub fn ao2mo_1e(comptime T: type, A_mo: anytype, A_ao: anytype, C: anytype, gpa:
     gemm(T, A_mo, C, W, 1, 0, true, false);
 }
 
-/// Transforms two-electron repulsion integrals from atomic orbital to molecular orbital basis using BLAS.
+/// Transforms two-electron repulsion integrals from the atomic orbital basis to a (possibly truncated) molecular orbital basis.
 pub fn ao2mo_2e(comptime T: type, g_mo: anytype, g_ao: anytype, C: anytype, gpa: Allocator) !void {
-    const N = C.shape[0];
+    const N, const M = .{ C.shape[0], C.shape[1] };
 
-    std.debug.assert(g_ao.shape[1] == N);
-    std.debug.assert(g_ao.shape[2] == N);
-    std.debug.assert(g_ao.shape[3] == N);
+    std.debug.assert(g_ao.shape[1] == N and g_ao.shape[2] == N and g_ao.shape[3] == N);
 
-    std.debug.assert(C.shape[0] == N);
-    std.debug.assert(C.shape[1] == N);
-
-    var g_1mo = try @TypeOf(g_ao).init(.{ N, N, N, N }, gpa);
+    var g_1mo = try @TypeOf(g_ao).init(.{ M, N, N, N }, gpa);
     defer g_1mo.deinit(gpa);
 
-    var g_2mo = try @TypeOf(g_ao).init(.{ N, N, N, N }, gpa);
+    var g_2mo = try @TypeOf(g_ao).init(.{ M, M, N, N }, gpa);
     defer g_2mo.deinit(gpa);
+
+    var g_3mo = try @TypeOf(g_ao).init(.{ M, M, M, N }, gpa);
+    defer g_3mo.deinit(gpa);
 
     try contract(T, "mi,mlns->ilns", &g_1mo, C, g_ao, 1, 0, gpa);
 
     try contract(T, "ilns,lj->ijns", &g_2mo, g_1mo, C, 1, 0, gpa);
-    try contract(T, "ijns,na->ijas", &g_1mo, g_2mo, C, 1, 0, gpa);
+    try contract(T, "ijns,na->ijas", &g_3mo, g_2mo, C, 1, 0, gpa);
 
-    try contract(T, "ijas,sb->ijab", g_mo, g_1mo, C, 1, 0, gpa);
+    try contract(T, "ijas,sb->ijab", g_mo, g_3mo, C, 1, 0, gpa);
 }
 
 /// Transforms atomic orbital integrals to a restricted molecular orbital subset of occupied and virtual orbitals.

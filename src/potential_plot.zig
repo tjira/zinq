@@ -8,8 +8,8 @@ const Grid = @import("wavepacket.zig").Grid;
 const Matrix = @import("tensor.zig").Matrix;
 const Potential = @import("potential.zig").Potential;
 const PotentialOptions = @import("potential.zig").Options;
+const Stopwatch = @import("read_write.zig").Stopwatch;
 
-const printf = @import("read_write.zig").printf;
 const syevdBatch = @import("linear_algebra.zig").syevdBatch;
 const writeMatrixHjoin = @import("read_write.zig").writeMatrixHjoin;
 
@@ -47,7 +47,7 @@ pub fn Result(comptime T: type) type {
 
 /// Evaluates the potential on a grid, diagonalizes if adiabatic, and writes the output.
 pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator) !Result(T) {
-    var timer = std.Io.Timestamp.now(io, .real);
+    var sw = Stopwatch.init(io, log);
 
     var pot = try Potential(T).init(io, opt.potential, gpa);
     defer pot.deinit(gpa);
@@ -66,19 +66,11 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
     var C = if (opt.adiabatic) try Matrix(T).init(nrow, nstate * nstate, gpa) else null;
     defer if (opt.adiabatic) C.?.deinit(gpa);
 
-    if (log) {
-        try printf(io, "\nMATRIX ALLOCATION: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
+    try sw.lap("\nMATRIX ALLOCATION: ");
 
     try pot.evalBatch(T, &U, grid.r.?, opt.time);
 
-    if (log) {
-        try printf(io, "COMPUTE POTENTIAL: {f}\n", .{timer.untilNow(io, .real)});
-    }
-
-    timer = std.Io.Timestamp.now(io, .real);
+    try sw.lap("COMPUTE POTENTIAL: ");
 
     if (opt.adiabatic) {
         try syevdBatch(T, &W.?, &C.?, U);
@@ -89,19 +81,13 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
             U.ptr(i, j * nstate + j).* = W.?.at(i, j);
         };
 
-        if (log) {
-            try printf(io, "SOLVE EIGENVALUES: {f}\n", .{timer.untilNow(io, .real)});
-        }
+        try sw.lap("SOLVE EIGENVALUES: ");
     }
-
-    timer = std.Io.Timestamp.now(io, .real);
 
     if (opt.write.potential) |path| {
         try writeMatrixHjoin(T, io, path, grid.r.?, null, U, null);
 
-        if (log) {
-            try printf(io, "POTENTIAL WRITTEN: {f}\n", .{timer.untilNow(io, .real)});
-        }
+        try sw.lap("POTENTIAL WRITTEN: ");
     }
 
     return .{ .U = U };

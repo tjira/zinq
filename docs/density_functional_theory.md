@@ -138,7 +138,7 @@ The Generalized Gradient Approximation (GGA) forms the second rung, incorporatin
 
 The meta-GGA level forms the third rung, adding the non-interacting positive kinetic energy density $\tau(\mathbf{r})=\frac{1}{2}\sum_i^{\text{occ}}|\nabla\phi_i(\mathbf{r})|^2$ or the density Laplacian $\nabla^2\rho$ to distinguish between single-bond, metallic, and non-covalent overlapping regions, as implemented in SCAN and TPSS.
 
-Hybrid functionals occupy the fourth rung, mixing a fraction $a_{\text{x}}$ of non-local Hartree–Fock exact exchange into the functional as $E_{\text{xc}}^{\text{hybrid}}=E_{\text{xc}}^{\text{DFA}}+a_{\text{x}}\left(E_{\text{x}}^{\text{HF}}-E_{\text{x}}^{\text{DFA}}\right)$, which partially cancels the self-interaction error and substantially improves reaction barrier heights, band gaps, and thermochemical atomization energies, as in B3LYP and PBE0.
+Hybrid functionals occupy the fourth rung, mixing a fraction $a_{\text{x}}$ of non-local Hartree–Fock exact exchange into the functional as $E_{\text{xc}}^{\text{hybrid}}=E_{\text{xc}}^{\text{DFA}}+a_{\text{x}}\left(E_{\text{x}}^{\text{HF}}-E_{\text{x}}^{\text{DFA}}\right)$, which partially cancels the self-interaction error and substantially improves reaction barrier heights, band gaps, and thermochemical atomization energies, as in B3LYP and PBE0. Only global hybrids with a single exchange fraction $a_{\text{x}}$ are supported, so range-separated hybrids such as CAM-B3LYP or $\omega$B97X and functionals with VV10 nonlocal correlation are rejected when the functional is initialized.
 
 ### 6. Molecular Numerical Grid Quadrature
 

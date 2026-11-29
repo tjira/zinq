@@ -24,8 +24,7 @@ const calcSpectrum = @import("spectral_analysis.zig").calcSpectrum;
 const geru = @import("linear_algebra.zig").geru;
 const printf = @import("read_write.zig").printf;
 const writeMatrixHjoin = @import("read_write.zig").writeMatrixHjoin;
-const writeMatrixLinspace = @import("read_write.zig").writeMatrixLinspace;
-const writeMatrixLogspace = @import("read_write.zig").writeMatrixLogspace;
+const writeMatrixGrid = @import("read_write.zig").writeMatrixGrid;
 
 pub const estimateMaxJ = partial_wave.estimateMaxJ;
 pub const injectAngularFname = partial_wave.injectAngularFname;
@@ -312,35 +311,35 @@ fn History(comptime T: type) type {
             const dt, const end = .{ opt.time_step, opt.time_step * @as(T, @floatFromInt(self.index - 1)) };
 
             if (opt.write.acf) |path| {
-                try writeMatrixLinspace(Complex(T), io, path, self.acf.?.takeRows(self.index).asMatrix(), 0, end);
+                try writeMatrixGrid(Complex(T), io, path, self.acf.?.takeRows(self.index).asMatrix(), 0, end, false);
             }
 
             if (opt.write.position) |path| {
-                try writeMatrixLinspace(T, io, path, self.pos.?.takeRows(self.index), 0, end);
+                try writeMatrixGrid(T, io, path, self.pos.?.takeRows(self.index), 0, end, false);
             }
 
             if (opt.write.momentum) |path| {
-                try writeMatrixLinspace(T, io, path, self.mom.?.takeRows(self.index), 0, end);
+                try writeMatrixGrid(T, io, path, self.mom.?.takeRows(self.index), 0, end, false);
             }
 
             if (opt.write.population) |path| {
-                try writeMatrixLinspace(T, io, path, self.pop.?.takeRows(self.index), 0, end);
+                try writeMatrixGrid(T, io, path, self.pop.?.takeRows(self.index), 0, end, false);
             }
 
             if (opt.write.potential_energy) |path| {
-                try writeMatrixLinspace(T, io, path, self.epot.?.takeRows(self.index), 0, end);
+                try writeMatrixGrid(T, io, path, self.epot.?.takeRows(self.index), 0, end, false);
             }
 
             if (opt.write.kinetic_energy) |path| {
-                try writeMatrixLinspace(T, io, path, self.ekin.?.takeRows(self.index), 0, end);
+                try writeMatrixGrid(T, io, path, self.ekin.?.takeRows(self.index), 0, end, false);
             }
 
             if (opt.write.norm) |path| {
-                try writeMatrixLinspace(T, io, path, self.norm.?.takeRows(self.index), 0, end);
+                try writeMatrixGrid(T, io, path, self.norm.?.takeRows(self.index), 0, end, false);
             }
 
             if (opt.write.total_energy) |path| {
-                try writeMatrixLinspace(T, io, path, self.etot.?.takeRows(self.index), 0, end);
+                try writeMatrixGrid(T, io, path, self.etot.?.takeRows(self.index), 0, end, false);
             }
 
             if (opt.write.wavefunction) |path| {
@@ -373,13 +372,13 @@ fn History(comptime T: type) type {
                 if (spec.write.acf) |path| {
                     const pad = dt * @as(T, @floatFromInt(spec.padding));
 
-                    try writeMatrixLinspace(Complex(T), io, path, acfpd.asMatrix(), 0, end + pad);
+                    try writeMatrixGrid(Complex(T), io, path, acfpd.asMatrix(), 0, end + pad, false);
                 }
 
                 if (spec.write.spectrum) |path| {
                     const nyquist, const nt = .{ std.math.pi / dt, @as(T, @floatFromInt(sigma.length())) };
 
-                    try writeMatrixLinspace(T, io, path, sigma.asMatrix(), -nyquist, nyquist * (nt - 2) / nt);
+                    try writeMatrixGrid(T, io, path, sigma.asMatrix(), -nyquist, nyquist * (nt - 2) / nt, false);
                 }
             }
 
@@ -396,9 +395,9 @@ fn History(comptime T: type) type {
                     const e_min: T, const e_max: T = .{ @floatCast(flux_opt.e_min), @floatCast(flux_opt.e_max) };
 
                     if (flux_opt.logarithmic) {
-                        try writeMatrixLogspace(T, io, path, sigma, e_min, e_max);
+                        try writeMatrixGrid(T, io, path, sigma, e_min, e_max, true);
                     } else {
-                        try writeMatrixLinspace(T, io, path, sigma, e_min, e_max);
+                        try writeMatrixGrid(T, io, path, sigma, e_min, e_max, false);
                     }
                 }
 
@@ -725,11 +724,11 @@ fn runPartialWaves(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: A
         const e_min: T, const e_max: T = .{ @floatCast(fa.e_min), @floatCast(fa.e_max) };
 
         if (fa.logarithmic) {
-            try writeMatrixLogspace(T, io, cs, t, e_min, e_max);
+            try writeMatrixGrid(T, io, cs, t, e_min, e_max, true);
         }
 
         if (!fa.logarithmic) {
-            try writeMatrixLinspace(T, io, cs, t, e_min, e_max);
+            try writeMatrixGrid(T, io, cs, t, e_min, e_max, false);
         }
     };
 

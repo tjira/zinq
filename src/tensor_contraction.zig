@@ -7,7 +7,6 @@ const Matrix = @import("tensor.zig").Matrix;
 const gemm = @import("linear_algebra.zig").gemm;
 const isDualMatrix = @import("value.zig").isDualMatrix;
 const isDualTensor = @import("value.zig").isDualTensor;
-const primType = @import("value.zig").primType;
 
 /// Specification plan storing tensor index permutations and contraction dimensionality.
 fn ContractionPlan(comptime spec: []const u8) type {

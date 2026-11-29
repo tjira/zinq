@@ -34,7 +34,7 @@ which forces the translational and rotational frequencies to be exactly zero.
 
 ### 3. Implementation Tricks and Projector Construction
 
-To construct the projection matrix $\mathbf{P}$ in our codebase, we perform a step-by-step geometric calculation. First, we find the center of mass of the molecule and translate all the coordinates so that the center of mass lies exactly at the origin. Second, we construct the $3\times3$ inertia tensor of the molecule and diagonalize it using a symmetric eigenvalue solver to find the principal axes of rotation and the principal moments of inertia. Third, we construct the three translational and three rotational basis vectors in the $3N$-dimensional mass-weighted coordinate space. We then orthonormalize these vectors using a Gram–Schmidt procedure to build a transformation matrix $\mathbf{U}_{\text{tr}}$ containing the translation-rotation basis. Finally, the projection matrix is evaluated as
+To construct the projection matrix $\mathbf{P}$ in our codebase, we perform a step-by-step geometric calculation. First, we find the center of mass of the molecule and translate all the coordinates so that the center of mass lies exactly at the origin. Second, we construct the three translational basis vectors $\sqrt{m_i}\mathbf{e}_k$ and the three infinitesimal rotation vectors $\sqrt{m_i}(\mathbf{e}_k\times\mathbf{r}_i)$ about the Cartesian axes in the $3N$-dimensional mass-weighted coordinate space, which span the same rigid-body subspace as rotations about the principal axes. We then orthonormalize these vectors using a Gram–Schmidt procedure to build a transformation matrix $\mathbf{U}_{\text{tr}}$ containing the translation-rotation basis. Finally, the projection matrix is evaluated as
 
 $$
 P_{ij}=\delta_{ij}-\sum_kU_{\text{tr},ik}U_{\text{tr},jk}
@@ -97,7 +97,7 @@ $$
 with the linear rotational partition function defined as
 
 $$
-q_{\text{rot}}=\frac{8\pi^2I_{\text{lin}}k_BT}{h^2}
+q_{\text{rot}}=\frac{8\pi^2I_{\text{lin}}k_BT}{\sigma h^2}
 $$
 
 while for a non-linear polyatomic molecule, the rotational thermal energy is $E_{\text{rot}}=\frac{3}{2}k_BT$ and the rotational entropy is
@@ -109,10 +109,10 @@ $$
 where the non-linear rotational partition function is evaluated as
 
 $$
-q_{\text{rot}}=\sqrt{\pi}\left(\frac{8\pi^2k_BT}{h^2}\right)^{3/2}\sqrt{I_AI_BI_C}
+q_{\text{rot}}=\frac{\sqrt{\pi}}{\sigma}\left(\frac{8\pi^2k_BT}{h^2}\right)^{3/2}\sqrt{I_AI_BI_C}
 $$
 
-incorporating all three principal moments of inertia.
+incorporating all three principal moments of inertia, where the rotational symmetry number $\sigma$ (the `symmetry_number` option, for example 2 for water and 12 for methane) counts the indistinguishable orientations reached by proper rotations and defaults to 1.
 
 ### 7. Vibrational and Electronic Contributions
 

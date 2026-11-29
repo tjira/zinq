@@ -105,8 +105,12 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
         };
     }
 
+    const exact_base = [_][]const u8{ "-DNDEBUG", "-Dexprtk_disable_string_capabilities" };
+
+    const exact_flags: []const []const u8 = if (is_linux) &(.{"-fopenmp"} ++ exact_base) else &exact_base;
+
     module.addCSourceFile(.{ .file = b.path("src/libint.cpp"), .flags = flags });
-    module.addCSourceFile(.{ .file = b.path("src/exprtk.cpp"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/exprtk.cpp"), .flags = exact_flags });
 
     if (has_graphics) {
         const viewer_sources = [_][]const u8{

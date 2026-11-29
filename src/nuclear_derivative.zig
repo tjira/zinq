@@ -18,9 +18,41 @@ const getSymbol = @import("constants.zig").getSymbol;
 const mo2ms_coef = @import("integral_transform.zig").mo2ms_coef;
 const printf = @import("read_write.zig").printf;
 
+/// Options for computing nuclear gradients analytically or numerically, optionally for selected electronic states.
+pub fn GradientOptions(comptime multistate: bool) type {
+    return union(enum) {
+        analytic: if (multistate) struct { states: ?[]const u32 = null } else struct {},
+        numeric: NumericOptions(multistate),
+    };
+}
+
+/// Options for computing nuclear Hessians by finite differences, optionally for selected electronic states.
+pub fn HessianOptions(comptime multistate: bool) type {
+    return union(enum) {
+        numeric: NumericOptions(multistate),
+    };
+}
+
+/// Options for computing nonadiabatic coupling vectors between state pairs by finite differences.
+pub const NacvOptions = union(enum) {
+    numeric: struct { pairs: ?[]const [2]u32 = null, step: f64 = 1e-5 },
+};
+
+/// Finite difference displacement step, optionally restricted to selected electronic states.
+fn NumericOptions(comptime multistate: bool) type {
+    return if (multistate) struct { states: ?[]const u32 = null, step: f64 = 1e-5 } else struct { step: f64 = 1e-5 };
+}
+
 /// Execution context encapsulating molecular system geometry, IO streams, memory allocator, and logging settings.
 pub fn DerivativeContext(comptime T: type) type {
-    return struct { gpa: Allocator, io: std.Io, log: bool = false, sys: *MolecularSystem(T), Pg: ?Matrix(T) = null, C_mo: ?Matrix(T) = null };
+    return struct {
+        gpa: Allocator,
+        io: std.Io,
+        log: bool = false,
+        sys: *MolecularSystem(T),
+        Pg: ?Matrix(T) = null,
+        C_mo: ?Matrix(T) = null,
+    };
 }
 
 /// Computes nuclear gradients of electronic states using central finite differences.
@@ -253,7 +285,7 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
         if (@abs(s2_0 - s2_1) > 0.5) {
             const params = .{ s2_0, s2_1 };
 
-            std.log.err("NONADIABATIC COUPLING REQUIRES STATES WITH MATCHING SPIN MULTIPLICITY (<S^2> = '{d:.2}' VS '{d:.2}') ACROSS PAIRS", params);
+            std.log.err("NONADIABATIC COUPLING REQUIRES MATCHING SPIN (<S^2> = '{d:.2}' VS '{d:.2}') ACROSS STATE PAIRS", params);
 
             return error.InvalidInput;
         }
@@ -320,7 +352,7 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
         var res_p = try runFn(T, ctx.io, modified_opt, &sys_p, Pg, C_ref, false, ctx.gpa);
         defer res_p.deinit(ctx.gpa);
 
-        var S_as = try sys_m.overlapBetweenSpin(sys_p, nthreads, ctx.gpa);
+        var S_as = try sys_m.overlapBetween(sys_p, true, nthreads, ctx.gpa);
         defer S_as.deinit(ctx.gpa);
 
         const C_m = electronic_structure.getOrbitals(T, res_m);

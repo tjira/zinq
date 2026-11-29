@@ -8,6 +8,7 @@ const Allocator = std.mem.Allocator;
 
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
+const Stopwatch = @import("read_write.zig").Stopwatch;
 
 const gemm = @import("linear_algebra.zig").gemm;
 const printf = @import("read_write.zig").printf;
@@ -97,26 +98,26 @@ pub fn exportCubes(comptime T: type, io: std.Io, cube: CubeWrite, sys: Molecular
     if (log) try printf(io, "\n", .{});
 
     if (cube.density) |path| {
-        if (log) try printf(io, "DENSITY EXPORT: ", .{});
+        var sw = Stopwatch.init(io, log);
 
-        var timer = std.Io.Timestamp.now(io, .real);
+        try sw.begin("DENSITY EXPORT: ");
 
         var P = try foldSpinDensity(T, P_ao, sys.nbf, gpa);
         defer P.deinit(gpa);
 
         try writeCubeBatch(T, io, &.{path}, box, sys, .{ .coef = P }, nthreads, gpa);
 
-        if (log) try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
+        try sw.end();
     }
 
     if (cube.orbitals) |orb| {
-        if (log) try printf(io, "ORBITAL EXPORT: ", .{});
+        var sw = Stopwatch.init(io, log);
 
-        var timer = std.Io.Timestamp.now(io, .real);
+        try sw.begin("ORBITAL EXPORT: ");
 
         try exportOrbitalCubes(T, io, orb, box, sys, C_mo, nthreads, gpa);
 
-        if (log) try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
+        try sw.end();
     }
 }
 
