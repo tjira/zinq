@@ -162,14 +162,15 @@ struct HistorySnapshot {
 struct ViewerState {
     static constexpr size_t kMaxHistory = 100;
 
-    static constexpr float kDefaultAmbient       = 0.12f;
-    static constexpr float kDefaultDiffuse       = 0.72f;
-    static constexpr float kDefaultSpecular      = 0.24f;
-    static constexpr float kDefaultShininess     = 64.0f;
-    static constexpr float kDefaultHemiIntensity = 0.55f;
-    static constexpr float kDefaultRimIntensity  = 0.14f;
-    static constexpr float kDefaultDepthCueing   = 0.40f;
-    static constexpr float kDefaultBondBlend     = 0.52f;
+    static constexpr float kDefaultAmbient         = 0.12f;
+    static constexpr float kDefaultDiffuse         = 0.72f;
+    static constexpr float kDefaultSpecular        = 0.24f;
+    static constexpr float kDefaultShininess       = 64.0f;
+    static constexpr float kDefaultHemiIntensity   = 0.55f;
+    static constexpr float kDefaultRimIntensity    = 0.14f;
+    static constexpr float kDefaultDepthCueing     = 0.40f;
+    static constexpr float kDefaultBondBlend       = 0.52f;
+    static constexpr float kDefaultScreenshotScale = 2.00f;
 
     static constexpr vec3 kDefaultBgColor     = vec3(0.075f, 0.085f, 0.110f);
     static constexpr vec3 kDefaultLightOffset = vec3(0.450f, 0.750f, 0.150f);
@@ -192,6 +193,8 @@ struct ViewerState {
     vec3 bg_color = kDefaultBgColor;
 
     bool transparent_bg = true;
+
+    float screenshot_scale = kDefaultScreenshotScale;
 
     vec3 bond_color = kDefaultBondColor;
 
@@ -238,11 +241,16 @@ struct ViewerState {
 
     std::string active_element = "C";
 
-    /// Evaluates the perspective projection matrix using camera settings and current viewport dimensions.
-    mat4 getProjMatrix() const {
-        float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+    /// Evaluates the perspective projection matrix using camera settings and specified viewport dimensions.
+    mat4 getProjMatrix(int view_w, int view_h) const {
+        float aspect = view_h > 0 ? static_cast<float>(view_w) / static_cast<float>(view_h) : 1.0f;
 
         return camera.getProjMatrix(aspect);
+    }
+
+    /// Evaluates the perspective projection matrix using camera settings and current viewport dimensions.
+    mat4 getProjMatrix() const {
+        return getProjMatrix(width, height);
     }
 
     /// Evaluates the combined projection and view transformation matrix for the active viewport.

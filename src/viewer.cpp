@@ -173,6 +173,126 @@ struct SelectedOutline {
     float depth = 0.0f; InstanceData mask; InstanceData outline;
 };
 
+/// Bundles compiled shaders and instanced primitive meshes for scene rendering passes.
+struct RenderPipeline {
+    const Mesh& sphere; const Mesh& cylinder; const Shader& shader; const Shader& outline_shader;
+};
+
+/// Manages multisampled and resolved OpenGL offscreen framebuffers for high-resolution rasterization.
+struct OffscreenFramebuffer {
+    unsigned int msaa_fbo      = 0;
+    unsigned int msaa_color    = 0;
+    unsigned int msaa_ds       = 0;
+    unsigned int resolve_fbo   = 0;
+    unsigned int resolve_color = 0;
+    unsigned int resolve_ds    = 0;
+
+    int width  = 0;
+    int height = 0;
+
+    /// Releases offscreen OpenGL framebuffer and renderbuffer handles upon destruction.
+    ~OffscreenFramebuffer() { deinit(); }
+
+    /// Allocates multisampled and resolved framebuffer attachments for the specified pixel dimensions.
+    bool init(int target_w, int target_h) {
+        deinit();
+
+        if (target_w <= 0 || target_h <= 0) return false;
+
+        width = target_w; height = target_h;
+
+        glGenFramebuffers(1, &resolve_fbo); glBindFramebuffer(GL_FRAMEBUFFER, resolve_fbo);
+
+        glGenRenderbuffers(1, &resolve_color); glBindRenderbuffer(GL_RENDERBUFFER, resolve_color);
+
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
+
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, resolve_color);
+
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            deinit(); glBindFramebuffer(GL_FRAMEBUFFER, 0); return false;
+        }
+
+        GLint max_samples = 0; glGetIntegerv(GL_MAX_SAMPLES, &max_samples);
+
+        int samples = std::min(4, static_cast<int>(max_samples));
+
+        if (samples > 1 && !initMultisample(samples)) releaseMultisample();
+
+        if (msaa_fbo == 0) {
+            glBindFramebuffer(GL_FRAMEBUFFER, resolve_fbo);
+
+            glGenRenderbuffers(1, &resolve_ds); glBindRenderbuffer(GL_RENDERBUFFER, resolve_ds);
+
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, resolve_ds);
+
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                deinit(); glBindFramebuffer(GL_FRAMEBUFFER, 0); return false;
+            }
+        }
+
+        glBindRenderbuffer(GL_RENDERBUFFER, 0); glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+        return true;
+    }
+
+    /// Releases all allocated OpenGL framebuffer and renderbuffer objects.
+    void deinit() {
+        releaseMultisample();
+
+        if (resolve_ds)    { glDeleteRenderbuffers(1, &resolve_ds);    resolve_ds    = 0; }
+        if (resolve_color) { glDeleteRenderbuffers(1, &resolve_color); resolve_color = 0; }
+        if (resolve_fbo)   { glDeleteFramebuffers(1, &resolve_fbo);    resolve_fbo   = 0; }
+
+        width = 0; height = 0;
+    }
+
+    /// Binds the active draw framebuffer (multisampled when available, otherwise resolved).
+    void bindDrawTarget() const {
+        glBindFramebuffer(GL_FRAMEBUFFER, msaa_fbo ? msaa_fbo : resolve_fbo);
+    }
+
+    /// Resolves multisampled color data and binds the readable resolved framebuffer.
+    void resolveToReadTarget() const {
+        if (msaa_fbo != 0) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, msaa_fbo); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolve_fbo);
+
+            glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        }
+
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, resolve_fbo);
+    }
+
+private:
+    /// Allocates multisampled color and depth-stencil attachments for anti-aliased offscreen capture.
+    bool initMultisample(int samples) {
+        glGenFramebuffers(1, &msaa_fbo); glBindFramebuffer(GL_FRAMEBUFFER, msaa_fbo);
+
+        glGenRenderbuffers(1, &msaa_color); glBindRenderbuffer(GL_RENDERBUFFER, msaa_color);
+
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, width, height);
+
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, msaa_color);
+
+        glGenRenderbuffers(1, &msaa_ds); glBindRenderbuffer(GL_RENDERBUFFER, msaa_ds);
+
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH24_STENCIL8, width, height);
+
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, msaa_ds);
+
+        return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    }
+
+    /// Releases multisampled framebuffer and renderbuffer handles.
+    void releaseMultisample() {
+        if (msaa_ds)    { glDeleteRenderbuffers(1, &msaa_ds);    msaa_ds    = 0; }
+        if (msaa_color) { glDeleteRenderbuffers(1, &msaa_color); msaa_color = 0; }
+        if (msaa_fbo)   { glDeleteFramebuffers(1, &msaa_fbo);    msaa_fbo   = 0; }
+    }
+};
+
 /// Handles mouse button press and release events for camera interaction and atom selection.
 static void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods) {
     auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window));
@@ -558,13 +678,13 @@ static bool saveScreenshot(const std::string& filepath, int width, int height, b
     return true;
 }
 
-/// Uploads camera view, projection, and illumination uniforms to the shader.
-static void setUniforms(const Shader& shader, const ViewerState& state) {
+/// Uploads camera view, projection, and illumination uniforms to the shader for the given viewport dimensions.
+static void setUniforms(const Shader& shader, const ViewerState& state, int view_w, int view_h) {
     shader.use();
 
-    shader.set("u_view", state.camera.getViewMatrix());
-    shader.set("u_proj",        state.getProjMatrix());
-    shader.set("u_camera",      state.camera.getEye());
+    shader.set("u_view",        state.camera.getViewMatrix());
+    shader.set("u_proj", state.getProjMatrix(view_w, view_h));
+    shader.set("u_camera",             state.camera.getEye());
 
     vec3 f = state.camera.getForward();
     vec3 r =   state.camera.getRight();
@@ -613,7 +733,7 @@ static void setUniforms(const Shader& shader, const ViewerState& state) {
 }
 
 /// Renders highlighted outline halos around selected atoms using depth-tested and back-to-front ordered stencil passes.
-static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outline_shader, const ViewerState& state) {
+static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outline_shader, const ViewerState& state, int view_w, int view_h) {
     if (state.selected_atoms.empty()) return;
 
     const Geometry* geom = state.trajectory.currentGeometry();
@@ -657,9 +777,9 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
 
     outline_shader.use();
 
-    outline_shader.set("u_view", state.camera.getViewMatrix());
-    outline_shader.set("u_proj",        state.getProjMatrix());
-    outline_shader.set("u_outline_color", state.outline_color);
+    outline_shader.set("u_view",        state.camera.getViewMatrix());
+    outline_shader.set("u_proj", state.getProjMatrix(view_w, view_h));
+    outline_shader.set("u_outline_color",        state.outline_color);
 
     for (const auto& item : items) {
         glStencilMask(0xFF);
@@ -687,6 +807,84 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
     if (state.style == ViewStyle::Wireframe) {
         glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
     }
+}
+
+/// Executes the 3D molecular geometry, bond, and selection-outline render pass for a target viewport.
+static void renderMolecularScene(const RenderPipeline& pipe, const ViewerState& state, int view_w, int view_h) {
+    vec3 bg = state.bg_color; float alpha = state.transparent_bg ? 0.0f : 1.0f;
+
+    glClearColor(bg.x, bg.y, bg.z, alpha);
+
+    glStencilMask(0xFF);
+
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+
+    glDisable(GL_STENCIL_TEST);
+
+    glPolygonMode(GL_FRONT_AND_BACK, state.style == ViewStyle::Wireframe ? GL_LINE : GL_FILL);
+
+    setUniforms(pipe.shader, state, view_w, view_h);
+
+    if (const Geometry* geom = state.trajectory.currentGeometry()) {
+        geom->render(pipe.sphere, pipe.cylinder, state.getRenderParams());
+    }
+
+    renderSelectionOutlines(pipe.sphere, pipe.outline_shader, state, view_w, view_h);
+}
+
+/// Computes target screenshot pixel dimensions from framebuffer size, scale factor, and GPU renderbuffer limits.
+static void computeScreenshotSize(int fb_w, int fb_h, float scale_factor, int& out_w, int& out_h) {
+    float s = std::clamp(scale_factor, 0.25f, 16.0f);
+
+    int w = std::max(1, static_cast<int>(std::lround(static_cast<float>(fb_w) * s)));
+    int h = std::max(1, static_cast<int>(std::lround(static_cast<float>(fb_h) * s)));
+
+    GLint max_rb = 0; glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &max_rb);
+
+    if (max_rb > 0 && (w > max_rb || h > max_rb)) {
+        float rx = static_cast<float>(max_rb) / static_cast<float>(w);
+        float ry = static_cast<float>(max_rb) / static_cast<float>(h);
+
+        float clamp_ratio = std::min(rx, ry);
+
+        w = std::max(1, static_cast<int>(std::floor(static_cast<float>(w) * clamp_ratio)));
+        h = std::max(1, static_cast<int>(std::floor(static_cast<float>(h) * clamp_ratio)));
+
+        std::cerr << "\nCLAMPED SCREENSHOT RESOLUTION TO '" << w << "x" << h << "' HARDWARE LIMIT" << std::endl;
+    }
+
+    out_w = w; out_h = h;
+}
+
+/// Renders the current molecular scene into a scaled offscreen framebuffer and exports a PNG image.
+static bool captureScaledScreenshot(const RenderPipeline& pipe, const ViewerState& state, int fb_w, int fb_h) {
+    int target_w = 0, target_h = 0;
+
+    computeScreenshotSize(fb_w, fb_h, state.screenshot_scale, target_w, target_h);
+
+    OffscreenFramebuffer fbo;
+
+    if (!fbo.init(target_w, target_h)) {
+        std::cerr << "\nFAILED TO CREATE OFFSCREEN FRAMEBUFFER OF SIZE '" << target_w << "x" << target_h << "' FOR SCREENSHOT" << std::endl;
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, fb_w, fb_h);
+
+        return false;
+    }
+
+    fbo.bindDrawTarget();
+
+    glViewport(0, 0, target_w, target_h);
+
+    renderMolecularScene(pipe, state, target_w, target_h);
+
+    fbo.resolveToReadTarget();
+
+    bool ok = saveScreenshot(state.pending_screenshot_path, target_w, target_h, state.transparent_bg);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, fb_w, fb_h);
+
+    return ok;
 }
 
 extern "C" {
@@ -800,38 +998,18 @@ extern "C" {
                 state.mesh_dirty = false;
             }
 
-            vec3 bg = state.bg_color;
+            RenderPipeline pipe{ sphere_mesh, cylinder_mesh, shader, outline_shader };
 
-            float alpha = state.transparent_bg ? 0.0f : 1.0f;
+            state.trajectory.advancePlayback();
 
-            glClearColor(bg.x, bg.y, bg.z, alpha);
-
-            glStencilMask(0xFF);
-
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-
-            glDisable(GL_STENCIL_TEST);
-
-            if (state.style == ViewStyle::Wireframe) {
-                glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-            }
-
-            else {
-                glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-            }
-
-            setUniforms(shader, state);
-
-            state.trajectory.render(sphere_mesh, cylinder_mesh, state.getRenderParams());
-
-            renderSelectionOutlines(sphere_mesh, outline_shader, state);
+            renderMolecularScene(pipe, state, state.width, state.height);
 
             if (!state.pending_screenshot_path.empty()) {
                 int fb_w = 0, fb_h = 0;
 
                 glfwGetFramebufferSize(ctx.window, &fb_w, &fb_h);
 
-                saveScreenshot(state.pending_screenshot_path, fb_w, fb_h, state.transparent_bg);
+                captureScaledScreenshot(pipe, state, fb_w, fb_h);
 
                 state.pending_screenshot_path.clear();
             }

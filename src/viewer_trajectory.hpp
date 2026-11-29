@@ -202,6 +202,9 @@ public:
     /// Writes all molecular trajectory frames to an XYZ file on disk with 20.14 precision.
     bool save(const std::string& filename) const;
 
+    /// Advances frame timing to update the active trajectory frame index when unpaused.
+    void advancePlayback();
+
     /// Advances frame timing and dispatches geometry render calls for the current frame.
     void render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params);
 

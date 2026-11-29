@@ -737,8 +737,8 @@ void Trajectory::clear() {
     resetClock();
 }
 
-/// Advances frame timing and dispatches geometry render calls for the current frame.
-void Trajectory::render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params) {
+/// Advances frame timing to update the active trajectory frame index when unpaused.
+void Trajectory::advancePlayback() {
     if (geoms.empty()) return;
 
     if (!paused && geoms.size() > 1) {
@@ -791,6 +791,13 @@ void Trajectory::render(const Mesh& sphere, const Mesh& cylinder, const RenderPa
     else {
         resetClock();
     }
+}
+
+/// Advances frame timing and dispatches geometry render calls for the current frame.
+void Trajectory::render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params) {
+    if (geoms.empty()) return;
+
+    advancePlayback();
 
     geoms.at(frame).render(sphere, cylinder, params);
 }

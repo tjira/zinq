@@ -287,6 +287,15 @@ void ViewerGui::renderControls(ViewerState& state) {
 
             ImGui::Checkbox("3D Measurement Overlays (M)", &state.show_measurements_3d);
 
+            ImGui::SliderFloat("Screenshot Scale", &state.screenshot_scale, 1.0f, 8.0f, "%.2fx");
+
+            state.screenshot_scale = std::clamp(state.screenshot_scale, 0.25f, 16.0f);
+
+            int shot_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(state.width)  * state.screenshot_scale)));
+            int shot_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(state.height) * state.screenshot_scale)));
+
+            ImGui::TextDisabled("Screenshot Output: %d x %d px", shot_w, shot_h);
+
             if (ImGui::Button("Save Screenshot (Shift+S)")) {
                 openDialog(FileDialogKind::Screenshot);
             }
