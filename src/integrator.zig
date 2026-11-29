@@ -54,7 +54,6 @@ fn ButcherTableau(comptime T: type, comptime STAGES: usize) type {
         a: [STAGES][STAGES]T,
 
         b: [STAGES]T,
-        c: [STAGES]T,
     };
 }
 
@@ -89,7 +88,6 @@ fn RungeKutta(comptime T: type, comptime tab: anytype) type {
             }
 
             const tmp = try gpa.alloc(T, nstate);
-            errdefer gpa.free(tmp);
 
             return .{ .k = k, .tmp = tmp };
         }
@@ -144,7 +142,6 @@ fn rk1Tableau(comptime U: type) ButcherTableau(U, 1) {
         },
 
         .b = .{1.0},
-        .c = .{0.0},
     };
 }
 
@@ -159,6 +156,5 @@ fn rk4Tableau(comptime U: type) ButcherTableau(U, 4) {
         },
 
         .b = .{ 1.0 / 6.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0 },
-        .c = .{ 0.0 / 1.0, 1.0 / 2.0, 1.0 / 2.0, 1.0 / 1.0 },
     };
 }

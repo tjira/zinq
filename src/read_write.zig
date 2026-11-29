@@ -228,7 +228,7 @@ pub fn writeMatrixHjoin(comptime T: type, io: std.Io, fname: []const u8, A: Matr
 
     const per: usize = if (comptime isComplex(T)) 2 else 1;
 
-    const cols_A, const cols_B = .{ nca orelse per * A.ncol(), ncb orelse per * B.ncol() };
+    const cols_A, const cols_B = .{ @min(nca orelse per * A.ncol(), per * A.ncol()), @min(ncb orelse per * B.ncol(), per * B.ncol()) };
 
     var file = try std.Io.Dir.cwd().createFile(io, fname, .{});
     defer file.close(io);

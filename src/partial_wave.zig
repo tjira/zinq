@@ -63,12 +63,12 @@ pub fn PartialWaveContext(comptime T: type) type {
 
                 inline for (@typeInfo(@TypeOf(opt_j.write)).@"struct".field_names) |name| {
                     if (@field(opt_j.write, name)) |p| {
-                        @field(opt_j.write, name) = injectAngularFname(p, j, alloc) catch null;
+                        @field(opt_j.write, name) = injectAngularFname(p, j, alloc) catch self.markFailed();
                     }
                 }
 
                 if (opt_j.flux_analysis) |*fa| if (fa.write.cross_section) |p| {
-                    fa.write.cross_section = injectAngularFname(p, j, alloc) catch null;
+                    fa.write.cross_section = injectAngularFname(p, j, alloc) catch self.markFailed();
                 };
 
                 self.in_mutx.lockUncancelable(io);
@@ -125,6 +125,13 @@ pub fn PartialWaveContext(comptime T: type) type {
                     self.logWorkerProgress(io, done - 1, j, v_cent, p_peak, p_integ, timer.untilNow(io, .real));
                 }
             }
+        }
+
+        /// Flags the partial wave run as failed and yields a null output path so the task can still proceed.
+        fn markFailed(self: *@This()) ?[]const u8 {
+            self.failed.store(true, .monotonic);
+
+            return null;
         }
 
         /// Accumulates energy-resolved reaction probability into the thread cross section matrix.
@@ -224,6 +231,12 @@ pub fn estimateMaxJ(comptime T: type, io: std.Io, opt: anytype, gpa: Allocator) 
         const v: f64 = @floatCast(v_buf[s_idx]);
 
         if (v > v_peak) v_peak, r_peak = .{ v, @max(@abs(r), dr) };
+    }
+
+    if (v_peak == -std.math.inf(f64)) {
+        try pot.eval(T, v_buf, &.{@as(T, @floatCast(r_0))}, 0);
+
+        v_peak, r_peak = .{ @floatCast(v_buf[s_idx]), @max(@abs(r_0), dr) };
     }
 
     const k_eff = std.math.sqrt(2 * opt.mass[0] * @max(1.1 * fa.e_max - v_peak, 0));

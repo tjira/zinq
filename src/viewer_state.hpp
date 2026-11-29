@@ -182,6 +182,9 @@ struct ViewerState {
     int width = 1280;
     int height = 720;
 
+    int win_width  = 1280;
+    int win_height =  720;
+
     std::string filename; std::string pending_screenshot_path;
 
     OrbitCamera camera;
@@ -433,9 +436,9 @@ struct ViewerState {
 
         if (ndc_x < -1.5f || ndc_x > 1.5f || ndc_y < -1.5f || ndc_y > 1.5f) return false;
 
-        out_x = (ndc_x * 0.5f + 0.5f) * static_cast<float>(width);
+        out_x = (ndc_x * 0.5f + 0.5f) * static_cast<float>(win_width);
 
-        out_y = (1.0f - (ndc_y * 0.5f + 0.5f)) * static_cast<float>(height);
+        out_y = (1.0f - (ndc_y * 0.5f + 0.5f)) * static_cast<float>(win_height);
 
         return true;
     }
@@ -444,9 +447,9 @@ struct ViewerState {
     Ray castRay(float mouse_x, float mouse_y) const {
         mat4 inv_vp = inverse(getViewProjMatrix());
 
-        float ndc_x = (2.0f * mouse_x) / static_cast<float>(width) - 1.0f;
+        float ndc_x = (2.0f * mouse_x) / static_cast<float>(win_width) - 1.0f;
 
-        float ndc_y = 1.0f - (2.0f * mouse_y) / static_cast<float>(height);
+        float ndc_y = 1.0f - (2.0f * mouse_y) / static_cast<float>(win_height);
 
         vec4 p_near = inv_vp * vec4(ndc_x, ndc_y, -1.0f, 1.0f);
         vec4 p_far  = inv_vp * vec4(ndc_x, ndc_y,  1.0f, 1.0f);

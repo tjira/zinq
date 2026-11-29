@@ -782,19 +782,13 @@ void Trajectory::advancePlayback() {
             }
 
             else if (loop_mode == LoopMode::PingPong) {
-                for (int i = 0; i < advance; ++i) {
-                    if (direction > 0 && frame >= n - 1) {
-                        direction = -1;
-                    }
+                int period = 2 * (n - 1), phase = (direction > 0 ? frame : period - frame);
 
-                    else if (direction < 0 && frame <= 0) {
-                        direction = 1;
-                    }
+                phase = (phase + advance % period) % period;
 
-                    frame += direction;
-                }
+                direction = phase < n - 1 ? 1 : -1;
 
-                frame = std::clamp(frame, 0, n - 1);
+                frame = phase < n - 1 ? phase : period - phase;
             }
 
             else if (loop_mode == LoopMode::Once) {

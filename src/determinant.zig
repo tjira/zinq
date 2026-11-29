@@ -173,9 +173,15 @@ pub fn generateCasDets(ncore: usize, nact: usize, nact_el: usize, mult: u32, gpa
         dets.deinit(gpa);
     }
 
-    if ((nact_el + mult - 1) % 2 != 0) return error.InvalidInput;
+    if (mult == 0 or (nact_el + mult - 1) % 2 != 0) return error.InvalidInput;
 
     const n_alpha = (nact_el + mult - 1) / 2;
+
+    if (n_alpha > nact_el) {
+        std.log.err("MULTIPLICITY '{d}' IS NOT REACHABLE WITH '{d}' ACTIVE ELECTRONS", .{ mult, nact_el });
+
+        return error.InvalidInput;
+    }
 
     const n_beta = nact_el - n_alpha;
 
@@ -297,7 +303,7 @@ pub fn generateDets(nel: usize, nsp: usize, excitations: []const u32, gpa: Alloc
     for (0..excitations.len) |i| {
         const k = excitations[i];
 
-        if (k == 0 or k > nel or k > nsp - nel) continue;
+        if (k == 0 or k > nel or nel + k > nsp) continue;
 
         var occ_combs = try generateCombinations(nel, k, 0, gpa);
 
@@ -336,7 +342,7 @@ pub fn generateDets(nel: usize, nsp: usize, excitations: []const u32, gpa: Alloc
 
 /// Generates all unique upper-triangular state index pairs for nonadiabatic coupling evaluation.
 pub fn generatePairs(n: usize, gpa: Allocator) ![][2]u32 {
-    const pairs = try gpa.alloc([2]u32, n * (n - 1) / 2);
+    const pairs = try gpa.alloc([2]u32, if (n < 2) 0 else n * (n - 1) / 2);
 
     var idx: usize = 0;
 

@@ -484,6 +484,16 @@ static void resizeCallback(GLFWwindow* window, int width, int height) {
     }
 }
 
+/// Tracks the window size in screen coordinates, which cursor positions and ImGui overlays are expressed in.
+static void windowSizeCallback(GLFWwindow* window, int width, int height) {
+    auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window));
+
+    if (state && width > 0 && height > 0) {
+        state->win_width  =  width;
+        state->win_height = height;
+    }
+}
+
 /// Handles OS file drag-and-drop events onto the viewport window to load XYZ or cube files.
 static void dropCallback(GLFWwindow* window, int path_count, const char* paths[]) {
     auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window));
@@ -960,6 +970,8 @@ static bool runViewer(const char *filename) {
 
     glfwGetFramebufferSize(ctx.window, &state.width, &state.height);
 
+    glfwGetWindowSize(ctx.window, &state.win_width, &state.win_height);
+
     glViewport(0, 0, state.width, state.height);
 
     glfwSetWindowUserPointer(ctx.window, &state);
@@ -971,6 +983,8 @@ static bool runViewer(const char *filename) {
     glfwSetScrollCallback(ctx.window, scrollCallback);
 
     glfwSetFramebufferSizeCallback(ctx.window, resizeCallback);
+
+    glfwSetWindowSizeCallback(ctx.window, windowSizeCallback);
 
     glfwSetDropCallback(ctx.window, dropCallback);
 

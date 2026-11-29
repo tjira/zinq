@@ -350,9 +350,9 @@ fn History(comptime T: type) type {
                 }
 
                 if (spec.write.acf) |path| {
-                    const pad = dt * @as(T, @floatFromInt(spec.padding));
+                    const acf_end = dt * @as(T, @floatFromInt(acfpd.length() - 1));
 
-                    try writeMatrixGrid(Complex(T), io, path, acfpd.asMatrix(), 0, end + pad, false);
+                    try writeMatrixGrid(Complex(T), io, path, acfpd.asMatrix(), 0, acf_end, false);
                 }
 
                 if (spec.write.spectrum) |path| {
@@ -447,7 +447,7 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
         var res = try solve(T, io, .{ .opt = opt, .sim = &sim, .eigs = i, .log = log }, gpa);
         errdefer res.deinit(gpa);
 
-        if (i < if (opt.imaginary) |imag| imag.nstate else 0) {
+        if (i + 1 < if (opt.imaginary) |imag| imag.nstate else 0) {
             var cloned = try sim.wfn.clone(gpa);
             errdefer cloned.deinit(gpa);
 
@@ -664,7 +664,7 @@ fn runPartialWaves(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: A
         try printf(io, "{s:6} {s:7} {s:12} {s:12} {s:12} {s}\n", cols);
     }
 
-    const thread_sigmas = if (pw.write.cross_section != null or opt.flux_analysis != null) try gpa.alloc(Matrix(T), nthreads) else null;
+    const thread_sigmas = if (opt.flux_analysis != null) try gpa.alloc(Matrix(T), nthreads) else null;
 
     defer if (thread_sigmas) |sigmas| {
         for (sigmas) |*s| if (s.data.len > 0) s.deinit(gpa);
@@ -686,13 +686,19 @@ fn runPartialWaves(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: A
         var threads = try gpa.alloc(std.Thread, nthreads);
         defer gpa.free(threads);
 
+        var spawned: usize = 0;
+
+        defer for (threads[0..spawned]) |t| t.join();
+
+        errdefer ctx.next_j.store(j_max + 1, .monotonic);
+
         for (0..nthreads) |t| {
             const sigma = if (thread_sigmas) |sigmas| &sigmas[t] else null;
 
             threads[t] = try std.Thread.spawn(.{}, PartialWaveWorker(T).run, .{ &ctx, io, opt, log, gpa, sigma });
-        }
 
-        for (threads) |t| t.join();
+            spawned += 1;
+        }
     }
 
     if (ctx.failed.load(.monotonic)) {
@@ -757,6 +763,8 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
 
     var timer = std.Io.Timestamp.now(io, .real);
 
+    var last_time: T = @as(T, @floatFromInt(opt.iterations)) * opt.time_step;
+
     for (0..opt.iterations + 1) |i| {
         const time = (@as(T, @floatFromInt(i)) - 0.5) * opt.time_step;
 
@@ -814,6 +822,8 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
 
                 if (ctx.log and !is_log_step) try printIteration(T, io, stop_o, i, &timer);
 
+                last_time = obst;
+
                 break;
             }
         };
@@ -824,9 +834,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
     var result: Result(T) = .{ .observables = .empty, .cross_section = maybe_sigma };
     errdefer result.deinit(gpa);
 
-    const time = @as(T, @floatFromInt(opt.iterations)) * opt.time_step;
-
-    var obs = try Observables(T).init(ctx.sim, wfn0, opt.write, opt.adiabatic, true, time, gpa);
+    var obs = try Observables(T).init(ctx.sim, wfn0, opt.write, opt.adiabatic, true, last_time, gpa);
     errdefer obs.deinit(gpa);
 
     try result.observables.append(gpa, obs);

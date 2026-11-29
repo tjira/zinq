@@ -171,8 +171,8 @@ fn ScfWorkspace(comptime T: type) type {
 
 /// Evaluates the nuclear gradient of the total molecular energy from Hellmann-Feynman, two-electron, and Pulay forces.
 pub fn calculateNuclearGradient(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), generalized: bool, dft: ?*DftPotential(T), nthreads: usize, gpa: Allocator) !Matrix(T) {
-    const dS = ints.dS orelse unreachable;
-    const dH = ints.dH orelse unreachable;
+    const dS = ints.dS orelse return error.MissingIntegrals;
+    const dH = ints.dH orelse return error.MissingIntegrals;
 
     const nocc = if (generalized) ints.sys.nel else ints.sys.nel / 2;
 

@@ -88,7 +88,7 @@ pub fn MolecularSystem(comptime T: type) type {
 
             nel = @intCast(@as(i32, @intCast(nel)) - charge);
 
-            if ((nel + multiplicity - 1) % 2 != 0) {
+            if (multiplicity == 0 or (nel + multiplicity - 1) % 2 != 0) {
                 std.log.err("CHARGE AND MULTIPLICITY ARE INCOMPATIBLE WITH THE NUMBER OF ELECTRONS", .{});
 
                 return error.InvalidInput;

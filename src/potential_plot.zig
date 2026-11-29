@@ -55,6 +55,12 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
     var pot = try Potential(T).init(io, opt.potential, gpa);
     defer pot.deinit(gpa);
 
+    if (pot.ndim() != opt.grid.bounds.len) {
+        std.log.err("POTENTIAL DIMENSION '{d}' DOES NOT MATCH GRID DIMENSION '{d}'", .{ pot.ndim(), opt.grid.bounds.len });
+
+        return error.InvalidInput;
+    }
+
     var grid = try Grid(T).init(opt.grid.bounds, opt.grid.npoint, false, false, gpa);
     defer grid.deinit(gpa);
 

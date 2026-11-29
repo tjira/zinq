@@ -586,9 +586,9 @@ fn Custom(comptime T: type) type {
                 for (0..self.nstate()) |i| for (0..self.nstate()) |j| {
                     const expr, var der: T = .{ self.expressions[i * self.nstate() + j], 0 };
 
-                    for (0..r.len) |k| {
+                    for (0..r.len) |k| if (r[k].der != 0) {
                         der += expr.evaluate_d1(self.r_vals, t.val, k) * r[k].der;
-                    }
+                    };
 
                     if (t.der != 0) {
                         der += expr.evaluate_d1(self.r_vals, t.val, r.len) * t.der;
@@ -999,7 +999,7 @@ fn Tully1(comptime T: type) type {
             const C = Value(U).fromFloat(self.C);
             const D = Value(U).fromFloat(self.D);
 
-            const V00 = r0.abs().mul(B).neg().exp().neg().adds(1).mul(A).mul(r0.sign());
+            const V00 = r0.abs().mul(B).neg().exp().neg().adds(1).mul(A).mul(branchSign(U, r[0]));
             const V01 = r0.mul(r0).mul(D).neg().exp().mul(C);
             const V11 = V00.neg();
 
@@ -1099,7 +1099,7 @@ fn Tully3(comptime T: type) type {
             const C = Value(U).fromFloat(self.C);
 
             const V00 = A;
-            const V01 = Value(U).fromFloat(1).sub(r0.abs().mul(C).neg().exp()).mul(r0.sign()).adds(1).mul(B);
+            const V01 = Value(U).fromFloat(1).sub(r0.abs().mul(C).neg().exp()).mul(branchSign(U, r[0])).adds(1).mul(B);
             const V11 = A.neg();
 
             V[0] = V00.val;
@@ -1123,6 +1123,15 @@ fn Tully3(comptime T: type) type {
             return 2;
         }
     };
+}
+
+/// Returns the constant branch sign of an odd piecewise potential, keeping the one-sided derivative finite at the origin.
+fn branchSign(comptime U: type, x: U) Value(U) {
+    const primal = if (comptime isDual(U)) x.val else x;
+
+    const one: @TypeOf(primal) = 1;
+
+    return Value(U).fromFloat(if (primal >= 0) one else -one);
 }
 
 /// Returns the number of points per axis of a hypercubic grid with npoint total points in ndim dimensions.

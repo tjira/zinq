@@ -99,7 +99,6 @@ pub fn SurfaceHopping(comptime T: type) type {
             };
 
             const probs = try Matrix(T).init(ntraj, nstate, gpa);
-            errdefer probs.deinit(gpa);
 
             return .{
                 .rng = rng,

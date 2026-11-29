@@ -98,8 +98,7 @@ fn CphfWorkspace(comptime T: type) type {
             var V_x_mo = try Matrix(T).init(nbf, nbf, gpa);
             errdefer V_x_mo.deinit(gpa);
 
-            var dC_x = try Matrix(T).init(nbf, nbf, gpa);
-            errdefer dC_x.deinit(gpa);
+            const dC_x = try Matrix(T).init(nbf, nbf, gpa);
 
             return .{
                 .F_x = F_x,

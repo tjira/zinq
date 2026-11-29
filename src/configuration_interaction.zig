@@ -260,8 +260,6 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     try validateSpaceOptions(opt, nel, nmo);
 
-    var timer = std.Io.Timestamp.now(io, .real);
-
     if (log) {
         switch (opt.space) {
             .cas => |c| {
@@ -281,7 +279,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         }
     }
 
-    timer = std.Io.Timestamp.now(io, .real);
+    const timer = std.Io.Timestamp.now(io, .real);
 
     var dets = switch (opt.space) {
         .cas => |c| blk: {

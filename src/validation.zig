@@ -554,6 +554,12 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
                     return error.InvalidInput;
                 }
 
+                if (fs.nstep == 0) {
+                    std.log.err("ELECTRONIC SUBSTEP COUNT MUST BE GREATER THAN 0", .{});
+
+                    return error.InvalidInput;
+                }
+
                 if (fs.norm_tolerance) |tol| if (std.math.isNan(tol) or tol <= 0) {
                     std.log.err("NORM TOLERANCE MUST BE POSITIVE", .{});
 
@@ -579,6 +585,12 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
             if (!opt.adiabatic and eh.coupling != null) {
                 std.log.err("TIME-DERIVATIVE COUPLING IS NOT SUPPORTED FOR DIABATIC SIMULATIONS", .{});
+
+                return error.InvalidInput;
+            }
+
+            if (eh.nstep == 0) {
+                std.log.err("ELECTRONIC SUBSTEP COUNT MUST BE GREATER THAN 0", .{});
 
                 return error.InvalidInput;
             }
@@ -666,7 +678,7 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
     if (opt.thermostat) |topt| switch (topt) {
         .berendsen => |bopt| {
-            if (bopt.temperature < 0) {
+            if (bopt.temperature < 0 or std.math.isNan(bopt.temperature)) {
                 std.log.err("TEMPERATURE MUST BE NON-NEGATIVE", .{});
 
                 return error.InvalidInput;
@@ -679,7 +691,7 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
             }
         },
         .langevin => |lopt| {
-            if (lopt.temperature < 0) {
+            if (lopt.temperature < 0 or std.math.isNan(lopt.temperature)) {
                 std.log.err("TEMPERATURE MUST BE NON-NEGATIVE", .{});
 
                 return error.InvalidInput;
@@ -788,7 +800,13 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
 
 /// Validates self-consistent field convergence parameters, spin multiplicity, and integral direct settings.
 fn checkHartreeFock(opt: hartree_fock.Options) !void {
-    if (opt.cosx != null) {
+    if (opt.cosx) |c| {
+        if (c.grid.radial == 0 or !isLebedevSize(c.grid.angular)) {
+            std.log.err("COSX GRID REQUIRES RADIAL POINTS > 0 AND ANGULAR SIZE 50, 74, 110, 302, 590, OR 974", .{});
+
+            return error.InvalidInput;
+        }
+
         if (opt.gradient) |g| if (g == .analytic) {
             std.log.err("ANALYTIC GRADIENTS ARE NOT SUPPORTED WITH COSX EXCHANGE, USE NUMERIC GRADIENTS", .{});
 
@@ -917,13 +935,7 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
             return error.InvalidInput;
         }
 
-        const valid_angular_points = switch (d.grid.angular) {
-            50, 74, 110, 302, 590, 974 => true,
-
-            else => false,
-        };
-
-        if (!valid_angular_points) {
+        if (!isLebedevSize(d.grid.angular)) {
             std.log.err("DFT ANGULAR GRID SIZE IS NOT SUPPORTED. USE 50, 74, 110, 302, 590, OR 974", .{});
 
             return error.InvalidInput;
@@ -1502,4 +1514,12 @@ fn checkCubeWrite(cube: anytype) !void {
             return error.InvalidInput;
         }
     }
+}
+
+/// Returns true if the angular point count matches one of the tabulated Lebedev spherical quadrature grids.
+fn isLebedevSize(points: usize) bool {
+    return switch (points) {
+        50, 74, 110, 302, 590, 974 => true,
+        else => false,
+    };
 }

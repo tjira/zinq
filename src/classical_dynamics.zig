@@ -147,15 +147,17 @@ const StreamWriter = struct {
 
             var buffer: [1024]u8 = undefined;
 
-            while (count < ntraj) : (count += 1) {
-                const fname = try getTrajectoryPath(path, count, ntraj, gpa);
+            for (0..ntraj) |k| {
+                const fname = try getTrajectoryPath(path, k, ntraj, gpa);
                 defer gpa.free(fname);
 
-                files[count] = try std.Io.Dir.cwd().createFile(io, fname, .{});
+                files[k] = try std.Io.Dir.cwd().createFile(io, fname, .{});
+
+                count += 1;
 
                 if (q.isCartesian() and atoms.len > 0) continue;
 
-                var writer = files[count].writerStreaming(io, &buffer);
+                var writer = files[k].writerStreaming(io, &buffer);
 
                 try writer.interface.print("{d} {d}\n", .{ nstep, q.width(ndim, nstate) + 1 });
 

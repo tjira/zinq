@@ -487,7 +487,6 @@ pub fn Wavefunction(comptime T: type) type {
             errdefer gpa.free(scratch);
 
             const W = try self.W.clone(gpa);
-            errdefer W.deinit(gpa);
 
             return .{ .W = W, .scratch = scratch, .shape = shape };
         }

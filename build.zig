@@ -39,13 +39,11 @@ fn getVersion(b: *std.Build) []const u8 {
 
     const version = b.allocator.dupe(u8, std.mem.trim(u8, result.stdout, " \n\r\t")) catch return "UNKNOWN";
 
-    if (std.mem.indexOfScalar(u8, version, '-')) |i| {
-        version[i] = '+';
+    const j = std.mem.lastIndexOf(u8, version, "-g") orelse return version;
 
-        if (std.mem.indexOfScalarPos(u8, version, i + 1, '-')) |j| {
-            version[j] = '.';
-        }
-    }
+    const i = std.mem.lastIndexOfScalar(u8, version[0..j], '-') orelse return version;
+
+    version[i], version[j] = .{ '+', '.' };
 
     return version;
 }

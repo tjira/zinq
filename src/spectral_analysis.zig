@@ -13,7 +13,7 @@ const fft = @import("fourier_transform.zig").fft;
 pub fn calcSpectrum(comptime T: type, acf: Vector(Complex(T)), dt: T, padding: usize, thresh: T, gpa: Allocator) !struct { Vector(Complex(T)), Vector(T) } {
     const decay = -@log(thresh);
 
-    const n = try std.math.ceilPowerOfTwo(usize, @max((acf.length() + padding - 1) * 2, 2));
+    const n = try std.math.ceilPowerOfTwo(usize, @max((acf.length() + padding) * 2, 4) - 2);
 
     var acfp = try Vector(Complex(T)).initZero(n / 2 + 1, gpa);
     errdefer acfp.deinit(gpa);
@@ -35,6 +35,8 @@ pub fn calcSpectrum(comptime T: type, acf: Vector(Complex(T)), dt: T, padding: u
     for (0..n / 2 + 1) |k| {
         full[k] = acfp.at(k);
     }
+
+    full[n / 2].im = 0;
 
     for (n / 2 + 1..n) |k| {
         const orig = full[n - k];

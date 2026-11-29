@@ -79,3 +79,19 @@
 - [x] Implement NPI for TDC calculation using the logarithm of the overlap matrix.
 - [ ] Add trajectory bond hysteresis or a lock-frame-0-bonds option in the molecular viewer to prevent bond flickering during dynamics playback.
 - [ ] Implement analytic gradients and CPHF response for RIJCOSX.
+- [ ] Solve the full coupled orbital–CI Z-vector (CP-MCSCF) for SA-CASSCF gradients; the current orbital-only response is approximate for nstate > 1
+- [ ] Replace the dense n_grid × n_grid COSX Coulomb kernel with analytic pointwise potential integrals (libint nuclear operator with a unit charge at each grid point).
+- [ ] Interpolate the electronic Hamiltonian between t and t + dt across electronic substeps in FSSH and Ehrenfest propagation.
+- [ ] Conserve energy for diabatic surface hops (momentum rescaling and frustrated-hop rejection).
+- [ ] Enforce det(P) = +1 (phase-align columns) before the NPI matrix logarithm and handle eigenvalue −1 in logmOrthogonal; remove the dead non-orthogonal logm branch.
+- [ ] Align the Granucci–Persico renormalization and substep application with the documented formula.
+- [ ] Complete the Bragg–Slater radius table beyond argon for DFT and COSX grids.
+- [ ] Catch C++ exceptions at the extern "C" boundary in libint.cpp and exprtk.cpp.
+- [ ] Produce a fitted derivative for coulomb_ri_d1 in molecular_integrals (it currently aliases the raw dI).
+- [ ] Avoid materializing the full nmo⁴ rotated integral tensor per orbital pair in buildOrbitalHessian.
+- [ ] Precompute determinant pair differences and phases once for RDMs (all states in one pass), CI gradients, and CASSCF gradients.
+- [ ] Use per-slice GEMMs instead of full N⁴ permutations in ao2mo_2e and ao2mo_oovv.
+- [ ] Fix cache-hostile loop orders in contractFockDerivative, contractGradient, and contractResponseHessian.
+- [ ] Hoist loop invariants and the forward FFT out of the per-dimension loop in flux analysis; hoist per-dimension work out of the lerp corner loop.
+- [ ] Deduplicate CASSCF active-space contractions (v_core, v_act, W, Q_aux), spin-orbital integral scattering, CAS validation, PRNG seeding, and matrix powers into shared helpers.
+- [ ] Factor the repeated option parsing in parser.zig into helpers and generate molint flags from the Calculate fields.
