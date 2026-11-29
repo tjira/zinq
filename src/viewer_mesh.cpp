@@ -2,7 +2,6 @@
 
 #include <glad/gl.h>
 
-#include <algorithm>
 #include <cmath>
 #include <utility>
 #include <vector>
@@ -20,16 +19,6 @@ Mesh::Mesh(const std::vector<Vertex>& vertices, const std::vector<unsigned int>&
 /// Configures vertex and instanced attribute bindings on the active VAO and uploads vertex data.
 void Mesh::upload(const std::vector<Vertex>& vertices, const std::vector<unsigned int>* indices) {
     count = indices ? indices->size() : vertices.size();
-
-    vec3 bmin = vertices[0].position, bmax = vertices[0].position;
-
-    for (const auto& v : vertices) {
-        bmin.x = std::min(bmin.x, v.position.x); bmax.x = std::max(bmax.x, v.position.x);
-        bmin.y = std::min(bmin.y, v.position.y); bmax.y = std::max(bmax.y, v.position.y);
-        bmin.z = std::min(bmin.z, v.position.z); bmax.z = std::max(bmax.z, v.position.z);
-    }
-
-    center = (bmin + bmax) * 0.5f;
 
     glGenVertexArrays(1, &vao         );
     glGenBuffers     (1, &vbo         );
@@ -101,8 +90,7 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
 
         instance_vbo = other.instance_vbo;
 
-        count  = other.count;
-        center = other.center;
+        count = other.count;
 
         last_instances      =      other.last_instances;
         last_instance_count = other.last_instance_count;
@@ -115,8 +103,7 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
         other.last_instances      = nullptr;
         other.last_instance_count =       0;
 
-        other.count  =          0;
-        other.center = vec3(0.0f);
+        other.count = 0;
     }
 
     return *this;
@@ -129,8 +116,7 @@ void Mesh::destroy() {
     if (vbo)          { glDeleteBuffers(1, &vbo);          vbo          = 0; }
     if (vao)          { glDeleteVertexArrays(1, &vao);     vao          = 0; }
 
-    count  =          0;
-    center = vec3(0.0f);
+    count = 0;
 
     last_instances      = nullptr;
     last_instance_count =       0;

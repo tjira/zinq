@@ -6,8 +6,6 @@
 #include <limits>
 #include <vector>
 
-static constexpr int kMacroBlock = 8;
-
 static constexpr unsigned int kInvalidIdx = std::numeric_limits<unsigned int>::max();
 
 /// Stores reciprocal lattice vectors and handedness mapping grid index derivatives to Cartesian gradients.
@@ -34,68 +32,15 @@ struct ReciprocalBasis {
     }
 };
 
-/// Caches lazily evaluated unnormalized negative gradients across the active pair of YZ voxel slices.
-struct SliceGradCache {
-    int nx = 0, ny = 0, nz = 0;
+/// Bundles immutable cube volume data, active field index, reciprocal basis vectors, and target isovalue for extraction.
+struct IsosurfaceContext {
+    const CubeData& cube;
 
-    std::vector<vec3> curr, next;
+    int field;
 
-    std::vector<uint8_t> valid_curr, valid_next;
+    ReciprocalBasis rec;
 
-    /// Allocates two-slice gradient buffers matching the cube grid cross-section.
-    SliceGradCache(int nx_in, int ny_in, int nz_in) : nx(nx_in), ny(ny_in), nz(nz_in) {
-        size_t nplane = static_cast<size_t>(ny) * static_cast<size_t>(nz);
-
-        curr.resize(nplane); next.resize(nplane);
-
-        valid_curr.assign(nplane, 0); valid_next.assign(nplane, 0);
-    }
-
-    /// Returns the cached raw Cartesian gradient at corner (ix + dx, iy, iz), computing it on demand.
-    vec3 get(const float* vals, const ReciprocalBasis& rec, int ix, int iy, int iz, int dx) {
-        size_t pidx = static_cast<size_t>(iy) * static_cast<size_t>(nz) + static_cast<size_t>(iz);
-
-        auto& gvec = (dx == 0) ? curr[pidx]       :       next[pidx];
-        auto& flag = (dx == 0) ? valid_curr[pidx] : valid_next[pidx];
-
-        if (flag) return gvec;
-
-        int cx = ix + dx;
-
-        int x0 = std::max(0, cx - 1), x1 = std::min(nx - 1, cx + 1);
-        int y0 = std::max(0, iy - 1), y1 = std::min(ny - 1, iy + 1);
-        int z0 = std::max(0, iz - 1), z1 = std::min(nz - 1, iz + 1);
-
-        size_t sy = static_cast<size_t>(nz), sx = static_cast<size_t>(ny) * sy;
-
-        size_t base_x = static_cast<size_t>(cx) * sx;
-        size_t base_y = static_cast<size_t>(iy) * sy;
-
-        size_t base_z = static_cast<size_t>(iz);
-
-        size_t bx0 = static_cast<size_t>(x0) * sx + base_y + base_z;
-        size_t bx1 = static_cast<size_t>(x1) * sx + base_y + base_z;
-        size_t by0 = base_x + static_cast<size_t>(y0) * sy + base_z;
-        size_t by1 = base_x + static_cast<size_t>(y1) * sy + base_z;
-
-        float df_dx = (vals[bx1] - vals[bx0]) / static_cast<float>(x1 - x0);
-        float df_dy = (vals[by1] - vals[by0]) / static_cast<float>(y1 - y0);
-
-        float df_dz = (vals[base_x + base_y + z1] - vals[base_x + base_y + z0]) / static_cast<float>(z1 - z0);
-
-        gvec = -(rec.bx * df_dx + rec.by * df_dy + rec.bz * df_dz);
-
-        flag = 1;
-
-        return gvec;
-    }
-
-    /// Advances the two-slice gradient cache by one X plane, resetting stale validity flags if used.
-    void advance(bool touched) {
-        std::swap(curr, next); std::swap(valid_curr, valid_next);
-
-        if (touched) std::fill(valid_next.begin(), valid_next.end(), 0);
-    }
+    float isovalue;
 };
 
 /// Accumulates indexed smooth-shaded triangle mesh geometry and deduplicates shared cube-edge vertices.
@@ -144,15 +89,13 @@ struct LobeBuilder {
         }
     }
 
-    /// Advances the two-slice edge vertex cache by one X plane, resetting stale entries when active.
-    void advance(bool touched) {
+    /// Advances the two-slice edge vertex cache by one X plane, invalidating every entry not shared with the new slice.
+    void advance() {
         std::swap(y_curr, y_next); std::swap(z_curr, z_next);
 
-        if (touched) {
-            std::fill(x_edges.begin(), x_edges.end(), kInvalidIdx);
-            std::fill(y_next.begin(),  y_next.end(),  kInvalidIdx);
-            std::fill(z_next.begin(),  z_next.end(),  kInvalidIdx);
-        }
+        std::fill(x_edges.begin(), x_edges.end(), kInvalidIdx);
+        std::fill(y_next.begin(),  y_next.end(),  kInvalidIdx);
+        std::fill(z_next.begin(),  z_next.end(),  kInvalidIdx);
     }
 };
 
@@ -426,225 +369,116 @@ static constexpr int8_t kTriTable[256][19] = {
     { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 }
 };
 
-/// Populates coarse 8x8x8 macrocell min/max bounds for a cube scalar field on first use.
-static void ensureMacroCells(const CubeData& cube, int field_idx) {
-    const CubeField& field = cube.fields[field_idx];
+/// Computes the unnormalized outward normal -grad(f) at a grid corner from central (boundary one-sided) differences.
+static vec3 gradientAt(const IsosurfaceContext& ctx, int ix, int iy, int iz) {
+    const CubeData& c = ctx.cube; int k = ctx.field;
 
-    if (!field.blocks.empty()) return;
+    auto inv_span = [](int i, int n) { return (i > 0 && i < n - 1) ? 0.5f : 1.0f; };
 
-    int cx = cube.nx - 1, cy = cube.ny - 1, cz = cube.nz - 1;
+    float df_dx = (c.at(k, ix + 1, iy, iz) - c.at(k, ix - 1, iy, iz)) * inv_span(ix, c.nx);
+    float df_dy = (c.at(k, ix, iy + 1, iz) - c.at(k, ix, iy - 1, iz)) * inv_span(iy, c.ny);
+    float df_dz = (c.at(k, ix, iy, iz + 1) - c.at(k, ix, iy, iz - 1)) * inv_span(iz, c.nz);
 
-    field.block_nx = (cx + kMacroBlock - 1) / kMacroBlock;
-    field.block_ny = (cy + kMacroBlock - 1) / kMacroBlock;
-    field.block_nz = (cz + kMacroBlock - 1) / kMacroBlock;
-
-    size_t total = static_cast<size_t>(field.block_nx) * static_cast<size_t>(field.block_ny) * static_cast<size_t>(field.block_nz);
-
-    field.blocks.resize(total);
-
-    const float* vals = field.values.data();
-
-    size_t sy = static_cast<size_t>(cube.nz), sx = static_cast<size_t>(cube.ny) * sy;
-
-    for (int bx = 0; bx < field.block_nx; ++bx) {
-        int ix0 = bx * kMacroBlock, ix1 = std::min((bx + 1) * kMacroBlock, cx);
-
-        for (int by = 0; by < field.block_ny; ++by) {
-            int iy0 = by * kMacroBlock, iy1 = std::min((by + 1) * kMacroBlock, cy);
-
-            for (int bz = 0; bz < field.block_nz; ++bz) {
-                int iz0 = bz * kMacroBlock, iz1 = std::min((bz + 1) * kMacroBlock, cz);
-
-                float vmin = vals[static_cast<size_t>(ix0) * sx + static_cast<size_t>(iy0) * sy + static_cast<size_t>(iz0)];
-
-                float vmax = vmin;
-
-                for (int ix = ix0; ix <= ix1; ++ix) for (int iy = iy0; iy <= iy1; ++iy) {
-                    const float* row = vals + static_cast<size_t>(ix) * sx + static_cast<size_t>(iy) * sy;
-
-                    for (int iz = iz0; iz <= iz1; ++iz) {
-                        float v = row[iz];
-
-                        vmin = std::min(vmin, v); vmax = std::max(vmax, v);
-                    }
-                }
-
-                size_t bidx = (static_cast<size_t>(bx) * field.block_ny + by) * field.block_nz + bz;
-
-                field.blocks[bidx] = { vmin, vmax };
-            }
-        }
-    }
+    return -(ctx.rec.bx * df_dx + ctx.rec.by * df_dy + ctx.rec.bz * df_dz);
 }
 
-/// Bundles immutable cube volume data, reciprocal basis vectors, and target isovalue for extraction.
-struct IsosurfaceContext {
-    const CubeData&        cube;
-    const float*           vals;
-    const ReciprocalBasis&  rec;
-
-    float isovalue;
-};
-
 /// Returns the shared vertex index along a crossing cube edge, interpolating position and gradient once.
-static unsigned int getOrCreateEdgeVertex(LobeBuilder& lobe, SliceGradCache& grads, const IsosurfaceContext& ctx, int ix, int iy, int iz, int edge_id, const float c[8], float sign) {
+static unsigned int getOrCreateEdgeVertex(LobeBuilder& lobe, const IsosurfaceContext& ctx, int ix, int iy, int iz, int edge_id, const float c[8], float sign) {
     unsigned int* slot = lobe.edgeSlot(edge_id, iy, iz);
 
     if (*slot != kInvalidIdx) return *slot;
 
-    int c0 = kEdgeCorners[edge_id][0], c1 = kEdgeCorners[edge_id][1];
+    const int *oa = kCornerOff[kEdgeCorners[edge_id][0]], *ob = kCornerOff[kEdgeCorners[edge_id][1]];
 
-    float va = sign * c[c0], vb = sign * c[c1]; float denom = vb - va;
+    float va = sign * c[kEdgeCorners[edge_id][0]], vb = sign * c[kEdgeCorners[edge_id][1]], denom = vb - va;
 
     float t = (std::abs(denom) > 1e-12f) ? std::clamp((ctx.isovalue - va) / denom, 0.0f, 1.0f) : 0.5f;
 
-    int ax = kCornerOff[c0][0], ay = iy + kCornerOff[c0][1], az = iz + kCornerOff[c0][2];
-    int bx = kCornerOff[c1][0], by = iy + kCornerOff[c1][1], bz = iz + kCornerOff[c1][2];
+    vec3 pa = ctx.cube.gridPos(ix + oa[0], iy + oa[1], iz + oa[2]), pb = ctx.cube.gridPos(ix + ob[0], iy + ob[1], iz + ob[2]);
 
-    vec3 pa = ctx.cube.gridPos(ix + ax, ay, az), pb = ctx.cube.gridPos(ix + bx, by, bz);
+    vec3 ga = gradientAt(ctx, ix + oa[0], iy + oa[1], iz + oa[2]), gb = gradientAt(ctx, ix + ob[0], iy + ob[1], iz + ob[2]);
 
-    vec3 ga = sign * grads.get(ctx.vals, ctx.rec, ix, ay, az, ax);
-    vec3 gb = sign * grads.get(ctx.vals, ctx.rec, ix, by, bz, bx);
+    vec3 g = sign * (ga + (gb - ga) * t);
 
-    vec3 pos = pa + (pb - pa) * t, g = ga + (gb - ga) * t;
+    lobe.vertices.push_back({ pa + (pb - pa) * t, (length(g) > 1e-8f) ? normalize(g) : vec3(0.0f) });
 
-    vec3 norm = (length(g) > 1e-8f) ? normalize(g) : vec3(0.0f);
-
-    unsigned int vidx = static_cast<unsigned int>(lobe.vertices.size());
-
-    lobe.vertices.push_back({ pos, norm });
-
-    *slot = vidx;
-
-    return vidx;
+    return *slot = static_cast<unsigned int>(lobe.vertices.size() - 1);
 }
 
 /// Polygons one signed lobe inside a voxel cell via lookup-table Marching Cubes and repairs zero-gradient normals.
-static void extractCubeLobe(LobeBuilder& lobe, SliceGradCache& grads, const IsosurfaceContext& ctx, int ix, int iy, int iz, const float corner_vals[8], float sign) {
+static void extractCubeLobe(LobeBuilder& lobe, const IsosurfaceContext& ctx, int ix, int iy, int iz, const float c[8], float sign) {
     int mask = 0;
 
-    if (sign > 0.0f) {
-        for (int c = 0; c < 8; ++c) if (corner_vals[c] < ctx.isovalue) mask |= (1 << c);
-    }
+    for (int k = 0; k < 8; ++k) if (sign * c[k] < ctx.isovalue) mask |= (1 << k);
 
-    if (sign <= 0.0f) {
-        float neg_iso = -ctx.isovalue;
+    for (const int8_t* e = kTriTable[mask]; *e != -1; e += 3) {
+        unsigned int tri[3];
 
-        for (int c = 0; c < 8; ++c) if (corner_vals[c] > neg_iso) mask |= (1 << c);
-    }
+        for (int k = 0; k < 3; ++k) tri[k] = getOrCreateEdgeVertex(lobe, ctx, ix, iy, iz, e[k], c, sign);
 
-    const int8_t* tris = kTriTable[mask];
+        if (ctx.rec.left_handed) std::swap(tri[1], tri[2]);
 
-    if (tris[0] == -1) return;
+        for (unsigned int idx : tri) {
+            if (dot(lobe.vertices[idx].normal, lobe.vertices[idx].normal) >= 0.5f) continue;
 
-    unsigned int edge_v[12]; bool edge_ready[12] = {};
+            const vec3& p0 = lobe.vertices[tri[0]].position;
 
-    for (int t = 0; tris[t] != -1; t += 3) {
-        unsigned int tri_idx[3];
+            vec3 fn = cross(lobe.vertices[tri[1]].position - p0, lobe.vertices[tri[2]].position - p0);
 
-        for (int k = 0; k < 3; ++k) {
-            int e = tris[t + k];
-
-            if (!edge_ready[e]) {
-                edge_v[e] = getOrCreateEdgeVertex(lobe, grads, ctx, ix, iy, iz, e, corner_vals, sign);
-
-                edge_ready[e] = true;
-            }
-
-            tri_idx[k] = edge_v[e];
+            lobe.vertices[idx].normal = (length(fn) > 1e-8f) ? normalize(fn) : vec3(0.0f, 1.0f, 0.0f);
         }
 
-        if (ctx.rec.left_handed) std::swap(tri_idx[1], tri_idx[2]);
-
-        for (unsigned int idx : tri_idx) {
-            if (dot(lobe.vertices[idx].normal, lobe.vertices[idx].normal) < 0.5f) {
-                auto dp1 = lobe.vertices[tri_idx[1]].position - lobe.vertices[tri_idx[0]].position;
-                auto dp2 = lobe.vertices[tri_idx[2]].position - lobe.vertices[tri_idx[0]].position;
-
-                vec3 fn = cross(dp1, dp2);
-
-                lobe.vertices[idx].normal = (length(fn) > 1e-8f) ? normalize(fn) : vec3(0.0f, 1.0f, 0.0f);
-            }
-        }
-
-        lobe.indices.push_back(tri_idx[0]);
-        lobe.indices.push_back(tri_idx[1]);
-        lobe.indices.push_back(tri_idx[2]);
+        lobe.indices.insert(lobe.indices.end(), tri, tri + 3);
     }
 }
 
 /// Extracts positive and negative smooth-shaded isosurface meshes from a volumetric cube field.
 void buildIsosurfaceMeshes(const CubeData& cube, int field_idx, float isovalue, Mesh& out_pos, Mesh& out_neg) {
-    if (cube.empty() || field_idx < 0 || field_idx >= static_cast<int>(cube.fields.size()) || isovalue <= 0.0f) {
-        out_pos = Mesh(); out_neg = Mesh(); return;
-    }
+    out_pos = Mesh(); out_neg = Mesh();
 
-    ensureMacroCells(cube, field_idx);
+    if (cube.empty() || field_idx < 0 || field_idx >= static_cast<int>(cube.fields.size()) || isovalue <= 0.0f) return;
 
-    const CubeField& field = cube.fields[field_idx];
-    const float*     vals  =    field.values.data();
-
-    ReciprocalBasis rec = ReciprocalBasis::FromCube(cube);
-
-    IsosurfaceContext ctx = { cube, vals, rec, isovalue };
-
-    SliceGradCache grads(cube.nx, cube.ny, cube.nz);
+    IsosurfaceContext ctx = { cube, field_idx, ReciprocalBasis::FromCube(cube), isovalue };
 
     LobeBuilder pos_lobe(cube.ny, cube.nz), neg_lobe(cube.ny, cube.nz);
 
+    const float* vals = cube.fields[field_idx].values.data();
+
     size_t sy = static_cast<size_t>(cube.nz), sx = static_cast<size_t>(cube.ny) * sy;
 
+    std::vector<float> row_max(static_cast<size_t>(cube.nx) * static_cast<size_t>(cube.ny), 0.0f);
+
+    for (size_t r = 0; r < row_max.size(); ++r) {
+        for (size_t iz = 0; iz < sy; ++iz) row_max[r] = std::max(row_max[r], std::abs(vals[r * sy + iz]));
+    }
+
     for (int ix = 0; ix < cube.nx - 1; ++ix) {
-        int bx = ix / kMacroBlock;
+        for (int iy = 0; iy < cube.ny - 1; ++iy) {
+            size_t r = static_cast<size_t>(ix) * cube.ny + iy;
 
-        bool slice_pos = false, slice_neg = false;
+            if (std::max({ row_max[r], row_max[r + 1], row_max[r + cube.ny], row_max[r + cube.ny + 1] }) < isovalue) continue;
 
-        for (int by = 0; by < field.block_ny; ++by) {
-            int iy0 = by * kMacroBlock, iy1 = std::min((by + 1) * kMacroBlock, cube.ny - 1);
+            const float* r00 = vals + static_cast<size_t>(ix + 0) * sx + static_cast<size_t>(iy + 0) * sy;
+            const float* r10 = vals + static_cast<size_t>(ix + 1) * sx + static_cast<size_t>(iy + 0) * sy;
+            const float* r01 = vals + static_cast<size_t>(ix + 0) * sx + static_cast<size_t>(iy + 1) * sy;
+            const float* r11 = vals + static_cast<size_t>(ix + 1) * sx + static_cast<size_t>(iy + 1) * sy;
 
-            for (int bz = 0; bz < field.block_nz; ++bz) {
-                const MacroCell& mc = field.blocks[(static_cast<size_t>(bx) * field.block_ny + by) * field.block_nz + bz];
+            for (int iz = 0; iz < cube.nz - 1; ++iz) {
+                float c[8] = {
+                    r00[iz + 0], r10[iz + 0], r11[iz + 0], r01[iz + 0],
+                    r00[iz + 1], r10[iz + 1], r11[iz + 1], r01[iz + 1]
+                };
 
-                bool do_pos = (mc.max_val >= 0 + isovalue && mc.min_val < 0 + isovalue);
-                bool do_neg = (mc.min_val <= 0 - isovalue && mc.max_val > 0 - isovalue);
+                float vmin = std::min({ c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7] });
+                float vmax = std::max({ c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7] });
 
-                if (!do_pos && !do_neg) continue;
+                if (vmax >= isovalue && vmin < isovalue) extractCubeLobe(pos_lobe, ctx, ix, iy, iz, c, +1.0f);
 
-                slice_pos |= do_pos; slice_neg |= do_neg;
-
-                int iz0 = bz * kMacroBlock, iz1 = std::min((bz + 1) * kMacroBlock, cube.nz - 1);
-
-                for (int iy = iy0; iy < iy1; ++iy) {
-                    const float* r00 = vals + static_cast<size_t>(ix + 0) * sx + static_cast<size_t>(iy + 0) * sy;
-                    const float* r10 = vals + static_cast<size_t>(ix + 1) * sx + static_cast<size_t>(iy + 0) * sy;
-                    const float* r01 = vals + static_cast<size_t>(ix + 0) * sx + static_cast<size_t>(iy + 1) * sy;
-                    const float* r11 = vals + static_cast<size_t>(ix + 1) * sx + static_cast<size_t>(iy + 1) * sy;
-
-                    for (int iz = iz0; iz < iz1; ++iz) {
-                        float c[8] = {
-                            r00[iz + 0], r10[iz + 0], r11[iz + 0], r01[iz + 0],
-                            r00[iz + 1], r10[iz + 1], r11[iz + 1], r01[iz + 1]
-                        };
-
-                        float vmin = std::min({ c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7] });
-                        float vmax = std::max({ c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7] });
-
-                        if (do_pos && vmax >= isovalue && vmin < isovalue) {
-                            extractCubeLobe(pos_lobe, grads, ctx, ix, iy, iz, c, +1.0f);
-                        }
-
-                        if (do_neg && vmin <= -isovalue && vmax > -isovalue) {
-                            extractCubeLobe(neg_lobe, grads, ctx, ix, iy, iz, c, -1.0f);
-                        }
-                    }
-                }
+                if (vmin <= -isovalue && vmax > -isovalue) extractCubeLobe(neg_lobe, ctx, ix, iy, iz, c, -1.0f);
             }
         }
 
-        grads.advance(slice_pos || slice_neg);
-
-        pos_lobe.advance(slice_pos);
-        neg_lobe.advance(slice_neg);
+        pos_lobe.advance(); neg_lobe.advance();
     }
 
     out_pos = Mesh(pos_lobe.vertices, pos_lobe.indices);

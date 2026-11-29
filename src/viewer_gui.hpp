@@ -9,8 +9,7 @@ enum class FileDialogKind {
     Open           = 0,
     Screenshot     = 1,
     SaveGeometry   = 2,
-    SaveTrajectory = 3,
-    OpenCube       = 4
+    SaveTrajectory = 3
 };
 
 /// Manages Dear ImGui context lifecycle, HUD overlay rendering, and user parameter bindings for molecular viewing.

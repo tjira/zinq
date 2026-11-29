@@ -324,18 +324,12 @@ struct ViewerState {
         if (loaded.empty()) return false;
 
         if (trajectory.empty()) {
-            Geometry geom = loaded.toGeometry();
-
-            vec3 offset = -geom.getCenter();
-
-            geom.moveBy(offset); geom.saveInitialPositions();
-
-            trajectory = Trajectory::FromGeometry(std::move(geom), offset, bond_tolerance, bond_radius, bond_style);
+            trajectory = Trajectory::FromGeometry(std::move(loaded.geometry), bond_tolerance, bond_radius, bond_style);
 
             resetViewportForTrajectory(cube_path);
         }
 
-        loaded.moveBy(trajectory.getCenterOffset());
+        loaded.origin += trajectory.getCenterOffset();
 
         cube = std::move(loaded); active_cube_field = 0; show_orbital = true; orbital_mesh_dirty = true;
 

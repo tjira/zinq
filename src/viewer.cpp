@@ -20,7 +20,6 @@
 #include <iostream>
 #include <limits>
 #include <string>
-#include <utility>
 
 static const std::string vertex_shader_src = R"(
 #version 330 core
@@ -810,46 +809,32 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
     }
 }
 
-/// Renders positive and negative orbital isosurface meshes ordered back-to-front with two-sided transparency.
+/// Renders both orbital lobes two-sided, drawing all back faces before all front faces so transparent lobes blend in depth order.
 static void renderOrbitalSurfaces(const RenderPipeline& pipe, const ViewerState& state) {
     if (!state.show_orbital || state.cube.empty()) return;
 
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-
-    pipe.shader.use(); pipe.shader.set("u_alpha", state.orbital_opacity);
+    bool blend = state.orbital_opacity < 0.999f;
 
     InstanceData pos_inst = { mat4(1.0f), state.pos_lobe_color, state.pos_lobe_color };
     InstanceData neg_inst = { mat4(1.0f), state.neg_lobe_color, state.neg_lobe_color };
 
-    if (state.orbital_opacity >= 0.999f) {
-        state.pos_lobe_mesh.renderInstanced(&pos_inst, 1);
-        state.neg_lobe_mesh.renderInstanced(&neg_inst, 1);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); pipe.shader.use(); pipe.shader.set("u_alpha", state.orbital_opacity);
 
-        if (state.style == ViewStyle::Wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+    if (blend) {
+        glEnable(GL_BLEND); glDepthMask(GL_FALSE);
 
-        return;
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     }
 
-    glEnable(GL_BLEND); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-
-    glDepthMask(GL_FALSE);
-
-    vec3 eye = state.camera.getEye(), f = normalize(state.camera.target - eye);
-
-    bool pos_far = dot(state.pos_lobe_mesh.getCenter() - eye, f) >= dot(state.neg_lobe_mesh.getCenter() - eye, f);
-
-    const Mesh*         lobes[2] = { &state.pos_lobe_mesh, &state.neg_lobe_mesh };
-    const InstanceData* insts[2] = { &pos_inst,            &neg_inst            };
-
-    if (!pos_far) {
-        std::swap(lobes[0], lobes[1]); std::swap(insts[0], insts[1]);
+    for (unsigned int face : { GL_FRONT, GL_BACK }) {
+        glCullFace(face); state.pos_lobe_mesh.renderInstanced(&pos_inst, 1); state.neg_lobe_mesh.renderInstanced(&neg_inst, 1);
     }
 
-    for (int i = 0; i < 2; ++i) for (unsigned int face : { GL_FRONT, GL_BACK }) {
-        glCullFace(face); lobes[i]->renderInstanced(insts[i], 1);
-    }
+    glCullFace(GL_BACK);
 
-    glCullFace(GL_BACK); glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+    if (blend) {
+        glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+    }
 
     if (state.style == ViewStyle::Wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 }

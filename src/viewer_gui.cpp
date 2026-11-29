@@ -23,7 +23,6 @@ static constexpr FileDialogSpec kDialogs[] = {
     { "screenshot",      "Save Molecular View Screenshot",     ".png",          "screenshot.png", ImGuiFileDialogFlags_ConfirmOverwrite },
     { "save_geometry",   "Save Molecular Geometry",            ".xyz",          "geometry.xyz",   ImGuiFileDialogFlags_ConfirmOverwrite },
     { "save_trajectory", "Save Molecular Trajectory",          ".xyz",          "trajectory.xyz", ImGuiFileDialogFlags_ConfirmOverwrite },
-    { "cube",            "Load Orbital / Density Cube",        ".cube,.*",      nullptr,          ImGuiFileDialogFlags_None             },
 };
 
 ViewerGui::~ViewerGui() {
@@ -386,7 +385,7 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
 
     float btn_w = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
 
-    if (ImGui::Button("Load Cube (.cube)", ImVec2(btn_w, 0.0f))) openDialog(FileDialogKind::OpenCube);
+    if (ImGui::Button("Load Cube (.cube)", ImVec2(btn_w, 0.0f))) openDialog(FileDialogKind::Open);
 
     ImGui::SameLine();
 
@@ -406,30 +405,26 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
 
     int nfields = static_cast<int>(state.cube.fields.size());
 
-    if (nfields > 0) {
-        const char* preview = state.cube.fields[state.active_cube_field].label.c_str();
+    if (ImGui::BeginCombo("Active Field", state.cube.fields[state.active_cube_field].label.c_str())) {
+        for (int k = 0; k < nfields; ++k) {
+            bool selected = (k == state.active_cube_field);
 
-        if (ImGui::BeginCombo("Active Field", preview)) {
-            for (int k = 0; k < nfields; ++k) {
-                bool selected = (k == state.active_cube_field);
-
-                if (ImGui::Selectable(state.cube.fields[k].label.c_str(), selected)) {
-                    state.active_cube_field = k; state.orbital_mesh_dirty = true;
-                }
-
-                if (selected) ImGui::SetItemDefaultFocus();
+            if (ImGui::Selectable(state.cube.fields[k].label.c_str(), selected)) {
+                state.active_cube_field = k; state.orbital_mesh_dirty = true;
             }
 
-            ImGui::EndCombo();
+            if (selected) ImGui::SetItemDefaultFocus();
         }
 
-        if (nfields > 1) {
-            if (ImGui::Button(" < Prev MO ")) state.stepCubeField(-1);
+        ImGui::EndCombo();
+    }
 
-            ImGui::SameLine();
+    if (nfields > 1) {
+        if (ImGui::Button(" < Prev MO ")) state.stepCubeField(-1);
 
-            if (ImGui::Button(" Next MO > ")) state.stepCubeField(1);
-        }
+        ImGui::SameLine();
+
+        if (ImGui::Button(" Next MO > ")) state.stepCubeField(1);
     }
 
     if (ImGui::SliderFloat("Isovalue", &state.orbital_isovalue, 0.002f, 0.200f, "%.4f")) {
@@ -459,7 +454,6 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
                     case FileDialogKind::Screenshot:     state.pending_screenshot_path = path; break;
                     case FileDialogKind::SaveGeometry:   state.saveGeometry(path);             break;
                     case FileDialogKind::SaveTrajectory: state.saveTrajectory(path);           break;
-                    case FileDialogKind::OpenCube:       state.loadCube(path);                 break;
                 }
             }
 

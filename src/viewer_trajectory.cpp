@@ -659,11 +659,13 @@ Trajectory Trajectory::Load(const std::string& filename, float tolerance, float 
     return traj;
 }
 
-/// Wraps a single pre-centered molecular geometry into a single-frame trajectory with connectivity.
-Trajectory Trajectory::FromGeometry(Geometry geom, const vec3& offset, float tolerance, float bond_size, BondStyle bond_style) {
+/// Centers a single molecular geometry and wraps it into a single-frame trajectory with connectivity.
+Trajectory Trajectory::FromGeometry(Geometry geom, float tolerance, float bond_size, BondStyle bond_style) {
     Trajectory traj;
 
-    traj.center_offset = offset;
+    traj.center_offset = -geom.getCenter();
+
+    geom.moveBy(traj.center_offset); geom.saveInitialPositions();
 
     geom.rebind(tolerance, bond_size, bond_style);
 

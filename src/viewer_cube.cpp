@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <string_view>
 #include <type_traits>
 
 static constexpr float  kBohr2Ang = 0.529177210544f;
@@ -81,7 +82,11 @@ struct BufferedCubeStream {
 
             auto res = std::from_chars(p, end, tmp);
 
-            if (res.ec == std::errc::result_out_of_range && res.ptr > p) {
+            std::string_view tok(p, static_cast<size_t>(res.ptr - p));
+
+            bool underflow = tok.find("e-") != std::string_view::npos || tok.find("E-") != std::string_view::npos;
+
+            if (res.ec == std::errc::result_out_of_range && underflow) {
                 out = T(0); ptr_out = res.ptr; return true;
             }
 
@@ -97,7 +102,7 @@ struct BufferedCubeStream {
         ptr_out = res.ptr; return true;
     }
 
-    /// Skips whitespace and parses the next numeric token across buffer boundaries.
+    /// Skips whitespace and parses the next numeric token, keeping at least 128 buffered bytes so tokens never straddle a refill.
     template <typename T>
     bool nextNum(T& out) {
         while (true) {
@@ -110,32 +115,13 @@ struct BufferedCubeStream {
 
         if (len - pos < 128 && !eof) refill();
 
-        if (pos < len && buf[pos] == '+') ++pos;
-
-        if (pos >= len && !refill()) return false;
-
-        const char* start = buf.data() + pos;
-        const char* end   = buf.data() + len;
+        if (buf[pos] == '+') ++pos;
 
         const char* after = nullptr;
 
-        if (parseToken(start, end, out, after) && (after < end || eof)) {
-            pos = static_cast<size_t>(after - buf.data());
+        if (!parseToken(buf.data() + pos, buf.data() + len, out, after)) return false;
 
-            return true;
-        }
-
-        std::string tok;
-
-        while (true) {
-            while (pos < len && static_cast<unsigned char>(buf[pos]) > ' ') tok.push_back(buf[pos++]);
-
-            if (pos < len || !refill()) break;
-        }
-
-        if (tok.empty()) return false;
-
-        return parseToken(tok.data(), tok.data() + tok.size(), out, after) && after == tok.data() + tok.size();
+        pos = static_cast<size_t>(after - buf.data()); return true;
     }
 };
 
@@ -174,8 +160,6 @@ CubeData CubeData::Load(const std::string& filepath) {
 
     int natoms = std::abs(nat_raw); bool multi_mo = (nat_raw < 0);
 
-    cube.atoms.reserve(natoms);
-
     for (int i = 0; i < natoms; ++i) {
         int z = 0; float chg = 0.0f; vec3 pos;
 
@@ -183,9 +167,7 @@ CubeData CubeData::Load(const std::string& filepath) {
             return CubeData{};
         }
 
-        const AtomInfo& info = (z >= 1 && z <= 118) ? kPeriodicTable[z - 1] : get_atom_info("");
-
-        cube.atoms.push_back({ pos * unit, info.color, 0.007f * info.radius, info.covalent, info.symbol });
+        cube.geometry.addAtom((z >= 1 && z <= 118) ? kPeriodicTable[z - 1].symbol : "", pos * unit);
     }
 
     int nfields = 1; std::vector<int> mo_ids;
@@ -217,22 +199,6 @@ CubeData CubeData::Load(const std::string& filepath) {
     }
 
     return cube;
-}
-
-/// Translates the cube grid origin and nuclear coordinates by a spatial offset in Angstroms.
-void CubeData::moveBy(const vec3& offset) {
-    origin += offset;
-
-    for (auto& atom : atoms) atom.position += offset;
-}
-
-/// Constructs a molecular geometry instance from the nuclear coordinates stored in the cube file.
-Geometry CubeData::toGeometry() const {
-    Geometry geom;
-
-    geom.setAtoms(atoms); geom.saveInitialPositions();
-
-    return geom;
 }
 
 /// Samples a volumetric field value at integer grid indices clamped to grid bounds.

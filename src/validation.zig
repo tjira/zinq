@@ -1452,10 +1452,10 @@ fn checkCubeWrite(cube: anytype) !void {
             return error.InvalidInput;
         }
 
-        if (orb.indices) |ids| if (ids.len == 0) {
+        if (orb.indices.len == 0) {
             std.log.err("CUBE ORBITAL INDICES LIST CANNOT BE EMPTY", .{});
 
             return error.InvalidInput;
-        };
+        }
     }
 }

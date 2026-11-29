@@ -471,7 +471,7 @@ fn exportOutputs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
     }
 
     if (@hasField(@TypeOf(opt.write), "cube")) {
-        try exportCubes(T, io, opt, sys.*, getOrbitals(T, result), getDensity(T, result), log, gpa);
+        try exportCubes(T, io, opt.write.cube, sys.*, getOrbitals(T, result), getDensity(T, result), opt.nthreads, log, gpa);
     }
 }
 
