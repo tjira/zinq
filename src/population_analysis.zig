@@ -76,9 +76,9 @@ pub fn mulliken(comptime T: type, sys: MolecularSystem(T), P: Matrix(T), S: Matr
     return charges;
 }
 
-/// Formats and prints the calculated Löwdin atomic charges to the output.
-pub fn printLowdinCharges(comptime T: type, io: std.Io, sys: MolecularSystem(T), charges: Vector(T), method_str: []const u8) !void {
-    try printf(io, "\n{s} LÖWDIN POPULATION ANALYSIS\n", .{method_str});
+/// Formats and prints labelled atomic partial charges to the output.
+pub fn printCharges(comptime T: type, io: std.Io, sys: MolecularSystem(T), charges: Vector(T), method_str: []const u8, comptime label: []const u8) !void {
+    try printf(io, "\n{s} " ++ label ++ " POPULATION ANALYSIS\n", .{method_str});
 
     for (0..sys.atoms.len) |A| {
         const sym = try getSymbol(sys.atoms[A]);
@@ -87,32 +87,9 @@ pub fn printLowdinCharges(comptime T: type, io: std.Io, sys: MolecularSystem(T),
     }
 }
 
-/// Formats and prints the calculated Mayer bond orders to the output.
-pub fn printMayerBondOrders(comptime T: type, io: std.Io, sys: MolecularSystem(T), bo: Matrix(T), method_str: []const u8) !void {
-    try printf(io, "\n{s} MAYER BOND ORDERS\n", .{method_str});
-
-    for (0..sys.atoms.len) |A| for (A + 1..sys.atoms.len) |B| {
-        const sym_A = try getSymbol(sys.atoms[A]);
-        const sym_B = try getSymbol(sys.atoms[B]);
-
-        try printf(io, "{s:2}{d:<2} - {s:2}{d:<2} {d:20.14}\n", .{ sym_A, A + 1, sym_B, B + 1, bo.at(A, B) });
-    };
-}
-
-/// Formats and prints the calculated Mulliken atomic charges to the output.
-pub fn printMullikenCharges(comptime T: type, io: std.Io, sys: MolecularSystem(T), charges: Vector(T), method_str: []const u8) !void {
-    try printf(io, "\n{s} MULLIKEN POPULATION ANALYSIS\n", .{method_str});
-
-    for (0..sys.atoms.len) |A| {
-        const sym = try getSymbol(sys.atoms[A]);
-
-        try printf(io, "{s:4} {d:20.14}\n", .{ sym, charges.data[A] });
-    }
-}
-
-/// Formats and prints the calculated Wiberg bond indices to the output.
-pub fn printWibergBondOrders(comptime T: type, io: std.Io, sys: MolecularSystem(T), bo: Matrix(T), method_str: []const u8) !void {
-    try printf(io, "\n{s} WIBERG BOND ORDERS\n", .{method_str});
+/// Formats and prints labelled interatomic bond orders for every unique atom pair to the output.
+pub fn printBondOrders(comptime T: type, io: std.Io, sys: MolecularSystem(T), bo: Matrix(T), method_str: []const u8, comptime label: []const u8) !void {
+    try printf(io, "\n{s} " ++ label ++ " BOND ORDERS\n", .{method_str});
 
     for (0..sys.atoms.len) |A| for (A + 1..sys.atoms.len) |B| {
         const sym_A = try getSymbol(sys.atoms[A]);

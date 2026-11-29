@@ -74,6 +74,7 @@ fn MassInertia(comptime T: type) type {
         /// Evaluates masses, center of mass, and the inertia tensor of a molecular geometry.
         fn init(sys: MolecularSystem(T), gpa: Allocator) !@This() {
             var self: @This() = .{ .masses = try gpa.alloc(T, sys.atoms.len), .total = 0, .com = .{ 0, 0, 0 }, .inertia = @splat(0) };
+            errdefer gpa.free(self.masses);
 
             for (sys.atoms, 0..) |z, a| {
                 self.masses[a] = try getMass(T, z);

@@ -97,19 +97,19 @@ pub fn fft(comptime T: type, output: []Complex(T), input: []const Complex(T), co
     while (len <= n) : (len <<= 1) {
         const angle = (if (comptime exp == -1) -2.0 else 2.0) * std.math.pi / @as(T, @floatFromInt(len));
 
-        var i: usize, const half = .{ 0, len >> 1 };
+        const half = len >> 1;
 
-        const w_step = Complex(T).init(@cos(angle), @sin(angle));
+        for (0..half) |j| {
+            const phi = angle * @as(T, @floatFromInt(j));
 
-        while (i < n) : (i += len) {
-            var w = Complex(T).init(1, 0);
+            const w = Complex(T).init(@cos(phi), @sin(phi));
 
-            for (0..half) |j| {
+            var i: usize = 0;
+
+            while (i < n) : (i += len) {
                 const u, const v = .{ output[i + j], output[i + j + half].mul(w) };
 
                 output[i + j], output[i + j + half] = .{ u.add(v), u.sub(v) };
-
-                w = w.mul(w_step);
             }
         }
     }

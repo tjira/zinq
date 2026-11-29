@@ -63,11 +63,9 @@ pub const Stopwatch = struct {
     }
 };
 
-/// Resolves the trajectory output path with automatic numerical suffixing when ntraj > 1.
+/// Returns an owned trajectory output path, zero-padded with the 1-based trajectory index when ntraj > 1.
 pub fn getTrajectoryPath(path: []const u8, i: usize, ntraj: usize, gpa: std.mem.Allocator) ![]const u8 {
-    if (ntraj <= 1) return path;
-
-    const ext = std.fs.path.extension(path);
+    if (ntraj <= 1) return try gpa.dupe(u8, path);
 
     const width = std.math.log10_int(ntraj) + 1;
 
@@ -75,7 +73,14 @@ pub fn getTrajectoryPath(path: []const u8, i: usize, ntraj: usize, gpa: std.mem.
 
     const len = std.fmt.printInt(&num_buf, i + 1, 10, .lower, .{ .width = width, .fill = '0' });
 
-    return try std.fmt.allocPrint(gpa, "{s}_{s}{s}", .{ path[0 .. path.len - ext.len], num_buf[0..len], ext });
+    return try suffixPath(gpa, path, "{s}", .{num_buf[0..len]});
+}
+
+/// Returns an owned copy of a path with a formatted tag inserted between the file stem and its extension.
+pub fn suffixPath(gpa: std.mem.Allocator, path: []const u8, comptime fmt: []const u8, args: anytype) ![]const u8 {
+    const ext = std.fs.path.extension(path);
+
+    return try std.fmt.allocPrint(gpa, "{s}_" ++ fmt ++ "{s}", .{path[0 .. path.len - ext.len]} ++ args ++ .{ext});
 }
 
 /// Formats and prints a string to standard output, flushing the writer buffer.

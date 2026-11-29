@@ -107,7 +107,7 @@ $$
 where $\alpha$ is an empirical parameter, $E_{\text{kin}}$ is the nuclear kinetic energy, and $|E_j-E_c|$ is the adiabatic energy gap between state $j$ and the active state $c$. When $E_{\text{kin}}>10^{-4}\text{ a.u.}$, the electronic coefficients of all inactive states are damped at each integration substep $\Delta t$ according to
 
 $$
-c_j'(t)=c_j(t)\exp\left(-\frac{\Delta t}{2\tau_j}\right)
+c_j'(t)=c_j(t)\exp\left(-\frac{\Delta t}{\tau_j}\right)
 $$
 
 while the active state coefficient is renormalized to conserve total electronic population through

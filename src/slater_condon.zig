@@ -14,6 +14,7 @@ const findDeterminantDifferences = @import("determinant.zig").findDeterminantDif
 const isDualMatrix = @import("value.zig").isDualMatrix;
 const primType = @import("value.zig").primType;
 const signOfExcitations = @import("determinant.zig").signOfExcitations;
+const spinFlipPhase = @import("determinant.zig").spinFlipPhase;
 
 /// Adds an S^2 penalty operator to the CI Hamiltonian to shift non-target spin states to higher energies.
 pub fn applySpinPenalty(comptime T: type, H: *Matrix(T), dets: []const []const usize, lambda: f64, s2_target: f64) void {
@@ -24,26 +25,12 @@ pub fn applySpinPenalty(comptime T: type, H: *Matrix(T), dets: []const []const u
 
         H.ptr(i, i).* = Value(T).init(H.at(i, i)).add(shift_diag).val;
 
-        for (i + 1..dets.len) |j| {
-            const diff = findDeterminantDifferences(dets[i], dets[j]) orelse continue;
+        for (i + 1..dets.len) |j| if (spinFlipPhase(dets[i], dets[j])) |phase| {
+            const shift_off = val_lambda.mul(Value(T).fromFloat(phase));
 
-            if (diff.len != 2) continue;
-
-            const p0, const p1 = .{ diff.a[0] / 2, diff.a[1] / 2 };
-            const q0, const q1 = .{ diff.b[0] / 2, diff.b[1] / 2 };
-
-            if (p0 == q0 and p1 == q1 and (diff.a[0] % 2 != diff.a[1] % 2) and (diff.b[0] % 2 != diff.a[0] % 2)) {
-                const s_A = signOfExcitations(dets[i], diff.a[0..2]);
-                const s_B = signOfExcitations(dets[j], diff.b[0..2]);
-
-                const phase = @as(f64, @floatFromInt(s_A * s_B));
-
-                const shift_off = val_lambda.mul(Value(T).fromFloat(phase));
-
-                H.ptr(i, j).* = Value(T).init(H.at(i, j)).add(shift_off).val;
-                H.ptr(j, i).* = Value(T).init(H.at(j, i)).add(shift_off).val;
-            }
-        }
+            H.ptr(i, j).* = Value(T).init(H.at(i, j)).add(shift_off).val;
+            H.ptr(j, i).* = Value(T).init(H.at(j, i)).add(shift_off).val;
+        };
     }
 }
 

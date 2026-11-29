@@ -56,10 +56,10 @@ pub fn Ensemble(comptime T: type) type {
         }
 
         /// Projects out overall angular momentum and rotational velocities from the ensemble.
-        pub fn removeRotation(self: *@This()) usize {
+        pub fn removeRotation(self: *@This()) void {
             const natom = self.m.len / 3;
 
-            if (natom < 2) return 0;
+            if (natom < 2) return;
 
             var m_tot: T = 0;
 
@@ -67,7 +67,7 @@ pub fn Ensemble(comptime T: type) type {
                 m_tot += self.m[k * 3];
             }
 
-            if (m_tot <= 0) return 0;
+            if (m_tot <= 0) return;
 
             var axes_removed: usize = 0;
 
@@ -87,8 +87,6 @@ pub fn Ensemble(comptime T: type) type {
             }
 
             self.ndof -|= axes_removed;
-
-            return axes_removed;
         }
 
         /// Removes center-of-mass momentum drift from all trajectories in the ensemble.
@@ -118,27 +116,21 @@ pub fn Ensemble(comptime T: type) type {
             self.ndof -|= 3;
         }
 
-        /// Rescales ensemble momenta to match the target kinetic temperature across active degrees of freedom.
+        /// Rescales all momenta by one factor so the ensemble-averaged kinetic temperature matches the target, keeping the thermal spread.
         pub fn rescaleTemperature(self: *@This(), temp_k: T) void {
-            if (self.ndof == 0) return;
+            if (self.ndof == 0 or self.p.nrow() == 0) return;
 
             const target_ekin = 0.5 * @as(T, @floatFromInt(self.ndof)) * (temp_k / AU2K);
 
-            for (0..self.p.nrow()) |i| {
-                var cur_ekin: T = 0;
+            var mean_ekin: T = 0;
 
-                for (0..self.p.ncol()) |j| {
-                    cur_ekin += (self.p.at(i, j) * self.p.at(i, j)) / (2 * self.m[j]);
-                }
+            for (0..self.p.nrow()) |i| for (0..self.p.ncol()) |j| {
+                mean_ekin += (self.p.at(i, j) * self.p.at(i, j)) / (2 * self.m[j]);
+            };
 
-                if (cur_ekin > 1e-12) {
-                    const factor = @sqrt(target_ekin / cur_ekin);
+            mean_ekin /= @floatFromInt(self.p.nrow());
 
-                    for (0..self.p.ncol()) |j| {
-                        self.p.ptr(i, j).* *= factor;
-                    }
-                }
-            }
+            if (mean_ekin > 1e-12) self.p.muls(@sqrt(target_ekin / mean_ekin));
         }
 
         /// Samples initial positions and momenta from a Wigner-like Gaussian distribution or reference geometry.

@@ -2,8 +2,6 @@
 
 const std = @import("std");
 
-const Allocator = std.mem.Allocator;
-
 const Matrix = @import("tensor.zig").Matrix;
 const Vector = @import("tensor.zig").Vector;
 
@@ -25,47 +23,6 @@ pub fn logmOrthogonalWithWorkspace(comptime T: type, L: *Matrix(T), A: Matrix(T)
 /// Computes the required workspace slice length for real Schur matrix logarithm evaluations.
 pub fn logmWorkspaceSize(n: usize) usize {
     return if (n <= 2) 0 else 2 * n * n + 2 * n;
-}
-
-/// Computes the principal matrix logarithm of a square matrix using the real Schur decomposition.
-fn logm(comptime T: type, L: *Matrix(T), A: Matrix(T), gpa: Allocator) !void {
-    std.debug.assert(A.nrow() == A.ncol());
-
-    std.debug.assert(L.nrow() == A.nrow() and L.ncol() == A.ncol());
-
-    return logmSlice(T, L.data, A.data, false, gpa);
-}
-
-/// Computes the principal matrix logarithm of a square matrix using caller-provided workspace memory.
-fn logmWithWorkspace(comptime T: type, L: *Matrix(T), A: Matrix(T), work: []T) !void {
-    std.debug.assert(A.nrow() == A.ncol());
-
-    std.debug.assert(L.nrow() == A.nrow() and L.ncol() == A.ncol());
-
-    std.debug.assert(work.len >= logmWorkspaceSize(A.nrow()));
-
-    return logmSliceWithWorkspace(T, L.data, A.data, work, false);
-}
-
-/// Computes the skew-symmetric matrix logarithm of an orthogonal matrix using real Schur decomposition.
-fn logmOrthogonal(comptime T: type, L: *Matrix(T), A: Matrix(T), gpa: Allocator) !void {
-    std.debug.assert(A.nrow() == A.ncol());
-
-    std.debug.assert(L.nrow() == A.nrow() and L.ncol() == A.ncol());
-
-    return logmSlice(T, L.data, A.data, true, gpa);
-}
-
-/// Computes matrix logarithm on contiguous slices by dynamically allocating workspace.
-fn logmSlice(comptime T: type, L: []T, A: []const T, comptime orthogonal: bool, gpa: Allocator) !void {
-    const n = std.math.sqrt(A.len);
-
-    if (n <= 2) return logmSliceWithWorkspace(T, L, A, &.{}, orthogonal);
-
-    const work = try gpa.alloc(T, logmWorkspaceSize(n));
-    defer gpa.free(work);
-
-    return logmSliceWithWorkspace(T, L, A, work, orthogonal);
 }
 
 /// Computes matrix logarithm on contiguous slices using real Schur decomposition and workspace memory.

@@ -22,14 +22,14 @@ const printf = @import("read_write.zig").printf;
 pub fn GradientOptions(comptime multistate: bool) type {
     return union(enum) {
         analytic: if (multistate) struct { states: ?[]const u32 = null } else struct {},
-        numeric: NumericOptions(multistate),
+        numeric: NumericOptions(multistate, 1e-5),
     };
 }
 
 /// Options for computing nuclear Hessians by finite differences, optionally for selected electronic states.
 pub fn HessianOptions(comptime multistate: bool) type {
     return union(enum) {
-        numeric: NumericOptions(multistate),
+        numeric: NumericOptions(multistate, 1e-3),
     };
 }
 
@@ -38,9 +38,9 @@ pub const NacvOptions = union(enum) {
     numeric: struct { pairs: ?[]const [2]u32 = null, step: f64 = 1e-5 },
 };
 
-/// Finite difference displacement step, optionally restricted to selected electronic states.
-fn NumericOptions(comptime multistate: bool) type {
-    return if (multistate) struct { states: ?[]const u32 = null, step: f64 = 1e-5 } else struct { step: f64 = 1e-5 };
+/// Finite difference displacement step, larger for energy second derivatives to suppress SCF noise amplification by 1/h^2.
+fn NumericOptions(comptime multistate: bool, comptime default_step: f64) type {
+    return if (multistate) struct { states: ?[]const u32 = null, step: f64 = default_step } else struct { step: f64 = default_step };
 }
 
 /// Execution context encapsulating molecular system geometry, IO streams, memory allocator, and logging settings.

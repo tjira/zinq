@@ -132,12 +132,6 @@ pub fn DualVector(comptime T: type) type {
             self.der.ptr(i).* = val.der;
         }
 
-        /// Assigns real value and first derivative at the specified index.
-        pub fn setValDer(self: *@This(), i: usize, val: T, der: T) void {
-            self.val.ptr(i).* = val;
-            self.der.ptr(i).* = der;
-        }
-
         /// Zeros all value and derivative elements of the dual vector.
         pub fn zero(self: *@This()) void {
             self.val.zero();
@@ -211,12 +205,6 @@ pub fn DualMatrix(comptime T: type) type {
             self.der.ptr(i, j).* = val.der;
         }
 
-        /// Assigns real value and first derivative at the specified row and column.
-        pub fn setValDer(self: *@This(), i: usize, j: usize, val: T, der: T) void {
-            self.val.ptr(i, j).* = val;
-            self.der.ptr(i, j).* = der;
-        }
-
         /// Zeros all value and derivative elements of the dual matrix.
         pub fn zero(self: *@This()) void {
             self.val.zero();
@@ -284,12 +272,6 @@ pub fn DualTensor(comptime T: type, comptime N: usize) type {
             self.der.ptr(indices).* = val.der;
         }
 
-        /// Assigns real value and first derivative at the specified tensor indices.
-        pub fn setValDer(self: *@This(), indices: [N]usize, val: T, der: T) void {
-            self.val.ptr(indices).* = val;
-            self.der.ptr(indices).* = der;
-        }
-
         /// Zeros all value and derivative elements of the dual tensor.
         pub fn zero(self: *@This()) void {
             self.val.zero();
@@ -309,9 +291,11 @@ pub fn DualTensor(comptime T: type, comptime N: usize) type {
             return .{ .val = s_val, .der = s_der, .shape = s_val.shape };
         }
 
-        /// Converts a 2D dual tensor to a dual matrix.
+        /// Reshapes the dual tensor into a dual matrix with the leading half of the axes as rows.
         pub fn asMatrix(self: @This()) DualMatrix(T) {
-            return .{ .val = self.val.asMatrix(), .der = self.der.asMatrix(), .shape = self.val.shape };
+            const val = self.val.asMatrix();
+
+            return .{ .val = val, .der = self.der.asMatrix(), .shape = val.shape };
         }
     };
 }

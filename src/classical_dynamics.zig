@@ -149,7 +149,7 @@ const StreamWriter = struct {
 
             while (count < ntraj) : (count += 1) {
                 const fname = try getTrajectoryPath(path, count, ntraj, gpa);
-                defer if (ntraj > 1) gpa.free(fname);
+                defer gpa.free(fname);
 
                 files[count] = try std.Io.Dir.cwd().createFile(io, fname, .{});
 
@@ -183,8 +183,6 @@ const StreamWriter = struct {
 
         const ndim, const nstate = .{ sim.elpoten.ndim(), sim.elpoten.nstate() };
 
-        var vals_buf: [4096]T = undefined;
-
         inline for (comptime std.enums.values(Quantity)) |q| if (self.files[@backingInt(q)]) |files| {
             for (files, 0..) |file, k| {
                 var writer = file.writerStreaming(io, &buffer);
@@ -198,7 +196,7 @@ const StreamWriter = struct {
                 }
 
                 if (!q.isCartesian() or atoms.len == 0) {
-                    const vals = vals_buf[0..q.width(ndim, nstate)];
+                    const vals = sim.scratch.data[0..q.width(ndim, nstate)];
 
                     trajValues(T, sim, q, k, vals);
 
@@ -366,7 +364,7 @@ fn Propagator(comptime T: type) type {
 
         /// Returns the Ehrenfest mean-field coefficients that weight forces and populations, if Ehrenfest dynamics is active.
         pub fn ehrenfestCoefs(self: @This()) ?Matrix(Complex(T)) {
-            return if (self.nonadia_dynamic) |n| (if (n == .ehrenfest) n.ehrenfest.coefics else null) else null;
+            return if (self.nonadia_dynamic) |n| (if (n == .ehrenfest) n.ehrenfest.prop.coefics else null) else null;
         }
 
         /// Returns true when trajectories carry a discrete active state that hops between surfaces.
@@ -406,7 +404,7 @@ fn Propagator(comptime T: type) type {
 
             const nonadia = self.nonadia_dynamic;
 
-            const coefics = if (nonadia) |*n| (if (n.* == .ehrenfest) &n.ehrenfest.coefics else null) else null;
+            const coefics = if (nonadia) |*n| (if (n.* == .ehrenfest) &n.ehrenfest.prop.coefics else null) else null;
 
             gb.apply(ens, pot, coefics);
 
@@ -449,6 +447,8 @@ fn SimulationState(comptime T: type) type {
         elpoten: Potential(T),
         propag: Propagator(T),
 
+        scratch: Vector(T),
+
         /// Deallocates all resources held within the simulation state.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
             inline for (@typeInfo(@This()).@"struct".field_names) |name| {
@@ -484,6 +484,22 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
     return .{ .observables = obs };
 }
 
+/// Verifies that user-supplied mass and phase space vectors match the coordinate dimension of the potential.
+fn checkDimensions(opt: Options, ndim: usize) !void {
+    const ic = opt.initial_conditions;
+
+    const gamma: ?[]const f64 = if (ic.distribution) |dist| switch (dist) {
+        .wigner => |wig| wig.gamma,
+        else => null,
+    } else null;
+
+    inline for (.{ opt.mass, ic.position, ic.momentum, gamma }) |maybe| if (maybe) |vec| if (vec.len != ndim) {
+        std.log.err("INPUT VECTOR LENGTH '{d}' DOES NOT MATCH POTENTIAL DIMENSION '{d}'", .{ vec.len, ndim });
+
+        return error.InvalidInput;
+    };
+}
+
 /// Initializes the simulation state, potential, and initial ensemble.
 fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationState(T) {
     var pot = try Potential(T).init(io, opt.potential, gpa);
@@ -494,6 +510,8 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
 
         return error.InvalidInput;
     }
+
+    try checkDimensions(opt, pot.ndim());
 
     const mass = try gpa.alloc(T, pot.ndim());
     defer gpa.free(mass);
@@ -543,7 +561,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
     if (pot == .ab_initio) {
         ensemble.removeTranslation();
 
-        _ = ensemble.removeRotation();
+        ensemble.removeRotation();
 
         const temp = if (opt.initial_conditions.distribution) |dist| switch (dist) {
             .maxwell_boltzmann => |mb| mb.temperature,
@@ -567,11 +585,13 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
         n.ehrenfest.update(if (opt.adiabatic) gb.W else gb.V, gb.U);
     };
 
-    const coefs = if (prop.nonadia_dynamic) |*n| (if (n.* == .ehrenfest) &n.ehrenfest.coefics else null) else null;
+    const coefs = if (prop.nonadia_dynamic) |*n| (if (n.* == .ehrenfest) &n.ehrenfest.prop.coefics else null) else null;
 
     gb.apply(&ensemble, pot, coefs);
 
-    return .{ .ensemble = ensemble, .elpoten = pot, .propag = prop, .gb = gb };
+    const scratch = try Vector(T).init(@max(pot.ndim(), pot.nstate()), gpa);
+
+    return .{ .ensemble = ensemble, .elpoten = pot, .propag = prop, .gb = gb, .scratch = scratch };
 }
 
 /// Prints the final population fractions of electronic states to stdout.
@@ -728,9 +748,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Ob
 
 /// Averages the per-trajectory values of an observable over the ensemble.
 fn ensembleMean(comptime T: type, sim: SimulationState(T), q: Quantity, out: []T) void {
-    var buf: [4096]T = undefined;
-
-    const ntraj, const vals = .{ sim.ensemble.r.nrow(), buf[0..out.len] };
+    const ntraj, const vals = .{ sim.ensemble.r.nrow(), sim.scratch.data[0..out.len] };
 
     @memset(out, 0);
 

@@ -34,6 +34,11 @@ pub fn DftPotential(comptime T: type) type {
         V_xc: Matrix(T),
         polarized: bool,
 
+        Ps: Matrix(T),
+
+        X: Matrix(T),
+        Y: Matrix(T),
+
         a_x: T,
 
         E_xc: T = 0,
@@ -52,6 +57,9 @@ pub fn DftPotential(comptime T: type) type {
                 .basis = undefined,
                 .V_xc = undefined,
                 .polarized = polarized,
+                .Ps = undefined,
+                .X = undefined,
+                .Y = undefined,
             };
 
             errdefer self.endFunctionals();
@@ -86,6 +94,15 @@ pub fn DftPotential(comptime T: type) type {
             const nsp = if (polarized) 2 * sys.nbf else sys.nbf;
 
             self.V_xc = try Matrix(T).initZero(nsp, nsp, gpa);
+            errdefer self.V_xc.deinit(gpa);
+
+            self.Ps = try Matrix(T).init(sys.nbf, sys.nbf, gpa);
+            errdefer self.Ps.deinit(gpa);
+
+            self.X = try Matrix(T).init(grid[0].nrow(), sys.nbf, gpa);
+            errdefer self.X.deinit(gpa);
+
+            self.Y = try Matrix(T).init(grid[0].nrow(), sys.nbf, gpa);
 
             self.wgh = grid[1];
 
@@ -99,12 +116,17 @@ pub fn DftPotential(comptime T: type) type {
             self.endFunctionals();
             self.V_xc.deinit(gpa);
 
+            self.Ps.deinit(gpa);
+
+            self.X.deinit(gpa);
+            self.Y.deinit(gpa);
+
             self.wgh.deinit(gpa);
         }
 
         /// Evaluates the exchange-correlation energy and potential matrix from the density matrix by grid quadrature.
         pub fn evaluate(self: *@This(), P: Matrix(T), gpa: Allocator) !void {
-            const ng, const nbf, const ns: usize = .{ self.wgh.length(), self.basis.phi.ncol(), if (self.polarized) 2 else 1 };
+            const ng, const ns: usize = .{ self.wgh.length(), if (self.polarized) 2 else 1 };
 
             const gga, const mgga, const nsig: usize = .{ self.rung != .lda, self.rung == .mgga, if (self.polarized) 3 else 1 };
 
@@ -115,15 +137,10 @@ pub fn DftPotential(comptime T: type) type {
 
             const fields = try GridFields(T).init(ng, ns, nsig, gga, mgga, alloc);
 
-            var Ps = try Matrix(T).init(nbf, nbf, alloc);
-
-            var X = try Matrix(T).init(ng, nbf, alloc);
-            var Y = try Matrix(T).init(ng, nbf, alloc);
-
             for (0..ns) |s| {
-                copySpinBlock(T, &Ps, P, s, false);
+                copySpinBlock(T, &self.Ps, P, s, false);
 
-                self.computeDensity(fields, Ps, &X, &Y, s, ns);
+                self.computeDensity(fields, self.Ps, &self.X, &self.Y, s, ns);
             }
 
             if (gga) computeSigma(T, fields, ns);
@@ -149,9 +166,9 @@ pub fn DftPotential(comptime T: type) type {
             };
 
             for (0..ns) |s| {
-                try self.integratePotential(fields, &Ps, &X, &Y, s, ns);
+                try self.integratePotential(fields, &self.Ps, &self.X, &self.Y, s, ns);
 
-                copySpinBlock(T, &self.V_xc, Ps, s, true);
+                copySpinBlock(T, &self.V_xc, self.Ps, s, true);
             }
         }
 
@@ -222,6 +239,19 @@ pub fn DftPotential(comptime T: type) type {
             if (libxc.xc_func_init(&func, id, mode) != 0) return error.LibxcInitFailed;
 
             errdefer libxc.xc_func_end(&func);
+
+            const family = func.info.*.family;
+
+            const lda = family == libxc.XC_FAMILY_LDA or family == libxc.XC_FAMILY_HYB_LDA;
+            const gga = family == libxc.XC_FAMILY_GGA or family == libxc.XC_FAMILY_HYB_GGA;
+
+            const mgga = family == libxc.XC_FAMILY_MGGA or family == libxc.XC_FAMILY_HYB_MGGA;
+
+            if (!(lda or gga or mgga)) {
+                std.log.err("FUNCTIONAL '{s}' BELONGS TO AN UNSUPPORTED LIBXC FAMILY", .{name});
+
+                return error.UnsupportedFunctional;
+            }
 
             if (func.info.*.kind != expected_kind) {
                 std.log.err("FUNCTIONAL '{s}' HAS THE WRONG KIND FOR THIS SLOT", .{name});

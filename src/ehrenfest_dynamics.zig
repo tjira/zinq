@@ -21,16 +21,15 @@ pub const Options = struct {
 /// Manages the electronic wavefunction coefficients and TDSE propagation for Ehrenfest dynamics.
 pub fn Ehrenfest(comptime T: type) type {
     return struct {
-        coefics: Matrix(Complex(T)),
         prop: ElectronicPropagator(T),
 
         /// Allocates and initializes electronic coefficients, Hamiltonian histories, and Runge-Kutta integrator.
         pub fn init(opt: Options, nstate: usize, ntraj: usize, istate: usize, adia: bool, gpa: std.mem.Allocator) !@This() {
             const Prop = ElectronicPropagator(T);
 
-            const prop = try Prop.init(opt.coupling, opt.integrator, opt.norm_tolerance, opt.nstep, nstate, ntraj, istate, adia, gpa);
+            const tol, const nstep = .{ opt.norm_tolerance, opt.nstep };
 
-            return .{ .coefics = prop.coefics, .prop = prop };
+            return .{ .prop = try Prop.init(opt.coupling, opt.integrator, tol, nstep, nstate, ntraj, istate, adia, gpa) };
         }
 
         /// Deallocates coefficients, Hamiltonians, coupling histories, and integrator workspaces.

@@ -17,7 +17,7 @@ struct SystemData {
 };
 
 /// Parses a Gaussian 94 format basis set stream into Libint shell specifications.
-static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istream& is, bool force_cart_d = false) {
+static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istream& is) {
     std::vector<std::vector<libint2::Shell>> ref_shells; std::string line, tag; size_t Z = 0;
 
     while (is >> tag) {
@@ -69,7 +69,7 @@ static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istre
 
         if (Z >= ref_shells.size()) ref_shells.resize(Z + 1);
 
-        bool pure = force_cart_d ? (l > 2) : (l > 1);
+        bool pure = l > 1;
 
         ref_shells[Z].push_back(libint2::Shell{is_sp ? exps : std::move(exps), {{l, pure, std::move(c1)}}, {{0, 0, 0}}});
 
@@ -93,11 +93,9 @@ static std::vector<std::vector<libint2::Shell>> load_basis(const char *basis_str
 
     std::ifstream file(basis_str);
 
-    if (file.is_open()) return read_g94_basis_stream(file);
+    if (!file.is_open()) return {};
 
-    std::istringstream iss(basis_str);
-
-    return read_g94_basis_stream(iss);
+    return read_g94_basis_stream(file);
 }
 
 extern "C" {
@@ -105,15 +103,19 @@ extern "C" {
 
     /// Initializes the Libint molecular integral environment, atomic coordinates, and basis set.
     SystemData* libint_init(const char *system, const char *basis, double bohr_to_angstrom) {
-        std::ifstream file(system);
+        try {
+            std::ifstream file(system);
 
-        if (!file.is_open()) return nullptr;
+            if (!file.is_open()) return nullptr;
 
-        std::vector<Atom> atoms = read_dotxyz(file, bohr_to_angstrom);
+            std::vector<Atom> atoms = read_dotxyz(file, bohr_to_angstrom);
 
-        if (!libint2::initialized()) libint2::initialize();
+            if (!libint2::initialized()) libint2::initialize();
 
-        return new SystemData{atoms, BasisSet(atoms, load_basis(basis))};
+            return new SystemData{atoms, BasisSet(atoms, load_basis(basis))};
+        } catch (...) {
+            return nullptr;
+        }
     }
 
     /// Releases Libint molecular system resources and frees allocated memory.
@@ -123,7 +125,9 @@ extern "C" {
 
     /// Creates a deep copy of the molecular system and orbital basis structures.
     SystemData* libint_clone(SystemData *sys) {
-        if (!sys) return nullptr; return new SystemData(*sys);
+        if (!sys) return nullptr;
+
+        try { return new SystemData(*sys); } catch (...) { return nullptr; }
     }
 
     /// Returns the number of atoms in the molecular system.
@@ -134,13 +138,6 @@ extern "C" {
     /// Returns the total number of contracted basis functions in the primary basis.
     size_t libint_nbf(SystemData *sys) {
         if (!sys) return 0; return sys->obs.nbf();
-    }
-
-    /// Computes the number of atomic orbitals for an element in the STO-3G minimal basis.
-    size_t libint_num_ao(int Z) {
-        if (Z <= 0 || Z > 53) return 0;
-
-        return libint2::sto3g_num_ao(Z);
     }
 
     /// Constructs the initial Superposition of Atomic Densities (SAD) guess density matrix.
@@ -170,7 +167,7 @@ extern "C" {
     size_t libint_aux_nbf(SystemData *sys, const char *aux_basis) {
         if (!sys) return 0;
 
-        return BasisSet(sys->atoms, load_basis(aux_basis)).nbf();
+        try { return BasisSet(sys->atoms, load_basis(aux_basis)).nbf(); } catch (...) { return 0; }
     }
 
     /// Retrieves atomic numbers for all atoms in the molecular system.

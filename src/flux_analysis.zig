@@ -137,11 +137,7 @@ pub fn FluxAnalysis(comptime T: type) type {
 
         /// Computes transition probabilities by integrating flux of energy-resolved wavefunctions at a dividing surface.
         pub fn run(self: @This(), grid: Grid(T), wfn_init: Matrix(Complex(T)), flux_acc: Matrix(Complex(T)), gpa: Allocator) !Matrix(T) {
-            var npoint: usize = 1;
-
-            while (try std.math.powi(usize, npoint, grid.ncol()) != grid.nrow()) {
-                npoint += 1;
-            }
+            const npoint = grid.npoint;
 
             var sigma = try Matrix(T).initZero(self.npoint, wfn_init.nrow(), gpa);
             errdefer sigma.deinit(gpa);

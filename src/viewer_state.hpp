@@ -149,6 +149,7 @@ struct MouseState {
     bool dragging_middle = false;
     bool dragging_atoms  = false;
     bool drag_moved      = false;
+    bool press_valid     = false;
 
     vec3 drag_plane_point  = vec3(0.0f);
     vec3 drag_last_hit     = vec3(0.0f);
@@ -701,7 +702,7 @@ struct ViewerState {
     bool saveGeometry(const std::string& filepath) const {
         const Geometry* geom = trajectory.currentGeometry();
 
-        return geom && geom->save(ensureXyzExtension(filepath));
+        return geom && geom->save(ensureXyzExtension(filepath), -trajectory.getCenterOffset());
     }
 
     /// Exports all trajectory frames to an XYZ file on disk.

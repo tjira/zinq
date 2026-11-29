@@ -38,6 +38,12 @@ pub fn MolecularSystem(comptime T: type) type {
             const sys_c = try gpa.dupeSentinel(u8, system, 0);
             defer gpa.free(sys_c);
 
+            if (!std.mem.startsWith(u8, basis, "builtin:")) std.Io.Dir.cwd().access(io, basis, .{}) catch |err| {
+                std.log.err("BASIS FILE '{s}' IS NOT ACCESSIBLE", .{basis});
+
+                return err;
+            };
+
             const bas_content = try resolveBasis(basis);
 
             const bas_c = try gpa.dupeSentinel(u8, bas_content, 0);
@@ -48,6 +54,12 @@ pub fn MolecularSystem(comptime T: type) type {
 
             const nat = libint.libint_nat(ptr);
             const nbf = libint.libint_nbf(ptr);
+
+            if (nat == 0 or nbf == 0) {
+                std.log.err("BASIS SET '{s}' PROVIDES NO FUNCTIONS FOR SYSTEM '{s}'", .{ basis, system });
+
+                return error.InvalidInput;
+            }
 
             const atoms = try gpa.alloc(i32, 1 * nat);
             errdefer gpa.free(atoms);
@@ -260,6 +272,12 @@ pub fn MolecularSystem(comptime T: type) type {
             defer gpa.free(aux_c);
 
             const naux, const nder, const n = .{ libint.libint_aux_nbf(self.ptr, aux_c.ptr), 3 * self.atoms.len, self.nbf };
+
+            if (naux == 0) {
+                std.log.err("AUXILIARY BASIS SET '{s}' PROVIDES NO FUNCTIONS OR COULD NOT BE READ", .{aux_basis});
+
+                return error.InvalidInput;
+            }
 
             const shape: [N]usize = switch (kind) {
                 .c2 => .{ naux, naux },

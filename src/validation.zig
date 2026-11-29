@@ -8,6 +8,7 @@ const configuration_interaction = @import("configuration_interaction.zig");
 const hartree_fock = @import("hartree_fock.zig");
 const molecular_integrals = @import("molecular_integrals.zig");
 const moller_plesset = @import("moller_plesset.zig");
+const potential_plot = @import("potential_plot.zig");
 const quantum_dynamics = @import("quantum_dynamics.zig");
 
 /// Dispatches configuration validation to target-specific physical constraint checkers based on option types.
@@ -36,6 +37,10 @@ pub fn checkInvalidInput(opt: anytype) !void {
 
     if (Opt == moller_plesset.Options) {
         return checkMollerPlesset(opt);
+    }
+
+    if (Opt == potential_plot.Options) {
+        return checkPotentialPlot(opt);
     }
 
     if (Opt == quantum_dynamics.Options) {
@@ -103,7 +108,7 @@ fn checkCasscf(opt: casscf.Options) !void {
 
     const nt, const ni, const ns = .{ opt.nthreads == 0, opt.iterations == 0, opt.nstate == 0 };
 
-    if (nt or ni or opt.threshold <= 0 or opt.orbital_threshold <= 0 or ns) {
+    if (nt or ni or !(opt.threshold > 0) or !(opt.orbital_threshold > 0) or ns) {
         std.log.err("INVALID THREADS, ITERATIONS, THRESHOLD, OR NSTATE", .{});
 
         return error.InvalidInput;
@@ -142,7 +147,7 @@ fn checkCasscf(opt: casscf.Options) !void {
 
 /// Validates time steps, initial phase space distributions, masses, and potential coupling for trajectories.
 fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
-    if (opt.time_step <= 0) {
+    if (!(opt.time_step > 0)) {
         std.log.err("TIME STEP MUST BE GREATER THAN 0", .{});
 
         return error.InvalidInput;
@@ -667,7 +672,7 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
                 return error.InvalidInput;
             }
 
-            if (bopt.tau <= 0) {
+            if (!(bopt.tau > 0)) {
                 std.log.err("COUPLING CONSTANT TAU MUST BE POSITIVE", .{});
 
                 return error.InvalidInput;
@@ -887,7 +892,7 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
         return error.InvalidInput;
     }
 
-    if (opt.threshold <= 0) {
+    if (!(opt.threshold > 0)) {
         std.log.err("SCF CONVERGENCE THRESHOLD MUST BE GREATER THAN 0", .{});
 
         return error.InvalidInput;
@@ -944,7 +949,7 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
             return error.InvalidInput;
         }
 
-        if (r.threshold <= 0) {
+        if (!(r.threshold > 0)) {
             std.log.err("CPHF RESPONSE THRESHOLD MUST BE GREATER THAN 0", .{});
 
             return error.InvalidInput;
@@ -1153,6 +1158,21 @@ fn checkMultiState(comptime method_name: []const u8, opt: anytype) !void {
     }
 }
 
+/// Validates the evaluation grid of a potential energy surface plot.
+fn checkPotentialPlot(opt: potential_plot.Options) !void {
+    if (opt.grid.npoint == 0 or opt.grid.bounds.len == 0) {
+        std.log.err("POTENTIAL PLOT GRID MUST HAVE POINTS AND BOUNDS", .{});
+
+        return error.InvalidInput;
+    }
+
+    for (opt.grid.bounds) |b| if (!(b[0] < b[1])) {
+        std.log.err("GRID BOUNDS MIN MUST BE LESS THAN MAX", .{});
+
+        return error.InvalidInput;
+    };
+}
+
 /// Validates coordinate grid boundaries, mass arrays, boundary absorption, and wavepacket initial conditions.
 fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
     if (opt.partial_waves) |pw| {
@@ -1193,7 +1213,7 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
         return error.InvalidInput;
     }
 
-    if (opt.time_step <= 0) {
+    if (!(opt.time_step > 0)) {
         std.log.err("TIME STEP MUST BE GREATER THAN 0", .{});
 
         return error.InvalidInput;
@@ -1219,6 +1239,12 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
 
     if (opt.grid.npoint == 0) {
         std.log.err("GRID POINT COUNT MUST BE GREATER THAN 0", .{});
+
+        return error.InvalidInput;
+    }
+
+    if (!std.math.isPowerOfTwo(opt.grid.npoint)) {
+        std.log.err("GRID POINT COUNT '{d}' MUST BE A POWER OF TWO FOR THE FOURIER TRANSFORM", .{opt.grid.npoint});
 
         return error.InvalidInput;
     }
@@ -1272,7 +1298,7 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
             return error.InvalidInput;
         };
 
-        if (cap.exponent <= 0) {
+        if (!(cap.exponent > 0)) {
             std.log.err("ABSORBING POTENTIAL EXPONENT MUST BE GREATER THAN 0", .{});
 
             return error.InvalidInput;
@@ -1291,7 +1317,7 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
         return error.InvalidInput;
     };
 
-    if (opt.spectrum) |spec| if (spec.threshold <= 0 or spec.threshold >= 1) {
+    if (opt.spectrum) |spec| if (!(spec.threshold > 0 and spec.threshold < 1)) {
         std.log.err("SPECTRUM THRESHOLD MUST BE BETWEEN 0 AND 1", .{});
 
         return error.InvalidInput;
@@ -1310,11 +1336,15 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
             return error.InvalidInput;
         }
 
-        for (flux.flux_bounds, opt.grid.bounds) |fb, gb| if (fb[0] < gb[0] or fb[1] > gb[1] or fb[0] > fb[1]) {
-            std.log.err("FLUX BOUNDS MUST LIE WITHIN GRID BOUNDS AND FB[0] <= FB[1]", .{});
+        for (flux.flux_bounds, opt.grid.bounds) |fb, gb| {
+            const half_dx = 0.5 * (gb[1] - gb[0]) / @as(f64, @floatFromInt(opt.grid.npoint));
 
-            return error.InvalidInput;
-        };
+            if (fb[0] < gb[0] or fb[1] >= gb[1] - half_dx or fb[0] > fb[1]) {
+                std.log.err("FLUX BOUNDS MUST LIE WITHIN GRID BOUNDS EXCLUDING THE LAST GRID POINT AND FB[0] <= FB[1]", .{});
+
+                return error.InvalidInput;
+            }
+        }
 
         if (flux.e_min < 0) {
             std.log.err("FLUX ANALYSIS E_MIN MUST BE NON-NEGATIVE", .{});

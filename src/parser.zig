@@ -1,4 +1,4 @@
-//! Maps parameters from argument space $\mathcal{P}$ to physical Hamiltonian simulation targets.
+//! Parses command-line arguments into JSON input runs or direct subcommands and dispatches them.
 
 const std = @import("std");
 
@@ -259,6 +259,8 @@ pub const Parser = struct {
         \\  G                     TOGGLE GRADIENT BONDS
         \\  L                     TOGGLE GLOBAL ATOM LABELS
         \\  M                     TOGGLE 3D MEASUREMENTS
+        \\  O                     TOGGLE ORBITAL SURFACE
+        \\  [ / ]                 PREVIOUS / NEXT ORBITAL
         \\  Tab                   CYCLE DISPLAY STYLE
         \\  Shift + Tab           CYCLE BOND STYLE
         \\  C                     CLEAR ATOM SELECTION
@@ -1356,6 +1358,8 @@ pub const Parser = struct {
             };
         }
 
+        try runHelp(io, help_view);
+
         if (!try viewer.openWindow(path, gpa)) {
             try printf(io, "\nVIEWER IS NOT AVAILABLE OR FAILED TO OPEN\n", .{});
         }
@@ -1405,40 +1409,8 @@ pub const Parser = struct {
             return .{ .files = default_files };
         }
 
-        if (std.mem.eql(u8, args[1], "eig")) {
-            return .{ .subcommand = .{ .name = .eig, .args = args[2..] } };
-        }
-
-        if (std.mem.eql(u8, args[1], "fft")) {
-            return .{ .subcommand = .{ .name = .fft, .args = args[2..] } };
-        }
-
-        if (std.mem.eql(u8, args[1], "hf")) {
-            return .{ .subcommand = .{ .name = .hf, .args = args[2..] } };
-        }
-
-        if (std.mem.eql(u8, args[1], "mform")) {
-            return .{ .subcommand = .{ .name = .mform, .args = args[2..] } };
-        }
-
-        if (std.mem.eql(u8, args[1], "mm")) {
-            return .{ .subcommand = .{ .name = .mm, .args = args[2..] } };
-        }
-
-        if (std.mem.eql(u8, args[1], "molint")) {
-            return .{ .subcommand = .{ .name = .molint, .args = args[2..] } };
-        }
-
-        if (std.mem.eql(u8, args[1], "mp")) {
-            return .{ .subcommand = .{ .name = .mp, .args = args[2..] } };
-        }
-
-        if (std.mem.eql(u8, args[1], "randn")) {
-            return .{ .subcommand = .{ .name = .randn, .args = args[2..] } };
-        }
-
-        if (std.mem.eql(u8, args[1], "view")) {
-            return .{ .subcommand = .{ .name = .view, .args = args[2..] } };
+        if (std.meta.stringToEnum(Subcommand, args[1])) |name| {
+            return .{ .subcommand = .{ .name = name, .args = args[2..] } };
         }
 
         for (args[1..]) |arg| if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {

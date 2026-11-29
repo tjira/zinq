@@ -49,11 +49,13 @@ pub fn MetricDecomposition(comptime T: type) type {
 
             try syevd(T, &W, &U, J);
 
+            const cutoff = metricCutoff(T, W);
+
             for (0..naux) |p| {
                 for (0..naux) |k| {
                     const w_val = W.at(k);
 
-                    const scale = if (w_val > 1e-14) 1.0 / @sqrt(w_val) else 0.0;
+                    const scale = if (w_val > cutoff) 1.0 / @sqrt(w_val) else 0.0;
 
                     work.ptr(p, k).* = U.at(p, k) * scale;
                 }
@@ -149,53 +151,35 @@ pub fn RiWorkspace(comptime T: type) type {
         /// Allocates intermediate tensors and auxiliary vectors for density fitting calculations.
         pub fn init(nbf: usize, naux: usize, nocc: usize, flags: RiFlags, gpa: Allocator) !@This() {
             var self: @This() = .{};
+            errdefer self.deinit(gpa);
+
+            const nspin, const nbf_sq = .{ if (flags.generalized) 2 * nbf else nbf, nbf * nbf };
 
             if (flags.coulomb) {
                 self.q_aux = try Vector(T).initZero(naux, gpa);
-                errdefer if (self.q_aux) |*v| v.deinit(gpa);
 
                 if (flags.generalized) {
-                    const nbf_sq = nbf * nbf;
-
                     self.P_tot = try Vector(T).initZero(nbf_sq, gpa);
-                    errdefer if (self.P_tot) |*v| v.deinit(gpa);
-
                     self.v_vec = try Vector(T).initZero(nbf_sq, gpa);
-                    errdefer if (self.v_vec) |*v| v.deinit(gpa);
                 }
             }
 
             if (flags.exchange) {
-                const nspin = if (flags.generalized) 2 * nbf else nbf;
-
                 self.W_exc = try Matrix(T).initZero(nspin, nocc * naux, gpa);
-                errdefer if (self.W_exc) |*m| m.deinit(gpa);
 
                 self.C_occ = try Matrix(T).initZero(nspin, nocc, gpa);
-                errdefer if (self.C_occ) |*m| m.deinit(gpa);
             }
 
             if (flags.response) {
-                const nspin = if (flags.generalized) 2 * nbf else nbf;
-
                 self.q_der = try Vector(T).initZero(naux, gpa);
-                errdefer if (self.q_der) |*v| v.deinit(gpa);
 
                 self.W_der = try Matrix(T).initZero(nspin, nocc * naux, gpa);
-                errdefer if (self.W_der) |*m| m.deinit(gpa);
 
                 self.W_resp = try Matrix(T).initZero(nspin, nocc * naux, gpa);
-                errdefer if (self.W_resp) |*m| m.deinit(gpa);
 
                 self.dC_occ = try Matrix(T).initZero(nspin, nocc, gpa);
-                errdefer if (self.dC_occ) |*m| m.deinit(gpa);
 
-                if (flags.generalized) {
-                    const nbf_sq = nbf * nbf;
-
-                    self.J_x_vec = try Vector(T).initZero(nbf_sq, gpa);
-                    errdefer if (self.J_x_vec) |*v| v.deinit(gpa);
-                }
+                if (flags.generalized) self.J_x_vec = try Vector(T).initZero(nbf_sq, gpa);
             }
 
             return self;
@@ -411,17 +395,11 @@ pub fn RiWorkspace(comptime T: type) type {
             var local_inv: ?Matrix(T) = null;
             defer if (local_inv) |*it| it.deinit(gpa);
 
-            var J_inv_half: Matrix(T) = undefined;
-
-            if (ints.J_inv_half) |jh| {
-                J_inv_half = jh;
-            }
-
-            if (ints.J_inv_half == null) {
+            const J_inv_half = ints.J_inv_half orelse blk: {
                 local_inv = try invertMetric(T, ints.J.?, gpa);
 
-                J_inv_half = local_inv.?;
-            }
+                break :blk local_inv.?;
+            };
 
             const B_mat = ints.B.?.asMatrix();
 
@@ -620,30 +598,18 @@ pub fn buildFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const
 
 /// Evaluates Daleckii-Krein kernel matrix for the matrix inverse square root derivative.
 pub fn buildMetricDerivKernel(comptime T: type, W: Vector(T), gpa: Allocator) !Matrix(T) {
-    const naux = W.shape[0];
+    const naux, const cutoff = .{ W.shape[0], metricCutoff(T, W) };
 
     var M = try Matrix(T).init(naux, naux, gpa);
     errdefer M.deinit(gpa);
 
-    for (0..naux) |p| {
-        const wp = W.at(p);
+    for (0..naux) |p| for (0..naux) |q| {
+        const wp, const wq = .{ W.at(p), W.at(q) };
 
-        const sqrt_p = if (wp > 1e-14) @sqrt(wp) else 0;
+        const keep = wp > cutoff and wq > cutoff;
 
-        for (0..naux) |q| {
-            const wq = W.at(q);
-
-            const sqrt_q = if (wq > 1e-14) @sqrt(wq) else 0;
-
-            if (sqrt_p > 1e-14 and sqrt_q > 1e-14) {
-                M.ptr(p, q).* = -1.0 / (sqrt_p * sqrt_q * (sqrt_p + sqrt_q));
-            }
-
-            if (sqrt_p <= 1e-14 or sqrt_q <= 1e-14) {
-                M.ptr(p, q).* = 0;
-            }
-        }
-    }
+        M.ptr(p, q).* = if (keep) -1.0 / (@sqrt(wp) * @sqrt(wq) * (@sqrt(wp) + @sqrt(wq))) else 0;
+    };
 
     return M;
 }
@@ -700,4 +666,13 @@ pub fn invertMetric(comptime T: type, J: Matrix(T), gpa: Allocator) !Matrix(T) {
     }
 
     return decomp.J_inv_half;
+}
+
+/// Returns the relative eigenvalue cutoff below which auxiliary metric directions are treated as linearly dependent.
+fn metricCutoff(comptime T: type, W: Vector(T)) T {
+    var w_max: T = 0;
+
+    for (W.data) |w| w_max = @max(w_max, w);
+
+    return @max(1e-14, 1e-10 * w_max);
 }

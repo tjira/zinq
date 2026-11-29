@@ -36,6 +36,7 @@ const generateDets = @import("determinant.zig").generateDets;
 const printDeterminants = @import("determinant.zig").printDeterminants;
 const printf = @import("read_write.zig").printf;
 const slater = @import("slater_condon.zig").slater;
+const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
 const syevd = @import("linear_algebra.zig").syevd;
 const transformInts = @import("integral_transform.zig").transformInts;
 
@@ -166,15 +167,9 @@ pub fn alignPhases(comptime T: type, C_mo: *Matrix(T), C_ci: *Matrix(T), mo_prev
 pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, dets: anytype, VN: T, gen: bool, sp: ?f64, s2: f64, gpa: Allocator) !CiSolution(T) {
     var sw = if (io) |out| Stopwatch.init(out, true) else null;
 
-    var h_ms: Matrix(T), var g_ms: Tensor(T, 4) = .{ undefined, undefined };
-
-    if (ints.B) |B| {
-        h_ms, g_ms = try transformInts(T, .{ C, gen }, ints.H.?, B, gpa);
-    }
-
-    if (ints.B == null) {
-        h_ms, g_ms = try transformInts(T, .{ C, gen }, ints.H.?, ints.g.?, gpa);
-    }
+    var h_ms, var g_ms = if (ints.B) |B| blk: {
+        break :blk try transformInts(T, .{ C, gen }, ints.H.?, B, gpa);
+    } else try transformInts(T, .{ C, gen }, ints.H.?, ints.g.?, gpa);
 
     defer {
         h_ms.deinit(gpa);
@@ -314,11 +309,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     }
 
     const penalty, const s2_target = switch (opt.space) {
-        .cas => |c| blk: {
-            const s_target = 0.5 * @as(f64, @floatFromInt(c.multiplicity - 1));
-
-            break :blk .{ c.spin_penalty, s_target * (s_target + 1.0) };
-        },
+        .cas => |c| .{ c.spin_penalty, spinEigenvalue(c.multiplicity) },
         .excitations => .{ null, 0.0 },
     };
 
@@ -330,9 +321,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         try buildFittingIntegrals(T, &hfres.ints, aux, if (opt.gradient) |g| g == .analytic else false, opt.nthreads, gpa);
     }
 
-    var E: Vector(T), var C_ci: Matrix(T) = .{ undefined, undefined };
-
-    E, C_ci = try computeCi(T, io_ci, hfres.C_mo, hfres.ints, dets.items, nrep, generalized, penalty, s2_target, gpa);
+    var E, var C_ci = try computeCi(T, io_ci, hfres.C_mo, hfres.ints, dets.items, nrep, generalized, penalty, s2_target, gpa);
 
     errdefer {
         E.deinit(gpa);

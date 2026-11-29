@@ -40,6 +40,7 @@ const gemm = @import("linear_algebra.zig").gemm;
 const generateCasDets = @import("determinant.zig").generateCasDets;
 const printDeterminants = @import("determinant.zig").printDeterminants;
 const printf = @import("read_write.zig").printf;
+const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
 const syevd = @import("linear_algebra.zig").syevd;
 
 /// Configurations for CASSCF active space dimensions, iterations, and derivative calculations.
@@ -277,7 +278,7 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
         var two_e = try TwoElectron(T).transform(ints, C.*, gpa);
         defer two_e.deinit(gpa);
 
-        const s2 = spinTarget(opt.multiplicity);
+        const s2 = spinEigenvalue(opt.multiplicity);
 
         var all_E, var C_ci = switch (two_e) {
             inline else => |t| try computeCasCi(T, dets, h_mo, t, nrep, opt.spin_penalty, s2, space.nocc(), gpa),
@@ -366,18 +367,11 @@ fn solveCasCi(comptime T: type, ints: anytype, C: Matrix(T), cas: CasState(T), o
     var two_e = try TwoElectron(T).transform(ints, C_occ, gpa);
     defer two_e.deinit(gpa);
 
-    const VN, const s2 = .{ try ints.sys.nrep(), spinTarget(opt.multiplicity) };
+    const VN, const s2 = .{ try ints.sys.nrep(), spinEigenvalue(opt.multiplicity) };
 
     return switch (two_e) {
         inline else => |t| try computeCasCi(T, cas.dets, h_mo, t, VN, opt.spin_penalty, s2, nocc, gpa),
     };
-}
-
-/// Returns the target total spin eigenvalue S(S+1) for a spin multiplicity 2S+1.
-fn spinTarget(multiplicity: u32) f64 {
-    const s_target = 0.5 * @as(f64, @floatFromInt(multiplicity - 1));
-
-    return s_target * (s_target + 1);
 }
 
 /// Projects and Lowdin-orthogonalizes an orbital guess against the metric overlap matrix S.

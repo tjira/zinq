@@ -118,11 +118,16 @@ pub fn calculateTotalSpin(comptime T: type, P: Matrix(T), S: Matrix(T), gpa: All
     return (sx * sx + sz * sz) + 0.5 * (n_a + n_b) - tr_asbs + tr_absbas;
 }
 
+/// Returns the exact total spin eigenvalue S(S+1) of a state with spin multiplicity 2S+1.
+pub fn spinEigenvalue(multiplicity: u32) f64 {
+    const s = 0.5 * @as(f64, @floatFromInt(multiplicity - 1));
+
+    return s * (s + 1);
+}
+
 /// Formats and prints the calculated total spin expectation value and spin contamination to the output.
 pub fn printTotalSpin(comptime T: type, io: std.Io, s2: T, multiplicity: u32, method_str: []const u8) !void {
-    const s_exact = 0.5 * @as(T, @floatFromInt(multiplicity - 1));
-
-    const s2_exact = s_exact * (s_exact + 1);
+    const s2_exact: T = @floatCast(spinEigenvalue(multiplicity));
 
     const fmt = "\n{s} <S^2> (CALCULATED): {d:20.14}\n{s} <S^2> (EIGENVALUE): {d:20.14}\n{s} SPIN CONTAMINATION: {d:20.14}\n";
 

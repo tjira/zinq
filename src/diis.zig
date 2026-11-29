@@ -43,9 +43,9 @@ pub fn Diis(comptime T: type) type {
             self.err_hist.clearRetainingCapacity();
         }
 
-        /// Appends an iterate and error vector, updating the target via subspace extrapolation.
+        /// Appends copies of an iterate and its error vector, updating the target via subspace extrapolation.
         pub fn update(self: *@This(), target: anytype, err: anytype, symmetric: bool, gpa: Allocator) !void {
-            var target_vec, var err_vec = .{ Vector(T).fromSlice(target.data), Vector(T).fromSlice(err.data) };
+            var target_vec, const err_vec = .{ Vector(T).fromSlice(target.data), Vector(T).fromSlice(err.data) };
 
             std.debug.assert(target_vec.length() == err_vec.length());
 
@@ -55,7 +55,12 @@ pub fn Diis(comptime T: type) type {
             var f_copy = try Vector(T).init(target_vec.length(), gpa);
             errdefer f_copy.deinit(gpa);
 
+            var e_copy = try Vector(T).init(err_vec.length(), gpa);
+            errdefer e_copy.deinit(gpa);
+
             @memcpy(f_copy.data, target_vec.data);
+
+            @memcpy(e_copy.data, err_vec.data);
 
             if (self.fck_hist.items.len >= self.max_diis) {
                 var old_f = self.fck_hist.orderedRemove(0);
@@ -66,7 +71,7 @@ pub fn Diis(comptime T: type) type {
             }
 
             self.fck_hist.appendAssumeCapacity(f_copy);
-            self.err_hist.appendAssumeCapacity(err_vec);
+            self.err_hist.appendAssumeCapacity(e_copy);
 
             if (self.fck_hist.items.len >= 2) {
                 extrapolate(T, self.fck_hist.items, self.err_hist.items, &target_vec, gpa) catch {

@@ -163,7 +163,7 @@ const integral_table = [_]struct { name: []const u8, field: []const u8, label: [
     .{ .name = "coulomb_d1", .field = "dg", .label = "COULOMB DERIVATIVE INTEGRALS" },
     .{ .name = "coulomb_2c_d1", .field = "dJ", .label = "COULOMB 2-CENTER DERIVATIVE INTEGRALS" },
     .{ .name = "coulomb_3c_d1", .field = "dI", .label = "COULOMB 3-CENTER DERIVATIVE INTEGRALS" },
-    .{ .name = "coulomb_ri_d1", .field = "dI", .label = "FITTING DERIVATIVE INTEGRALS" },
+    .{ .name = "coulomb_ri_d1", .field = "dI", .label = "COULOMB 3-CENTER DERIVATIVE INTEGRALS FOR FITTING" },
 };
 
 /// Computes molecular integrals and nuclear derivatives from a geometry file and basis set path.

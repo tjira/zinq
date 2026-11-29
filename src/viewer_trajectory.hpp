@@ -96,11 +96,11 @@ public:
     /// Sets descriptive comment metadata for the geometry frame.
     void setComment(const std::string& c) { comment = c; }
 
-    /// Exports the molecular geometry coordinates to an output stream in standard XYZ format.
-    void save(std::ostream& os) const;
+    /// Exports the molecular geometry coordinates shifted by an offset to an output stream in standard XYZ format.
+    void save(std::ostream& os, const vec3& shift = vec3(0.0f)) const;
 
-    /// Writes the molecular geometry coordinates to an XYZ file on disk with 20.14 precision.
-    bool save(const std::string& filename) const;
+    /// Writes the molecular geometry coordinates shifted by an offset to an XYZ file on disk with 20.14 precision.
+    bool save(const std::string& filename, const vec3& shift = vec3(0.0f)) const;
 
     /// Renders atoms as spheres and covalent bonds as cylinders using instanced draw calls.
     void render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params) const;
@@ -210,9 +210,6 @@ public:
 
     /// Advances frame timing to update the active trajectory frame index when unpaused.
     void advancePlayback();
-
-    /// Advances frame timing and dispatches geometry render calls for the current frame.
-    void render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params);
 
 private:
     std::chrono::high_resolution_clock::time_point timestamp;

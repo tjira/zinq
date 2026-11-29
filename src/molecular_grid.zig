@@ -152,6 +152,9 @@ pub fn Becke(comptime T: type) type {
             var W_vals = try gpa.alloc(T, centers.items.len);
             defer gpa.free(W_vals);
 
+            const r_pt = try gpa.alloc(T, centers.items.len);
+            defer gpa.free(r_pt);
+
             var R_AB = try gpa.alloc(T, centers.items.len * centers.items.len);
             defer gpa.free(R_AB);
 
@@ -190,28 +193,20 @@ pub fn Becke(comptime T: type) type {
                     var P_sum: T = 0;
 
                     for (0..centers.items.len) |I| {
+                        const dx = pts.at(idx, 0) - centers.items[I][0];
+                        const dy = pts.at(idx, 1) - centers.items[I][1];
+                        const dz = pts.at(idx, 2) - centers.items[I][2];
+
+                        r_pt[I] = std.math.sqrt(dx * dx + dy * dy + dz * dz);
+                    }
+
+                    for (0..centers.items.len) |I| {
                         var W_I: T = 1;
-
-                        const px = pts.at(idx, 0);
-                        const py = pts.at(idx, 1);
-                        const pz = pts.at(idx, 2);
-
-                        const dx_I = px - centers.items[I][0];
-                        const dy_I = py - centers.items[I][1];
-                        const dz_I = pz - centers.items[I][2];
-
-                        const r_I = std.math.sqrt(dx_I * dx_I + dy_I * dy_I + dz_I * dz_I);
 
                         for (0..centers.items.len) |J| {
                             if (I == J) continue;
 
-                            const dx_J = px - centers.items[J][0];
-                            const dy_J = py - centers.items[J][1];
-                            const dz_J = pz - centers.items[J][2];
-
-                            const r_J = std.math.sqrt(dx_J * dx_J + dy_J * dy_J + dz_J * dz_J);
-
-                            const mu = (r_I - r_J) / R_AB[I * centers.items.len + J];
+                            const mu = (r_pt[I] - r_pt[J]) / R_AB[I * centers.items.len + J];
 
                             W_I *= beckeStep(mu + a_AB[I * centers.items.len + J] * (1 - mu * mu));
                         }

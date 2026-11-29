@@ -73,7 +73,6 @@ pub const MatmulOptions = struct {
     a: MatrixSource,
     b: MatrixSource,
     alpha: f64 = 1,
-    beta: f64 = 0,
     log: MatmulLog = .{},
     nthreads: u32 = 1,
     trans_a: bool = false,
@@ -665,7 +664,7 @@ pub fn runMatmul(comptime T: type, io: std.Io, opt: MatmulOptions, log: bool, gp
 
     try sw.begin("\nCOMPUTE MATMUL: ");
 
-    gemm(T, &C, A, B, opt.alpha, opt.beta, opt.trans_a, opt.trans_b);
+    gemm(T, &C, A, B, opt.alpha, 0, opt.trans_a, opt.trans_b);
 
     try sw.end();
 
@@ -772,11 +771,13 @@ fn runFormatRank(comptime T: type, comptime E: type, comptime N: usize, io: std.
 
     try sw.end();
 
-    try sw.begin("SAVE TENSOR: ");
+    if (opt.write.matrix) |path| {
+        try sw.begin("SAVE TENSOR: ");
 
-    try writeTensor(E, N, io, opt.write.matrix orelse opt.matrix, A);
+        try writeTensor(E, N, io, path, A);
 
-    try sw.end();
+        try sw.end();
+    }
 
     if (opt.log.matrix) {
         try printf(io, "\nTENSOR:\n", .{});

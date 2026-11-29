@@ -16,6 +16,7 @@
 #include <stb_image_write.h>
 
 #include <algorithm>
+#include <exception>
 #include <ctime>
 #include <iostream>
 #include <limits>
@@ -305,7 +306,9 @@ static void mouseButtonCallback(GLFWwindow* window, int button, int action, int 
 
     if (action == GLFW_RELEASE) {
         if (button == GLFW_MOUSE_BUTTON_LEFT) {
-            bool did_move_atoms = state->mouse.drag_moved;
+            bool did_move_atoms = state->mouse.drag_moved, had_press = state->mouse.press_valid;
+
+            state->mouse.press_valid = false;
 
             state->mouse.dragging_left  = false;
             state->mouse.dragging_atoms = false;
@@ -318,7 +321,7 @@ static void mouseButtonCallback(GLFWwindow* window, int button, int action, int 
             float dx = static_cast<float>(rx) - state->mouse.press_x;
             float dy = static_cast<float>(ry) - state->mouse.press_y;
 
-            bool can_click = !did_move_atoms && dx * dx + dy * dy < kDragThresholdSq;
+            bool can_click = had_press && !did_move_atoms && dx * dx + dy * dy < kDragThresholdSq;
 
             if (can_click && (!state->gui.isVisible(state) || !state->gui.wantsCaptureMouse())) {
                 if (state->add_mode) {
@@ -366,6 +369,8 @@ static void mouseButtonCallback(GLFWwindow* window, int button, int action, int 
     state->mouse.last_y  = static_cast<float>(y);
     state->mouse.press_x = static_cast<float>(x);
     state->mouse.press_y = static_cast<float>(y);
+
+    if (button == GLFW_MOUSE_BUTTON_LEFT) state->mouse.press_valid = true;
 
     if (button == GLFW_MOUSE_BUTTON_LEFT) {
         if (!state->add_mode) {
@@ -919,147 +924,120 @@ static bool captureScaledScreenshot(const RenderPipeline& pipe, const ViewerStat
     return ok;
 }
 
+/// Opens the GLFW window, runs the render loop, and returns false on any initialization failure.
+static bool runViewer(const char *filename) {
+    WindowContext ctx;
+    ViewerState state;
+
+    if (filename && filename[0] != '\0' && !state.loadFile(filename)) {
+        return false;
+    }
+
+    if (!glfwInit()) return false;
+
+    ctx.glfw_ready = true;
+
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+
+    glfwWindowHint(GLFW_SAMPLES, 4); glfwWindowHint(GLFW_ALPHA_BITS, 8); glfwWindowHint(GLFW_STENCIL_BITS, 8);
+
+#ifdef __APPLE__
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+#endif
+
+    ctx.window = glfwCreateWindow(state.width, state.height, "Zinq Viewer", nullptr, nullptr);
+
+    if (!ctx.window) return false;
+
+    glfwMakeContextCurrent(ctx.window);
+
+    if (!gladLoadGL(reinterpret_cast<GLADloadfunc>(glfwGetProcAddress))) return false;
+
+    glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); glfwSwapInterval(1);
+
+    glfwGetFramebufferSize(ctx.window, &state.width, &state.height);
+
+    glViewport(0, 0, state.width, state.height);
+
+    glfwSetWindowUserPointer(ctx.window, &state);
+
+    glfwSetMouseButtonCallback(ctx.window, mouseButtonCallback);
+
+    glfwSetCursorPosCallback(ctx.window, cursorPosCallback);
+
+    glfwSetScrollCallback(ctx.window, scrollCallback);
+
+    glfwSetFramebufferSizeCallback(ctx.window, resizeCallback);
+
+    glfwSetDropCallback(ctx.window, dropCallback);
+
+    glfwSetKeyCallback(ctx.window, keyCallback);
+
+    if (!state.gui.init(ctx.window)) return false;
+
+    Shader shader(vertex_shader_src, fragment_shader_src);
+
+    if (!shader.isValid()) return false;
+
+    Shader outline_shader(vertex_shader_src, outline_fragment_shader_src);
+
+    if (!outline_shader.isValid()) return false;
+
+    Mesh sphere_mesh   = Mesh::Icosphere(state.sphere_subdivisions, state.smooth_shading);
+    Mesh cylinder_mesh = Mesh::Cylinder(state.cylinder_sectors,     state.smooth_shading);
+
+    while (!glfwWindowShouldClose(ctx.window)) {
+        if (state.mesh_dirty) {
+            sphere_mesh   = Mesh::Icosphere(state.sphere_subdivisions, state.smooth_shading);
+            cylinder_mesh = Mesh::Cylinder(state.cylinder_sectors,     state.smooth_shading);
+
+            state.mesh_dirty = false;
+        }
+
+        if (state.orbital_mesh_dirty) state.rebuildOrbitalMeshes();
+
+        RenderPipeline pipe{ sphere_mesh, cylinder_mesh, shader, outline_shader };
+
+        state.trajectory.advancePlayback();
+
+        renderMolecularScene(pipe, state, state.width, state.height);
+
+        if (!state.pending_screenshot_path.empty()) {
+            int fb_w = 0, fb_h = 0;
+
+            glfwGetFramebufferSize(ctx.window, &fb_w, &fb_h);
+
+            captureScaledScreenshot(pipe, state, fb_w, fb_h);
+
+            state.pending_screenshot_path.clear();
+        }
+
+        if (state.gui.isVisible(&state)) {
+            state.gui.newFrame(); state.gui.render(state); state.gui.draw();
+        }
+
+        state.updateTitle(ctx.window);
+
+        glfwSwapBuffers(ctx.window); glfwPollEvents();
+    }
+
+    return true;
+}
+
 extern "C" {
     /// Opens an interactive OpenGL viewport rendering the molecular system or trajectory at the given file path.
     bool viewer_open_window(const char *filename) {
-        WindowContext ctx;
-        ViewerState state;
-
-        if (filename && filename[0] != '\0' && !state.loadFile(filename)) {
-            return false;
+        try {
+            return runViewer(filename);
+        } catch (const std::exception& err) {
+            std::cerr << "\nVIEWER FAILED WITH '" << err.what() << "' EXCEPTION" << std::endl;
+        } catch (...) {
+            std::cerr << "\nVIEWER FAILED WITH AN UNKNOWN EXCEPTION" << std::endl;
         }
 
-        if (!glfwInit()) return false;
-
-        ctx.glfw_ready = true;
-
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-
-        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-
-        glfwWindowHint(GLFW_SAMPLES, 4); glfwWindowHint(GLFW_ALPHA_BITS, 8); glfwWindowHint(GLFW_STENCIL_BITS, 8);
-
-#ifdef __APPLE__
-        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
-#endif
-
-        ctx.window = glfwCreateWindow(state.width, state.height, "Zinq Viewer", nullptr, nullptr);
-
-        if (!ctx.window) return false;
-
-        glfwMakeContextCurrent(ctx.window);
-
-        if (!gladLoadGL(reinterpret_cast<GLADloadfunc>(glfwGetProcAddress))) return false;
-
-        glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); glfwSwapInterval(1);
-
-        std::cout << "\nCONTROLS:\n"
-                  << "  Left Drag             ORBIT ROTATION\n"
-                  << "  Left Drag (Selected)  MOVE SELECTED ATOMS\n"
-                  << "  Middle Drag           ROLL CAMERA\n"
-                  << "  Right Drag            PAN TRANSLATION\n"
-                  << "  Left Click            SELECT ATOM / CLEAR ON EMPTY\n"
-                  << "  Shift + Left Click    TOGGLE MULTI-SELECTION\n"
-                  << "  Scroll Wheel          SMOOTH ZOOM\n"
-                  << "  Space                 PLAY / PAUSE TRAJECTORY\n"
-                  << "  Left Arrow            PREVIOUS FRAME\n"
-                  << "  Right Arrow           NEXT FRAME\n"
-                  << "  Home / End            FIRST / LAST FRAME\n"
-                  << "  Up Arrow              INCREASE SPEED\n"
-                  << "  Down Arrow            DECREASE SPEED\n"
-                  << "  R                     RESET CAMERA VIEW\n"
-                  << "  P                     TOGGLE PROJECTION\n"
-                  << "  B                     TOGGLE BACKGROUND\n"
-                  << "  G                     TOGGLE GRADIENT BONDS\n"
-                  << "  L                     TOGGLE GLOBAL ATOM LABELS\n"
-                  << "  M                     TOGGLE 3D MEASUREMENTS\n"
-                  << "  O                     TOGGLE ORBITAL SURFACE\n"
-                  << "  [ / ]                 PREVIOUS / NEXT ORBITAL\n"
-                  << "  C                     CLEAR ATOM SELECTION\n"
-                  << "  Delete / Backspace    DELETE SELECTED ATOMS\n"
-                  << "  Ctrl+Z                UNDO GEOMETRY EDIT\n"
-                  << "  Ctrl+Y                REDO GEOMETRY EDIT\n"
-                  << "  F1                    TOGGLE GUI OVERLAY\n"
-                  << "  F2                    PERIODIC TABLE / ADD ATOM\n"
-                  << "  F12                   QUICK SCREENSHOT\n"
-                  << "  Ctrl+O                OPEN FILE DIALOG\n"
-                  << "  Drag & Drop           LOAD XYZ STRUCTURE / TRAJECTORY\n"
-                  << "  Ctrl+S                SAVE GEOMETRY DIALOG\n"
-                  << "  Ctrl+Shift+S          SAVE TRAJECTORY DIALOG\n"
-                  << "  Shift+S               SAVE SCREENSHOT DIALOG\n"
-                  << "  Tab                   CYCLE DISPLAY STYLE\n"
-                  << "  Shift+Tab             CYCLE BOND STYLE\n"
-                  << "  Esc                   CLOSE OVERLAY / CLEAR SELECTION\n"
-                  << "  Ctrl+Q                QUIT VIEWER"
-        << std::endl;
-
-        glfwGetFramebufferSize(ctx.window, &state.width, &state.height);
-
-        glViewport(0, 0, state.width, state.height);
-
-        glfwSetWindowUserPointer(ctx.window, &state);
-
-        glfwSetMouseButtonCallback(ctx.window, mouseButtonCallback);
-
-        glfwSetCursorPosCallback(ctx.window, cursorPosCallback);
-
-        glfwSetScrollCallback(ctx.window, scrollCallback);
-
-        glfwSetFramebufferSizeCallback(ctx.window, resizeCallback);
-
-        glfwSetDropCallback(ctx.window, dropCallback);
-
-        glfwSetKeyCallback(ctx.window, keyCallback);
-
-        if (!state.gui.init(ctx.window)) return false;
-
-        Shader shader(vertex_shader_src, fragment_shader_src);
-
-        if (!shader.isValid()) return false;
-
-        Shader outline_shader(vertex_shader_src, outline_fragment_shader_src);
-
-        if (!outline_shader.isValid()) return false;
-
-        Mesh sphere_mesh   = Mesh::Icosphere(state.sphere_subdivisions, state.smooth_shading);
-        Mesh cylinder_mesh = Mesh::Cylinder(state.cylinder_sectors,     state.smooth_shading);
-
-        while (!glfwWindowShouldClose(ctx.window)) {
-            if (state.mesh_dirty) {
-                sphere_mesh   = Mesh::Icosphere(state.sphere_subdivisions, state.smooth_shading);
-                cylinder_mesh = Mesh::Cylinder(state.cylinder_sectors,     state.smooth_shading);
-
-                state.mesh_dirty = false;
-            }
-
-            if (state.orbital_mesh_dirty) state.rebuildOrbitalMeshes();
-
-            RenderPipeline pipe{ sphere_mesh, cylinder_mesh, shader, outline_shader };
-
-            state.trajectory.advancePlayback();
-
-            renderMolecularScene(pipe, state, state.width, state.height);
-
-            if (!state.pending_screenshot_path.empty()) {
-                int fb_w = 0, fb_h = 0;
-
-                glfwGetFramebufferSize(ctx.window, &fb_w, &fb_h);
-
-                captureScaledScreenshot(pipe, state, fb_w, fb_h);
-
-                state.pending_screenshot_path.clear();
-            }
-
-            if (state.gui.isVisible(&state)) {
-                state.gui.newFrame(); state.gui.render(state); state.gui.draw();
-            }
-
-            state.updateTitle(ctx.window);
-
-            glfwSwapBuffers(ctx.window); glfwPollEvents();
-        }
-
-        return true;
+        return false;
     }
 }

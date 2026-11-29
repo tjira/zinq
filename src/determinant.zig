@@ -88,21 +88,7 @@ pub fn calculateStateSpin(comptime T: type, C_ci: Matrix(T), state: usize, dets:
 
             if (@abs(c_j) < 1e-15) continue;
 
-            const diff = findDeterminantDifferences(dets[i], dets[j]) orelse continue;
-
-            if (diff.len != 2) continue;
-
-            const p0, const p1 = .{ diff.a[0] / 2, diff.a[1] / 2 };
-            const q0, const q1 = .{ diff.b[0] / 2, diff.b[1] / 2 };
-
-            if (p0 == q0 and p1 == q1 and (diff.a[0] % 2 != diff.a[1] % 2) and (diff.b[0] % 2 != diff.a[0] % 2)) {
-                const s_A = signOfExcitations(dets[i], diff.a[0..2]);
-                const s_B = signOfExcitations(dets[j], diff.b[0..2]);
-
-                const phase = @as(f64, @floatFromInt(s_A * s_B));
-
-                s2 += 2.0 * c_i * c_j * phase;
-            }
+            if (spinFlipPhase(dets[i], dets[j])) |phase| s2 += 2.0 * c_i * c_j * phase;
         }
     }
 
@@ -162,6 +148,19 @@ pub fn findDeterminantDifferences(A: []const usize, B: []const usize) ?struct { 
     if (diff_a_len != diff_b_len) return null;
 
     return .{ .a = diff_A, .b = diff_B, .len = diff_a_len };
+}
+
+/// Returns the S-_S+ coupling phase between determinants related by swapping the spins of two singly occupied orbitals.
+pub fn spinFlipPhase(A: []const usize, B: []const usize) ?f64 {
+    const diff = findDeterminantDifferences(A, B) orelse return null;
+
+    if (diff.len != 2) return null;
+
+    const same_spatial = diff.a[0] / 2 == diff.b[0] / 2 and diff.a[1] / 2 == diff.b[1] / 2;
+
+    if (!same_spatial or diff.a[0] % 2 == diff.a[1] % 2 or diff.b[0] % 2 == diff.a[0] % 2) return null;
+
+    return @floatFromInt(signOfExcitations(A, diff.a[0..2]) * signOfExcitations(B, diff.b[0..2]));
 }
 
 /// Generates complete active space determinants preserving closed-shell core occupations.

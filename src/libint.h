@@ -97,8 +97,5 @@ void libint_evaluate_basis_vg(double *phi, double *dphi_dx, double *dphi_dy, dou
 /// Evaluates basis function amplitudes, spatial gradients, and Laplacian values at a point.
 void libint_evaluate_basis_vgl(double *phi, double *dphi_dx, double *dphi_dy, double *dphi_dz, double *lapl_phi, double x, double y, double z, SystemData *sys);
 
-/// Computes the number of atomic orbitals for an element in the STO-3G minimal basis.
-size_t libint_num_ao(int Z);
-
 /// Constructs the initial Superposition of Atomic Densities (SAD) guess density matrix.
 void libint_soad_density(double *D, SystemData *sys);

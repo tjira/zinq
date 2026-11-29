@@ -527,9 +527,9 @@ pub fn canonicalizeOrbitals(comptime T: type, C: *Matrix(T), ints: anytype, spac
         inline else => |t| try buildCoreFock(T, &F_core, h_mo, t, space, gpa),
     }
 
-    try canonicalizeCoreSubspace(T, C, F_core, space.ncore, gpa);
+    try canonicalizeBlock(T, C, F_core, 0, space.ncore, gpa);
 
-    try canonicalizeVirtualSubspace(T, C, F_core, space, gpa);
+    try canonicalizeBlock(T, C, F_core, space.nocc(), space.nvir(), gpa);
 }
 
 /// Evaluates the orbital gradient matrix and returns the maximum gradient norm among non-redundant pairs.
@@ -680,82 +680,38 @@ fn buildCoreColumnsRi(comptime T: type, F_gen: *Matrix(T), F_core: Matrix(T), B_
     };
 }
 
-/// Canonicalizes the doubly occupied core orbital subspace by diagonalizing its core Fock sub-block.
-fn canonicalizeCoreSubspace(comptime T: type, C: *Matrix(T), F_core: Matrix(T), ncore: usize, gpa: Allocator) !void {
-    if (ncore <= 1) return;
+/// Canonicalizes a contiguous orbital block of C by diagonalizing the matching diagonal block of the core Fock matrix.
+fn canonicalizeBlock(comptime T: type, C: *Matrix(T), F_core: Matrix(T), start: usize, count: usize, gpa: Allocator) !void {
+    if (count <= 1) return;
 
     const nbf = C.nrow();
 
-    var F_cc = try Matrix(T).init(ncore, ncore, gpa);
-    defer F_cc.deinit(gpa);
+    var F_blk = try Matrix(T).init(count, count, gpa);
+    defer F_blk.deinit(gpa);
 
-    for (0..ncore) |i| for (0..ncore) |j| {
-        F_cc.ptr(i, j).* = F_core.at(i, j);
+    for (0..count) |i| for (0..count) |j| {
+        F_blk.ptr(i, j).* = F_core.at(start + i, start + j);
     };
 
-    var E_cc = try Vector(T).init(ncore, gpa);
-    defer E_cc.deinit(gpa);
+    var E_blk = try Vector(T).init(count, gpa);
+    defer E_blk.deinit(gpa);
 
-    var V_cc = try Matrix(T).initZero(ncore, ncore, gpa);
-    defer V_cc.deinit(gpa);
+    var V_blk = try Matrix(T).init(count, count, gpa);
+    defer V_blk.deinit(gpa);
 
-    try syevd(T, &E_cc, &V_cc, F_cc);
+    try syevd(T, &E_blk, &V_blk, F_blk);
 
-    var C_core = try Matrix(T).init(nbf, ncore, gpa);
-    defer C_core.deinit(gpa);
+    var C_blk = try Matrix(T).init(nbf, count, gpa);
+    defer C_blk.deinit(gpa);
 
-    for (0..nbf) |mu| for (0..ncore) |i| {
-        C_core.ptr(mu, i).* = C.at(mu, i);
-    };
+    for (0..nbf) |mu| @memcpy(C_blk.rowSlice(mu), C.rowSlice(mu)[start .. start + count]);
 
-    var C_new = try Matrix(T).initZero(nbf, ncore, gpa);
+    var C_new = try Matrix(T).init(nbf, count, gpa);
     defer C_new.deinit(gpa);
 
-    gemm(T, &C_new, C_core, V_cc, 1.0, 0.0, false, false);
+    gemm(T, &C_new, C_blk, V_blk, 1, 0, false, false);
 
-    for (0..nbf) |mu| for (0..ncore) |i| {
-        C.ptr(mu, i).* = C_new.at(mu, i);
-    };
-}
-
-/// Canonicalizes the unoccupied virtual orbital subspace by diagonalizing its core Fock sub-block.
-fn canonicalizeVirtualSubspace(comptime T: type, C: *Matrix(T), F_core: Matrix(T), space: CasSpace, gpa: Allocator) !void {
-    const nvirt = space.nvir();
-
-    if (nvirt <= 1) return;
-
-    const nbf, const v_start = .{ C.nrow(), space.nocc() };
-
-    var F_vv = try Matrix(T).init(nvirt, nvirt, gpa);
-    defer F_vv.deinit(gpa);
-
-    for (0..nvirt) |a| for (0..nvirt) |b| {
-        F_vv.ptr(a, b).* = F_core.at(v_start + a, v_start + b);
-    };
-
-    var E_vv = try Vector(T).init(nvirt, gpa);
-    defer E_vv.deinit(gpa);
-
-    var V_vv = try Matrix(T).initZero(nvirt, nvirt, gpa);
-    defer V_vv.deinit(gpa);
-
-    try syevd(T, &E_vv, &V_vv, F_vv);
-
-    var C_virt = try Matrix(T).init(nbf, nvirt, gpa);
-    defer C_virt.deinit(gpa);
-
-    for (0..nbf) |mu| for (0..nvirt) |a| {
-        C_virt.ptr(mu, a).* = C.at(mu, v_start + a);
-    };
-
-    var C_new = try Matrix(T).initZero(nbf, nvirt, gpa);
-    defer C_new.deinit(gpa);
-
-    gemm(T, &C_new, C_virt, V_vv, 1, 0, false, false);
-
-    for (0..nbf) |mu| for (0..nvirt) |a| {
-        C.ptr(mu, v_start + a).* = C_new.at(mu, a);
-    };
+    for (0..nbf) |mu| @memcpy(C.rowSlice(mu)[start .. start + count], C_new.rowSlice(mu));
 }
 
 /// Evaluates derivative of core Fock matrix with respect to orbital rotation or nuclear displacement.

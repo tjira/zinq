@@ -12,6 +12,7 @@ const Stopwatch = @import("read_write.zig").Stopwatch;
 
 const gemm = @import("linear_algebra.zig").gemm;
 const printf = @import("read_write.zig").printf;
+const suffixPath = @import("read_write.zig").suffixPath;
 
 /// Options specifying orbital cube file destination, target MO indices, and single- vs multi-file output.
 pub const CubeOrbitalsOptions = struct {
@@ -171,11 +172,9 @@ fn exportOrbitalCubes(comptime T: type, io: std.Io, orb: CubeOrbitalsOptions, bo
 
 /// Builds per-orbital output paths by inserting the MO index before the file extension.
 fn splitPaths(path: []const u8, ids: []const u32, gpa: Allocator) ![]const []const u8 {
-    const ext = std.fs.path.extension(path);
-
     const paths = try gpa.alloc([]const u8, ids.len);
 
-    for (ids, paths) |id, *p| p.* = try std.fmt.allocPrint(gpa, "{s}_{d}{s}", .{ path[0 .. path.len - ext.len], id, ext });
+    for (ids, paths) |id, *p| p.* = try suffixPath(gpa, path, "{d}", .{id});
 
     return paths;
 }

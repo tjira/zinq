@@ -153,7 +153,7 @@ pub fn Potential(comptime T: type) type {
                 .harmonic => |f| .{ .harmonic = Harmonic(T).init(f.k) },
                 .henon_heiles => |f| .{ .henon_heiles = HenonHeiles(T).init(f.k, f.l) },
                 .jahn_teller => |f| .{ .jahn_teller = JahnTeller(T).init(f.k, f.g) },
-                .lvc => |f| .{ .lvc = Lvc(T).init(f.frequencies, f.excitation_energies, f.kappa, f.lambda) },
+                .lvc => |f| .{ .lvc = try Lvc(T).init(f.frequencies, f.excitation_energies, f.kappa, f.lambda) },
                 .morse => |f| .{ .morse = Morse(T).init(f.D, f.a, f.r0) },
                 .time_linear => |f| .{ .time_linear = TimeLinear(T).init(f.a, f.g) },
                 .tully_1 => |f| .{ .tully_1 = Tully1(T).init(f.A, f.B, f.C, f.D) },
@@ -410,7 +410,6 @@ fn AbInitio(comptime T: type) type {
 
             @memcpy(self.Pg.items[traj].?.data, P.data);
 
-            while (self.C_mo.items.len <= traj) try self.C_mo.append(self.gpa, null);
             while (self.C_ci.items.len <= traj) try self.C_ci.append(self.gpa, null);
 
             const flipped = try self.gpa.alloc(bool, res.C_ci.ncol());
@@ -629,7 +628,20 @@ fn File(comptime T: type) type {
 
         /// Reads the potential grid data from the given file path.
         pub fn init(ndims: usize, path: []const u8, io: std.Io, gpa: Allocator) !@This() {
-            return .{ .U = try readMatrix(T, io, path, gpa), .ndims = ndims };
+            var U = try readMatrix(T, io, path, gpa);
+            errdefer U.deinit(gpa);
+
+            const ncoef = if (U.ncol() > ndims) U.ncol() - ndims else 0;
+
+            const nst, const size = .{ std.math.sqrt(ncoef), gridSize(U.nrow(), ndims) };
+
+            if (ndims == 0 or nst == 0 or nst * nst != ncoef or size < 2 or std.math.pow(usize, size, ndims) != U.nrow()) {
+                std.log.err("POTENTIAL FILE '{s}' IS NOT A SQUARE GRID WITH A SQUARE STATE MATRIX", .{path});
+
+                return error.InvalidInput;
+            }
+
+            return .{ .U = U, .ndims = ndims };
         }
 
         /// Deallocates the stored potential grid matrix.
@@ -803,21 +815,21 @@ fn Lvc(comptime T: type) type {
         lmb: []const []const []const T,
 
         /// Initializes the linear vibronic coupling potential with frequencies, excitations, and coupling constants.
-        pub fn init(frequencies: []const T, exc_en: []const T, kappa: []const []const T, lambda: []const []const []const T) @This() {
-            std.debug.assert(kappa.len == exc_en.len);
+        pub fn init(frequencies: []const T, exc_en: []const T, kappa: []const []const T, lambda: []const []const []const T) !@This() {
+            var valid = kappa.len == exc_en.len and lambda.len == exc_en.len;
 
-            for (kappa) |row| {
-                std.debug.assert(row.len == frequencies.len);
-            }
-
-            std.debug.assert(lambda.len == exc_en.len);
+            for (kappa) |row| valid = valid and row.len == frequencies.len;
 
             for (lambda) |row| {
-                std.debug.assert(row.len == exc_en.len);
+                valid = valid and row.len == exc_en.len;
 
-                for (row) |col| {
-                    std.debug.assert(col.len == frequencies.len);
-                }
+                for (row) |col| valid = valid and col.len == frequencies.len;
+            }
+
+            if (!valid) {
+                std.log.err("LVC KAPPA AND LAMBDA SHAPES DO NOT MATCH '{d}' STATES AND '{d}' MODES", .{ exc_en.len, frequencies.len });
+
+                return error.InvalidInput;
             }
 
             return .{ .frequencies = frequencies, .excitation_energies = exc_en, .kap = kappa, .lmb = lambda };
@@ -1113,11 +1125,18 @@ fn Tully3(comptime T: type) type {
     };
 }
 
+/// Returns the number of points per axis of a hypercubic grid with npoint total points in ndim dimensions.
+fn gridSize(npoint: usize, ndim: usize) usize {
+    if (ndim == 0) return 0;
+
+    return @intFromFloat(@round(std.math.pow(f64, @floatFromInt(npoint), 1 / @as(f64, @floatFromInt(ndim)))));
+}
+
 /// Performs multilinear interpolation on a rectangular coordinate grid.
 fn lerp(comptime T: type, comptime U: type, grid: Matrix(T), column: usize, r: []const U) U {
     std.debug.assert(column < grid.ncol());
 
-    const size: usize = @round(std.math.pow(T, @as(T, @floatFromInt(grid.nrow())), 1 / @as(T, @floatFromInt(r.len))));
+    const size = gridSize(grid.nrow(), r.len);
 
     var result = Value(U).fromFloat(0);
 

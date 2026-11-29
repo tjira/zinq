@@ -31,6 +31,7 @@ const printHarmonicFrequencies = @import("frequency_analysis.zig").printHarmonic
 const printThermochemistry = @import("frequency_analysis.zig").printThermochemistry;
 const printf = @import("read_write.zig").printf;
 const steepestDescent = @import("molecular_optimization.zig").steepestDescent;
+const suffixPath = @import("read_write.zig").suffixPath;
 const writeMatrix = @import("read_write.zig").writeMatrix;
 const writeXyzFile = @import("read_write.zig").writeXyzFile;
 
@@ -102,13 +103,6 @@ pub fn getMethodKind(comptime OptType: type) MethodKind {
     };
 }
 
-/// Derives state-pair output paths for nonadiabatic coupling vectors by formatting filename indices.
-pub fn getNacvPath(path: []const u8, p0: u32, p1: u32, gpa: Allocator) ![]const u8 {
-    const ext = std.fs.path.extension(path);
-
-    return try std.fmt.allocPrint(gpa, "{s}_{d}_{d}{s}", .{ path[0 .. path.len - ext.len], p0, p1, ext });
-}
-
 /// Extracts molecular orbital coefficient matrices from converged electronic structure results.
 pub fn getOrbitals(comptime T: type, result: anytype) Matrix(T) {
     const ResType = Deref(@TypeOf(result));
@@ -134,13 +128,6 @@ pub fn getStateMultiplicity(opt: anytype) u32 {
     }
 
     return getSystemParams(opt).multiplicity;
-}
-
-/// Derives output paths for state nuclear derivatives by appending the state index before extension.
-pub fn getStatePath(path: []const u8, state: u32, gpa: Allocator) ![]const u8 {
-    const ext = std.fs.path.extension(path);
-
-    return try std.fmt.allocPrint(gpa, "{s}_{d}{s}", .{ path[0 .. path.len - ext.len], state, ext });
 }
 
 /// Extracts the molecular system geometry and basis specification from calculation results.
@@ -402,7 +389,7 @@ fn exportOutputs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
             const grad_states = getGradientStates(opt);
 
             for (result.grad, 0..) |g, idx| {
-                const path = try getStatePath(fname, grad_states[idx], gpa);
+                const path = try suffixPath(gpa, fname, "{d}", .{grad_states[idx]});
                 defer gpa.free(path);
 
                 try writeMatrix(T, io, path, g);
@@ -419,7 +406,7 @@ fn exportOutputs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
             const hess_states = getHessianStates(opt);
 
             for (result.hess, 0..) |h, idx| {
-                const path = try getStatePath(fname, hess_states[idx], gpa);
+                const path = try suffixPath(gpa, fname, "{d}", .{hess_states[idx]});
                 defer gpa.free(path);
 
                 try writeMatrix(T, io, path, h);
@@ -437,7 +424,7 @@ fn exportOutputs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
 
             if (result.nacv.len > 1) {
                 for (result.nacv, 0..) |n, idx| {
-                    const path = try getNacvPath(fname, nacv_pairs[idx][0], nacv_pairs[idx][1], gpa);
+                    const path = try suffixPath(gpa, fname, "{d}_{d}", .{ nacv_pairs[idx][0], nacv_pairs[idx][1] });
                     defer gpa.free(path);
 
                     try writeMatrix(T, io, path, n);

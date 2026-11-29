@@ -582,15 +582,15 @@ void Geometry::render(const Mesh& sphere, const Mesh& cylinder, const RenderPara
 }
 
 /// Exports the molecular geometry coordinates to an output stream in standard XYZ format.
-void Geometry::save(std::ostream& os) const {
+void Geometry::save(std::ostream& os, const vec3& shift) const {
     os << atoms.size() << "\n" << comment << "\n";
 
     char buf[128];
 
     for (const auto& atom : atoms) {
-        double x = static_cast<double>(atom.position.x);
-        double y = static_cast<double>(atom.position.y);
-        double z = static_cast<double>(atom.position.z);
+        vec3 p = atom.position + shift;
+
+        double x = static_cast<double>(p.x), y = static_cast<double>(p.y), z = static_cast<double>(p.z);
 
         std::snprintf(buf, sizeof(buf), "%2s %20.14f %20.14f %20.14f\n", atom.symbol.c_str(), x, y, z);
 
@@ -599,7 +599,7 @@ void Geometry::save(std::ostream& os) const {
 }
 
 /// Writes the molecular geometry coordinates to an XYZ file on disk with 20.14 precision.
-bool Geometry::save(const std::string& filename) const {
+bool Geometry::save(const std::string& filename, const vec3& shift) const {
     std::ofstream file(filename);
 
     if (!file) {
@@ -608,7 +608,7 @@ bool Geometry::save(const std::string& filename) const {
         return false;
     }
 
-    save(file);
+    save(file, shift);
 
     return true;
 }
@@ -814,19 +814,10 @@ void Trajectory::advancePlayback() {
     }
 }
 
-/// Advances frame timing and dispatches geometry render calls for the current frame.
-void Trajectory::render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params) {
-    if (geoms.empty()) return;
-
-    advancePlayback();
-
-    geoms.at(frame).render(sphere, cylinder, params);
-}
-
 /// Exports all molecular trajectory frames to an output stream in standard XYZ format.
 void Trajectory::save(std::ostream& os) const {
     for (const auto& geom : geoms) {
-        geom.save(os);
+        geom.save(os, -center_offset);
     }
 }
 

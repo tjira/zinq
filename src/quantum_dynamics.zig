@@ -314,32 +314,12 @@ fn History(comptime T: type) type {
                 try writeMatrixGrid(Complex(T), io, path, self.acf.?.takeRows(self.index).asMatrix(), 0, end, false);
             }
 
-            if (opt.write.position) |path| {
-                try writeMatrixGrid(T, io, path, self.pos.?.takeRows(self.index), 0, end, false);
-            }
+            const fields = .{ "position", "momentum", "population", "potential_energy", "kinetic_energy", "norm", "total_energy" };
 
-            if (opt.write.momentum) |path| {
-                try writeMatrixGrid(T, io, path, self.mom.?.takeRows(self.index), 0, end, false);
-            }
-
-            if (opt.write.population) |path| {
-                try writeMatrixGrid(T, io, path, self.pop.?.takeRows(self.index), 0, end, false);
-            }
-
-            if (opt.write.potential_energy) |path| {
-                try writeMatrixGrid(T, io, path, self.epot.?.takeRows(self.index), 0, end, false);
-            }
-
-            if (opt.write.kinetic_energy) |path| {
-                try writeMatrixGrid(T, io, path, self.ekin.?.takeRows(self.index), 0, end, false);
-            }
-
-            if (opt.write.norm) |path| {
-                try writeMatrixGrid(T, io, path, self.norm.?.takeRows(self.index), 0, end, false);
-            }
-
-            if (opt.write.total_energy) |path| {
-                try writeMatrixGrid(T, io, path, self.etot.?.takeRows(self.index), 0, end, false);
+            inline for (fields, .{ "pos", "mom", "pop", "epot", "ekin", "norm", "etot" }) |name, hist_name| {
+                if (@field(opt.write, name)) |path| {
+                    try writeMatrixGrid(T, io, path, @field(self, hist_name).?.takeRows(self.index), 0, end, false);
+                }
             }
 
             if (opt.write.wavefunction) |path| {
@@ -394,11 +374,7 @@ fn History(comptime T: type) type {
                 if (flux_opt.write.cross_section) |path| {
                     const e_min: T, const e_max: T = .{ @floatCast(flux_opt.e_min), @floatCast(flux_opt.e_max) };
 
-                    if (flux_opt.logarithmic) {
-                        try writeMatrixGrid(T, io, path, sigma, e_min, e_max, true);
-                    } else {
-                        try writeMatrixGrid(T, io, path, sigma, e_min, e_max, false);
-                    }
+                    try writeMatrixGrid(T, io, path, sigma, e_min, e_max, flux_opt.logarithmic);
                 }
 
                 result_sigma = sigma;
@@ -483,10 +459,12 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
 
         res.observables.deinit(gpa);
 
+        res.observables = .empty;
+
         if (res.cross_section) |cs| {
             if (result.cross_section) |*old| old.deinit(gpa);
 
-            result.cross_section = cs;
+            result.cross_section, res.cross_section = .{ cs, null };
         }
 
         try result.observables.append(gpa, obs);
@@ -508,6 +486,12 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
 
     if (opt.initial_conditions.state >= pot.nstate()) {
         std.log.err("REQUESTED ELECTRONIC STATE EXCEEDS NUMBER OF AVAILABLE STATES", .{});
+
+        return error.InvalidInput;
+    }
+
+    if (pot.ndim() != opt.grid.bounds.len) {
+        std.log.err("POTENTIAL DIMENSION '{d}' DOES NOT MATCH GRID DIMENSION '{d}'", .{ pot.ndim(), opt.grid.bounds.len });
 
         return error.InvalidInput;
     }
@@ -711,6 +695,12 @@ fn runPartialWaves(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: A
         for (threads) |t| t.join();
     }
 
+    if (ctx.failed.load(.monotonic)) {
+        std.log.err("ONE OR MORE PARTIAL WAVES FAILED, THE CROSS SECTION WOULD BE INCOMPLETE", .{});
+
+        return error.PartialWaveFailed;
+    }
+
     var total: ?Matrix(T) = null;
     errdefer if (total) |*t| t.deinit(gpa);
 
@@ -723,13 +713,7 @@ fn runPartialWaves(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: A
     if (total) |t| if (pw.write.cross_section) |cs| {
         const e_min: T, const e_max: T = .{ @floatCast(fa.e_min), @floatCast(fa.e_max) };
 
-        if (fa.logarithmic) {
-            try writeMatrixGrid(T, io, cs, t, e_min, e_max, true);
-        }
-
-        if (!fa.logarithmic) {
-            try writeMatrixGrid(T, io, cs, t, e_min, e_max, false);
-        }
+        try writeMatrixGrid(T, io, cs, t, e_min, e_max, fa.logarithmic);
     };
 
     return .{ .observables = .empty, .cross_section = total };

@@ -169,6 +169,9 @@ pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T)
     var ws = try CphfWorkspace(T).init(nbf, gpa);
     defer ws.deinit(gpa);
 
+    var e_diis = try Matrix(T).init(nbf, nbf, gpa);
+    defer e_diis.deinit(gpa);
+
     var ri_ws: ?RiWorkspace(T) = null;
     defer if (ri_ws) |*w| w.deinit(gpa);
 
@@ -207,11 +210,7 @@ pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T)
         var diis_acc: ?Diis(T) = if (opt.diis) |d| if (d > 0) Diis(T).init(d) else null else null;
         defer if (diis_acc) |*d| d.deinit(gpa);
 
-        ws.F_x.zero();
-
-        for (0..nbf) |mu| for (0..nbf) |nu| {
-            ws.F_x.ptr(mu, nu).* = dH.at(.{ c, mu, nu });
-        };
+        @memcpy(ws.F_x.data, dH.slice(c).data);
 
         if (hfres.ints.B) |B| {
             _ = try deriv_ws.?.evaluateCoord(hfres.ints, c, gpa);
@@ -236,9 +235,7 @@ pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T)
         for (0..opt.iterations) |i| {
             var timer = std.Io.Timestamp.now(io, .real);
 
-            if (opt.diis) |d| if (d > 0) for (0..nbf) |p| for (0..nbf) |q| {
-                ws.U_p.ptr(p, q).* = ws.U_x.at(p, q);
-            };
+            if (diis_acc != null) @memcpy(ws.U_p.data, ws.U_x.data);
 
             try mo2ao_1e(T, &ws.dC_x, ws.U_x, C);
 
@@ -261,9 +258,6 @@ pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T)
             const rms_du = updateOrbitalRotations(T, &ws.U_x, ws.F_x_mo, ws.V_x_mo, ws.S_x_mo, e, nocc);
 
             if (diis_acc) |*d| {
-                var e_diis = try Matrix(T).init(nbf, nbf, gpa);
-                errdefer e_diis.deinit(gpa);
-
                 for (0..nbf) |p| for (0..nbf) |q| {
                     e_diis.ptr(p, q).* = ws.U_x.at(p, q) - ws.U_p.at(p, q);
                 };
@@ -359,7 +353,9 @@ fn updateOrbitalRotations(comptime T: type, U_x: *Matrix(T), F_x_mo: Matrix(T), 
         sum_sq_du += diff * diff;
     };
 
-    const rms_du = @sqrt(sum_sq_du / @as(T, @floatFromInt((nbf - nocc) * nocc)));
+    const nrot = (nbf - nocc) * nocc;
+
+    const rms_du = if (nrot == 0) 0 else @sqrt(sum_sq_du / @as(T, @floatFromInt(nrot)));
 
     for (0..nocc) |k| for (nocc..nbf) |a| {
         U_x.ptr(k, a).* = -S_x_mo.at(k, a) - U_x.at(a, k);

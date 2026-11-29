@@ -39,11 +39,9 @@ const mayer = @import("population_analysis.zig").mayer;
 const molecular_integrals_runFromSystem = @import("molecular_integrals.zig").runFromSystem;
 const mulliken = @import("population_analysis.zig").mulliken;
 const orbitalResponse = @import("orbital_response.zig").orbitalResponse;
-const printLowdinCharges = @import("population_analysis.zig").printLowdinCharges;
-const printMayerBondOrders = @import("population_analysis.zig").printMayerBondOrders;
-const printMullikenCharges = @import("population_analysis.zig").printMullikenCharges;
+const printBondOrders = @import("population_analysis.zig").printBondOrders;
+const printCharges = @import("population_analysis.zig").printCharges;
 const printTotalSpin = @import("spin_analysis.zig").printTotalSpin;
-const printWibergBondOrders = @import("population_analysis.zig").printWibergBondOrders;
 const printf = @import("read_write.zig").printf;
 const sygvd = @import("linear_algebra.zig").sygvd;
 const wiberg = @import("population_analysis.zig").wiberg;
@@ -308,7 +306,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     if (guess) |p| {
         @memcpy(P.data, p.data);
 
-        if (ints.B != null) {
+        if (ints.B != null or opt.cosx != null) {
             try extractOrbitalsFromDensity(T, &C, &e, p, ints.S.?, &B);
         }
     }
@@ -372,9 +370,12 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     try exportMatrices(T, io, opt.write, C, P, F);
 
     if (analytic_grad) {
+        var g0 = try calculateNuclearGradient(T, ints, ws, opt.generalized, if (dft) |*d| d else null, opt.nthreads, gpa);
+        errdefer g0.deinit(gpa);
+
         grad = try gpa.alloc(Matrix(T), 1);
 
-        grad[0] = try calculateNuclearGradient(T, ints, ws, opt.generalized, if (dft) |*d| d else null, opt.nthreads, gpa);
+        grad[0] = g0;
     }
 
     var result: Result(T) = .{
@@ -408,22 +409,14 @@ fn buildCoreGuess(comptime T: type, P: *Matrix(T), C: *Matrix(T), e: *Vector(T),
 
 /// Constructs the one-particle reduced density matrix in the atomic basis from molecular orbital coefficients.
 fn buildDensityMatrix(comptime T: type, P: *Matrix(T), C: Matrix(T), nocc: usize, generalized: bool) void {
-    @setFloatMode(.optimized);
-
     std.debug.assert(C.shape[0] == P.shape[0]);
     std.debug.assert(C.shape[1] == P.shape[1]);
 
-    const factor: T = if (generalized) 1 else 2;
+    const n: i32, const k: i32, const factor: T = .{ @intCast(P.shape[0]), @intCast(nocc), if (generalized) 1 else 2 };
 
-    for (0..P.shape[0]) |mu| for (0..P.shape[1]) |nu| {
-        var sum: T = 0;
+    const no: c_uint, const tr: c_uint = .{ @intCast(cblas.CblasNoTrans), @intCast(cblas.CblasTrans) };
 
-        for (0..nocc) |i| {
-            sum += factor * C.at(mu, i) * C.at(nu, i);
-        }
-
-        P.ptr(mu, nu).* = sum;
-    };
+    cblas.cblas_dgemm(cblas.CblasRowMajor, no, tr, n, n, k, factor, C.data.ptr, n, C.data.ptr, n, 0, P.data.ptr, n);
 }
 
 /// Evaluates the Pulay energy-weighted density matrix from orbital energies and molecular orbital coefficients.
@@ -452,9 +445,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
     std.debug.assert(ws.P.shape[0] == nbf);
     std.debug.assert(ws.P.shape[1] == nbf);
 
-    for (0..nbf) |mu| for (0..nbf) |nu| {
-        ws.F.ptr(mu, nu).* = ints.H.?.at(mu, nu);
-    };
+    @memcpy(ws.F.data, ints.H.?.data);
 
     const exch_factor = exchangeFactor(T, opt.generalized, dft);
 
@@ -634,33 +625,33 @@ fn computeElectronicProperties(comptime T: type, io: std.Io, opt: Options, sys: 
         var charges = try lowdin(T, sys, P, S, gpa);
         defer charges.deinit(gpa);
 
-        try printLowdinCharges(T, io, sys, charges, method_str);
+        try printCharges(T, io, sys, charges, method_str, "LÖWDIN");
     }
 
     if (opt.mayer) {
         var bo = try mayer(T, sys, P, S, gpa);
         defer bo.deinit(gpa);
 
-        try printMayerBondOrders(T, io, sys, bo, method_str);
+        try printBondOrders(T, io, sys, bo, method_str, "MAYER");
     }
 
     if (opt.mulliken) {
         var charges = try mulliken(T, sys, P, S, gpa);
         defer charges.deinit(gpa);
 
-        try printMullikenCharges(T, io, sys, charges, method_str);
+        try printCharges(T, io, sys, charges, method_str, "MULLIKEN");
     }
 
     if (opt.wiberg) {
         var bo = try wiberg(T, sys, P, S, gpa);
         defer bo.deinit(gpa);
 
-        try printWibergBondOrders(T, io, sys, bo, method_str);
+        try printBondOrders(T, io, sys, bo, method_str, "WIBERG");
     }
 }
 
 /// Evaluates the DIIS orbital gradient error matrix representing the commutator [F, P] in the non-orthogonal AO basis.
-fn computeOrbitalGradient(comptime T: type, err: *Matrix(T), F: Matrix(T), P: Matrix(T), S: Matrix(T), gpa: Allocator) !void {
+fn computeOrbitalGradient(comptime T: type, err: *Matrix(T), FP: *Matrix(T), F: Matrix(T), P: Matrix(T), S: Matrix(T)) void {
     const nbf = F.shape[0];
 
     std.debug.assert(F.shape[1] == nbf);
@@ -672,18 +663,14 @@ fn computeOrbitalGradient(comptime T: type, err: *Matrix(T), F: Matrix(T), P: Ma
     std.debug.assert(err.shape[0] == nbf);
     std.debug.assert(err.shape[1] == nbf);
 
-    var FP = try Matrix(T).init(nbf, nbf, gpa);
-    defer FP.deinit(gpa);
+    gemm(T, FP, F, P, 1, 0, false, false);
 
-    gemm(T, &FP, F, P, 1, 0, false, false);
+    gemm(T, err, FP.*, S, 1, 0, false, false);
 
-    var FPS = try Matrix(T).init(nbf, nbf, gpa);
-    defer FPS.deinit(gpa);
+    for (0..nbf) |mu| for (mu..nbf) |nu| {
+        const a, const b = .{ err.at(mu, nu), err.at(nu, mu) };
 
-    gemm(T, &FPS, FP, S, 1, 0, false, false);
-
-    for (0..nbf) |mu| for (0..nbf) |nu| {
-        err.ptr(mu, nu).* = FPS.at(mu, nu) - FPS.at(nu, mu);
+        err.ptr(mu, nu).*, err.ptr(nu, mu).* = .{ a - b, b - a };
     };
 }
 
@@ -761,6 +748,12 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws: ScfWo
     var diis_acc: ?Diis(T) = if (opt.diis) |d| if (d > 0) Diis(T).init(d) else null else null;
     defer if (diis_acc) |*d| d.deinit(gpa);
 
+    var e_diis = try Matrix(T).init(nbf, nbf, gpa);
+    defer e_diis.deinit(gpa);
+
+    var FP = try Matrix(T).init(nbf, nbf, gpa);
+    defer FP.deinit(gpa);
+
     for (0..opt.iterations) |i| {
         var timer = std.Io.Timestamp.now(io, .real);
 
@@ -769,10 +762,7 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws: ScfWo
         e_new = calculateElectronicEnergy(T, ints, ws.F.*, ws.P.*, dft) + VN;
 
         if (diis_acc) |*d| if (i > 0) {
-            var e_diis = try Matrix(T).init(nbf, nbf, gpa);
-            errdefer e_diis.deinit(gpa);
-
-            try computeOrbitalGradient(T, &e_diis, ws.F.*, ws.P.*, ints.S.?, gpa);
+            computeOrbitalGradient(T, &e_diis, &FP, ws.F.*, ws.P.*, ints.S.?);
 
             try d.update(ws.F, e_diis, true, gpa);
         };

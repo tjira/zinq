@@ -334,17 +334,11 @@ fn evaluateMp(comptime T: type, io: std.Io, opt: Options, hfres: HartreeFockResu
 
     const nocc = if (generalized) hfres.ints.sys.nel else hfres.ints.sys.nel / 2;
 
-    var energies: []T = undefined;
+    const mo_ctx, const H = .{ .{ hfres.C_mo, hfres.e_mo, nocc, generalized }, hfres.ints.H.? };
 
-    const mo_ctx = .{ hfres.C_mo, hfres.e_mo, nocc, generalized };
-
-    if (hfres.ints.B) |B| {
-        energies = try calculateCorrelationEnergies(T, opt.order, .{ hfres.ints.H.?, B }, mo_ctx, gpa);
-    }
-
-    if (hfres.ints.B == null) {
-        energies = try calculateCorrelationEnergies(T, opt.order, .{ hfres.ints.H.?, hfres.ints.g.? }, mo_ctx, gpa);
-    }
+    const energies = if (hfres.ints.B) |B| blk: {
+        break :blk try calculateCorrelationEnergies(T, opt.order, .{ H, B }, mo_ctx, gpa);
+    } else try calculateCorrelationEnergies(T, opt.order, .{ H, hfres.ints.g.? }, mo_ctx, gpa);
 
     defer gpa.free(energies);
 

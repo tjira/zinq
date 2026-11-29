@@ -10,6 +10,7 @@ const Potential = @import("potential.zig").Potential;
 const PotentialOptions = @import("potential.zig").Options;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 
+const checkInvalidInput = @import("validation.zig").checkInvalidInput;
 const syevdBatch = @import("linear_algebra.zig").syevdBatch;
 const writeMatrixHjoin = @import("read_write.zig").writeMatrixHjoin;
 
@@ -47,6 +48,8 @@ pub fn Result(comptime T: type) type {
 
 /// Evaluates the potential on a grid, diagonalizes if adiabatic, and writes the output.
 pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator) !Result(T) {
+    try checkInvalidInput(opt);
+
     var sw = Stopwatch.init(io, log);
 
     var pot = try Potential(T).init(io, opt.potential, gpa);

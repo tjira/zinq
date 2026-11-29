@@ -31,7 +31,8 @@ pub fn PartialWaveContext(comptime T: type) type {
         in_mutx: std.Io.Mutex = .init,
 
         completed: std.atomic.Value(u32) = .init(0),
-        mutx: std.atomic.Value(bool) = .init(false),
+
+        failed: std.atomic.Value(bool) = .init(false),
 
         j_max: u32,
 
@@ -77,6 +78,8 @@ pub fn PartialWaveContext(comptime T: type) type {
 
                     std.log.err("FAILED TO INITIALIZE SIMULATION WITH ERROR '{s}' FOR J={d}", .{ @errorName(err), j });
 
+                    self.failed.store(true, .monotonic);
+
                     continue;
                 };
 
@@ -86,6 +89,8 @@ pub fn PartialWaveContext(comptime T: type) type {
 
                 var res = solveFn(T, io, .{ .opt = opt_j, .sim = &sim, .eigs = 0, .log = false }, alloc) catch |err| {
                     std.log.err("SIMULATION FAILED WITH ERROR '{s}' FOR J={d}", .{ @errorName(err), j });
+
+                    self.failed.store(true, .monotonic);
 
                     continue;
                 };
@@ -102,7 +107,9 @@ pub fn PartialWaveContext(comptime T: type) type {
                     p_peak, p_integ = .{ flux_res.peak, flux_res.integ };
 
                     if (thread_sigma) |sigma| {
-                        accumulatePartialCrossSection(T, sigma, s_j, fa, j, pw.step, opt.mass[0], gpa);
+                        accumulatePartialCrossSection(T, sigma, s_j, fa, j, pw.step, opt.mass[0], gpa) catch {
+                            self.failed.store(true, .monotonic);
+                        };
                     }
                 }
 
@@ -121,9 +128,9 @@ pub fn PartialWaveContext(comptime T: type) type {
         }
 
         /// Accumulates energy-resolved reaction probability into the thread cross section matrix.
-        fn accumulatePartialCrossSection(comptime U: type, sigma: *Matrix(U), s_j: *const Matrix(U), fa: anytype, j: u32, step: u32, mass_0: f64, gpa: Allocator) void {
+        fn accumulatePartialCrossSection(comptime U: type, sigma: *Matrix(U), s_j: *const Matrix(U), fa: anytype, j: u32, step: u32, mass_0: f64, gpa: Allocator) !void {
             if (sigma.data.len == 0) {
-                sigma.* = Matrix(U).initZero(s_j.nrow(), s_j.ncol(), gpa) catch return;
+                sigma.* = try Matrix(U).initZero(s_j.nrow(), s_j.ncol(), gpa);
             }
 
             const dj = @as(U, @floatFromInt(step));
@@ -174,15 +181,13 @@ pub fn PartialWaveContext(comptime T: type) type {
 
         /// Formats and logs partial wave worker progress to stdout under mutual exclusion.
         fn logWorkerProgress(self: *@This(), io: std.Io, idx: u32, j: u32, v_cent: T, p_peak: T, p_integ: T, elapsed: anytype) void {
-            while (self.mutx.swap(true, .acquire)) {
-                std.Thread.yield() catch {};
-            }
+            self.in_mutx.lockUncancelable(io);
+
+            defer self.in_mutx.unlock(io);
 
             const fmt = "{d:06} {d:7} {d:12.6} {e:12.3} {e:12.3} {f}\n";
 
             printf(io, fmt, .{ idx, j, v_cent, p_peak, p_integ, elapsed }) catch {};
-
-            self.mutx.store(false, .release);
         }
     };
 }

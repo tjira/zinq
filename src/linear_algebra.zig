@@ -20,7 +20,7 @@ pub fn axpy(comptime T: type, y: *Vector(T), x: Vector(T), alpha: T) void {
     axpySlice(T, y.data, x.data, alpha);
 }
 
-/// Computes the determinant of a square matrix from its LU factorization diagonal and pivot parity.
+/// Computes the determinant of a square matrix from its LU factorization, overwriting A with its LU factors when n > 2.
 pub fn det(comptime T: type, A: *Matrix(T), ipiv: []i32) !T {
     std.debug.assert(A.nrow() == A.ncol());
     std.debug.assert(ipiv.len == A.nrow());
@@ -345,9 +345,7 @@ fn getrsSlice(comptime T: type, X: []T, LU: []const T, ipiv: []const i32, B: []c
     const n: i32 = @intCast(std.math.sqrt(LU.len));
     const nofrhs: i32 = @intCast(B.len / ipiv.len);
 
-    for (0..B.len) |i| {
-        X[i] = B[i];
-    }
+    if (X.ptr != B.ptr) @memcpy(X[0..B.len], B);
 
     const info = lapacke.LAPACKE_dgetrs(lapacke.LAPACK_ROW_MAJOR, 'N', n, nofrhs, LU.ptr, n, ipiv.ptr, X.ptr, nofrhs);
 
@@ -392,9 +390,7 @@ fn syevdSlice(comptime T: type, W: []T, U: []T, V: []T) !void {
 
     const n: i32 = @intCast(W.len);
 
-    for (0..V.len) |i| {
-        U[i] = V[i];
-    }
+    if (U.ptr != V.ptr) @memcpy(U, V);
 
     const info = lapacke.LAPACKE_dsyevd(lapacke.LAPACK_ROW_MAJOR, 'V', 'U', n, U.ptr, n, W.ptr);
 
@@ -411,9 +407,7 @@ fn sygvdSlice(comptime T: type, W: []T, U: []T, V: []T, B: []T) !void {
 
     const n: i32 = @intCast(W.len);
 
-    for (0..V.len) |i| {
-        U[i] = V[i];
-    }
+    if (U.ptr != V.ptr) @memcpy(U, V);
 
     const info = lapacke.LAPACKE_dsygvd(lapacke.LAPACK_ROW_MAJOR, 1, 'V', 'U', n, U.ptr, n, B.ptr, n, W.ptr);
 
