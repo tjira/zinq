@@ -153,17 +153,17 @@ const integral_table = [_]struct { name: []const u8, field: []const u8, label: [
     .{ .name = "nuclear", .field = "V", .label = "NUCLEAR INTEGRALS" },
     .{ .name = "hamiltonian", .field = "H", .label = "HMATRIX INTEGRALS" },
     .{ .name = "coulomb", .field = "g", .label = "COULOMB INTEGRALS" },
-    .{ .name = "coulomb_2c", .field = "J", .label = "COULOMB 2-CENTER INTEGRALS" },
-    .{ .name = "coulomb_3c", .field = "I", .label = "COULOMB 3-CENTER INTEGRALS" },
+    .{ .name = "coulomb_2c", .field = "J", .label = "COULOMB 2C MATRIX" },
+    .{ .name = "coulomb_3c", .field = "I", .label = "COULOMB 3C TENSOR" },
     .{ .name = "coulomb_ri", .field = "B", .label = "FITTING INTEGRALS" },
     .{ .name = "overlap_d1", .field = "dS", .label = "OVERLAP DERIVATIVE INTEGRALS", .flat = true },
     .{ .name = "kinetic_d1", .field = "dK", .label = "KINETIC DERIVATIVE INTEGRALS", .flat = true },
     .{ .name = "nuclear_d1", .field = "dV", .label = "NUCLEAR DERIVATIVE INTEGRALS", .flat = true },
     .{ .name = "hamiltonian_d1", .field = "dH", .label = "HMATRIX DERIVATIVE INTEGRALS" },
     .{ .name = "coulomb_d1", .field = "dg", .label = "COULOMB DERIVATIVE INTEGRALS" },
-    .{ .name = "coulomb_2c_d1", .field = "dJ", .label = "COULOMB 2-CENTER DERIVATIVE INTEGRALS" },
-    .{ .name = "coulomb_3c_d1", .field = "dI", .label = "COULOMB 3-CENTER DERIVATIVE INTEGRALS" },
-    .{ .name = "coulomb_ri_d1", .field = "dI", .label = "COULOMB 3-CENTER DERIVATIVE INTEGRALS FOR FITTING" },
+    .{ .name = "coulomb_2c_d1", .field = "dJ", .label = "COULOMB 2C DERIVATIVE MATRIX" },
+    .{ .name = "coulomb_3c_d1", .field = "dI", .label = "COULOMB 3C DERIVATIVE TENSOR" },
+    .{ .name = "coulomb_ri_d1", .field = "dI", .label = "FITTING INTEGRALS DERIVATIVE" },
 };
 
 /// Computes molecular integrals and nuclear derivatives from a geometry file and basis set path.
