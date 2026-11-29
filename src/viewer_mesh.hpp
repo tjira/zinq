@@ -45,6 +45,9 @@ public:
     /// Procedurally generates an icosphere mesh for spherical atom centers.
     static Mesh Icosphere(int subdivisions, bool smooth);
 
+    /// Returns the bounding-box center of the uploaded mesh vertices.
+    const vec3& getCenter() const { return center; }
+
     /// Dispatches instanced triangle draw calls using the uploaded instance buffer.
     void renderInstanced(const InstanceData* instances, size_t instance_count, bool dirty = true) const;
 
@@ -54,6 +57,8 @@ private:
     unsigned int instance_vbo = 0;
 
     size_t count = 0;
+
+    vec3 center = vec3(0.0f);
 
     mutable const void* last_instances = nullptr;
     mutable size_t last_instance_count =       0;

@@ -38,7 +38,19 @@ const GridBox = struct {
 /// Identifies whether the streamed volumetric cube pass evaluates total density or selected MOs.
 const CubePayload = union(enum) {
     density: Matrix(f64),
-    orbitals: struct { mat: Matrix(f64), ids: []const u32 },
+    orbitals: struct { a: ?Matrix(f64) = null, b: ?Matrix(f64) = null, ids: []const u32 },
+};
+
+/// Stores spatial alpha (a) and beta (b) orbital coefficient blocks extracted for volumetric cube export.
+const OrbitalMatrices = struct {
+    a: ?Matrix(f64) = null,
+    b: ?Matrix(f64) = null,
+
+    /// Frees allocated alpha and beta spatial orbital coefficient matrices.
+    fn deinit(self: *@This(), gpa: Allocator) void {
+        if (self.a) |*mat| mat.deinit(gpa);
+        if (self.b) |*mat| mat.deinit(gpa);
+    }
 };
 
 /// Exports configured electron density and molecular orbital Gaussian cube files with optional timing logs.
@@ -57,7 +69,7 @@ pub fn exportCubes(comptime T: type, io: std.Io, opt: anytype, sys: MolecularSys
 
         var timer = std.Io.Timestamp.now(io, .real);
 
-        var P_tot = try buildSpatialMatrix(T, P_ao, sys.nbf, null, gpa);
+        var P_tot = try buildSpatialDensity(T, P_ao, sys.nbf, gpa);
         defer P_tot.deinit(gpa);
 
         try writeCubeFile(T, io, path, box, sys, nthreads, .{ .density = P_tot }, gpa);
@@ -128,40 +140,99 @@ fn exportOrbitalCubes(comptime T: type, io: std.Io, orb: CubeOrbitalsOptions, bo
     }
 
     if (!orb.split or indices.len == 1) {
-        var C_sel = try buildSpatialMatrix(T, C_mo, sys.nbf, indices, gpa);
+        var C_sel = try buildSpatialOrbitals(T, C_mo, sys.nbf, indices, gpa);
         defer C_sel.deinit(gpa);
 
-        return try writeCubeFile(T, io, orb.path, box, sys, nthreads, .{ .orbitals = .{ .mat = C_sel, .ids = indices } }, gpa);
+        const payload: CubePayload = .{ .orbitals = .{ .a = C_sel.a, .b = C_sel.b, .ids = indices } };
+
+        return try writeCubeFile(T, io, orb.path, box, sys, nthreads, payload, gpa);
     }
 
     const ext = std.fs.path.extension(orb.path);
 
     for (indices) |idx| {
-        var C_one = try buildSpatialMatrix(T, C_mo, sys.nbf, &.{idx}, gpa);
+        var C_one = try buildSpatialOrbitals(T, C_mo, sys.nbf, &.{idx}, gpa);
         defer C_one.deinit(gpa);
 
         const path = try std.fmt.allocPrint(gpa, "{s}_{d}{s}", .{ orb.path[0 .. orb.path.len - ext.len], idx, ext });
         defer gpa.free(path);
 
-        try writeCubeFile(T, io, path, box, sys, nthreads, .{ .orbitals = .{ .mat = C_one, .ids = &.{idx} } }, gpa);
+        const payload: CubePayload = .{ .orbitals = .{ .a = C_one.a, .b = C_one.b, .ids = &.{idx} } };
+
+        try writeCubeFile(T, io, path, box, sys, nthreads, payload, gpa);
     }
 }
 
-/// Builds a spatial nbf x m matrix from AO density or selected MO columns, folding spin blocks if generalized.
-fn buildSpatialMatrix(comptime T: type, src: Matrix(T), nbf: usize, cols: ?[]const u32, gpa: Allocator) !Matrix(f64) {
-    const ncol, const gen = .{ if (cols) |c| c.len else nbf, src.nrow() == 2 * nbf };
+/// Builds the spatial nbf x nbf total AO density matrix, folding alpha and beta blocks if generalized.
+fn buildSpatialDensity(comptime T: type, src: Matrix(T), nbf: usize, gpa: Allocator) !Matrix(f64) {
+    const gen = src.nrow() == 2 * nbf;
 
-    var out = try Matrix(f64).init(nbf, ncol, gpa);
+    var out = try Matrix(f64).init(nbf, nbf, gpa);
 
-    for (0..nbf) |mu| for (0..ncol) |j| {
-        const c_idx = if (cols) |c| c[j] else j;
+    for (0..nbf) |mu| for (0..nbf) |nu| {
+        const rho_a: f64 = @floatCast(src.at(mu, nu));
 
-        const c_off = if (cols != null) c_idx else nbf + c_idx;
+        const rho_b: f64 = if (gen) @floatCast(src.at(nbf + mu, nbf + nu)) else 0.0;
 
-        out.ptr(mu, j).* = @as(f64, @floatCast(src.at(mu, c_idx))) + if (gen) @as(f64, @floatCast(src.at(nbf + mu, c_off))) else 0.0;
+        out.ptr(mu, nu).* = rho_a + rho_b;
     };
 
     return out;
+}
+
+/// Extracts separate alpha (a) and beta (b) spatial MO coefficient blocks for selected orbital indices.
+fn buildSpatialOrbitals(comptime T: type, src: Matrix(T), nbf: usize, cols: []const u32, gpa: Allocator) !OrbitalMatrices {
+    const gen = src.nrow() == 2 * nbf;
+
+    var C_a: ?Matrix(f64) = null;
+    errdefer if (C_a) |*mat| mat.deinit(gpa);
+
+    var C_b: ?Matrix(f64) = null;
+    errdefer if (C_b) |*mat| mat.deinit(gpa);
+
+    for (cols, 0..) |c_idx, j| {
+        var has_a, var has_b = .{ !gen, false };
+
+        if (gen) for (0..nbf) |mu| {
+            if (@abs(@as(f64, @floatCast(src.at(mu, c_idx)))) > 1e-12) has_a = true;
+
+            if (@abs(@as(f64, @floatCast(src.at(nbf + mu, c_idx)))) > 1e-12) has_b = true;
+        };
+
+        if (has_a) {
+            if (C_a == null) {
+                const mat = try Matrix(f64).init(nbf, cols.len, gpa);
+
+                @memset(mat.data, 0.0);
+
+                C_a = mat;
+            }
+
+            for (0..nbf) |mu| C_a.?.ptr(mu, j).* = @floatCast(src.at(mu, c_idx));
+        }
+
+        if (has_b) {
+            if (C_b == null) {
+                const mat = try Matrix(f64).init(nbf, cols.len, gpa);
+
+                @memset(mat.data, 0.0);
+
+                C_b = mat;
+            }
+
+            for (0..nbf) |mu| C_b.?.ptr(mu, j).* = @floatCast(src.at(nbf + mu, c_idx));
+        }
+    }
+
+    if (C_a == null and C_b == null) {
+        const mat = try Matrix(f64).init(nbf, cols.len, gpa);
+
+        @memset(mat.data, 0.0);
+
+        C_a = mat;
+    }
+
+    return .{ .a = C_a, .b = C_b };
 }
 
 /// Evaluates volumetric density or MO fields plane-by-plane in parallel and streams a Gaussian cube file.
@@ -170,10 +241,12 @@ fn writeCubeFile(comptime T: type, io: std.Io, path: []const u8, box: GridBox, s
 
     const nplane = ny * nz;
 
-    const mat, const mo_ids = switch (payload) {
-        .density => |m| .{ m, @as(?[]const u32, null) },
-        .orbitals => |o| .{ o.mat, @as(?[]const u32, o.ids) },
+    const C_a, const C_b, const mo_ids = switch (payload) {
+        .density => |P_tot| .{ @as(?Matrix(f64), P_tot), @as(?Matrix(f64), null), @as(?[]const u32, null) },
+        .orbitals => |o| .{ o.a, o.b, @as(?[]const u32, o.ids) },
     };
+
+    const ncol = if (C_a) |mat| mat.ncol() else C_b.?.ncol();
 
     var title: []u8 = undefined;
 
@@ -196,8 +269,17 @@ fn writeCubeFile(comptime T: type, io: std.Io, path: []const u8, box: GridBox, s
     var phi = try Matrix(f64).init(nplane, sys.nbf, gpa);
     defer phi.deinit(gpa);
 
-    var work = try Matrix(f64).init(nplane, mat.ncol(), gpa);
-    defer work.deinit(gpa);
+    var work_a = if (C_a) |mat| try Matrix(f64).init(nplane, mat.ncol(), gpa) else null;
+    defer if (work_a) |*wa| wa.deinit(gpa);
+
+    var work_b = if (C_b) |mat| try Matrix(f64).init(nplane, mat.ncol(), gpa) else null;
+    defer if (work_b) |*wb| wb.deinit(gpa);
+
+    const has_a_col = if (C_a != null and C_b != null) try hasNonzeroColumns(C_a.?, gpa) else null;
+    defer if (has_a_col) |ac| gpa.free(ac);
+
+    const has_b_col = if (C_a != null and C_b != null) try hasNonzeroColumns(C_b.?, gpa) else null;
+    defer if (has_b_col) |bc| gpa.free(bc);
 
     const rho_row = if (payload == .density) try gpa.alloc(f64, nz) else null;
     defer if (rho_row) |r| gpa.free(r);
@@ -215,24 +297,56 @@ fn writeCubeFile(comptime T: type, io: std.Io, path: []const u8, box: GridBox, s
 
         libint.libint_evaluate_basis_plane(phi.data.ptr, x, box.origin[1], box.origin[2], box.spacing, ny, nz, sys.ptr, nthreads);
 
-        gemm(f64, &work, phi, mat, 1.0, 0.0, false, false);
+        if (C_a) |mat| gemm(f64, &work_a.?, phi, mat, 1, 0, false, false);
+        if (C_b) |mat| gemm(f64, &work_b.?, phi, mat, 1, 0, false, false);
+
+        if (work_a != null and work_b != null) {
+            for (0..nplane) |p| for (0..ncol) |j| {
+                if (!has_a_col.?[j]) {
+                    work_a.?.ptr(p, j).* = work_b.?.at(p, j);
+                }
+
+                if (has_a_col.?[j] and has_b_col.?[j]) {
+                    work_a.?.ptr(p, j).* = std.math.hypot(work_a.?.at(p, j), work_b.?.at(p, j));
+                }
+            };
+        }
+
+        const work_out = if (work_a) |wa| wa else work_b.?;
 
         for (0..ny) |iy| {
             if (rho_row) |r| {
-                for (0..nz) |iz| r[iz] = dot(f64, phi.row(iy * nz + iz), work.row(iy * nz + iz));
+                for (0..nz) |iz| r[iz] = dot(f64, phi.row(iy * nz + iz), work_out.row(iy * nz + iz));
 
                 try writeCubeRow(&writer, r);
             }
 
             if (rho_row == null) {
-                const stride = nz * mat.ncol();
+                const stride = nz * ncol;
 
-                try writeCubeRow(&writer, work.data[iy * stride .. (iy + 1) * stride]);
+                try writeCubeRow(&writer, work_out.data[iy * stride .. (iy + 1) * stride]);
             }
         }
     }
 
     try writer.interface.flush();
+}
+
+/// Identifies which columns of a coefficient matrix contain any nonzero entry.
+fn hasNonzeroColumns(mat: Matrix(f64), gpa: Allocator) ![]bool {
+    const flags = try gpa.alloc(bool, mat.ncol());
+
+    for (0..mat.ncol()) |j| {
+        flags[j] = false;
+
+        for (0..mat.nrow()) |mu| if (mat.at(mu, j) != 0.0) {
+            flags[j] = true;
+
+            break;
+        };
+    }
+
+    return flags;
 }
 
 /// Writes the standard Gaussian cube header, grid axes, nuclear coordinates in Bohr, and optional multi-MO indices.

@@ -332,14 +332,10 @@ struct ViewerState {
 
             trajectory = Trajectory::FromGeometry(std::move(geom), offset, bond_tolerance, bond_radius, bond_style);
 
-            loaded.moveBy(offset);
-
             resetViewportForTrajectory(cube_path);
         }
 
-        if (!trajectory.empty()) {
-            loaded.moveBy(trajectory.getCenterOffset());
-        }
+        loaded.moveBy(trajectory.getCenterOffset());
 
         cube = std::move(loaded); active_cube_field = 0; show_orbital = true; orbital_mesh_dirty = true;
 
