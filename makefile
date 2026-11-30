@@ -50,13 +50,13 @@ endif
 # ENVIRONMENT SCRIPTS ==========================================================================================================================================
 
 .env.fish:
-	@echo "fish_add_path $(CURDIR)/.zig-bin" > .env.fish
+	@echo "fish_add_path $(CURDIR)/.zig-bin; fish_add_path $(CURDIR)/zig-out/bin" > .env.fish
 
 .env.ps1:
-	@echo '$$env:PATH="$(CURDIR)/.zig-bin;$$env:PATH"' > .env.ps1
+	@echo '$$env:PATH="$(CURDIR)/.zig-bin;$(CURDIR)/zig-out/bin;$$env:PATH"' > .env.ps1
 
 .env.sh:
-	@echo "export PATH=$(CURDIR)/.zig-bin:\$$PATH" > .env.sh
+	@echo "export PATH=$(CURDIR)/.zig-bin:$(CURDIR)/zig-out/bin:\$$PATH" > .env.sh
 
 # COMPILER INSTALLATION TARGETS ================================================================================================================================
 
