@@ -269,6 +269,8 @@ pub const Parser = struct {
         \\  Ctrl + Y              REDO GEOMETRY EDIT
         \\  F1                    TOGGLE GUI OVERLAY
         \\  F2                    PERIODIC TABLE / ADD ATOM
+        \\  F3                    TOGGLE FPS COUNTER
+        \\  F11                   TOGGLE FULLSCREEN
         \\  F12                   QUICK SCREENSHOT
         \\  Ctrl + O              OPEN FILE DIALOG
         \\  Ctrl + S              SAVE GEOMETRY DIALOG

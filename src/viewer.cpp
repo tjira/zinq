@@ -543,6 +543,32 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
         state->gui.show_ptable = !state->gui.show_ptable; return;
     }
 
+    if (key == GLFW_KEY_F3) {
+        state->gui.show_fps = !state->gui.show_fps; return;
+    }
+
+    if (key == GLFW_KEY_F11) {
+        if (state->fullscreen) {
+            glfwSetWindowMonitor(window, nullptr, state->windowed_x, state->windowed_y, state->windowed_w, state->windowed_h, 0);
+        }
+
+        if (!state->fullscreen) {
+            glfwGetWindowPos(window, &state->windowed_x, &state->windowed_y);
+
+            glfwGetWindowSize(window, &state->windowed_w, &state->windowed_h);
+
+            GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+
+            const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+
+            if (monitor && mode) glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+        }
+
+        state->fullscreen = !state->fullscreen;
+
+        return;
+    }
+
     if (key == GLFW_KEY_ESCAPE) {
         if (state->gui.isAnyDialogOpen()) {
             state->gui.closeDialog(); return;
@@ -1006,7 +1032,15 @@ static bool runViewer(const char *filename) {
     Mesh sphere_mesh   = Mesh::Icosphere(state.sphere_subdivisions, state.smooth_shading);
     Mesh cylinder_mesh = Mesh::Cylinder(state.cylinder_sectors,     state.smooth_shading);
 
+    double prev_time = glfwGetTime(); float  fps_smooth = 60.0f;
+
     while (!glfwWindowShouldClose(ctx.window)) {
+        double now = glfwGetTime(); float  dt  = static_cast<float>(now - prev_time);
+
+        prev_time  = now;
+
+        fps_smooth = fps_smooth + 0.1f * (1.0f / std::max(dt, 1e-6f) - fps_smooth);
+
         if (state.mesh_dirty) {
             sphere_mesh   = Mesh::Icosphere(state.sphere_subdivisions, state.smooth_shading);
             cylinder_mesh = Mesh::Cylinder(state.cylinder_sectors,     state.smooth_shading);
@@ -1033,7 +1067,7 @@ static bool runViewer(const char *filename) {
         }
 
         if (state.gui.isVisible(&state)) {
-            state.gui.newFrame(); state.gui.render(state); state.gui.draw();
+            state.gui.newFrame(); state.gui.render(state, fps_smooth); state.gui.draw();
         }
 
         state.updateTitle(ctx.window);
@@ -1049,9 +1083,13 @@ extern "C" {
     bool viewer_open_window(const char *filename) {
         try {
             return runViewer(filename);
-        } catch (const std::exception& err) {
+        }
+
+        catch (const std::exception& err) {
             std::cerr << "\nVIEWER FAILED WITH '" << err.what() << "' EXCEPTION" << std::endl;
-        } catch (...) {
+        }
+
+        catch (...) {
             std::cerr << "\nVIEWER FAILED WITH AN UNKNOWN EXCEPTION" << std::endl;
         }
 

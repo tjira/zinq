@@ -133,11 +133,11 @@ bool ViewerGui::isVisible(const ViewerState* state) const {
     bool add_active    = state &&         state->add_mode;
     bool labels_active = state && state->show_atom_labels;
 
-    return show_controls || show_ptable || has_sel || add_active || labels_active || isAnyDialogOpen();
+    return show_controls || show_ptable || show_fps || has_sel || add_active || labels_active || isAnyDialogOpen();
 }
 
 /// Constructs interactive control widgets, trajectory timelines, and rendering configuration panels.
-void ViewerGui::render(ViewerState& state) {
+void ViewerGui::render(ViewerState& state, float fps) {
     if (!isVisible(&state)) return;
 
     const Geometry* geom = state.trajectory.currentGeometry();
@@ -151,11 +151,34 @@ void ViewerGui::render(ViewerState& state) {
     }
 
     renderControls(state); renderFileDialogs(state); renderPeriodicTable(state); renderAddModeBanner(state);
+
+    if (show_fps) renderFpsOverlay(fps);
 }
 
 /// Dispatches generated ImGui geometry draw commands to the active OpenGL rasterizer.
 void ViewerGui::draw() {
     ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+}
+
+/// Renders a compact bottom-left FPS counter overlay using an exponentially smoothed frame rate.
+void ViewerGui::renderFpsOverlay(float fps) {
+    constexpr float kPad = 12.0f;
+
+    ImVec2 disp = ImGui::GetIO().DisplaySize;
+
+    ImGui::SetNextWindowPos(ImVec2(kPad, disp.y - kPad), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+
+    ImGui::SetNextWindowBgAlpha(0.72f);
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing;
+
+    flags |= ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
+
+    if (ImGui::Begin("##FpsOverlay", nullptr, flags)) {
+        ImGui::Text("%3.0f FPS | %5.2f ms", fps, fps > 0.0f ? 1000.0f / fps : 0.0f);
+    }
+
+    ImGui::End();
 }
 
 /// Queries whether the Dear ImGui subsystem currently consumes cursor pointing events.
@@ -246,6 +269,18 @@ void ViewerGui::renderControls(ViewerState& state) {
             show_ptable = !show_ptable;
         }
 
+        btn_w = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+
+        if (ImGui::Button(show_fps ? "Hide FPS (F3)" : "Show FPS (F3)", ImVec2(btn_w, 0.0f))) {
+            show_fps = !show_fps;
+        }
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("Hide Controls (F1)", ImVec2(btn_w, 0.0f))) {
+            show_controls = false;
+        }
+
         int total = state.trajectory.frameCount(), cur = state.trajectory.currentFrame();
 
         if (ImGui::CollapsingHeader("Trajectory Playback", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -325,6 +360,8 @@ void ViewerGui::renderControls(ViewerState& state) {
 
             ImGui::Checkbox("3D Measurement Overlays (M)", &state.show_measurements_3d);
 
+            ImGui::Checkbox("Show FPS Counter (F3)", &show_fps);
+
             ImGui::SliderFloat("Screenshot Scale", &state.screenshot_scale, 1.0f, 8.0f, "%.2fx");
 
             state.screenshot_scale = std::clamp(state.screenshot_scale, 0.25f, 16.0f);
@@ -392,7 +429,7 @@ void ViewerGui::renderControls(ViewerState& state) {
             if (ImGui::Button("Reset Bonds")) state.resetBonds();
         }
 
-        if (ImGui::CollapsingHeader("Camera & Optics")) {
+        if (ImGui::CollapsingHeader("Camera & Optics", ImGuiTreeNodeFlags_DefaultOpen)) {
             if (ImGui::Button("Reset Camera (R)")) state.camera.reset();
 
             const char* proj_modes[] = { "Perspective", "Orthographic" };

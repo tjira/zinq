@@ -192,6 +192,13 @@ struct ViewerState {
     int win_width  = 1280;
     int win_height =  720;
 
+    int windowed_x =    0;
+    int windowed_y =    0;
+    int windowed_w = 1280;
+    int windowed_h =  720;
+
+    bool fullscreen = false;
+
     std::string filename; std::string pending_screenshot_path;
 
     OrbitCamera camera;

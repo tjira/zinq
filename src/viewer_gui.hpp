@@ -18,6 +18,7 @@ class ViewerGui {
 public:
     bool show_controls = false;
     bool show_ptable   = false;
+    bool show_fps      = false;
 
     /// Constructs an uninitialized viewer GUI manager.
     ViewerGui() = default;
@@ -32,7 +33,7 @@ public:
     void newFrame();
 
     /// Constructs interactive control widgets, trajectory timelines, and rendering configuration panels.
-    void render(ViewerState& state);
+    void render(ViewerState& state, float fps);
 
     /// Dispatches generated ImGui geometry draw commands to the active OpenGL rasterizer.
     void draw();
@@ -90,4 +91,7 @@ private:
 
     /// Renders in-viewport floating atom index and symbol identification badges.
     void renderFloatingLabels(const ViewerState& state, const Geometry& geom);
+
+    /// Renders a compact bottom-left FPS counter overlay using an exponentially smoothed frame rate.
+    void renderFpsOverlay(float fps);
 };
