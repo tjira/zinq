@@ -26,6 +26,7 @@ const Vector = @import("tensor.zig").Vector;
 const freeDeterminants = @import("determinant.zig").freeDeterminants;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 
+const accumulateCiGradient = @import("slater_condon.zig").accumulateCiGradient;
 const applySpinPenalty = @import("slater_condon.zig").applySpinPenalty;
 const b2ms = @import("integral_transform.zig").b2ms;
 const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegrals;
@@ -37,7 +38,6 @@ const printDeterminants = @import("determinant.zig").printDeterminants;
 const printf = @import("read_write.zig").printf;
 const scatterSpatialToSpin = @import("integral_transform.zig").scatterSpatialToSpin;
 const scatterSpatialToSpin1e = @import("integral_transform.zig").scatterSpatialToSpin1e;
-const slater = @import("slater_condon.zig").slater;
 const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
 const syevd = @import("linear_algebra.zig").syevd;
 const transformInts = @import("integral_transform.zig").transformInts;
@@ -331,7 +331,7 @@ pub fn solveEigenvalueProblem(comptime T: type, H_ci: Matrix(T), VN: T, gpa: All
 
 /// Computes analytic nuclear gradients of CI state energies from two-electron integrals or fitting tensors.
 fn calculateCiGradient(comptime T: type, hfres: HartreeFockResult(T), C_ci: Matrix(T), dets: []const []const usize, states: []const u32, gpa: Allocator) ![]Matrix(T) {
-    const generalized = hfres.ints.sys.nbf != hfres.C_mo.shape[0];
+    const generalized = hfres.isGeneralized();
 
     const grads = try initMatrices(T, states.len, hfres.ints.sys.atoms.len, 3, gpa);
     errdefer freeMatrices(T, grads, gpa);
@@ -373,15 +373,7 @@ fn calculateCiGradient(comptime T: type, hfres: HartreeFockResult(T), C_ci: Matr
             g_ms_d.deinit(gpa);
         }
 
-        for (0..dets.len) |m| for (m..dets.len) |n| {
-            const factor: T = if (m == n) 1 else 2;
-
-            const der = slater(T, dets[m], dets[n], h_ms_d.der, g_ms_d.der);
-
-            for (states, 0..) |k, k_idx| {
-                grads[k_idx].ptr(coord / 3, coord % 3).* += factor * C_ci.at(m, k) * C_ci.at(n, k) * der;
-            }
-        };
+        accumulateCiGradient(T, grads, coord, C_ci, states, dets, h_ms_d.der, g_ms_d.der);
     }
 
     return grads;

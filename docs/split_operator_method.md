@@ -104,7 +104,7 @@ $$
 P(E)=\frac{\hbar}{\mu a_k(E)}\int\text{Im}\left[\psi^*(E,\mathbf{r})\nabla_d\psi(E,\mathbf{r})\right]d\mathbf{S}_d
 $$
 
-where $a_k(E)$ is the energy distribution of the initial wavepacket, $\mu$ is the mass, and the spatial derivative $\nabla_d\psi(E,\mathbf{r})$ along the coordinate normal to the surface is calculated in momentum space using FFTs. The scattering cross section $\sigma(E)$ is then calculated by dividing the reaction probability by the transverse density of the wavepacket as
+where $a_k(E)$ is the energy distribution of the initial wavepacket, $\mu$ is the mass, and the spatial derivative $\nabla_d\psi(E,\mathbf{r})$ along the coordinate normal to the surface is calculated in momentum space using FFTs. Energies at which the incident amplitude has decayed below $10^{-4}$ of its maximum, that is $(k-k_0)^2/\gamma>\ln 10^4$ or about 4.3 momentum widths from the packet centre, are skipped and reported as zero, because dividing the flux by the vanishing $a_k(E)$ only amplifies numerical noise. The scattering cross section $\sigma(E)$ is then calculated by dividing the reaction probability by the transverse density of the wavepacket as
 
 $$
 \sigma(E)=\frac{P(E)}{r_{\text{perp}}}
@@ -117,6 +117,14 @@ r_{\text{perp}}=\prod_{i=1}^{N-1}\sqrt{\frac{\gamma_i}{\pi}}
 $$
 
 with $\gamma_i$ representing the width parameters of the initial wavepacket.
+
+When state-resolved probabilities are requested in the adiabatic representation, the energy-resolved amplitudes are accumulated and differentiated in the diabatic representation, where they are smooth on the whole grid, and only afterwards rotated pointwise by the local eigenvectors $\mathbf{U}(\mathbf{r})$ of the diabatic potential matrix, giving the adiabatic flux of state $k$ as
+
+$$
+P_k(E)=\frac{\hbar}{\mu a_k(E)}\int\text{Im}\left[\left(\mathbf{U}^T\boldsymbol{\psi}\right)_k^*\left(\mathbf{U}^T\nabla_d\boldsymbol{\psi}\right)_k\right]d\mathbf{S}_d
+$$
+
+where $\boldsymbol{\psi}(E,\mathbf{r})$ collects the diabatic components. Both factors carry the same eigenvector column, so the integrand is unchanged by the arbitrary sign of $\mathbf{U}$ at each grid point, which cannot be made globally continuous in more than one dimension around conical intersections. The derivative coupling term $(\nabla_d\mathbf{U})^T\boldsymbol{\psi}$ is neglected, which is exact wherever the dividing surface lies in the asymptotic region of constant eigenvectors. For the same reason, an initial wavepacket prepared on an adiabatic state is transformed to the diabatic representation with the eigenvector signs at every grid point matched to those at the grid point nearest the packet centre, which gives a smooth local gauge whenever the initial packet does not enclose a conical intersection.
 
 ### 6. Cylindrical Coordinate Transformation and Scaling
 

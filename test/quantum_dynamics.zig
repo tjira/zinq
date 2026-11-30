@@ -321,7 +321,7 @@ test "Adiabatic RTP Cross Section on Tully's First Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 32.1358941260022700, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 30.1274599386917856, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -363,7 +363,7 @@ test "Diabatic RTP Cross Section on Tully's First Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 31.7477856126643400, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 30.1274599386921125, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -399,7 +399,7 @@ test "Adiabatic RTP Cross Section on Tully's Second Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 22.4851554312020350, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 22.3961710155710300, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -477,7 +477,7 @@ test "Adiabatic RTP Cross Section on Tully's Third Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 27.7701571325001770, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 24.1670119582634584, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -519,7 +519,7 @@ test "Diabatic RTP Cross Section on Tully's Third Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 28.3459476347574080, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 23.4617312294620710, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -556,7 +556,7 @@ test "Adiabatic RTP Partial Waves on Tully's First Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 1.9579429681276190, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 1.9341887415243038, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -599,7 +599,7 @@ test "Diabatic RTP Partial Waves on Tully's First Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 1.9537334736940413, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 1.9341887415243371, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -636,7 +636,7 @@ test "Adiabatic RTP Partial Waves on Tully's Second Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 1.6838331249911750, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 1.6799588481575745, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -716,7 +716,7 @@ test "Adiabatic RTP Partial Waves on Tully's Third Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 2.0965953880959676, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 2.0683084313011020, TEST_TOLERANCE);
     // zig fmt: on
 }
 
@@ -759,6 +759,6 @@ test "Diabatic RTP Partial Waves on Tully's Third Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 2.3471943736225427, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 2.2246156721536519, TEST_TOLERANCE);
     // zig fmt: on
 }

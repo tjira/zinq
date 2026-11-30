@@ -362,7 +362,7 @@ Geometry Geometry::Load(std::istream& is, int natoms) {
 void Geometry::setAtoms(std::vector<Atom> new_atoms) {
     atoms = std::move(new_atoms);
 
-    instances_dirty = true;
+    markDirty();
 }
 
 /// Calculates the geometric centroid of all atoms in the geometry.
@@ -384,7 +384,7 @@ void Geometry::moveBy(const vec3& offset) {
         atom.position += offset;
     }
 
-    instances_dirty = true;
+    markDirty();
 }
 
 /// Translates the atoms at the specified indices by a spatial offset vector.
@@ -397,7 +397,7 @@ void Geometry::moveAtoms(const std::vector<int>& indices, const vec3& offset) {
         }
     }
 
-    if (moved) instances_dirty = true;
+    if (moved) markDirty();
 }
 
 /// Appends a new atom with the given chemical symbol and Cartesian position, returning its index.
@@ -406,7 +406,7 @@ int Geometry::addAtom(const std::string& symbol, const vec3& position) {
 
     atoms.push_back({ position, info.color, kAtomSizeFactor * info.radius, info.covalent, symbol });
 
-    instances_dirty = true;
+    markDirty();
 
     return static_cast<int>(atoms.size()) - 1;
 }
@@ -437,7 +437,7 @@ void Geometry::removeAtoms(const std::vector<int>& indices) {
 
     atoms = std::move(kept);
 
-    instances_dirty = true;
+    markDirty();
 }
 
 /// Records the current atom positions as the baseline geometry for resetting.
@@ -449,14 +449,14 @@ void Geometry::saveInitialPositions() {
 void Geometry::resetPositions() {
     atoms = initial_atoms;
 
-    instances_dirty = true;
+    markDirty();
 }
 
 /// Computes covalent bond connectivity models based on pairwise covalent radii, tolerance, and active bond style.
 void Geometry::rebind(float tolerance, float bond_size, BondStyle bond_style) {
     bonds.clear();
 
-    instances_dirty = true;
+    markDirty();
 
     size_t n = atoms.size();
 
@@ -532,7 +532,7 @@ void Geometry::render(const Mesh& sphere, const Mesh& cylinder, const RenderPara
     if (!atoms.empty()) {
         bool scale_changed = (cached_atom_scale != params.atom_scale) || (cached_fixed_atom_radius != params.fixed_atom_radius);
 
-        bool atom_dirty = instances_dirty || scale_changed || (cached_atom_instances.size() != atoms.size());
+        bool atom_dirty = atoms_dirty || scale_changed || (cached_atom_instances.size() != atoms.size());
 
         if (atom_dirty) {
             cached_atom_instances.clear();
@@ -549,6 +549,8 @@ void Geometry::render(const Mesh& sphere, const Mesh& cylinder, const RenderPara
 
             cached_atom_scale        =        params.atom_scale;
             cached_fixed_atom_radius = params.fixed_atom_radius;
+
+            atoms_dirty = false;
         }
 
         sphere.renderInstanced(cached_atom_instances.data(), cached_atom_instances.size(), atom_dirty);
@@ -557,7 +559,7 @@ void Geometry::render(const Mesh& sphere, const Mesh& cylinder, const RenderPara
     if (params.show_bonds && !bonds.empty()) {
         bool style_changed = (cached_gradient_bonds != params.gradient_bonds) || (cached_bond_color != params.bond_color);
 
-        bool bond_dirty = instances_dirty || style_changed || (cached_bond_instances.size() != bonds.size());
+        bool bond_dirty = bonds_dirty || style_changed || (cached_bond_instances.size() != bonds.size());
 
         if (bond_dirty) {
             cached_bond_instances.clear();
@@ -573,12 +575,12 @@ void Geometry::render(const Mesh& sphere, const Mesh& cylinder, const RenderPara
 
             cached_gradient_bonds = params.gradient_bonds;
             cached_bond_color     =     params.bond_color;
+
+            bonds_dirty = false;
         }
 
         cylinder.renderInstanced(cached_bond_instances.data(), cached_bond_instances.size(), bond_dirty);
     }
-
-    instances_dirty = false;
 }
 
 /// Exports the molecular geometry coordinates to an output stream in standard XYZ format.

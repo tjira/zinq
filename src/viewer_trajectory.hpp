@@ -123,7 +123,11 @@ private:
 
     mutable vec3 cached_bond_color = vec3(-1.0f);
 
-    mutable bool instances_dirty = true;
+    mutable bool atoms_dirty = true;
+    mutable bool bonds_dirty = true;
+
+    /// Marks both cached atom and bond GPU instance buffers for rebuilding on the next render.
+    void markDirty() { atoms_dirty = true; bonds_dirty = true; }
 };
 
 /// Defines playback loop wrapping behavior for multi-frame molecular trajectory visualization.

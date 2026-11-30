@@ -10,7 +10,6 @@ const Matrix = @import("tensor.zig").Matrix;
 const Potential = @import("potential.zig").Potential;
 const Vector = @import("tensor.zig").Vector;
 
-const fftArray = @import("fourier_transform.zig").fft;
 const fftn = @import("fourier_transform.zig").fftn;
 const syevd = @import("linear_algebra.zig").syevd;
 const syevdBatch = @import("linear_algebra.zig").syevdBatch;
@@ -82,17 +81,7 @@ pub fn Hamiltonian(comptime T: type) type {
             var K = try Vector(T).initZero(grid.nrow(), gpa);
             errdefer K.deinit(gpa);
 
-            for (0..grid.nrow()) |i| {
-                var sum: T = 0;
-
-                for (0..grid.ncol()) |j| {
-                    const kij = grid.getK(i, j);
-
-                    sum += 0.5 * kij * kij / mass[j];
-                }
-
-                K.ptr(i).* = sum;
-            }
+            for (0..grid.nrow()) |i| K.ptr(i).* = kineticAt(grid, mass, i);
 
             var ham: @This() = .{
                 .V = V,
@@ -132,15 +121,7 @@ pub fn Hamiltonian(comptime T: type) type {
         pub fn getK(self: @This(), grid: Grid(T), i: usize) T {
             if (self.K) |K| return K.at(i);
 
-            var sum: T = 0;
-
-            for (0..grid.ncol()) |j| {
-                const kij = grid.getK(i, j);
-
-                sum += 0.5 * kij * kij / self.mass[j];
-            }
-
-            return sum;
+            return kineticAt(grid, self.mass, i);
         }
 
         /// Computes or retrieves eigenvalues and eigenvectors at grid index i.
@@ -164,33 +145,11 @@ pub fn Hamiltonian(comptime T: type) type {
 
             const buffer, const r_coords = .{ self.v_buf.?.data, self.r_buf.? };
 
-            for (0..grid.ncol()) |j| {
-                const val = grid.getR(i, j);
-
-                r_coords[j] = if (self.cylindric and j == grid.ncol() - 1) @abs(val) else val;
-            }
+            self.gridCoordinates(r_coords, grid, i);
 
             try pot.eval(T, buffer, r_coords, t);
 
-            if (self.cylindric) {
-                const radial_idx = grid.ncol() - 1;
-
-                const r, const m = .{ grid.getR(i, radial_idx), self.mass[radial_idx] };
-
-                for (0..pot.nstate()) |s| {
-                    buffer[s * pot.nstate() + s] -= if (r != 0) 1 / (8 * m * r * r) else 0;
-                }
-            }
-
-            if (self.j_quantn > 0) {
-                const j = @as(T, @floatFromInt(self.j_quantn));
-
-                const r, const m = .{ grid.getR(i, 0), self.mass[0] };
-
-                for (0..pot.nstate()) |s| {
-                    buffer[s * pot.nstate() + s] += if (r != 0) j * (j + 1) / (2 * m * r * r) else 0;
-                }
-            }
+            self.addEffectivePotential(buffer, grid, pot.nstate(), i);
 
             return buffer;
         }
@@ -202,65 +161,20 @@ pub fn Hamiltonian(comptime T: type) type {
             var U_prev = if (pot.isTd() and t > 0) try self.U.?.clone(gpa) else null;
             defer if (U_prev) |*u| u.deinit(gpa);
 
-            if (grid.r) |r| {
-                if (self.cylindric) {
-                    const r_coords = try gpa.alloc(T, grid.ncol());
-                    defer gpa.free(r_coords);
+            if (grid.r != null and !self.cylindric) try pot.evalBatch(T, &self.V.?, grid.r.?, t);
 
-                    for (0..grid.nrow()) |i| {
-                        for (0..grid.ncol()) |j| {
-                            const val = r.at(i, j);
-
-                            r_coords[j] = if (j == grid.ncol() - 1) @abs(val) else val;
-                        }
-
-                        try pot.eval(T, self.V.?.rowSlice(i), r_coords, t);
-                    }
-                }
-
-                if (!self.cylindric) {
-                    try pot.evalBatch(T, &self.V.?, r, t);
-                }
-            }
-
-            if (grid.r == null) {
+            if (grid.r == null or self.cylindric) {
                 const r_coords = try gpa.alloc(T, grid.ncol());
                 defer gpa.free(r_coords);
 
                 for (0..grid.nrow()) |i| {
-                    for (0..grid.ncol()) |j| {
-                        const val = grid.getR(i, j);
-
-                        r_coords[j] = if (self.cylindric and j == grid.ncol() - 1) @abs(val) else val;
-                    }
+                    self.gridCoordinates(r_coords, grid, i);
 
                     try pot.eval(T, self.V.?.rowSlice(i), r_coords, t);
                 }
             }
 
-            if (self.cylindric) {
-                const radial_idx = grid.ncol() - 1;
-
-                for (0..grid.nrow()) |i| {
-                    const r, const m = .{ grid.getR(i, radial_idx), self.mass[radial_idx] };
-
-                    for (0..pot.nstate()) |s| {
-                        self.V.?.ptr(i, s * pot.nstate() + s).* -= if (r != 0) 1 / (8 * m * r * r) else 0;
-                    }
-                }
-            }
-
-            if (self.j_quantn > 0) {
-                const j, const m = .{ @as(T, @floatFromInt(self.j_quantn)), self.mass[0] };
-
-                for (0..grid.nrow()) |i| {
-                    const r = grid.getR(i, 0);
-
-                    for (0..pot.nstate()) |s| {
-                        self.V.?.ptr(i, s * pot.nstate() + s).* += if (r != 0) j * (j + 1) / (2 * m * r * r) else 0;
-                    }
-                }
-            }
+            for (0..grid.nrow()) |i| self.addEffectivePotential(self.V.?.rowSlice(i), grid, pot.nstate(), i);
 
             try syevdBatch(T, &self.W.?, &self.U.?, self.V.?);
 
@@ -287,6 +201,47 @@ pub fn Hamiltonian(comptime T: type) type {
                     self.U.?.ptr(i, k * pot.nstate() + j).* = -self.U.?.at(i, k * pot.nstate() + j);
                 };
             };
+        }
+
+        /// Adds the cylindrical -1/(8 m rho^2) and centrifugal J(J+1)/(2 m r^2) diagonal terms of grid point i to a potential row.
+        fn addEffectivePotential(self: @This(), V: []T, grid: Grid(T), nstate: usize, i: usize) void {
+            var shift: T = 0;
+
+            if (self.cylindric) {
+                const r, const m = .{ grid.getR(i, grid.ncol() - 1), self.mass[grid.ncol() - 1] };
+
+                if (r != 0) shift -= 1 / (8 * m * r * r);
+            }
+
+            if (self.j_quantn > 0) {
+                const j, const r, const m = .{ @as(T, @floatFromInt(self.j_quantn)), grid.getR(i, 0), self.mass[0] };
+
+                if (r != 0) shift += j * (j + 1) / (2 * m * r * r);
+            }
+
+            for (0..nstate) |s| V[s * nstate + s] += shift;
+        }
+
+        /// Evaluates the free-particle kinetic energy sum_j k_j^2 / 2 m_j at momentum grid point i.
+        fn kineticAt(grid: Grid(T), mass: []const T, i: usize) T {
+            var sum: T = 0;
+
+            for (0..grid.ncol()) |j| {
+                const kij = grid.getK(i, j);
+
+                sum += 0.5 * kij * kij / mass[j];
+            }
+
+            return sum;
+        }
+
+        /// Writes the coordinates of grid point i, folding the cylindrical radius onto its non-negative absolute value.
+        fn gridCoordinates(self: @This(), out: []T, grid: Grid(T), i: usize) void {
+            for (0..grid.ncol()) |j| {
+                const val = grid.getR(i, j);
+
+                out[j] = if (self.cylindric and j == grid.ncol() - 1) @abs(val) else val;
+            }
         }
     };
 }
@@ -381,13 +336,7 @@ pub fn Wavefunction(comptime T: type) type {
         /// Transforms the wavefunction between position and momentum space.
         pub fn fft(self: *@This(), comptime sign: i32) void {
             for (0..self.W.nrow()) |i| {
-                if (self.W.ncol() == 1) {
-                    fftArray(T, self.W.rowSlice(i), self.W.rowSlice(i), sign);
-                }
-
-                if (self.W.ncol() > 1) {
-                    fftn(T, self.W.rowSlice(i), self.W.rowSlice(i), self.shape, sign, self.scratch);
-                }
+                fftn(T, self.W.rowSlice(i), self.W.rowSlice(i), self.shape, sign, self.scratch);
             }
         }
 
@@ -528,31 +477,46 @@ pub fn Wavefunction(comptime T: type) type {
 
         /// Transforms the wavepacket from diabatic to adiabatic representation.
         pub fn toAdia(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, gpa: Allocator) !void {
-            try self.rotateStates(ham, grid, pot, t, true, gpa);
+            try self.rotateStates(ham, grid, pot, t, true, null, gpa);
         }
 
         /// Transforms the wavepacket from adiabatic to diabatic representation.
         pub fn toDia(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, gpa: Allocator) !void {
-            try self.rotateStates(ham, grid, pot, t, false, gpa);
+            try self.rotateStates(ham, grid, pot, t, false, null, gpa);
         }
 
-        /// Applies U^T (to adiabatic) or U (to diabatic) of the local potential eigenvectors to the state vector at every grid point.
-        fn rotateStates(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, comptime to_adia: bool, gpa: Allocator) !void {
+        /// Transforms an adiabatic wavepacket to diabatic states with eigenvector signs matched to grid point ref, a smooth local gauge.
+        pub fn toDiaAligned(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, ref: usize, gpa: Allocator) !void {
+            try self.rotateStates(ham, grid, pot, t, false, ref, gpa);
+        }
+
+        /// Applies U^T (to adiabatic) or U (to diabatic) at every grid point, flipping eigenvector signs to match grid point ref if given.
+        fn rotateStates(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, comptime to_adia: bool, ref: ?usize, gpa: Allocator) !void {
             const nstate = self.W.nrow();
 
-            var temp = try gpa.alloc(Complex(T), nstate);
+            const temp = try gpa.alloc(Complex(T), nstate);
             defer gpa.free(temp);
+
+            const signs = try gpa.alloc(T, nstate);
+            defer gpa.free(signs);
+
+            const u_ref = try gpa.alloc(T, nstate * nstate);
+            defer gpa.free(u_ref);
+
+            if (ref) |r| @memcpy(u_ref, (try ham.getTriple(grid, pot, t, r))[1]);
 
             for (0..self.W.ncol()) |j| {
                 for (0..nstate) |i| temp[i] = self.W.at(i, j);
 
                 _, const u, _ = try ham.getTriple(grid, pot, t, j);
 
+                columnSigns(T, signs, u, if (ref != null) u_ref else null);
+
                 for (0..nstate) |i| {
                     var sum = Complex(T).init(0, 0);
 
                     for (0..nstate) |k| {
-                        const u_ik = if (to_adia) u[k * nstate + i] else u[i * nstate + k];
+                        const u_ik = if (to_adia) signs[i] * u[k * nstate + i] else signs[k] * u[i * nstate + k];
 
                         sum.re += temp[k].re * u_ik;
                         sum.im += temp[k].im * u_ik;
@@ -563,4 +527,21 @@ pub fn Wavefunction(comptime T: type) type {
             }
         }
     };
+}
+
+/// Sets each eigenvector column sign to +1, or to the sign of its overlap with the matching reference column when one is given.
+fn columnSigns(comptime T: type, signs: []T, u: []const T, u_ref: ?[]const T) void {
+    const nstate = signs.len;
+
+    for (0..nstate) |c| {
+        var overlap: T = 1;
+
+        if (u_ref) |r| {
+            overlap = 0;
+
+            for (0..nstate) |k| overlap += u[k * nstate + c] * r[k * nstate + c];
+        }
+
+        signs[c] = if (overlap < 0) -1 else 1;
+    }
 }

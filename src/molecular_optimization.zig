@@ -9,6 +9,7 @@ const Vector = @import("tensor.zig").Vector;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 
 const dotSlice = @import("linear_algebra.zig").dotSlice;
+const formatElapsed = @import("read_write.zig").formatElapsed;
 const gemv = @import("linear_algebra.zig").gemv;
 const getDensity = @import("electronic_structure.zig").getDensity;
 const getOrbitals = @import("electronic_structure.zig").getOrbitals;
@@ -226,8 +227,9 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
         const rms_grad, const energy = .{ grad.rms(), getOptimizedEnergy(run_opt, res.energy) };
 
         if (log) {
-            const time_str = try std.fmt.allocPrint(gpa, "{f}", .{timer.untilNow(io, .real)});
-            defer gpa.free(time_str);
+            var time_buf: [32]u8 = undefined;
+
+            const time_str = formatElapsed(&time_buf, timer.untilNow(io, .real));
 
             try printf(io, "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9}\n", .{ i + 1, energy, rms_grad, grad.max(), time_str });
         }

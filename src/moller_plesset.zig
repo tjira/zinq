@@ -33,6 +33,7 @@ const initMatrices = @import("tensor.zig").initMatrices;
 const isDual = @import("value.zig").isDual;
 const isDualMatrix = @import("value.zig").isDualMatrix;
 const isDualTensor = @import("value.zig").isDualTensor;
+const occupiedCount = @import("hartree_fock.zig").occupiedCount;
 const printf = @import("read_write.zig").printf;
 const transformInts = @import("integral_transform.zig").transformInts;
 
@@ -247,7 +248,7 @@ fn calculateZerothOrderEnergies(comptime OutType: type, E0: []Value(OutType), de
 fn evaluateMp(comptime T: type, io: std.Io, opt: Options, hfres: HartreeFockResult(T), energy: []T, grad: []Matrix(T), grads: ?[]Matrix(T), log: bool, gpa: Allocator) !void {
     const generalized = opt.hartree_fock.generalized;
 
-    const nocc = if (generalized) hfres.ints.sys.nel else hfres.ints.sys.nel / 2;
+    const nocc = occupiedCount(generalized, hfres.ints.sys.nel);
 
     const mo_ctx, const H = .{ .{ hfres.C_mo, hfres.e_mo, nocc, generalized }, hfres.ints.H.? };
 
@@ -408,9 +409,9 @@ fn updateAmplitudes(comptime T: type, m: usize, H_dets: Matrix(T), E0: []const V
 
 /// Evaluates Møller-Plesset analytical nuclear gradients across perturbation orders using dual numbers.
 fn calculateMpGradient(comptime T: type, grads: []Matrix(T), order: usize, hfres: HartreeFockResult(T), gpa: Allocator) !void {
-    const generalized = hfres.ints.sys.nbf != hfres.C_mo.shape[0];
+    const generalized = hfres.isGeneralized();
 
-    const nocc = if (generalized) hfres.ints.sys.nel else hfres.ints.sys.nel / 2;
+    const nocc = occupiedCount(generalized, hfres.ints.sys.nel);
 
     var deriv_ws: ?FittingDerivativeWorkspace(T) = null;
 
@@ -425,46 +426,26 @@ fn calculateMpGradient(comptime T: type, grads: []Matrix(T), order: usize, hfres
 
         const e_d = DualVector(T).fromVectors(hfres.e_mo, hfres.de_mo.?.row(coord));
 
-        if (order == 2) {
-            var der: T = undefined;
+        const H_d = DualMatrix(T).fromMatrices(hfres.ints.H.?, hfres.ints.dH.?.slice(coord).asMatrix());
 
-            if (deriv_ws) |*w| {
-                const B_d = try w.evaluateCoord(hfres.ints, coord, gpa);
+        const mo = .{ C_d, e_d, nocc, generalized };
 
-                der = (try calculateRiMp2Energy(T, B_d, C_d, e_d, nocc, gpa)).der;
-            }
-
-            if (deriv_ws == null) {
-                const g_d = DualTensor(T, 4).fromTensors(hfres.ints.g.?, hfres.ints.dg.?.slice(coord));
-
-                der = (try calculateCanonicalMp2Energy(T, g_d, C_d, e_d, nocc, generalized, gpa)).der;
-            }
-
-            grads[2].ptr(coord / 3, coord % 3).* = der;
+        if (deriv_ws) |*w| {
+            try storeCorrelationDerivatives(T, grads, coord, order, .{ H_d, try w.evaluateCoord(hfres.ints, coord, gpa) }, mo, gpa);
         }
 
-        if (order > 2) {
-            const H_d = DualMatrix(T).fromMatrices(hfres.ints.H.?, hfres.ints.dH.?.slice(coord).asMatrix());
+        if (deriv_ws == null) {
+            const g_d = DualTensor(T, 4).fromTensors(hfres.ints.g.?, hfres.ints.dg.?.slice(coord));
 
-            var corr: []ScalarDual(T) = undefined;
-
-            if (deriv_ws) |*w| {
-                const B_d = try w.evaluateCoord(hfres.ints, coord, gpa);
-
-                corr = try calculateCorrelationEnergies(T, order, .{ H_d, B_d }, .{ C_d, e_d, nocc, generalized }, gpa);
-            }
-
-            if (deriv_ws == null) {
-                const g_d = DualTensor(T, 4).fromTensors(hfres.ints.g.?, hfres.ints.dg.?.slice(coord));
-
-                corr = try calculateCorrelationEnergies(T, order, .{ H_d, g_d }, .{ C_d, e_d, nocc, generalized }, gpa);
-            }
-
-            defer gpa.free(corr);
-
-            for (2..order + 1) |k| {
-                grads[k].ptr(coord / 3, coord % 3).* = corr[k].der;
-            }
+            try storeCorrelationDerivatives(T, grads, coord, order, .{ H_d, g_d }, mo, gpa);
         }
     }
+}
+
+/// Writes the nuclear derivative of every MP correction from order 2 up to order into the gradient matrices at coordinate coord.
+fn storeCorrelationDerivatives(comptime T: type, grads: []Matrix(T), coord: usize, order: usize, ints: anytype, mo: anytype, gpa: Allocator) !void {
+    const corr = try calculateCorrelationEnergies(T, order, ints, mo, gpa);
+    defer gpa.free(corr);
+
+    for (2..order + 1) |k| grads[k].ptr(coord / 3, coord % 3).* = corr[k].der;
 }

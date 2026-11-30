@@ -65,6 +65,17 @@ pub fn buildHamiltonianMatrix(comptime T: type, dets: anytype, h: anytype, g: an
     return H;
 }
 
+/// Adds the CI energy derivative sum_mn (2 - delta_mn) c_m c_n dH_mn of each state to component coord of its gradient matrix.
+pub fn accumulateCiGradient(comptime T: type, grads: []Matrix(T), coord: usize, C_ci: Matrix(T), states: []const u32, dets: anytype, dh: Matrix(T), dg: Tensor(T, 4)) void {
+    for (0..dets.len) |m| for (m..dets.len) |n| {
+        const factor: T = if (m == n) 1 else 2;
+
+        const der = slater(T, dets[m], dets[n], dh, dg);
+
+        for (states, grads) |s, *g| g.ptr(coord / 3, coord % 3).* += factor * C_ci.at(m, s) * C_ci.at(n, s) * der;
+    };
+}
+
 /// Computes the Hamiltonian matrix element between two Slater determinants using the Slater-Condon rules.
 pub fn slater(comptime T: type, A: []const usize, B: []const usize, h_ms: Matrix(T), g_ms: Tensor(T, 4)) T {
     const diff = findDeterminantDifferences(A, B) orelse return Value(T).fromFloat(0).val;

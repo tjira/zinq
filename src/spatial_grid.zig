@@ -113,7 +113,7 @@ pub fn Grid(comptime T: type) type {
 }
 
 /// Returns the point index along axis j of flat grid index i, with the last axis varying fastest.
-fn axisIndex(i: usize, j: usize, ndim: usize, npoint: usize) usize {
+pub fn axisIndex(i: usize, j: usize, ndim: usize, npoint: usize) usize {
     return (i / std.math.pow(usize, npoint, ndim - j - 1)) % npoint;
 }
 

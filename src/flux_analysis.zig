@@ -10,9 +10,12 @@ const Matrix = @import("tensor.zig").Matrix;
 const Potential = @import("potential.zig").Potential;
 const Vector = @import("tensor.zig").Vector;
 
-const fft = @import("fourier_transform.zig").fft;
+const axisIndex = @import("spatial_grid.zig").axisIndex;
 const fftn = @import("fourier_transform.zig").fftn;
 const syevd = @import("linear_algebra.zig").syevd;
+
+/// Incident amplitude a_k relative to its maximum below which an energy is skipped, here about 4.3 momentum widths from the centre.
+const AMPLITUDE_CUTOFF = 1e-4;
 
 /// Holds all parameter configuration, input matrices, and grid references required for computing transition probabilities.
 pub fn FluxAnalysis(comptime T: type) type {
@@ -135,9 +138,9 @@ pub fn FluxAnalysis(comptime T: type) type {
             return Vreact + e_perp;
         }
 
-        /// Computes transition probabilities by integrating flux of energy-resolved wavefunctions at a dividing surface.
-        pub fn run(self: @This(), grid: Grid(T), wfn_init: Matrix(Complex(T)), flux_acc: Matrix(Complex(T)), gpa: Allocator) !Matrix(T) {
-            var sigma = try Matrix(T).initZero(self.npoint, wfn_init.nrow(), gpa);
+        /// Integrates the energy-resolved flux at the dividing surface per state, rotating to adiabatic states with U when given.
+        pub fn run(self: @This(), grid: Grid(T), flux_acc: Matrix(Complex(T)), nstate: usize, rotation: ?Matrix(T), gpa: Allocator) !Matrix(T) {
+            var sigma = try Matrix(T).initZero(self.npoint, nstate, gpa);
             errdefer sigma.deinit(gpa);
 
             const bounds = try gpa.alloc([2]usize, grid.ncol());
@@ -148,19 +151,8 @@ pub fn FluxAnalysis(comptime T: type) type {
 
             try self.gridBounds(grid, bounds, dx);
 
-            const phi_k = try gpa.alloc(Complex(T), grid.nrow());
-            defer gpa.free(phi_k);
-
-            const dphi = try gpa.alloc(Complex(T), grid.nrow());
-            defer gpa.free(dphi);
-
-            const shape = try gpa.alloc(usize, grid.ncol());
-            defer gpa.free(shape);
-
-            @memset(shape, grid.npoint);
-
-            const scratch = try gpa.alloc(Complex(T), if (grid.ncol() > 1) grid.npoint else 0);
-            defer gpa.free(scratch);
+            var ws = try FluxWorkspace(T).init(grid, nstate, gpa);
+            defer ws.deinit(gpa);
 
             for (0..self.npoint) |ei| {
                 const E_local = self.getCollisionEnergy(ei) - self.asymptotic_offset;
@@ -172,24 +164,18 @@ pub fn FluxAnalysis(comptime T: type) type {
                 const exp_arg = -std.math.pow(T, k_inc - self.initk, @as(T, 2)) / (self.gmma[0]);
                 const ak = std.math.sqrt(4 * std.math.pi / self.gmma[0]) * std.math.exp(exp_arg);
 
-                if (ak / (std.mem.min(T, dx) * std.mem.min(T, dx)) < 1e-3) continue;
+                if (exp_arg < @log(@as(T, AMPLITUDE_CUTOFF))) continue;
 
-                for (0..wfn_init.nrow()) |f| {
-                    const row = f * self.npoint + ei;
+                ws.loadEnergy(flux_acc, ei, self.npoint, rotation);
 
-                    for (0..grid.nrow()) |j| phi_k[j] = flux_acc.at(row, j);
+                for (0..grid.ncol()) |d| {
+                    ws.derivative(grid, d, rotation);
 
-                    if (grid.ncol() == 1) fft(T, phi_k, phi_k, -1) else fftn(T, phi_k, phi_k, shape, -1, scratch);
+                    const factor = grid.dr * k_inc * self.dt * self.dt * self.weight / (self.mass[0] * self.mass[d] * dx[d] * ak);
 
-                    for (0..grid.ncol()) |d| if (ak / (dx[d] * dx[d]) >= 1e-3) {
-                        for (0..grid.nrow()) |m| dphi[m] = phi_k[m].mul(Complex(T).init(0, grid.getK(m, d)));
-
-                        if (grid.ncol() == 1) fft(T, dphi, dphi, 1) else fftn(T, dphi, dphi, shape, 1, scratch);
-
-                        const factor = grid.dr * k_inc * self.dt * self.dt * self.weight / (self.mass[0] * self.mass[d] * dx[d] * ak);
-
-                        sigma.ptr(ei, f).* += factor * surfaceFlux(grid, flux_acc.rowSlice(row), dphi, bounds, d);
-                    };
+                    for (0..nstate) |f| {
+                        sigma.ptr(ei, f).* += factor * surfaceFlux(grid, ws.phi.rowSlice(f), ws.dphi.rowSlice(f), bounds, d);
+                    }
                 }
             }
 
@@ -222,7 +208,7 @@ pub fn FluxAnalysis(comptime T: type) type {
                 var in_bounds = true;
 
                 for (0..grid.ncol()) |k| if (k != d) {
-                    const n_k = (i / std.math.pow(usize, grid.npoint, grid.ncol() - 1 - k)) % grid.npoint;
+                    const n_k = axisIndex(i, k, grid.ncol(), grid.npoint);
 
                     if (n_k < bounds[k][0] or n_k > bounds[k][1]) {
                         in_bounds = false;
@@ -233,7 +219,7 @@ pub fn FluxAnalysis(comptime T: type) type {
 
                 if (!in_bounds) continue;
 
-                const n_d = (i / std.math.pow(usize, grid.npoint, grid.ncol() - 1 - d)) % grid.npoint;
+                const n_d = axisIndex(i, d, grid.ncol(), grid.npoint);
 
                 const val = psi[i].conjugate().mul(dpsi[i]).im;
 
@@ -242,6 +228,102 @@ pub fn FluxAnalysis(comptime T: type) type {
             }
 
             return sum;
+        }
+    };
+}
+
+/// Energy-resolved state amplitudes, their momentum-space transforms, and spatial derivatives used by the flux integral.
+fn FluxWorkspace(comptime T: type) type {
+    return struct {
+        phi: Matrix(Complex(T)),
+
+        dphi: Matrix(Complex(T)),
+
+        phi_k: Matrix(Complex(T)),
+
+        states: []Complex(T),
+
+        shape: []usize,
+
+        scratch: []Complex(T),
+
+        /// Allocates state-by-point amplitude buffers and multidimensional FFT scratch memory for a grid.
+        fn init(grid: Grid(T), nstate: usize, gpa: Allocator) !@This() {
+            var self: @This() = undefined;
+
+            self.phi = try Matrix(Complex(T)).init(nstate, grid.nrow(), gpa);
+            errdefer self.phi.deinit(gpa);
+
+            self.phi_k = try Matrix(Complex(T)).init(nstate, grid.nrow(), gpa);
+            errdefer self.phi_k.deinit(gpa);
+
+            self.dphi = try Matrix(Complex(T)).init(nstate, grid.nrow(), gpa);
+            errdefer self.dphi.deinit(gpa);
+
+            self.shape = try gpa.alloc(usize, grid.ncol());
+            errdefer gpa.free(self.shape);
+
+            @memset(self.shape, grid.npoint);
+
+            self.scratch = try gpa.alloc(Complex(T), if (grid.ncol() > 1) grid.npoint else 0);
+            errdefer gpa.free(self.scratch);
+
+            self.states = try gpa.alloc(Complex(T), nstate);
+
+            return self;
+        }
+
+        /// Frees the amplitude buffers and FFT scratch memory.
+        fn deinit(self: *@This(), gpa: Allocator) void {
+            self.phi.deinit(gpa);
+            gpa.free(self.shape);
+
+            self.dphi.deinit(gpa);
+            gpa.free(self.states);
+
+            self.phi_k.deinit(gpa);
+            gpa.free(self.scratch);
+        }
+
+        /// Loads the diabatic amplitudes at energy index ei, Fourier transforms them, and rotates the position-space copy if adiabatic.
+        fn loadEnergy(self: *@This(), flux_acc: Matrix(Complex(T)), ei: usize, npoint: usize, rotation: ?Matrix(T)) void {
+            for (0..self.phi.nrow()) |f| {
+                @memcpy(self.phi.rowSlice(f), flux_acc.rowSlice(f * npoint + ei));
+
+                @memcpy(self.phi_k.rowSlice(f), self.phi.rowSlice(f));
+
+                fftn(T, self.phi_k.rowSlice(f), self.phi_k.rowSlice(f), self.shape, -1, self.scratch);
+            }
+
+            if (rotation) |U| self.toAdiabatic(&self.phi, U);
+        }
+
+        /// Differentiates the smooth diabatic amplitudes spectrally along axis d and rotates the result to adiabatic states if requested.
+        fn derivative(self: *@This(), grid: Grid(T), d: usize, rotation: ?Matrix(T)) void {
+            for (0..self.dphi.nrow()) |f| {
+                for (0..grid.nrow()) |m| self.dphi.ptr(f, m).* = self.phi_k.at(f, m).mul(Complex(T).init(0, grid.getK(m, d)));
+
+                fftn(T, self.dphi.rowSlice(f), self.dphi.rowSlice(f), self.shape, 1, self.scratch);
+            }
+
+            if (rotation) |U| self.toAdiabatic(&self.dphi, U);
+        }
+
+        /// Applies the local eigenvector transpose psi_i = sum_k U_ki phi_k at every grid point, where row j of U holds point j.
+        fn toAdiabatic(self: *@This(), W: *Matrix(Complex(T)), U: Matrix(T)) void {
+            const nstate = W.nrow();
+
+            for (0..W.ncol()) |j| {
+                for (0..nstate) |k| self.states[k] = W.at(k, j);
+
+                for (0..nstate) |i| {
+                    var sum = Complex(T).init(0, 0);
+
+                    for (0..nstate) |k| sum = sum.add(self.states[k].mul(Complex(T).init(U.at(j, k * nstate + i), 0)));
+
+                    W.ptr(i, j).* = sum;
+                }
+            }
         }
     };
 }

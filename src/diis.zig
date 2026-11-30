@@ -27,8 +27,7 @@ pub fn Diis(comptime T: type) type {
 
         /// Frees all history vectors and deallocates the subspace storage.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
-            for (self.fck_hist.items) |*v| v.deinit(gpa);
-            for (self.err_hist.items) |*v| v.deinit(gpa);
+            self.reset(gpa);
 
             self.fck_hist.deinit(gpa);
             self.err_hist.deinit(gpa);

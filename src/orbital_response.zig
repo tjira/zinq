@@ -16,7 +16,11 @@ const Vector = @import("tensor.zig").Vector;
 const ao2mo_1e_scratch = @import("integral_transform.zig").ao2mo_1e_scratch;
 const contractFockDerivative = @import("two_electron_contraction.zig").contractFockDerivative;
 const contractResponseHessian = @import("two_electron_contraction.zig").contractResponseHessian;
+const formatElapsed = @import("read_write.zig").formatElapsed;
+const hfExchangeFactor = @import("hartree_fock.zig").hfExchangeFactor;
 const mo2ao_1e = @import("integral_transform.zig").mo2ao_1e;
+const occupationNumber = @import("hartree_fock.zig").occupationNumber;
+const occupiedCount = @import("hartree_fock.zig").occupiedCount;
 const printf = @import("read_write.zig").printf;
 
 /// Orbital energy gap below which orbital pairs are treated as degenerate and their rotation fixed by orthonormality alone.
@@ -81,7 +85,7 @@ pub fn orbitalResponse(comptime T: type, io: std.Io, hfres: HartreeFockResult(T)
 
 /// Solves the Coupled-Perturbed Hartree-Fock equations to obtain the first-order orbital response to perturbations.
 pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T), hfres: HartreeFockResult(T), opt: anytype, log: bool, gpa: Allocator) !void {
-    const generalized = hfres.ints.sys.nbf != hfres.C_mo.shape[0];
+    const generalized = hfres.isGeneralized();
 
     const dS = hfres.ints.dS orelse return error.MissingIntegrals;
     const dH = hfres.ints.dH orelse return error.MissingIntegrals;
@@ -92,10 +96,9 @@ pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T)
 
     const C, const P, const e = .{ hfres.C_mo, hfres.P_ao, hfres.e_mo };
 
-    const nocc, const nbf = .{ if (generalized) hfres.ints.sys.nel else hfres.ints.sys.nel / 2, C.shape[0] };
+    const nocc, const nbf = .{ occupiedCount(generalized, hfres.ints.sys.nel), C.shape[0] };
 
-    const exch_factor: T = if (generalized) 1 else 0.5;
-    const dens_factor: T = if (generalized) 1 else 2.0;
+    const exch_factor, const dens_factor = .{ hfExchangeFactor(T, generalized), occupationNumber(T, generalized) };
 
     var ws = try CphfWorkspace(T).init(nbf, gpa);
     defer ws.deinit(gpa);
@@ -120,7 +123,6 @@ pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T)
         deriv_ws = try FittingDerivativeWorkspace(T).init(J, B.shape, gpa);
 
         const flags: RiFlags = .{
-            .coulomb = true,
             .exchange = true,
             .generalized = generalized,
             .response = true,
@@ -205,8 +207,9 @@ pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T)
             if (log) {
                 const fmt = "{d:4} {e:9.3} {e:9.3} {s:9} {s}\n";
 
-                const time_str = try std.fmt.allocPrint(gpa, "{f}", .{elapsed});
-                defer gpa.free(time_str);
+                var time_buf: [32]u8 = undefined;
+
+                const time_str = formatElapsed(&time_buf, elapsed);
 
                 const diis_tag = if (diis_acc) |d| (if (d.err_hist.items.len >= 2) "DIIS" else "") else "";
 

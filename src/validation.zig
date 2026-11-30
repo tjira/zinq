@@ -30,9 +30,7 @@ pub fn checkInvalidInput(opt: anytype) !void {
 
 /// Validates complete active space orbital ranges, electron counts, and multi-state coupling constraints.
 fn checkCasscf(opt: casscf.Options) !void {
-    if (opt.hartree_fock.multiplicity != 1) return fail("CASSCF HARTREE-FOCK REFERENCE MUST BE CLOSED-SHELL SINGLET (MULTIPLICITY 1)");
-
-    if (opt.hartree_fock.generalized) return fail("GENERALIZED HARTREE-FOCK IS NOT SUPPORTED FOR CASSCF");
+    try checkCasReference("CASSCF", opt.hartree_fock);
 
     if (opt.hartree_fock.integral_direct) return fail("INTEGRAL DIRECT CALCULATION IS NOT SUPPORTED FOR CASSCF");
 
@@ -338,11 +336,7 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
 
     switch (opt.space) {
         .cas => |c| {
-            if (opt.hartree_fock.multiplicity != 1) {
-                return fail("CASCI HARTREE-FOCK REFERENCE MUST BE CLOSED-SHELL SINGLET (MULTIPLICITY 1)");
-            }
-
-            if (opt.hartree_fock.generalized) return fail("GENERALIZED HARTREE-FOCK IS NOT SUPPORTED FOR CASCI");
+            try checkCasReference("CASCI", opt.hartree_fock);
 
             try checkActiveSpace("CASCI", c);
         },
@@ -747,6 +741,13 @@ fn checkActiveSpace(comptime label: []const u8, cas: anytype) !void {
     if ((cas.active_electrons + cas.multiplicity - 1) % 2 != 0) return fail(label ++ " ACTIVE ELECTRONS AND MULTIPLICITY ARE INCOMPATIBLE");
 
     if (cas.spin_penalty) |pen| if (pen < 0 or std.math.isNan(pen)) return fail(label ++ " SPIN PENALTY MUST BE NON-NEGATIVE");
+}
+
+/// Requires the restricted closed-shell singlet Hartree-Fock reference that CASSCF and CASCI build their active space on.
+fn checkCasReference(comptime label: []const u8, hf: hartree_fock.Options) !void {
+    if (hf.multiplicity != 1) return fail(label ++ " HARTREE-FOCK REFERENCE MUST BE CLOSED-SHELL SINGLET (MULTIPLICITY 1)");
+
+    if (hf.generalized) return fail("GENERALIZED HARTREE-FOCK IS NOT SUPPORTED FOR " ++ label);
 }
 
 /// Requires a Hartree-Fock (not Kohn-Sham) reference whose auxiliary basis, if any, matches the post-SCF method, and no density cube.

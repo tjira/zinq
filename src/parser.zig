@@ -326,11 +326,7 @@ pub const Parser = struct {
 
         const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
 
-        if (parsed.options.contains("-h") or parsed.options.contains("--help")) {
-            try runHelp(io, help_eig);
-
-            return;
-        }
+        if (try runHelpIfRequested(io, parsed, help_eig)) return;
 
         const is_random = parsed.options.contains("--random");
 
@@ -381,11 +377,7 @@ pub const Parser = struct {
 
         const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
 
-        if (parsed.options.contains("-h") or parsed.options.contains("--help")) {
-            try runHelp(io, help_fft);
-
-            return;
-        }
+        if (try runHelpIfRequested(io, parsed, help_fft)) return;
 
         const is_random = parsed.options.contains("--random");
 
@@ -450,11 +442,7 @@ pub const Parser = struct {
 
         const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
 
-        if (parsed.options.contains("-h") or parsed.options.contains("--help")) {
-            try runHelp(io, help_mform);
-
-            return;
-        }
+        if (try runHelpIfRequested(io, parsed, help_mform)) return;
 
         try requirePositional(io, parsed, 1, "TENSOR FILES", "mform");
 
@@ -492,11 +480,7 @@ pub const Parser = struct {
 
         const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
 
-        if (parsed.options.contains("-h") or parsed.options.contains("--help")) {
-            try runHelp(io, help_hf);
-
-            return;
-        }
+        if (try runHelpIfRequested(io, parsed, help_hf)) return;
 
         const sys = try parseSystemArgs(io, parsed, arena, "hf");
 
@@ -541,11 +525,7 @@ pub const Parser = struct {
 
         const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
 
-        if (parsed.options.contains("-h") or parsed.options.contains("--help")) {
-            try runHelp(io, help_mm);
-
-            return;
-        }
+        if (try runHelpIfRequested(io, parsed, help_mm)) return;
 
         const is_random = parsed.options.contains("--random");
 
@@ -573,6 +553,8 @@ pub const Parser = struct {
 
         const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, 1, 1);
 
+        const trans_a, const trans_b = .{ parsed.options.contains("--trans-a"), parsed.options.contains("--trans-b") };
+
         var source_a: tensor.MatrixSource = undefined;
         var source_b: tensor.MatrixSource = undefined;
 
@@ -584,8 +566,8 @@ pub const Parser = struct {
             const k = if (pos.len > 1) try positiveDimension(io, pos[1], "K") else m;
             const n = if (pos.len > 2) try positiveDimension(io, pos[2], "N") else m;
 
-            source_a = .{ .random = .{ .shape = .{ m, k } } };
-            source_b = .{ .random = .{ .shape = .{ k, n } } };
+            source_a = .{ .random = .{ .shape = if (trans_a) .{ k, m } else .{ m, k } } };
+            source_b = .{ .random = .{ .shape = if (trans_b) .{ n, k } else .{ k, n } } };
         }
 
         if (!is_random) {
@@ -599,8 +581,8 @@ pub const Parser = struct {
             .alpha = alpha,
             .log = .{ .product = parsed.options.contains("--print") },
             .nthreads = nthreads,
-            .trans_a = parsed.options.contains("--trans-a"),
-            .trans_b = parsed.options.contains("--trans-b"),
+            .trans_a = trans_a,
+            .trans_b = trans_b,
             .write = .{ .product = output_opt },
         };
 
@@ -627,11 +609,7 @@ pub const Parser = struct {
 
         const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
 
-        if (parsed.options.contains("-h") or parsed.options.contains("--help")) {
-            try runHelp(io, help_molint);
-
-            return;
-        }
+        if (try runHelpIfRequested(io, parsed, help_molint)) return;
 
         const sys = try parseSystemArgs(io, parsed, arena, "molint");
 
@@ -695,11 +673,7 @@ pub const Parser = struct {
 
         const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
 
-        if (parsed.options.contains("-h") or parsed.options.contains("--help")) {
-            try runHelp(io, help_mp);
-
-            return;
-        }
+        if (try runHelpIfRequested(io, parsed, help_mp)) return;
 
         const sys = try parseSystemArgs(io, parsed, arena, "mp");
 
@@ -741,11 +715,7 @@ pub const Parser = struct {
 
         const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
 
-        if (parsed.options.contains("-h") or parsed.options.contains("--help")) {
-            try runHelp(io, help_randn);
-
-            return;
-        }
+        if (try runHelpIfRequested(io, parsed, help_randn)) return;
 
         try limitPositional(io, parsed, 2, "ARGUMENTS", "randn");
 
@@ -784,11 +754,7 @@ pub const Parser = struct {
 
         const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
 
-        if (parsed.options.contains("-h") or parsed.options.contains("--help")) {
-            try runHelp(io, help_view);
-
-            return;
-        }
+        if (try runHelpIfRequested(io, parsed, help_view)) return;
 
         try limitPositional(io, parsed, 1, "ARGUMENTS", "view");
 
@@ -826,6 +792,15 @@ pub const Parser = struct {
             .randn => try runRandn(io, gpa, arena, sub),
             .view => try runView(io, gpa, arena, sub),
         }
+    }
+
+    /// Prints a subcommand help message when -h or --help was passed and reports whether it was printed.
+    fn runHelpIfRequested(io: std.Io, parsed: ParsedArgs, message: []const u8) !bool {
+        if (!parsed.options.contains("-h") and !parsed.options.contains("--help")) return false;
+
+        try runHelp(io, message);
+
+        return true;
     }
 
     /// Verifies if an argument token represents a numeric coordinate value in parameter space.

@@ -347,23 +347,12 @@ fn AbInitio(comptime T: type) type {
                 },
             };
 
-            while (self.Pg.items.len <= traj) try self.Pg.append(self.gpa, null);
-            while (self.C_mo.items.len <= traj) try self.C_mo.append(self.gpa, null);
-
-            const msys, const prev_Pg, const prev_C_mo = .{ &self.msys, self.Pg.items[traj], self.C_mo.items[traj] };
+            const msys, const prev_Pg, const prev_C_mo = .{ &self.msys, cachedMatrix(self.Pg, traj), cachedMatrix(self.C_mo, traj) };
 
             var res = try electronic_structure.runFromSystem(T, self.inpout, run_opt, msys, prev_Pg, prev_C_mo, false, self.gpa);
             defer res.deinit(self.gpa);
 
-            const P = res.hartree_fock.P_ao;
-
-            if (self.Pg.items[traj] == null) {
-                self.Pg.items[traj] = try Matrix(T).init(P.nrow(), P.ncol(), self.gpa);
-            }
-
-            @memcpy(self.Pg.items[traj].?.data, P.data);
-
-            while (self.C_ci.items.len <= traj) try self.C_ci.append(self.gpa, null);
+            try self.storeCachedMatrix(&self.Pg, traj, res.hartree_fock.P_ao);
 
             const flipped = try self.gpa.alloc(bool, res.C_ci.ncol());
             defer self.gpa.free(flipped);
@@ -378,19 +367,11 @@ fn AbInitio(comptime T: type) type {
 
             var C_mo = electronic_structure.getOrbitals(T, res);
 
-            alignPhases(T, &C_mo, &res.C_ci, self.C_mo.items[traj], self.C_ci.items[traj], dets.items, gen, flipped);
+            alignPhases(T, &C_mo, &res.C_ci, cachedMatrix(self.C_mo, traj), cachedMatrix(self.C_ci, traj), dets.items, gen, flipped);
 
-            if (self.C_mo.items[traj] == null) {
-                self.C_mo.items[traj] = try Matrix(T).init(C_mo.nrow(), C_mo.ncol(), self.gpa);
-            }
+            try self.storeCachedMatrix(&self.C_mo, traj, C_mo);
 
-            @memcpy(self.C_mo.items[traj].?.data, C_mo.data);
-
-            if (self.C_ci.items[traj] == null) {
-                self.C_ci.items[traj] = try Matrix(T).init(res.C_ci.nrow(), res.C_ci.ncol(), self.gpa);
-            }
-
-            @memcpy(self.C_ci.items[traj].?.data, res.C_ci.data);
+            try self.storeCachedMatrix(&self.C_ci, traj, res.C_ci);
 
             @memset(V[0 .. n * n], 0);
 
@@ -434,21 +415,12 @@ fn AbInitio(comptime T: type) type {
 
         /// Evaluates electronic energy and nuclear gradients for single-reference electronic structure methods.
         fn evalGradSingle(self: *@This(), V: []T, grad_V: []T, opt: anytype, traj: usize) !void {
-            while (self.Pg.items.len <= traj) try self.Pg.append(self.gpa, null);
-            while (self.C_mo.items.len <= traj) try self.C_mo.append(self.gpa, null);
+            const msys, const prev_Pg = .{ &self.msys, cachedMatrix(self.Pg, traj) };
 
-            const msys, const prev_Pg, const prev_C_mo = .{ &self.msys, self.Pg.items[traj], self.C_mo.items[traj] };
-
-            var res = try electronic_structure.runFromSystem(T, self.inpout, opt, msys, prev_Pg, prev_C_mo, false, self.gpa);
+            var res = try electronic_structure.runFromSystem(T, self.inpout, opt, msys, prev_Pg, null, false, self.gpa);
             defer res.deinit(self.gpa);
 
-            const P = electronic_structure.getDensity(T, res);
-
-            if (self.Pg.items[traj] == null) {
-                self.Pg.items[traj] = try Matrix(T).init(P.nrow(), P.ncol(), self.gpa);
-            }
-
-            @memcpy(self.Pg.items[traj].?.data, P.data);
+            try self.storeCachedMatrix(&self.Pg, traj, electronic_structure.getDensity(T, res));
 
             V[0] = res.energy[0];
 
@@ -472,6 +444,20 @@ fn AbInitio(comptime T: type) type {
             for (0..n) |k| states[k] = @intCast(k);
 
             return states;
+        }
+
+        /// Copies M into the per-trajectory cache entry traj, growing the list and allocating the entry on first use.
+        fn storeCachedMatrix(self: *@This(), list: *std.ArrayList(?Matrix(T)), traj: usize, M: Matrix(T)) !void {
+            while (list.items.len <= traj) try list.append(self.gpa, null);
+
+            if (list.items[traj] == null) list.items[traj] = try Matrix(T).init(M.nrow(), M.ncol(), self.gpa);
+
+            @memcpy(list.items[traj].?.data, M.data);
+        }
+
+        /// Returns the cached per-trajectory matrix entry traj, or null when it was never stored.
+        fn cachedMatrix(list: std.ArrayList(?Matrix(T)), traj: usize) ?Matrix(T) {
+            return if (traj < list.items.len) list.items[traj] else null;
         }
     };
 }
