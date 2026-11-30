@@ -35,64 +35,13 @@ pub const Options = struct {
 };
 
 /// Specifier of boolean flags to select which one-electron and two-electron molecular integrals and derivatives to compute.
-pub const Calculate = struct {
-    coulomb: bool = true,
-    coulomb_2c: bool = false,
-    coulomb_2c_d1: bool = false,
-    coulomb_3c: bool = false,
-    coulomb_3c_d1: bool = false,
-    coulomb_d1: bool = false,
-    coulomb_ri: bool = false,
-    coulomb_ri_d1: bool = false,
-    hamiltonian: bool = true,
-    hamiltonian_d1: bool = false,
-    kinetic: bool = true,
-    kinetic_d1: bool = false,
-    nuclear: bool = true,
-    nuclear_d1: bool = false,
-    overlap: bool = true,
-    overlap_d1: bool = false,
-};
+pub const Calculate = IntegralFlags(bool, true);
 
 /// Flags specifying which calculated molecular integrals and derivatives to print to standard output.
-pub const Log = struct {
-    coulomb: bool = false,
-    coulomb_2c: bool = false,
-    coulomb_2c_d1: bool = false,
-    coulomb_3c: bool = false,
-    coulomb_3c_d1: bool = false,
-    coulomb_d1: bool = false,
-    coulomb_ri: bool = false,
-    coulomb_ri_d1: bool = false,
-    hamiltonian: bool = false,
-    hamiltonian_d1: bool = false,
-    kinetic: bool = false,
-    kinetic_d1: bool = false,
-    nuclear: bool = false,
-    nuclear_d1: bool = false,
-    overlap: bool = false,
-    overlap_d1: bool = false,
-};
+pub const Log = IntegralFlags(bool, false);
 
 /// Options specifying the output file paths for writing calculated molecular integrals and their derivatives.
-pub const Write = struct {
-    coulomb: ?[]const u8 = null,
-    coulomb_2c: ?[]const u8 = null,
-    coulomb_2c_d1: ?[]const u8 = null,
-    coulomb_3c: ?[]const u8 = null,
-    coulomb_3c_d1: ?[]const u8 = null,
-    coulomb_d1: ?[]const u8 = null,
-    coulomb_ri: ?[]const u8 = null,
-    coulomb_ri_d1: ?[]const u8 = null,
-    hamiltonian: ?[]const u8 = null,
-    hamiltonian_d1: ?[]const u8 = null,
-    kinetic: ?[]const u8 = null,
-    kinetic_d1: ?[]const u8 = null,
-    nuclear: ?[]const u8 = null,
-    nuclear_d1: ?[]const u8 = null,
-    overlap: ?[]const u8 = null,
-    overlap_d1: ?[]const u8 = null,
-};
+pub const Write = IntegralFlags(?[]const u8, false);
 
 /// Returns a generic type representing the calculated molecular integrals and their first-order nuclear derivatives.
 pub fn Result(comptime T: type) type {
@@ -149,12 +98,12 @@ pub fn Result(comptime T: type) type {
 }
 
 /// Maps each calculate/log/write flag name to its result field, output label, and default file name.
-pub const integral_table = [_]struct { name: []const u8, field: []const u8, label: []const u8, file: []const u8 }{
-    .{ .name = "overlap", .field = "S", .file = "S.mat", .label = "OVERLAP INTEGRALS" },
-    .{ .name = "kinetic", .field = "K", .file = "T.mat", .label = "KINETIC INTEGRALS" },
-    .{ .name = "nuclear", .field = "V", .file = "V.mat", .label = "NUCLEAR INTEGRALS" },
-    .{ .name = "hamiltonian", .field = "H", .file = "H.mat", .label = "HMATRIX INTEGRALS" },
-    .{ .name = "coulomb", .field = "g", .file = "g.mat", .label = "COULOMB INTEGRALS" },
+pub const integral_table = [_]struct { name: [:0]const u8, field: []const u8, label: []const u8, file: []const u8, default: bool = false }{
+    .{ .name = "overlap", .field = "S", .file = "S.mat", .label = "OVERLAP INTEGRALS", .default = true },
+    .{ .name = "kinetic", .field = "K", .file = "T.mat", .label = "KINETIC INTEGRALS", .default = true },
+    .{ .name = "nuclear", .field = "V", .file = "V.mat", .label = "NUCLEAR INTEGRALS", .default = true },
+    .{ .name = "hamiltonian", .field = "H", .file = "H.mat", .label = "HMATRIX INTEGRALS", .default = true },
+    .{ .name = "coulomb", .field = "g", .file = "g.mat", .label = "COULOMB INTEGRALS", .default = true },
     .{ .name = "coulomb_2c", .field = "J", .file = "J.mat", .label = "COULOMB 2C MATRIX" },
     .{ .name = "coulomb_3c", .field = "I", .file = "I.mat", .label = "COULOMB 3C TENSOR" },
     .{ .name = "coulomb_ri", .field = "B", .file = "B.mat", .label = "FITTING INTEGRALS" },
@@ -357,6 +306,21 @@ fn releaseRiParts(comptime T: type, ints: *Result(T), c: Calculate, gpa: Allocat
 
         ints.J = null;
     };
+}
+
+/// Builds a struct with one field of type F per integral table entry, defaulting to the table flag (bool) or to its zero value.
+fn IntegralFlags(comptime F: type, comptime use_table_default: bool) type {
+    var names: [integral_table.len][:0]const u8 = undefined;
+
+    var attrs: [integral_table.len]std.builtin.Type.Struct.FieldAttributes = undefined;
+
+    for (integral_table, &names, &attrs) |entry, *name, *attr| {
+        const default: F = if (F == bool) use_table_default and entry.default else null;
+
+        name.*, attr.* = .{ entry.name, .{ .default_value_ptr = &default } };
+    }
+
+    return @Struct(.auto, null, &names, &@splat(F), &attrs);
 }
 
 /// Returns true if any boolean or optional field of a flag struct is set, restricted to derivative or value fields.

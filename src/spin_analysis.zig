@@ -118,6 +118,17 @@ pub fn calculateTotalSpin(comptime T: type, P: Matrix(T), S: Matrix(T), gpa: All
     return (sx * sx + sz * sz) + 0.5 * (n_a + n_b) - tr_asbs + tr_absbas;
 }
 
+/// Writes the spatial density P^aa + P^bb of a generalized density, or a copy of a spatial density, row-major into out.
+pub fn foldSpinDensity(comptime T: type, out: []T, P: Matrix(T), nbf: usize) void {
+    std.debug.assert(out.len == nbf * nbf);
+
+    const off: usize = if (P.nrow() == 2 * nbf) nbf else 0;
+
+    for (0..nbf) |mu| for (0..nbf) |nu| {
+        out[mu * nbf + nu] = P.at(mu, nu) + (if (off > 0) P.at(off + mu, off + nu) else 0);
+    };
+}
+
 /// Returns the exact total spin eigenvalue S(S+1) of a state with spin multiplicity 2S+1.
 pub fn spinEigenvalue(multiplicity: u32) f64 {
     const s = 0.5 * @as(f64, @floatFromInt(multiplicity - 1));

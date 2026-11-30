@@ -10,6 +10,7 @@ const Matrix = @import("tensor.zig").Matrix;
 const Potential = @import("potential.zig").Potential;
 const ScalarDual = @import("dual.zig").ScalarDual;
 
+const alignColumnSign = @import("linear_algebra.zig").alignColumnSign;
 const syevdBatch = @import("linear_algebra.zig").syevdBatch;
 
 /// Helper struct managing memory for potential energy gradients and wavefunctions.
@@ -175,19 +176,11 @@ fn alignEigenvectorPhases(comptime T: type, U: *Matrix(T), U_prev: *Matrix(T), n
         return;
     }
 
-    for (0..U.nrow()) |i| for (0..nstate) |k| {
-        var overlap: T = 0;
+    for (0..U.nrow()) |i| {
+        var U_i = U.rowMatrix(i, nstate, nstate);
 
-        for (0..nstate) |a| {
-            const u_k = U.at(i, a * nstate + k);
-
-            overlap += u_k * U_prev.at(i, a * nstate + k);
-        }
-
-        if (overlap < 0) for (0..nstate) |a| {
-            U.ptr(i, a * nstate + k).* = -U.at(i, a * nstate + k);
-        };
-    };
+        for (0..nstate) |k| _ = alignColumnSign(T, &U_i, U_prev.rowMatrix(i, nstate, nstate), k);
+    }
 
     @memcpy(U_prev.data, U.data);
 }

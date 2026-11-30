@@ -43,6 +43,13 @@ pub fn inertiaTensor(comptime T: type, r: []const T, m: []const T, stride: usize
     return inertia;
 }
 
+/// Returns the Euclidean distance |a - b| between two Cartesian points.
+pub fn distance(comptime T: type, a: [3]T, b: [3]T) T {
+    const d = [3]T{ a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+
+    return @sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
 /// Returns the total angular momentum L = sum (r - c) x p of Cartesian positions r and momenta p about the point c.
 pub fn angularMomentum(comptime T: type, r: []const T, p: []const T, c: [3]T) [3]T {
     var L = [3]T{ 0, 0, 0 };

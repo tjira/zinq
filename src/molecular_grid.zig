@@ -10,6 +10,7 @@ const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Vector = @import("tensor.zig").Vector;
 
+const distance = @import("rigid_body.zig").distance;
 const getLebedevGrid = @import("lebedev_quadrature.zig").getLebedevGrid;
 
 const A2BOHR = @import("constants.zig").A2BOHR;
@@ -295,13 +296,6 @@ pub fn getBraggSlaterRadius(comptime T: type, Z: usize) T {
     };
 
     return r * A2BOHR;
-}
-
-/// Returns the Euclidean distance between two Cartesian points.
-fn distance(comptime T: type, a: [3]T, b: [3]T) T {
-    const d = [3]T{ a[0] - b[0], a[1] - b[1], a[2] - b[2] };
-
-    return @sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 }
 
 /// Returns the Becke radial mapping midpoint: half the Bragg-Slater radius, or the full radius for hydrogen.

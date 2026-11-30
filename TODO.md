@@ -98,3 +98,4 @@
 - [x] Factor the repeated option parsing in parser.zig into helpers and generate molint flags from the Calculate fields.
 - [ ] Add a spin penalty to the casscf.json and casci.json examples (and to configuration-interaction.json once excitation-based CI supports it) so their NACV requests couple S0/S1 instead of S0/T1.
 - [ ] Implement non-collinear GHF-DFT (spin-density magnitude and direction from all four spin blocks) so generalized Kohn–Sham calculations no longer have to be rejected.
+- [ ] Remove the unreachable spin-polarized branches of DftPotential and the xc_functional polarized arguments (generalized DFT is rejected by validation), or reuse them when non-collinear GHF-DFT lands.

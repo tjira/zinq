@@ -11,6 +11,7 @@ const Value = @import("value.zig").Value;
 
 const fillDistribution = @import("random.zig").fillDistribution;
 const gemm = @import("linear_algebra.zig").gemm;
+const isDualMatrix = @import("value.zig").isDualMatrix;
 const printMatrix = @import("read_write.zig").printMatrix;
 const printTensor = @import("read_write.zig").printTensor;
 const printf = @import("read_write.zig").printf;
@@ -550,6 +551,19 @@ fn Common(comptime Self: type, comptime T: type) type {
             @memset(self.data, std.mem.zeroes(T));
         }
     };
+}
+
+/// Copies the dst-shaped block of a real or dual matrix src starting at row row_off and column col_off into dst.
+pub fn copyBlock(dst: anytype, src: anytype, row_off: usize, col_off: usize) void {
+    if (comptime isDualMatrix(@TypeOf(src))) {
+        copyBlock(&dst.val, src.val, row_off, col_off);
+
+        return copyBlock(&dst.der, src.der, row_off, col_off);
+    }
+
+    std.debug.assert(row_off + dst.nrow() <= src.nrow() and col_off + dst.ncol() <= src.ncol());
+
+    for (0..dst.nrow()) |i| @memcpy(dst.rowSlice(i), src.rowSlice(row_off + i)[col_off .. col_off + dst.ncol()]);
 }
 
 /// Frees every matrix in an owned slice and the slice itself when it is non-empty.

@@ -9,7 +9,10 @@ const Matrix = @import("tensor.zig").Matrix;
 const Tensor = @import("tensor.zig").Tensor;
 const Vector = @import("tensor.zig").Vector;
 
+const copyBlock = @import("tensor.zig").copyBlock;
+
 const dot = @import("linear_algebra.zig").dot;
+const foldSpinDensity = @import("spin_analysis.zig").foldSpinDensity;
 const gemm = @import("linear_algebra.zig").gemm;
 const gemv = @import("linear_algebra.zig").gemv;
 const geru = @import("linear_algebra.zig").geru;
@@ -222,7 +225,7 @@ pub fn RiWorkspace(comptime T: type) type {
 
         /// Contracts fitting tensors with perturbed MO coefficients to evaluate exchange response.
         pub fn contractExchangeResponse(self: *@This(), V_x: *Matrix(T), B: Tensor(T, 3), dC_x: Matrix(T)) void {
-            loadOccupied(T, &self.dC_occ.?, dC_x);
+            copyBlock(&self.dC_occ.?, dC_x, 0, 0);
 
             halfTransform(T, &self.W_resp.?, self.dC_occ.?, B);
 
@@ -249,7 +252,7 @@ pub fn RiWorkspace(comptime T: type) type {
 
             self.addCoulomb(F_x, B_mat, self.q_der.?);
 
-            loadOccupied(T, &self.C_occ.?, C);
+            copyBlock(&self.C_occ.?, C, 0, 0);
 
             halfTransform(T, &self.W_der.?, self.C_occ.?, dB);
 
@@ -354,7 +357,7 @@ pub fn RiWorkspace(comptime T: type) type {
 
         /// Transforms 3-center fitting tensors to half-MO basis scratch buffers.
         pub fn updateExchange(self: *@This(), B: Tensor(T, 3), C: Matrix(T)) void {
-            loadOccupied(T, &self.C_occ.?, C);
+            copyBlock(&self.C_occ.?, C, 0, 0);
 
             halfTransform(T, &self.W_exc.?, self.C_occ.?, B);
         }
@@ -384,9 +387,7 @@ pub fn RiWorkspace(comptime T: type) type {
         fn foldDensity(self: *@This(), P: Matrix(T), nbf: usize) Vector(T) {
             if (P.shape[0] == nbf) return P.asVector();
 
-            for (0..nbf) |mu| for (0..nbf) |nu| {
-                self.P_tot.?.ptr(mu * nbf + nu).* = P.at(mu, nu) + P.at(mu + nbf, nu + nbf);
-            };
+            foldSpinDensity(T, self.P_tot.?.data, P, nbf);
 
             return self.P_tot.?;
         }
@@ -506,11 +507,6 @@ fn halfTransform(comptime T: type, W: *Matrix(T), C_occ: Matrix(T), B: Tensor(T,
             gemm(T, &W_mu, C_sigma, B.slice(mu).asMatrix(), 1, 0, true, false);
         }
     }
-}
-
-/// Copies the leading occupied columns of a coefficient matrix into the occupied coefficient buffer.
-fn loadOccupied(comptime T: type, C_occ: *Matrix(T), C: Matrix(T)) void {
-    for (0..C_occ.nrow()) |nu| @memcpy(C_occ.rowSlice(nu), C.rowSlice(nu)[0..C_occ.ncol()]);
 }
 
 /// Returns the relative eigenvalue cutoff below which auxiliary metric directions are treated as linearly dependent.

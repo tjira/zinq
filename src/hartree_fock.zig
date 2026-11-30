@@ -258,7 +258,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         .nthreads = opt.nthreads,
         .calculate = .{
             .coulomb = !opt.integral_direct and opt.aux_basis == null,
-            .coulomb_d1 = !opt.integral_direct and opt.aux_basis == null and needs_derivs,
+            .coulomb_d1 = !opt.integral_direct and opt.aux_basis == null and (opt.response != null or opt.write.integrals.coulomb_d1 != null),
             .coulomb_ri = opt.aux_basis != null,
             .coulomb_2c_d1 = opt.aux_basis != null and needs_derivs,
             .coulomb_3c = opt.aux_basis != null and needs_derivs,

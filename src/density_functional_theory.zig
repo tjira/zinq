@@ -17,6 +17,7 @@ const XCOutput = @import("xc_functional.zig").XCOutput;
 
 const evaluateXCFunctional = @import("xc_functional.zig").evaluateXCFunctional;
 const xc_scratch_len = @import("xc_functional.zig").xc_scratch_len;
+const dotSlice = @import("linear_algebra.zig").dotSlice;
 const gemm = @import("linear_algebra.zig").gemm;
 
 /// Constructs a struct representing the DFT exchange-correlation potential, its integration grid, and cached basis values.
@@ -192,10 +193,10 @@ pub fn DftPotential(comptime T: type) type {
 
             gemm(T, X, b.phi, Ps, 1, 0, false, false);
 
-            for (0..X.nrow()) |g| f.rho[g * ns + s] = rowDot(T, X.*, b.phi, g);
+            for (0..X.nrow()) |g| f.rho[g * ns + s] = dotSlice(T, X.rowSlice(g), b.phi.rowSlice(g));
 
             if (f.grad) |grad| for (b.gradients(), 0..) |dphi, c| for (0..X.nrow()) |g| {
-                grad[(g * ns + s) * 3 + c] = 2 * rowDot(T, X.*, dphi, g);
+                grad[(g * ns + s) * 3 + c] = 2 * dotSlice(T, X.rowSlice(g), dphi.rowSlice(g));
             };
 
             if (f.tau) |tau| {
@@ -206,11 +207,11 @@ pub fn DftPotential(comptime T: type) type {
                 for (b.gradients()) |dphi| {
                     gemm(T, Y, dphi, Ps, 1, 0, false, false);
 
-                    for (0..X.nrow()) |g| tau[g * ns + s] += rowDot(T, Y.*, dphi, g);
+                    for (0..X.nrow()) |g| tau[g * ns + s] += dotSlice(T, Y.rowSlice(g), dphi.rowSlice(g));
                 }
 
                 for (0..X.nrow()) |g| {
-                    f.lap.?[g * ns + s] = 2 * (rowDot(T, X.*, b.lapl.?, g) + tau[g * ns + s]);
+                    f.lap.?[g * ns + s] = 2 * (dotSlice(T, X.rowSlice(g), b.lapl.?.rowSlice(g)) + tau[g * ns + s]);
 
                     tau[g * ns + s] *= 0.5;
                 }
@@ -397,13 +398,4 @@ fn copySpinBlock(comptime T: type, dst: *Matrix(T), src: Matrix(T), s: usize, to
     for (0..n) |mu| for (0..n) |nu| {
         if (to_spin) dst.ptr(s * n + mu, s * n + nu).* = src.at(mu, nu) else dst.ptr(mu, nu).* = src.at(s * n + mu, s * n + nu);
     };
-}
-
-/// Computes the dot product of row g of two equally shaped grid matrices.
-fn rowDot(comptime T: type, A: Matrix(T), B: Matrix(T), g: usize) T {
-    var sum: T = 0;
-
-    for (A.rowSlice(g), B.rowSlice(g)) |a, b| sum += a * b;
-
-    return sum;
 }

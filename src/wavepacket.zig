@@ -10,6 +10,7 @@ const Matrix = @import("tensor.zig").Matrix;
 const Potential = @import("potential.zig").Potential;
 const Vector = @import("tensor.zig").Vector;
 
+const alignColumnSign = @import("linear_algebra.zig").alignColumnSign;
 const fftn = @import("fourier_transform.zig").fftn;
 const syevd = @import("linear_algebra.zig").syevd;
 const syevdBatch = @import("linear_algebra.zig").syevdBatch;
@@ -178,16 +179,12 @@ pub fn Hamiltonian(comptime T: type) type {
 
             try syevdBatch(T, &self.W.?, &self.U.?, self.V.?);
 
-            if (grid.ncol() == 1) for (1..grid.nrow()) |i| for (0..pot.nstate()) |j| {
-                var overlap: T = 0;
+            const nstate = pot.nstate();
 
-                for (0..pot.nstate()) |k| {
-                    overlap += self.U.?.at(i, k * pot.nstate() + j) * self.U.?.at(i - 1, k * pot.nstate() + j);
-                }
+            if (grid.ncol() == 1) for (1..grid.nrow()) |i| {
+                var U_i = self.U.?.rowMatrix(i, nstate, nstate);
 
-                if (overlap < 0) for (0..pot.nstate()) |k| {
-                    self.U.?.ptr(i, k * pot.nstate() + j).* = -self.U.?.at(i, k * pot.nstate() + j);
-                };
+                for (0..nstate) |j| _ = alignColumnSign(T, &U_i, self.U.?.rowMatrix(i - 1, nstate, nstate), j);
             };
 
             if (U_prev) |prev| for (0..pot.nstate()) |j| {

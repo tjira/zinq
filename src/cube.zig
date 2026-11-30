@@ -11,6 +11,8 @@ const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 
+const dotSlice = @import("linear_algebra.zig").dotSlice;
+const foldSpinDensity = @import("spin_analysis.zig").foldSpinDensity;
 const gemm = @import("linear_algebra.zig").gemm;
 const printf = @import("read_write.zig").printf;
 const suffixPath = @import("read_write.zig").suffixPath;
@@ -88,8 +90,10 @@ pub fn exportCubes(comptime T: type, io: std.Io, cube: CubeWrite, sys: Molecular
 
         try sw.begin("DENSITY EXPORT: ");
 
-        var P = try foldSpinDensity(T, P_ao, sys.nbf, gpa);
+        var P = try Matrix(f64).init(sys.nbf, sys.nbf, gpa);
         defer P.deinit(gpa);
+
+        foldSpinDensity(T, P.data, P_ao, sys.nbf);
 
         try writeCubeBatch(T, io, &.{path}, box, sys, .{ .coef = P }, nthreads, gpa);
 
@@ -176,21 +180,6 @@ fn splitPaths(path: []const u8, ids: []const u32, gpa: Allocator) ![]const []con
     return paths;
 }
 
-/// Builds the spatial total AO density P = P^aa + P^bb, folding the diagonal spin blocks of a generalized density.
-fn foldSpinDensity(comptime T: type, P_ao: Matrix(T), nbf: usize, gpa: Allocator) !Matrix(f64) {
-    const off: usize = if (P_ao.nrow() == 2 * nbf) nbf else 0;
-
-    var P = try Matrix(f64).init(nbf, nbf, gpa);
-
-    for (0..nbf) |mu| for (0..nbf) |nu| {
-        P.ptr(mu, nu).* = @floatCast(P_ao.at(mu, nu));
-
-        if (off > 0) P.ptr(mu, nu).* += @floatCast(P_ao.at(off + mu, off + nu));
-    };
-
-    return P;
-}
-
 /// Extracts spatial MO coefficients C^a + C^b for selected columns, exact for spinors of pure alpha or beta character.
 fn foldSpinOrbitals(comptime T: type, C_mo: Matrix(T), nbf: usize, ids: []const u32, gpa: Allocator) !Matrix(f64) {
     const off: usize = if (C_mo.nrow() == 2 * nbf) nbf else 0;
@@ -229,7 +218,7 @@ fn writeCubeBatch(comptime T: type, io: std.Io, paths: []const []const u8, box: 
         gemm(f64, &work, phi, field.coef, 1, 0, false, false);
 
         if (field.ids == null) for (0..nplane) |p| {
-            work.data[p] = rowDot(phi.row(p).data, work.row(p).data);
+            work.data[p] = dotSlice(f64, phi.rowSlice(p), work.rowSlice(p));
         };
 
         for (0..ny) |iy| for (pool.outputs, 0..) |*out, j| {
@@ -238,15 +227,6 @@ fn writeCubeBatch(comptime T: type, io: std.Io, paths: []const []const u8, box: 
     }
 
     for (pool.outputs) |*out| try out.writer.interface.flush();
-}
-
-/// Computes the inner product of two equal-length floating-point slices without CBLAS call overhead.
-fn rowDot(a: []const f64, b: []const f64) f64 {
-    var acc: f64 = 0.0;
-
-    for (a, b) |x, y| acc += x * y;
-
-    return acc;
 }
 
 /// Writes the standard Gaussian cube header, grid axes, nuclear coordinates in Bohr, and optional 1-based multi-MO indices.

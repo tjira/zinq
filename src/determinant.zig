@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 
 const Matrix = @import("tensor.zig").Matrix;
 
+const alignColumnSign = @import("linear_algebra.zig").alignColumnSign;
 const calculateTotalSpin = @import("spin_analysis.zig").calculateTotalSpin;
 const mo2ms_coef = @import("integral_transform.zig").mo2ms_coef;
 const printf = @import("read_write.zig").printf;
@@ -23,55 +24,31 @@ const DetContrib = struct { d_idx: usize, coeff: f64, weight: f64 };
 
 /// Aligns orbital column signs (spin-orbital columns when gen) and CI state signs with a reference to preserve wavefunction continuity.
 pub fn alignPhases(comptime T: type, C_mo: *Matrix(T), C_ci: *Matrix(T), mo_prev: ?Matrix(T), ci_prev: ?Matrix(T), dets: []const []const usize, gen: bool, flipped: ?[]bool) void {
-    if (mo_prev) |prev| {
-        for (0..C_mo.ncol()) |p| {
-            var mo_overlap: T = 0;
+    if (mo_prev) |prev| for (0..C_mo.ncol()) |p| {
+        if (!alignColumnSign(T, C_mo, prev, p)) continue;
 
-            for (0..C_mo.nrow()) |mu| {
-                mo_overlap += C_mo.at(mu, p) * prev.at(mu, p);
+        for (dets, 0..) |det, d| {
+            const indexOf = std.mem.indexOfScalar;
+
+            var flip_det = (indexOf(usize, det, 2 * p) != null) != (indexOf(usize, det, 2 * p + 1) != null);
+
+            if (gen) {
+                flip_det = indexOf(usize, det, p) != null;
             }
 
-            if (mo_overlap < 0) {
-                for (0..C_mo.nrow()) |mu| {
-                    C_mo.ptr(mu, p).* = -C_mo.at(mu, p);
-                }
-
-                for (dets, 0..) |det, d| {
-                    const indexOf = std.mem.indexOfScalar;
-
-                    var flip_det = (indexOf(usize, det, 2 * p) != null) != (indexOf(usize, det, 2 * p + 1) != null);
-
-                    if (gen) {
-                        flip_det = indexOf(usize, det, p) != null;
-                    }
-
-                    if (flip_det) for (0..C_ci.ncol()) |k| {
-                        C_ci.ptr(d, k).* = -C_ci.at(d, k);
-                    };
-                }
-            }
+            if (flip_det) for (0..C_ci.ncol()) |k| {
+                C_ci.ptr(d, k).* = -C_ci.at(d, k);
+            };
         }
-    }
+    };
 
-    if (ci_prev) |prev| {
-        for (0..C_ci.ncol()) |k| {
-            var overlap: T = 0;
+    if (ci_prev) |prev| for (0..C_ci.ncol()) |k| {
+        if (!alignColumnSign(T, C_ci, prev, k)) continue;
 
-            for (0..C_ci.nrow()) |d| {
-                overlap += C_ci.at(d, k) * prev.at(d, k);
-            }
-
-            if (overlap < 0) {
-                if (flipped) |f| if (k < f.len) {
-                    f[k] = true;
-                };
-
-                for (0..C_ci.nrow()) |d| {
-                    C_ci.ptr(d, k).* = -C_ci.at(d, k);
-                }
-            }
-        }
-    }
+        if (flipped) |f| if (k < f.len) {
+            f[k] = true;
+        };
+    };
 }
 
 /// Evaluates the total spin squared expectation value <S^2> of a Slater determinant with orthonormal spatial orbitals.

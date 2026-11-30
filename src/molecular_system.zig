@@ -10,6 +10,8 @@ const Allocator = std.mem.Allocator;
 const Matrix = @import("tensor.zig").Matrix;
 const Tensor = @import("tensor.zig").Tensor;
 
+const pointDistance = @import("rigid_body.zig").distance;
+
 const A2BOHR = @import("constants.zig").A2BOHR;
 
 /// Generates a MolecularSystem struct type for the given floating-point coordinate precision type T.
@@ -297,11 +299,7 @@ pub fn MolecularSystem(comptime T: type) type {
 
         /// Returns the Euclidean distance between nuclei i and j.
         fn distance(self: @This(), i: usize, j: usize) T {
-            var sum: T = 0;
-
-            for (0..3) |c| sum += (self.coors[3 * i + c] - self.coors[3 * j + c]) * (self.coors[3 * i + c] - self.coors[3 * j + c]);
-
-            return @sqrt(sum);
+            return pointDistance(T, self.coors[3 * i ..][0..3].*, self.coors[3 * j ..][0..3].*);
         }
 
         /// Expands spatial integrals over the trailing 2 or 4 indices into the spin-orbital basis and frees the input.

@@ -12,6 +12,7 @@ const Vector = @import("tensor.zig").Vector;
 const ao2mo_1e = @import("integral_transform.zig").ao2mo_1e;
 const ao2mo_2e = @import("integral_transform.zig").ao2mo_2e;
 const ao2mo_3c = @import("integral_transform.zig").ao2mo_3c;
+const copyBlock = @import("tensor.zig").copyBlock;
 const gemm = @import("linear_algebra.zig").gemm;
 const getrf = @import("linear_algebra.zig").getrf;
 const getrs = @import("linear_algebra.zig").getrs;
@@ -652,7 +653,7 @@ fn canonicalizeBlock(comptime T: type, C: *Matrix(T), F_core: Matrix(T), start: 
     var C_blk = try Matrix(T).init(nbf, count, gpa);
     defer C_blk.deinit(gpa);
 
-    for (0..nbf) |mu| @memcpy(C_blk.rowSlice(mu), C.rowSlice(mu)[start .. start + count]);
+    copyBlock(&C_blk, C.*, 0, start);
 
     var C_new = try Matrix(T).init(nbf, count, gpa);
     defer C_new.deinit(gpa);

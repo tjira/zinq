@@ -15,6 +15,21 @@ const isDual = @import("value.zig").isDual;
 const isDualMatrix = @import("value.zig").isDualMatrix;
 const primType = @import("value.zig").primType;
 
+/// Flips column k of A when its overlap with column k of ref is negative, keeping eigenvector phases continuous, and reports a flip.
+pub fn alignColumnSign(comptime T: type, A: *Matrix(T), ref: Matrix(T), k: usize) bool {
+    std.debug.assert(A.nrow() == ref.nrow() and k < A.ncol() and k < ref.ncol());
+
+    var overlap: T = 0;
+
+    for (0..A.nrow()) |i| overlap += A.at(i, k) * ref.at(i, k);
+
+    if (overlap >= 0) return false;
+
+    for (0..A.nrow()) |i| A.ptr(i, k).* = -A.at(i, k);
+
+    return true;
+}
+
 /// Scales a vector and adds it to another: y = alpha * x + y (AXPY operation).
 pub fn axpy(comptime T: type, y: *Vector(T), x: Vector(T), alpha: T) void {
     std.debug.assert(x.length() == y.length());

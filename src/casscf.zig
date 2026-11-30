@@ -33,6 +33,7 @@ const calculateCasscfGradient = @import("casscf_gradient.zig").calculateCasscfGr
 const canonicalizeOrbitals = @import("casscf_orbital.zig").canonicalizeOrbitals;
 const computeCasCi = @import("configuration_interaction.zig").computeCasCi;
 const computeOrbitalGradient = @import("casscf_orbital.zig").computeOrbitalGradient;
+const copyBlock = @import("tensor.zig").copyBlock;
 const ensureDerivativeIntegrals = @import("molecular_integrals.zig").ensureDerivativeIntegrals;
 const flooredInvSqrt = @import("linear_algebra.zig").flooredInvSqrt;
 const formatElapsed = @import("read_write.zig").formatElapsed;
@@ -338,7 +339,7 @@ fn solveCasCi(comptime T: type, ints: anytype, C: Matrix(T), cas: CasState(T), o
     var C_occ = try Matrix(T).init(C.nrow(), nocc, gpa);
     defer C_occ.deinit(gpa);
 
-    for (0..C.nrow()) |mu| @memcpy(C_occ.rowSlice(mu), C.rowSlice(mu)[0..nocc]);
+    copyBlock(&C_occ, C, 0, 0);
 
     var h_mo = try Matrix(T).init(nocc, nocc, gpa);
     defer h_mo.deinit(gpa);

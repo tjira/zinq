@@ -10,6 +10,7 @@ const Matrix = @import("tensor.zig").Matrix;
 const Tensor = @import("tensor.zig").Tensor;
 
 const contract = @import("tensor_contraction.zig").contract;
+const copyBlock = @import("tensor.zig").copyBlock;
 const gemm = @import("linear_algebra.zig").gemm;
 const isDual = @import("value.zig").isDual;
 const isDualTensor = @import("value.zig").isDualTensor;
@@ -77,13 +78,9 @@ pub fn ao2mo_oovv(comptime T: type, g_oovv: anytype, g_ao: anytype, C: anytype, 
     var C_vir = try @TypeOf(C).init(N, nvir, gpa);
     defer C_vir.deinit(gpa);
 
-    for (0..N) |mu| for (0..nocc) |i| {
-        C_occ.set(mu, i, C.at(mu, i));
-    };
+    copyBlock(&C_occ, C, 0, 0);
 
-    for (0..N) |mu| for (0..nvir) |a| {
-        C_vir.set(mu, a, C.at(mu, nocc + a));
-    };
+    copyBlock(&C_vir, C, 0, nocc);
 
     try transformQuarters(T, g_oovv, g_ao, .{ C_occ, C_occ, C_vir, C_vir }, gpa);
 }
@@ -112,11 +109,9 @@ pub fn ao2mo_ov_3c(comptime T: type, B_mo: anytype, B_ao: anytype, C: anytype, g
     for (0..nblocks) |b| {
         const row_off = b * nbf;
 
-        for (0..nbf) |mu| {
-            for (0..nocc) |i| C_occ.set(mu, i, C.at(row_off + mu, i));
+        copyBlock(&C_occ, C, row_off, 0);
 
-            for (0..nvir) |a| C_vir.set(mu, a, C.at(row_off + mu, nocc + a));
-        }
+        copyBlock(&C_vir, C, row_off, nocc);
 
         gemm(T, &B1_mat, C_occ, B_mat, 1, 0, true, false);
 
