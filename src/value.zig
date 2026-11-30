@@ -168,27 +168,6 @@ pub fn Value(comptime T: type) type {
             @compileError("TYPE '" ++ @typeName(T) ++ "' UNSUPPORTED");
         }
 
-        /// Computes the sign or phase (normalized value) of the wrapped number.
-        pub fn sign(self: @This()) @This() {
-            if (comptime isFloat(T)) {
-                return init(std.math.sign(self.val));
-            }
-
-            if (comptime isDual(T)) {
-                return init(T.init(std.math.sign(self.val.val), 0));
-            }
-
-            if (comptime isComplex(T)) {
-                const a = std.math.complex.abs(self.val);
-
-                if (a == 0) return init(T.init(0, 0));
-
-                return init(self.val.div(T.init(a, 0)));
-            }
-
-            @compileError("TYPE '" ++ @typeName(T) ++ "' UNSUPPORTED");
-        }
-
         /// Computes the difference between two values.
         pub fn sub(self: @This(), other: @This()) @This() {
             if (comptime isFloat(T)) {
@@ -197,23 +176,6 @@ pub fn Value(comptime T: type) type {
 
             if (comptime isDual(T) or isComplex(T)) {
                 return init(self.val.sub(other.val));
-            }
-
-            @compileError("TYPE '" ++ @typeName(T) ++ "' UNSUPPORTED");
-        }
-
-        /// Subtracts a primitive scalar from the value.
-        pub fn subs(self: @This(), scalar: U) @This() {
-            if (comptime isFloat(T)) {
-                return init(self.val - scalar);
-            }
-
-            if (comptime isDual(T)) {
-                return init(self.val.subs(scalar));
-            }
-
-            if (comptime isComplex(T)) {
-                return init(self.val.sub(T.init(scalar, 0)));
             }
 
             @compileError("TYPE '" ++ @typeName(T) ++ "' UNSUPPORTED");

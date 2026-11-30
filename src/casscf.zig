@@ -35,6 +35,8 @@ const calculateCasscfGradient = @import("casscf_gradient.zig").calculateCasscfGr
 const canonicalizeOrbitals = @import("casscf_orbital.zig").canonicalizeOrbitals;
 const computeCasCi = @import("configuration_interaction.zig").computeCasCi;
 const computeOrbitalGradient = @import("casscf_orbital.zig").computeOrbitalGradient;
+const flooredInvSqrt = @import("linear_algebra.zig").flooredInvSqrt;
+const freeDeterminants = @import("determinant.zig").freeDeterminants;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
 const generateCasDets = @import("determinant.zig").generateCasDets;
@@ -63,16 +65,6 @@ pub const Options = struct {
     threshold: f64 = 1e-8,
     weights: ?[]const f64 = null,
     write: Write = .{},
-};
-
-/// Output file destinations for CASSCF geometry, gradients, Hessians, NACV, and orbitals.
-const Write = struct {
-    cube: CubeWrite = .{},
-    geometry: ?[]const u8 = null,
-    gradient: ?[]const u8 = null,
-    hessian: ?[]const u8 = null,
-    nacv: ?[]const u8 = null,
-    orbitals: ?[]const u8 = null,
 };
 
 /// Holds CASSCF converged results: reference SCF data, state energies, molecular orbitals, and derivatives.
@@ -104,6 +96,16 @@ pub fn Result(comptime T: type) type {
     };
 }
 
+/// Output file destinations for CASSCF geometry, gradients, Hessians, NACV, and orbitals.
+const Write = struct {
+    cube: CubeWrite = .{},
+    geometry: ?[]const u8 = null,
+    gradient: ?[]const u8 = null,
+    hessian: ?[]const u8 = null,
+    nacv: ?[]const u8 = null,
+    orbitals: ?[]const u8 = null,
+};
+
 /// Solves the Complete Active Space Self-Consistent Field equations to optimize orbitals and CI states.
 pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T), ref: HartreeFockResult(T), guess: ?Matrix(T), log: bool, gpa: Allocator) !Result(T) {
     _ = sys;
@@ -125,11 +127,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     var dets = try generateCasDets(space.ncore, space.nact, opt.active_electrons, opt.multiplicity, gpa);
 
-    defer {
-        for (0..dets.items.len) |i| gpa.free(dets.items[i]);
-
-        dets.deinit(gpa);
-    }
+    defer freeDeterminants(&dets, gpa);
 
     if (opt.nstate > dets.items.len) {
         std.log.err("NUMBER OF REQUESTED CASSCF STATES EXCEEDS DETERMINANT COUNT", .{});
@@ -247,7 +245,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, cas: CasState(T), opt: Options, log: bool, gpa: Allocator) !void {
     const dets, const weights, const space = .{ cas.dets, cas.weights, cas.space };
 
-    const nmo, var prev_energy: T, const nrep = .{ space.nmo, 0, try ints.sys.nrep() };
+    const nmo, var prev_energy: T, const nrep = .{ space.nmo, 0, ints.sys.nrep() };
 
     for (0..opt.iterations) |iter| {
         var sw = Stopwatch.init(io, log);
@@ -349,7 +347,7 @@ fn solveCasCi(comptime T: type, ints: anytype, C: Matrix(T), cas: CasState(T), o
     var two_e = try TwoElectron(T).transform(ints, C_occ, gpa);
     defer two_e.deinit(gpa);
 
-    const VN, const s2 = .{ try ints.sys.nrep(), spinEigenvalue(opt.multiplicity) };
+    const VN, const s2 = .{ ints.sys.nrep(), spinEigenvalue(opt.multiplicity) };
 
     return switch (two_e) {
         inline else => |t| try computeCasCi(T, cas.dets, h_mo, t, VN, opt.spin_penalty, s2, nocc, gpa),
@@ -376,11 +374,3 @@ fn projectOrbitals(comptime T: type, C: *Matrix(T), guess: Matrix(T), S: Matrix(
     gemm(T, C, guess, S_inv_half, 1, 0, false, false);
 }
 
-/// Returns the scalar map w -> 1/sqrt(max(floor, w)) used for Lowdin orthogonalization of a possibly near-singular overlap.
-fn flooredInvSqrt(comptime T: type) fn (T, T) T {
-    return struct {
-        fn f(w: T, floor: T) T {
-            return 1 / @sqrt(@max(floor, w));
-        }
-    }.f;
-}

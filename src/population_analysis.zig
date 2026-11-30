@@ -8,6 +8,7 @@ const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Vector = @import("tensor.zig").Vector;
 
+const clampedSqrt = @import("linear_algebra.zig").clampedSqrt;
 const dot = @import("linear_algebra.zig").dot;
 const gemm = @import("linear_algebra.zig").gemm;
 const getSymbol = @import("constants.zig").getSymbol;
@@ -137,11 +138,3 @@ fn matrixSquareRoot(comptime T: type, S: Matrix(T), gpa: Allocator) !Matrix(T) {
     return symmetricMatrixFunction(T, S, clampedSqrt(T), 0, gpa);
 }
 
-/// Returns the scalar map w -> sqrt(max(floor, w)) used for positive semi-definite square roots.
-fn clampedSqrt(comptime T: type) fn (T, T) T {
-    return struct {
-        fn f(w: T, floor: T) T {
-            return @sqrt(@max(floor, w));
-        }
-    }.f;
-}

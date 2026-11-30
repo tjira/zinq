@@ -110,7 +110,7 @@ $$
 c_j'(t)=c_j(t)\exp\left(-\frac{\Delta t}{2\tau_j}\right)
 $$
 
-while the active state coefficient is renormalized to conserve total electronic population through
+so that $\tau_j$ is the decay time of the population $|c_j|^2$, which is half the amplitude damping rate of the original Granucci–Persico prescription $c_j'=c_j\exp(-\Delta t/\tau_j)$, while the active state coefficient is renormalized to conserve total electronic population through
 
 $$
 c_c'(t)=c_c(t)\sqrt{\frac{\max\left(0,1-\sum_{j\ne c}|c_j'(t)|^2\right)}{|c_c(t)|^2}}

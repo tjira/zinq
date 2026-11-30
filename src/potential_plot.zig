@@ -4,7 +4,7 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
-const Grid = @import("wavepacket.zig").Grid;
+const Grid = @import("spatial_grid.zig").Grid;
 const Matrix = @import("tensor.zig").Matrix;
 const Potential = @import("potential.zig").Potential;
 const PotentialOptions = @import("potential.zig").Options;
@@ -29,11 +29,6 @@ const GridOptions = struct {
     npoint: u32,
 };
 
-/// File paths for saving potential energy grid values.
-const Write = struct {
-    potential: ?[]const u8 = null,
-};
-
 /// Result containing the evaluated potential energy matrix.
 pub fn Result(comptime T: type) type {
     return struct {
@@ -45,6 +40,11 @@ pub fn Result(comptime T: type) type {
         }
     };
 }
+
+/// File paths for saving potential energy grid values.
+const Write = struct {
+    potential: ?[]const u8 = null,
+};
 
 /// Evaluates the potential on a grid, diagonalizes if adiabatic, and writes the output.
 pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator) !Result(T) {

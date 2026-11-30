@@ -13,7 +13,7 @@ const Matrix = @import("tensor.zig").Matrix;
 
 const CouplingOptions = @import("electronic_propagation.zig").CouplingOptions;
 
-const seededPrng = @import("tensor.zig").seededPrng;
+const seededPrng = @import("random.zig").seededPrng;
 
 /// Options for selecting Fewest Switches Tully hopping or Landau-Zener hopping models.
 pub const Options = union(enum) {
@@ -29,7 +29,13 @@ const FewestSwitchesOptions = struct {
     norm_tolerance: ?f64 = 0.05,
     nstep: u32 = 10,
     reflect_frustrated: bool = false,
-    seed: u32 = 1,
+    seed: u64 = 1,
+};
+
+/// Options configuration for Landau-Zener surface hopping.
+const LandauZenerOptions = struct {
+    multi_state: MultiState = .normal,
+    seed: u64 = 1,
 };
 
 /// Multi-state crossing resolution policies for Landau-Zener surface hopping.
@@ -37,12 +43,6 @@ pub const MultiState = enum {
     normal,
     nearest,
     maxdiff,
-};
-
-/// Options configuration for Landau-Zener surface hopping.
-const LandauZenerOptions = struct {
-    multi_state: MultiState = .normal,
-    seed: u32 = 1,
 };
 
 /// Implements nonadiabatic state transitions via surface hopping algorithms.
@@ -299,11 +299,7 @@ fn FewestSwitches(comptime T: type) type {
             const alpha = self.alpha orelse return;
 
             for (0..ensemble.s.length()) |traj| {
-                var ekin: T = 0;
-
-                for (0..ensemble.p.ncol()) |j| {
-                    ekin += ensemble.p.at(traj, j) * ensemble.p.at(traj, j) / (2 * ensemble.m[j]);
-                }
+                const ekin = ensemble.kineticEnergy(traj);
 
                 if (ekin <= 1e-4) continue;
 
@@ -599,11 +595,7 @@ fn rescaleMomentumDirectional(comptime T: type, ensemble: *Ensemble(T), traj: us
 
 /// Rescales nuclear momentum isotropically to conserve total energy after hopping.
 fn rescaleMomentumIsotropic(comptime T: type, ensemble: *Ensemble(T), i: usize, dE: T) bool {
-    var ekin_old: T = 0;
-
-    for (0..ensemble.p.ncol()) |j| {
-        ekin_old += ensemble.p.at(i, j) * ensemble.p.at(i, j) / (2 * ensemble.m[j]);
-    }
+    const ekin_old = ensemble.kineticEnergy(i);
 
     if (std.math.isNan(ekin_old) or ekin_old < 1e-14 or std.math.isNan(dE)) {
         return false;

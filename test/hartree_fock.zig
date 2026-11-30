@@ -1,6 +1,8 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
+const expectSliceApprox = @import("expect.zig").expectSliceApprox;
+
 const TEST_TOLERANCE = 1e-8;
 
 test "Restricted Hartree-Fock on Water with Analytical Gradient (STO-3G)" {
@@ -23,15 +25,7 @@ test "Restricted Hartree-Fock on Water with Analytical Gradient (STO-3G)" {
 
     try std.testing.expectApproxEqAbs(-74.9659012172971900, res.energy[0], TEST_TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(expected_grad[0], res.grad[0].at(0, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[1], res.grad[0].at(0, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[2], res.grad[0].at(0, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[3], res.grad[0].at(1, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[4], res.grad[0].at(1, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[5], res.grad[0].at(1, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[6], res.grad[0].at(2, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[7], res.grad[0].at(2, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[8], res.grad[0].at(2, 2), TEST_TOLERANCE);
+    try expectSliceApprox(expected_grad[0..9], res.grad[0].data[0..9], TEST_TOLERANCE);
 
     var mul = try zinq.population_analysis.mulliken(f64, res.ints.sys, res.P_ao, res.ints.S.?, std.testing.allocator);
     defer mul.deinit(std.testing.allocator);
@@ -97,15 +91,7 @@ test "Restricted Hartree-Fock on Water with Integral-Direct Analytical Gradient 
 
     try std.testing.expectApproxEqAbs(-74.9659012172971900, res.energy[0], TEST_TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(expected_grad[0], res.grad[0].at(0, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[1], res.grad[0].at(0, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[2], res.grad[0].at(0, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[3], res.grad[0].at(1, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[4], res.grad[0].at(1, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[5], res.grad[0].at(1, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[6], res.grad[0].at(2, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[7], res.grad[0].at(2, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[8], res.grad[0].at(2, 2), TEST_TOLERANCE);
+    try expectSliceApprox(expected_grad[0..9], res.grad[0].data[0..9], TEST_TOLERANCE);
 
     var mul = try zinq.population_analysis.mulliken(f64, res.ints.sys, res.P_ao, res.ints.S.?, std.testing.allocator);
     defer mul.deinit(std.testing.allocator);
@@ -171,15 +157,7 @@ test "Generalized Hartree-Fock on Water with Analytical Gradient (STO-3G)" {
 
     try std.testing.expectApproxEqAbs(-74.9659012172972300, res.energy[0], TEST_TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(expected_grad[0], res.grad[0].at(0, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[1], res.grad[0].at(0, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[2], res.grad[0].at(0, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[3], res.grad[0].at(1, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[4], res.grad[0].at(1, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[5], res.grad[0].at(1, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[6], res.grad[0].at(2, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[7], res.grad[0].at(2, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[8], res.grad[0].at(2, 2), TEST_TOLERANCE);
+    try expectSliceApprox(expected_grad[0..9], res.grad[0].data[0..9], TEST_TOLERANCE);
 
     var mul = try zinq.population_analysis.mulliken(f64, res.ints.sys, res.P_ao, res.ints.S.?, std.testing.allocator);
     defer mul.deinit(std.testing.allocator);
@@ -250,15 +228,7 @@ test "Generalized Hartree-Fock on Water with Integral-Direct Analytical Gradient
 
     try std.testing.expectApproxEqAbs(-74.9659012172972300, res.energy[0], TEST_TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(expected_grad[0], res.grad[0].at(0, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[1], res.grad[0].at(0, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[2], res.grad[0].at(0, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[3], res.grad[0].at(1, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[4], res.grad[0].at(1, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[5], res.grad[0].at(1, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[6], res.grad[0].at(2, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[7], res.grad[0].at(2, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[8], res.grad[0].at(2, 2), TEST_TOLERANCE);
+    try expectSliceApprox(expected_grad[0..9], res.grad[0].data[0..9], TEST_TOLERANCE);
 
     var mul = try zinq.population_analysis.mulliken(f64, res.ints.sys, res.P_ao, res.ints.S.?, std.testing.allocator);
     defer mul.deinit(std.testing.allocator);
@@ -328,15 +298,7 @@ test "Restricted Hartree-Fock on Water with RI Analytical Gradient (cc-pVDZ)" {
 
     try std.testing.expectApproxEqAbs(-76.0242031339119300, res.energy[0], TEST_TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(expected_grad[0], res.grad[0].at(0, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[1], res.grad[0].at(0, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[2], res.grad[0].at(0, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[3], res.grad[0].at(1, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[4], res.grad[0].at(1, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[5], res.grad[0].at(1, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[6], res.grad[0].at(2, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[7], res.grad[0].at(2, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[8], res.grad[0].at(2, 2), TEST_TOLERANCE);
+    try expectSliceApprox(expected_grad[0..9], res.grad[0].data[0..9], TEST_TOLERANCE);
 
     var mul = try zinq.population_analysis.mulliken(f64, res.ints.sys, res.P_ao, res.ints.S.?, std.testing.allocator);
     defer mul.deinit(std.testing.allocator);
@@ -403,15 +365,7 @@ test "Generalized Hartree-Fock on Water with RI Analytical Gradient (cc-pVDZ)" {
 
     try std.testing.expectApproxEqAbs(-76.0242031339116700, res.energy[0], TEST_TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(expected_grad[0], res.grad[0].at(0, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[1], res.grad[0].at(0, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[2], res.grad[0].at(0, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[3], res.grad[0].at(1, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[4], res.grad[0].at(1, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[5], res.grad[0].at(1, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[6], res.grad[0].at(2, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[7], res.grad[0].at(2, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[8], res.grad[0].at(2, 2), TEST_TOLERANCE);
+    try expectSliceApprox(expected_grad[0..9], res.grad[0].data[0..9], TEST_TOLERANCE);
 
     var mul = try zinq.population_analysis.mulliken(f64, res.ints.sys, res.P_ao, res.ints.S.?, std.testing.allocator);
     defer mul.deinit(std.testing.allocator);

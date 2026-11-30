@@ -1,0 +1,59 @@
+//! Rigid-body properties of atomic point masses: total mass, center of mass, inertia tensor, and angular momentum.
+
+/// Returns the total mass of point masses whose mass of atom k is stored at m[k * stride].
+pub fn totalMass(comptime T: type, m: []const T, natom: usize, stride: usize) T {
+    var total: T = 0;
+
+    for (0..natom) |k| total += m[k * stride];
+
+    return total;
+}
+
+/// Returns the center of mass of Cartesian point masses r, reading the mass of atom k from m[k * stride].
+pub fn centerOfMass(comptime T: type, r: []const T, m: []const T, stride: usize) [3]T {
+    const natom = r.len / 3;
+
+    var com = [3]T{ 0, 0, 0 };
+
+    for (0..natom) |k| for (0..3) |c| {
+        com[c] += m[k * stride] * r[3 * k + c];
+    };
+
+    const total = totalMass(T, m, natom, stride);
+
+    for (0..3) |c| com[c] /= total;
+
+    return com;
+}
+
+/// Returns the row-major inertia tensor I = sum m (|r|^2 1 - r r^T) about the point c, reading masses from m[k * stride].
+pub fn inertiaTensor(comptime T: type, r: []const T, m: []const T, stride: usize, c: [3]T) [9]T {
+    var inertia = [9]T{ 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+
+    for (0..r.len / 3) |k| {
+        const d = [3]T{ r[3 * k] - c[0], r[3 * k + 1] - c[1], r[3 * k + 2] - c[2] };
+
+        const d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+
+        for (0..3) |i| for (0..3) |j| {
+            inertia[3 * i + j] += m[k * stride] * ((if (i == j) d2 else 0) - d[i] * d[j]);
+        };
+    }
+
+    return inertia;
+}
+
+/// Returns the total angular momentum L = sum (r - c) x p of Cartesian positions r and momenta p about the point c.
+pub fn angularMomentum(comptime T: type, r: []const T, p: []const T, c: [3]T) [3]T {
+    var L = [3]T{ 0, 0, 0 };
+
+    for (0..r.len / 3) |k| {
+        const d = [3]T{ r[3 * k] - c[0], r[3 * k + 1] - c[1], r[3 * k + 2] - c[2] };
+
+        L[0] += d[1] * p[3 * k + 2] - d[2] * p[3 * k + 1];
+        L[1] += d[2] * p[3 * k + 0] - d[0] * p[3 * k + 2];
+        L[2] += d[0] * p[3 * k + 1] - d[1] * p[3 * k + 0];
+    }
+
+    return L;
+}

@@ -106,9 +106,9 @@ pub fn GradientBuffer(comptime T: type) type {
         }
 
         /// Evaluates the potential and its gradients using automatic differentiation or direct ab initio evaluation.
-        pub fn update(self: *@This(), r: Matrix(T), pot: Potential(T), time: T, states: ?[]const usize) !void {
-            switch (pot) {
-                .ab_initio => |ab| {
+        pub fn update(self: *@This(), r: Matrix(T), pot: *Potential(T), time: T, states: ?[]const usize) !void {
+            switch (pot.*) {
+                .ab_initio => |*ab| {
                     try ab.updateGradients(&self.V, &self.grad_V, r, states);
 
                     const n = pot.nstate();
@@ -135,7 +135,7 @@ pub fn GradientBuffer(comptime T: type) type {
                         alignEigenvectorPhases(T, &self.U, &self.U_prev, pot.nstate());
                     }
 
-                    try self.evalDualGradients(r, pot, time);
+                    try self.evalDualGradients(r, pot.*, time);
                 },
             }
         }

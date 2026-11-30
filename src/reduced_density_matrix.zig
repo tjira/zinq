@@ -43,17 +43,13 @@ pub fn buildActRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), state: usiz
 
 /// Assembles state-averaged 1- and 2-particle reduced density matrices across active configurations.
 pub fn buildStateAveragedActRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), w: []const T, ncore: usize, nact: usize, gpa: Allocator) !struct { Matrix(T), Tensor(T, 4) } {
-    const weights = w;
-
     var D_act = try Matrix(T).initZero(nact, nact, gpa);
     errdefer D_act.deinit(gpa);
 
     var d_act = try Tensor(T, 4).initZero(.{ nact, nact, nact, nact }, gpa);
     errdefer d_act.deinit(gpa);
 
-    for (0..weights.len) |I| {
-        const w_I = weights[I];
-
+    for (w, 0..) |w_I, I| {
         if (w_I == 0) continue;
 
         var D_I, var d_I = try buildActRdm(T, dets, C_ci, I, ncore, nact, gpa);

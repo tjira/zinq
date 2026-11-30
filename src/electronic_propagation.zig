@@ -9,6 +9,7 @@ const Ensemble = @import("ensemble.zig").Ensemble;
 const Integrator = @import("integrator.zig").Integrator;
 const Matrix = @import("tensor.zig").Matrix;
 
+const det = @import("linear_algebra.zig").det;
 const logmOrthogonalWithWorkspace = @import("matrix_logarithm.zig").logmOrthogonalWithWorkspace;
 const logmWorkspaceSize = @import("matrix_logarithm.zig").logmWorkspaceSize;
 
@@ -398,7 +399,11 @@ pub fn normPreservingInterpolation(comptime T: type, sigma: []T, U_new: []const 
         }
     };
 
-    if (determinant(T, P, lu) < 0) {
+    @memcpy(lu, P);
+
+    var lu_mat = Matrix(T).fromSlice(nstate, nstate, lu);
+
+    if (det(T, &lu_mat) < 0) {
         var j_min: usize = 0;
 
         for (1..nstate) |j| if (@abs(P[j * nstate + j]) < @abs(P[j_min * nstate + j_min])) {
@@ -419,39 +424,4 @@ pub fn normPreservingInterpolation(comptime T: type, sigma: []T, U_new: []const 
     for (sigma) |*elem| {
         elem.* *= inv_dt;
     }
-}
-
-/// Computes the determinant of a row-major square matrix by Gaussian elimination with partial pivoting in the scratch slice.
-fn determinant(comptime T: type, A: []const T, lu: []T) T {
-    const n = std.math.sqrt(A.len);
-
-    @memcpy(lu, A);
-
-    var d: T = 1;
-
-    for (0..n) |k| {
-        var piv = k;
-
-        for (k + 1..n) |i| if (@abs(lu[i * n + k]) > @abs(lu[piv * n + k])) {
-            piv = i;
-        };
-
-        if (lu[piv * n + k] == 0) return 0;
-
-        if (piv != k) {
-            for (0..n) |j| std.mem.swap(T, &lu[k * n + j], &lu[piv * n + j]);
-
-            d = -d;
-        }
-
-        d *= lu[k * n + k];
-
-        for (k + 1..n) |i| {
-            const f = lu[i * n + k] / lu[k * n + k];
-
-            for (k..n) |j| lu[i * n + j] -= f * lu[k * n + j];
-        }
-    }
-
-    return d;
 }

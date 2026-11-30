@@ -5,7 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Complex = std.math.Complex;
 
-const Grid = @import("wavepacket.zig").Grid;
+const Grid = @import("spatial_grid.zig").Grid;
 const Matrix = @import("tensor.zig").Matrix;
 const Potential = @import("potential.zig").Potential;
 const Vector = @import("tensor.zig").Vector;

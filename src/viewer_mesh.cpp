@@ -151,8 +151,8 @@ Mesh Mesh::Cylinder(int sectors, bool smooth) {
     std::vector<Vertex> data; data.reserve(sectors * 12);
 
     for (int j = 0; j < sectors; j++) {
-        float theta0 = 2.0f * static_cast<float>(M_PI) / static_cast<float>(sectors) * static_cast<float>(j + 0);
-        float theta1 = 2.0f * static_cast<float>(M_PI) / static_cast<float>(sectors) * static_cast<float>(j + 1);
+        float theta0 = 2.0f * kPi / static_cast<float>(sectors) * static_cast<float>(j + 0);
+        float theta1 = 2.0f * kPi / static_cast<float>(sectors) * static_cast<float>(j + 1);
 
         float c0 = std::cos(theta0), s0 = std::sin(theta0);
         float c1 = std::cos(theta1), s1 = std::sin(theta1);

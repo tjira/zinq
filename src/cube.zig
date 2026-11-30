@@ -6,6 +6,7 @@ const libint = @import("cimport.zig").libint;
 
 const Allocator = std.mem.Allocator;
 
+const FileOutput = @import("read_write.zig").FileOutput;
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Stopwatch = @import("read_write.zig").Stopwatch;
@@ -44,49 +45,33 @@ const CubeField = struct {
 
 /// Manages a batch of open buffered Gaussian cube file writers sharing one volumetric AO evaluation pass.
 const CubeWriterPool = struct {
-    writers: []std.Io.File.Writer,
-
-    files: []std.Io.File,
-    buffers: [][65536]u8,
+    outputs: []FileOutput,
 
     open_count: usize,
 
     /// Opens output files, initializes buffered writers, and writes Gaussian cube headers for a batch.
     fn init(comptime T: type, io: std.Io, paths: []const []const u8, box: GridBox, sys: MolecularSystem(T), mo_ids: ?[]const u32, gpa: Allocator) !@This() {
-        const files = try gpa.alloc(std.Io.File, paths.len);
-        errdefer gpa.free(files);
+        var pool: @This() = .{ .outputs = try gpa.alloc(FileOutput, paths.len), .open_count = 0 };
+        errdefer pool.deinit(gpa);
 
-        const buffers = try gpa.alloc([65536]u8, paths.len);
-        errdefer gpa.free(buffers);
+        for (paths, pool.outputs, 0..) |path, *out, j| {
+            try out.open(io, path);
 
-        const writers = try gpa.alloc(std.Io.File.Writer, paths.len);
-        errdefer gpa.free(writers);
-
-        var pool: @This() = .{ .files = files, .buffers = buffers, .writers = writers, .open_count = 0 };
-        errdefer pool.deinit(io, gpa);
-
-        for (paths, 0..) |path, j| {
-            files[j] = try std.Io.Dir.cwd().createFile(io, path, .{});
             pool.open_count += 1;
-
-            writers[j] = files[j].writer(io, &buffers[j]);
 
             const ids: ?[]const u32 = if (mo_ids) |ids| (if (paths.len > 1) ids[j .. j + 1] else ids) else null;
 
-            try writeCubeHeader(T, &writers[j].interface, box, sys, ids);
+            try writeCubeHeader(T, &out.writer.interface, box, sys, ids);
         }
 
         return pool;
     }
 
-    /// Closes all open cube files and releases writer buffer allocations.
-    fn deinit(self: *@This(), io: std.Io, gpa: Allocator) void {
-        for (0..self.open_count) |j| self.files[j].close(io);
+    /// Closes all open cube files and releases the heap-allocated buffered outputs.
+    fn deinit(self: *@This(), gpa: Allocator) void {
+        for (self.outputs[0..self.open_count]) |*out| out.close();
 
-        gpa.free(self.writers);
-        gpa.free(self.buffers);
-
-        gpa.free(self.files);
+        gpa.free(self.outputs);
     }
 };
 
@@ -222,7 +207,7 @@ fn writeCubeBatch(comptime T: type, io: std.Io, paths: []const []const u8, box: 
     defer work.deinit(gpa);
 
     var pool = try CubeWriterPool.init(T, io, paths, box, sys, field.ids, gpa);
-    defer pool.deinit(io, gpa);
+    defer pool.deinit(gpa);
 
     for (0..box.dims[0]) |ix| {
         const x = box.origin[0] + @as(f64, @floatFromInt(ix)) * box.spacing;
@@ -235,12 +220,12 @@ fn writeCubeBatch(comptime T: type, io: std.Io, paths: []const []const u8, box: 
             work.data[p] = rowDot(phi.row(p).data, work.row(p).data);
         };
 
-        for (0..ny) |iy| for (pool.writers, 0..) |*w, j| {
-            try writeCubeRow(&w.interface, work.data[iy * nz * ncol + j .. (iy + 1) * nz * ncol], if (paths.len == 1) 1 else ncol);
+        for (0..ny) |iy| for (pool.outputs, 0..) |*out, j| {
+            try writeCubeRow(&out.writer.interface, work.data[iy * nz * ncol + j .. (iy + 1) * nz * ncol], if (paths.len == 1) 1 else ncol);
         };
     }
 
-    for (pool.writers) |*w| try w.interface.flush();
+    for (pool.outputs) |*out| try out.writer.interface.flush();
 }
 
 /// Computes the inner product of two equal-length floating-point slices without CBLAS call overhead.

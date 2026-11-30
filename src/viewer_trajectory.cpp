@@ -43,7 +43,7 @@ static mat4 computeBondRotation(const vec3& v_norm) {
     }
 
     if (v_norm.y < 0.0f) {
-        return rotate(mat4(1.0f), static_cast<float>(M_PI), vec3(1.0f, 0.0f, 0.0f));
+        return rotate(mat4(1.0f), kPi, vec3(1.0f, 0.0f, 0.0f));
     }
 
     return mat4(1.0f);
@@ -335,27 +335,27 @@ static void appendBondSegment(std::vector<Geometry::Bond>& bonds, const vec3& p0
     bonds.push_back({ tr * rot * sc, color_a, color_b });
 }
 
-/// Parses an XYZ format stream to construct a molecular geometry with connectivity bonds.
+/// Parses natoms XYZ atom lines from a stream, returning an empty geometry if any line is missing or malformed.
 Geometry Geometry::Load(std::istream& is, int natoms) {
     Geometry geom; geom.atoms.reserve(natoms);
 
-    std::string line;
+    std::string line; bool valid = true;
 
     for (int i = 0; i < natoms; ++i) {
-        if (!std::getline(is, line)) break;
+        if (!std::getline(is, line)) return Geometry{};
 
         std::istringstream iss(line); std::string symbol;
 
         float x = 0.0f, y = 0.0f, z = 0.0f;
 
-        if (!(iss >> symbol >> x >> y >> z)) continue;
+        if (!(iss >> symbol >> x >> y >> z)) { valid = false; continue; }
 
         const AtomInfo& info = get_atom_info(symbol);
 
         geom.atoms.push_back({ vec3(x, y, z), info.color, kAtomSizeFactor * info.radius, info.covalent, symbol });
     }
 
-    return geom;
+    return valid ? geom : Geometry{};
 }
 
 /// Replaces the atom collection in the geometry and marks cached GPU instance buffers dirty.
@@ -635,6 +635,12 @@ Trajectory Trajectory::Load(const std::string& filename, float tolerance, float 
         if (!std::getline(file, comment)) break;
 
         Geometry geom = Geometry::Load(file, natoms);
+
+        if (static_cast<int>(geom.getAtoms().size()) != natoms) {
+            std::cerr << "SKIPPING MALFORMED FRAME '" << traj.geoms.size() + 1 << "' IN '" << filename << "' STRUCTURE FILE" << std::endl;
+
+            continue;
+        }
 
         geom.setComment(comment);
 

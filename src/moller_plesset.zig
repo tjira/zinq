@@ -27,9 +27,11 @@ const ao2mo_oovv = @import("integral_transform.zig").ao2mo_oovv;
 const ao2mo_ov_3c = @import("integral_transform.zig").ao2mo_ov_3c;
 const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegrals;
 const buildHamiltonianMatrix = @import("slater_condon.zig").buildHamiltonianMatrix;
+const freeDeterminants = @import("determinant.zig").freeDeterminants;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
 const generateDets = @import("determinant.zig").generateDets;
+const initMatrices = @import("tensor.zig").initMatrices;
 const isDual = @import("value.zig").isDual;
 const isDualMatrix = @import("value.zig").isDualMatrix;
 const isDualTensor = @import("value.zig").isDualTensor;
@@ -47,14 +49,6 @@ pub const Options = struct {
     optimize: ?OptimizeOptions = null,
     order: u32 = 2,
     write: Write = .{},
-};
-
-/// Destination paths for outputting Moller-Plesset geometries, gradients, and Hessians.
-const Write = struct {
-    cube: CubeWrite = .{},
-    geometry: ?[]const u8 = null,
-    gradient: ?[]const u8 = null,
-    hessian: ?[]const u8 = null,
 };
 
 /// Holds Moller-Plesset calculation outputs: HF reference result, perturbation energies, and derivatives.
@@ -79,19 +73,18 @@ pub fn Result(comptime T: type) type {
     };
 }
 
+/// Destination paths for outputting Moller-Plesset geometries, gradients, and Hessians.
+const Write = struct {
+    cube: CubeWrite = .{},
+    geometry: ?[]const u8 = null,
+    gradient: ?[]const u8 = null,
+    hessian: ?[]const u8 = null,
+};
+
 /// Computes the nuclear gradient of Møller-Plesset correlation energies using dual number differentiation.
 pub fn calculateNuclearGradient(comptime T: type, order: usize, hfres: HartreeFockResult(T), gpa: Allocator) ![]Matrix(T) {
-    const grads = try gpa.alloc(Matrix(T), order + 1);
-    errdefer gpa.free(grads);
-
-    var initialized: usize = 0;
-    errdefer for (0..initialized) |k| grads[k].deinit(gpa);
-
-    for (0..order + 1) |k| {
-        grads[k] = try Matrix(T).initZero(hfres.ints.sys.atoms.len, 3, gpa);
-
-        initialized += 1;
-    }
+    const grads = try initMatrices(T, order + 1, hfres.ints.sys.atoms.len, 3, gpa);
+    errdefer freeMatrices(T, grads, gpa);
 
     try calculateMpGradient(T, grads, order, hfres, gpa);
 
@@ -116,11 +109,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     var grads: ?[]Matrix(T) = null;
 
-    defer if (grads) |g| {
-        for (0..(opt.order + 1)) |i| g[i].deinit(gpa);
-
-        gpa.free(g);
-    };
+    defer if (grads) |g| freeMatrices(T, g, gpa);
 
     const analytic_grad = if (opt.gradient) |g| g == .analytic else false;
 
@@ -381,10 +370,7 @@ fn solveHigherOrderRspt(comptime T: type, comptime Out: type, order: usize, nel:
 
     var dets = try generateDets(nel, nsp, excitations, gpa);
 
-    defer {
-        for (0..dets.items.len) |i| gpa.free(dets.items[i]);
-        dets.deinit(gpa);
-    }
+    defer freeDeterminants(&dets, gpa);
 
     const is_dual = comptime isDualMatrix(@TypeOf(h_ms));
 

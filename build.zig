@@ -1,8 +1,11 @@
+//! Build script compiling zinq, its C/C++ bridges and viewer, linking external numerical libraries, and defining run, test, and docs steps.
+
 const std = @import("std");
 
 /// Stores version metadata for third-party quantum chemical and numerical libraries.
 const LibraryVersions = struct { libint: []const u8 = "UNKNOWN", libxc: []const u8 = "UNKNOWN", openblas: []const u8 = "UNKNOWN" };
 
+/// Entry point of the build graph configuring the zinq executable, documentation, and unit test steps for the target.
 pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
 

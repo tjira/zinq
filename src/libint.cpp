@@ -5,8 +5,10 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <cctype>
 #include <cstring>
 #include <sstream>
+#include <stdexcept>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -31,6 +33,28 @@ struct SystemData {
     std::abort();
 }
 
+/// Discards basis set lines up to and including the next "****" element terminator, tolerating surrounding whitespace and CR.
+static void skip_basis_block(std::istream& is) {
+    std::string line;
+
+    while (std::getline(is, line)) {
+        size_t a = line.find_first_not_of(" \t\r"), b = line.find_last_not_of(" \t\r");
+
+        if (a != std::string::npos && line.compare(a, b - a + 1, "****") == 0) return;
+    }
+}
+
+/// Maps a single-letter Gaussian 94 shell label (S P D F G H I J K L M ...) to its angular momentum, throwing on unknown labels.
+static int g94_angular_momentum(const std::string& tag) {
+    static constexpr const char* kLabels = "SPDFGHIJKLMNOQRTUVWXYZ";
+
+    const char* hit = tag.size() == 1 ? std::strchr(kLabels, std::toupper(static_cast<unsigned char>(tag[0]))) : nullptr;
+
+    if (!hit || *hit == '\0') throw std::runtime_error("UNKNOWN '" + tag + "' SHELL LABEL IN GAUSSIAN 94 BASIS SET");
+
+    return static_cast<int>(hit - kLabels);
+}
+
 /// Parses a Gaussian 94 format basis set stream into Libint shell specifications.
 static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istream& is) {
     std::vector<std::vector<libint2::Shell>> ref_shells; std::string line, tag; size_t Z = 0;
@@ -49,13 +73,13 @@ static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istre
 
             std::getline(is, line);
 
+            if (Z == 0) skip_basis_block(is);
+
             continue;
         }
 
         if (tag.size() > 2) {
-            while (std::getline(is, line) && line != "****") {}
-
-            Z = 0;
+            skip_basis_block(is); Z = 0;
 
             continue;
         }
@@ -64,9 +88,7 @@ static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istre
 
         bool is_sp = (tag == "SP" || tag == "sp");
 
-        int l = is_sp ? 0 : ((tag[0] == 'j' || tag[0] == 'J') ? 7 : libint2::Shell::am_symbol_to_l(tag[0]));
-
-        if (l >= 7 && tag[0] != 'j' && tag[0] != 'J') l++;
+        int l = is_sp ? 0 : g94_angular_momentum(tag);
 
         libint2::svector<double> exps, c1, c2;
 
@@ -128,7 +150,13 @@ extern "C" {
             if (!libint2::initialized()) libint2::initialize();
 
             return new SystemData{atoms, BasisSet(atoms, load_basis(basis))};
-        } catch (...) {
+        }
+
+        catch (const std::exception &err) {
+            std::fprintf(stderr, "\nLIBINT INITIALIZATION FAILED WITH '%s' EXCEPTION\n", err.what()); return nullptr;
+        }
+
+        catch (...) {
             return nullptr;
         }
     }

@@ -360,17 +360,7 @@ pub const Parser = struct {
         const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, 1, 1);
 
         const matrix_source: tensor.MatrixSource = if (is_random) blk: {
-            const dim = std.fmt.parseInt(usize, parsed.positional[0], 10) catch |err| {
-                try printf(io, "INVALID VALUE FOR DIMENSION ARGUMENT\n", .{});
-
-                return err;
-            };
-
-            if (dim == 0) {
-                try printf(io, "INVALID VALUE FOR DIMENSION ARGUMENT\n", .{});
-
-                return error.InvalidDimension;
-            }
+            const dim = try positiveDimension(io, parsed.positional[0], "DIMENSION");
 
             break :blk .{ .random = .{ .shape = .{ dim, dim }, .symmetric = true } };
         } else .{ .file = parsed.positional[0] };
@@ -415,11 +405,7 @@ pub const Parser = struct {
         const is_random = parsed.options.contains("--random");
 
         if (!is_random) {
-            if (parsed.positional.len > 1) {
-                try printf(io, "TOO MANY TENSOR FILES SPECIFIED FOR 'fft' SUBCOMMAND\n", .{});
-
-                return error.TooManyArguments;
-            }
+            try limitPositional(io, parsed, 1, "TENSOR FILES", "fft");
 
             if (parsed.positional.len == 0) {
                 try printf(io, "TENSOR FILE IS REQUIRED FOR 'fft' SUBCOMMAND\n", .{});
@@ -435,11 +421,7 @@ pub const Parser = struct {
                 return error.MissingShapeArgument;
             }
 
-            if (parsed.positional.len > 5) {
-                try printf(io, "TOO MANY SHAPE ARGUMENTS SPECIFIED FOR 'fft' SUBCOMMAND\n", .{});
-
-                return error.TooManyArguments;
-            }
+            try limitPositional(io, parsed, 5, "SHAPE ARGUMENTS", "fft");
         }
 
         const output_opt = try optionValue(io, parsed, Flag.output);
@@ -452,17 +434,7 @@ pub const Parser = struct {
             const shape = try arena.alloc(usize, parsed.positional.len);
 
             for (parsed.positional, 0..) |pos, i| {
-                shape[i] = std.fmt.parseInt(usize, pos, 10) catch |err| {
-                    try printf(io, "INVALID VALUE FOR SHAPE ARGUMENT\n", .{});
-
-                    return err;
-                };
-
-                if (shape[i] == 0) {
-                    try printf(io, "INVALID VALUE FOR SHAPE ARGUMENT\n", .{});
-
-                    return error.InvalidDimension;
-                }
+                shape[i] = try positiveDimension(io, pos, "SHAPE");
 
                 if (!std.math.isPowerOfTwo(shape[i])) {
                     try printf(io, "SHAPE ARGUMENTS MUST BE POWERS OF TWO\n", .{});
@@ -585,15 +557,15 @@ pub const Parser = struct {
 
         const charge = try optionInt(io, parsed, i32, Flag.charge, 0, std.math.minInt(i32));
 
-        const basis_resolved = try std.fmt.allocPrint(arena, "builtin:{s}", .{basis_opt orelse "sto-3g"});
+        const basis_resolved = try builtinBasis(arena, basis_opt orelse "sto-3g");
 
         const aux_basis_opt = try optionValue(io, parsed, Flag.aux_basis);
 
-        const aux_basis_resolved = if (aux_basis_opt) |b| try std.fmt.allocPrint(arena, "builtin:{s}", .{b}) else null;
+        const aux_basis_resolved = if (aux_basis_opt) |b| try builtinBasis(arena, b) else null;
 
         const optimize = parsed.options.contains("--optimize");
 
-        const opt_geom_path = if (optimize) try std.fmt.allocPrint(arena, "{s}.opt", .{parsed.positional[0]}) else null;
+        const opt_geom_path = if (optimize) try std.mem.concat(arena, u8, &.{ parsed.positional[0], ".opt" }) else null;
 
         const opt = hartree_fock.Options{
             .system = parsed.positional[0],
@@ -645,11 +617,7 @@ pub const Parser = struct {
         const is_random = parsed.options.contains("--random");
 
         if (!is_random) {
-            if (parsed.positional.len > 2) {
-                try printf(io, "TOO MANY MATRIX FILES SPECIFIED FOR 'mm' SUBCOMMAND\n", .{});
-
-                return error.TooManyArguments;
-            }
+            try limitPositional(io, parsed, 2, "MATRIX FILES", "mm");
 
             if (parsed.positional.len < 2) {
                 try printf(io, "TWO MATRIX FILES ARE REQUIRED FOR 'mm' SUBCOMMAND\n", .{});
@@ -665,11 +633,7 @@ pub const Parser = struct {
                 return error.MissingShapeArgument;
             }
 
-            if (parsed.positional.len > 3) {
-                try printf(io, "TOO MANY SHAPE ARGUMENTS SPECIFIED FOR 'mm' SUBCOMMAND\n", .{});
-
-                return error.TooManyArguments;
-            }
+            try limitPositional(io, parsed, 3, "SHAPE ARGUMENTS", "mm");
         }
 
         const alpha_opt = try optionValue(io, parsed, Flag.alpha);
@@ -688,92 +652,12 @@ pub const Parser = struct {
         var source_b: tensor.MatrixSource = undefined;
 
         if (is_random) {
-            var m: usize = 0;
-            var k: usize = 0;
-            var n: usize = 0;
+            const pos = parsed.positional;
 
-            if (parsed.positional.len == 1) {
-                m = std.fmt.parseInt(usize, parsed.positional[0], 10) catch |err| {
-                    try printf(io, "INVALID VALUE FOR DIMENSION ARGUMENT\n", .{});
+            const m = try positiveDimension(io, pos[0], "M");
 
-                    return err;
-                };
-
-                if (m == 0) {
-                    try printf(io, "INVALID VALUE FOR DIMENSION ARGUMENT\n", .{});
-
-                    return error.InvalidDimension;
-                }
-
-                k = m;
-                n = m;
-            }
-
-            if (parsed.positional.len == 2) {
-                m = std.fmt.parseInt(usize, parsed.positional[0], 10) catch |err| {
-                    try printf(io, "INVALID VALUE FOR M ARGUMENT\n", .{});
-
-                    return err;
-                };
-
-                if (m == 0) {
-                    try printf(io, "INVALID VALUE FOR M ARGUMENT\n", .{});
-
-                    return error.InvalidDimension;
-                }
-
-                k = std.fmt.parseInt(usize, parsed.positional[1], 10) catch |err| {
-                    try printf(io, "INVALID VALUE FOR K ARGUMENT\n", .{});
-
-                    return err;
-                };
-
-                if (k == 0) {
-                    try printf(io, "INVALID VALUE FOR K ARGUMENT\n", .{});
-
-                    return error.InvalidDimension;
-                }
-
-                n = m;
-            }
-
-            if (parsed.positional.len == 3) {
-                m = std.fmt.parseInt(usize, parsed.positional[0], 10) catch |err| {
-                    try printf(io, "INVALID VALUE FOR M ARGUMENT\n", .{});
-
-                    return err;
-                };
-
-                if (m == 0) {
-                    try printf(io, "INVALID VALUE FOR M ARGUMENT\n", .{});
-
-                    return error.InvalidDimension;
-                }
-
-                k = std.fmt.parseInt(usize, parsed.positional[1], 10) catch |err| {
-                    try printf(io, "INVALID VALUE FOR K ARGUMENT\n", .{});
-
-                    return err;
-                };
-
-                if (k == 0) {
-                    try printf(io, "INVALID VALUE FOR K ARGUMENT\n", .{});
-
-                    return error.InvalidDimension;
-                }
-
-                n = std.fmt.parseInt(usize, parsed.positional[2], 10) catch |err| {
-                    try printf(io, "INVALID VALUE FOR N ARGUMENT\n", .{});
-
-                    return err;
-                };
-
-                if (n == 0) {
-                    try printf(io, "INVALID VALUE FOR N ARGUMENT\n", .{});
-
-                    return error.InvalidDimension;
-                }
-            }
+            const k = if (pos.len > 1) try positiveDimension(io, pos[1], "K") else m;
+            const n = if (pos.len > 2) try positiveDimension(io, pos[2], "N") else m;
 
             source_a = .{ .random = .{ .shape = .{ m, k } } };
             source_b = .{ .random = .{ .shape = .{ k, n } } };
@@ -838,15 +722,11 @@ pub const Parser = struct {
 
         const basis_opt = try optionValue(io, parsed, Flag.basis);
 
-        const basis_resolved = try std.fmt.allocPrint(arena, "builtin:{s}", .{basis_opt orelse "sto-3g"});
+        const basis_resolved = try builtinBasis(arena, basis_opt orelse "sto-3g");
 
         const aux_basis_opt = try optionValue(io, parsed, Flag.aux_basis);
 
-        var aux_basis_resolved: ?[]u8 = null;
-
-        if (aux_basis_opt) |a| {
-            aux_basis_resolved = try std.mem.concat(arena, u8, &.{ "builtin:", a });
-        }
+        const aux_basis_resolved = if (aux_basis_opt) |b| try builtinBasis(arena, b) else null;
 
         const multiplicity = try optionInt(io, parsed, u32, Flag.multiplicity, 1, 1);
 
@@ -938,15 +818,15 @@ pub const Parser = struct {
 
         const charge = try optionInt(io, parsed, i32, Flag.charge, 0, std.math.minInt(i32));
 
-        const basis_resolved = try std.fmt.allocPrint(arena, "builtin:{s}", .{basis_opt orelse "sto-3g"});
+        const basis_resolved = try builtinBasis(arena, basis_opt orelse "sto-3g");
 
         const aux_basis_opt = try optionValue(io, parsed, Flag.aux_basis);
 
-        const aux_basis_resolved = if (aux_basis_opt) |b| try std.fmt.allocPrint(arena, "builtin:{s}", .{b}) else null;
+        const aux_basis_resolved = if (aux_basis_opt) |b| try builtinBasis(arena, b) else null;
 
         const optimize = parsed.options.contains("--optimize");
 
-        const opt_geom_path = if (optimize) try std.fmt.allocPrint(arena, "{s}.opt", .{parsed.positional[0]}) else null;
+        const opt_geom_path = if (optimize) try std.mem.concat(arena, u8, &.{ parsed.positional[0], ".opt" }) else null;
 
         const opt = moller_plesset.Options{
             .aux_basis = aux_basis_resolved,
@@ -990,11 +870,7 @@ pub const Parser = struct {
             return;
         }
 
-        if (parsed.positional.len > 2) {
-            try printf(io, "TOO MANY ARGUMENTS SPECIFIED FOR 'randn' SUBCOMMAND\n", .{});
-
-            return error.TooManyArguments;
-        }
+        try limitPositional(io, parsed, 2, "ARGUMENTS", "randn");
 
         if (parsed.positional.len < 2) {
             try printf(io, "SHAPE (ROWS AND COLS) IS REQUIRED FOR 'randn' SUBCOMMAND\n", .{});
@@ -1004,29 +880,9 @@ pub const Parser = struct {
 
         const output_opt = try optionValue(io, parsed, Flag.output);
 
-        const rows = std.fmt.parseInt(usize, parsed.positional[0], 10) catch |err| {
-            try printf(io, "INVALID VALUE FOR ROWS ARGUMENT\n", .{});
+        const rows = try positiveDimension(io, parsed.positional[0], "ROWS");
 
-            return err;
-        };
-
-        if (rows == 0) {
-            try printf(io, "INVALID VALUE FOR ROWS ARGUMENT\n", .{});
-
-            return error.InvalidDimension;
-        }
-
-        const cols = std.fmt.parseInt(usize, parsed.positional[1], 10) catch |err| {
-            try printf(io, "INVALID VALUE FOR COLS ARGUMENT\n", .{});
-
-            return err;
-        };
-
-        if (cols == 0) {
-            try printf(io, "INVALID VALUE FOR COLS ARGUMENT\n", .{});
-
-            return error.InvalidDimension;
-        }
+        const cols = try positiveDimension(io, parsed.positional[1], "COLS");
 
         const seed = try optionInt(io, parsed, u64, Flag.seed, 0, 0);
 
@@ -1057,13 +913,7 @@ pub const Parser = struct {
             return;
         }
 
-        if (parsed.positional.len > 1) {
-            try printf(io, "\nERROR: EXPECTED AT MOST ONE POSITIONAL ARGUMENT (.xyz FILE)\n", .{});
-
-            try runHelp(io, help_view);
-
-            return;
-        }
+        try limitPositional(io, parsed, 1, "ARGUMENTS", "view");
 
         const path: ?[]const u8 = if (parsed.positional.len == 1) parsed.positional[0] else null;
 
@@ -1273,6 +1123,33 @@ pub const Parser = struct {
         }
 
         return val;
+    }
+
+    /// Parses a positional matrix or tensor dimension, rejecting malformed and zero values with the argument label in the message.
+    fn positiveDimension(io: std.Io, str: []const u8, label: []const u8) !usize {
+        const val = std.fmt.parseInt(usize, str, 10) catch 0;
+
+        if (val == 0) {
+            try printf(io, "INVALID VALUE FOR '{s}' ARGUMENT, A POSITIVE INTEGER IS REQUIRED\n", .{label});
+
+            return error.InvalidDimension;
+        }
+
+        return val;
+    }
+
+    /// Rejects more positional arguments than a subcommand accepts, naming the argument kind and the subcommand in the message.
+    fn limitPositional(io: std.Io, parsed: ParsedArgs, max: usize, comptime what: []const u8, comptime cmd: []const u8) !void {
+        if (parsed.positional.len <= max) return;
+
+        try printf(io, "TOO MANY " ++ what ++ " SPECIFIED FOR '" ++ cmd ++ "' SUBCOMMAND\n", .{});
+
+        return error.TooManyArguments;
+    }
+
+    /// Prefixes a basis set name with the builtin tag that selects the basis sets embedded in the binary.
+    fn builtinBasis(arena: Allocator, name: []const u8) ![]const u8 {
+        return std.mem.concat(arena, u8, &.{ "builtin:", name });
     }
 };
 

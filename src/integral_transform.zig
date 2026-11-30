@@ -32,9 +32,14 @@ pub fn ao2mo_1e(comptime T: type, A_mo: anytype, A_ao: anytype, C: anytype, gpa:
     var W = try @TypeOf(A_ao).init(A_ao.nrow(), C.ncol(), gpa);
     defer W.deinit(gpa);
 
-    gemm(T, &W, A_ao, C, 1, 0, false, false);
+    ao2mo_1e_scratch(T, A_mo, A_ao, C, &W);
+}
 
-    gemm(T, A_mo, C, W, 1, 0, true, false);
+/// Transforms a one-electron operator to the molecular orbital basis, A_mo = C^T A_ao C, using a caller-provided half-transform buffer.
+pub fn ao2mo_1e_scratch(comptime T: type, A_mo: anytype, A_ao: anytype, C: anytype, W: anytype) void {
+    gemm(T, W, A_ao, C, 1, 0, false, false);
+
+    gemm(T, A_mo, C, W.*, 1, 0, true, false);
 }
 
 /// Transforms two-electron repulsion integrals from the atomic orbital basis to a (possibly truncated) molecular orbital basis.
@@ -234,6 +239,26 @@ pub fn mo2ms_coef(comptime T: type, C_ms: *Matrix(T), C_mo: Matrix(T)) void {
     }
 }
 
+/// Scatters physicist-ordered spatial integrals <pq|rs> into the same-spin blocks of the spin-orbital tensor.
+pub fn scatterSpatialToSpin(g_ms: anytype, g_mo: anytype, n: usize) void {
+    for (0..n) |p| for (0..n) |r| for (0..n) |q| for (0..n) |s| {
+        const val = g_mo.at(.{ p, q, r, s });
+
+        g_ms.set(.{ 2 * p + 0, 2 * q + 0, 2 * r + 0, 2 * s + 0 }, val);
+        g_ms.set(.{ 2 * p + 0, 2 * q + 1, 2 * r + 0, 2 * s + 1 }, val);
+        g_ms.set(.{ 2 * p + 1, 2 * q + 0, 2 * r + 1, 2 * s + 0 }, val);
+        g_ms.set(.{ 2 * p + 1, 2 * q + 1, 2 * r + 1, 2 * s + 1 }, val);
+    };
+}
+
+/// Scatters a spatial one-electron matrix into the alpha-alpha and beta-beta blocks of the spin-orbital matrix.
+pub fn scatterSpatialToSpin1e(h_ms: anytype, h_mo: anytype, n: usize) void {
+    for (0..n) |p| for (0..n) |q| {
+        h_ms.set(2 * p + 0, 2 * q + 0, h_mo.at(p, q));
+        h_ms.set(2 * p + 1, 2 * q + 1, h_mo.at(p, q));
+    };
+}
+
 /// Transforms core Hamiltonian and two-electron repulsion or fitting tensors to molecular spin-orbital basis.
 pub fn transformInts(comptime T: type, mo: anytype, H: anytype, g: anytype, gpa: Allocator) !struct { @TypeOf(H), if (isDual(@TypeOf(H))) DualTensor(T, 4) else Tensor(T, 4) } {
     if (g.shape.len == 3) {
@@ -401,26 +426,6 @@ fn copyOrbitalBlock(dst: anytype, src: anytype, n: usize, stride: usize, naux: u
         const s, const d = .{ (p * stride + r) * naux, (p * n + r) * naux };
 
         @memcpy(dst[d .. d + naux], src[s .. s + naux]);
-    };
-}
-
-/// Scatters physicist-ordered spatial integrals <pq|rs> into the same-spin blocks of the spin-orbital tensor.
-pub fn scatterSpatialToSpin(g_ms: anytype, g_mo: anytype, n: usize) void {
-    for (0..n) |p| for (0..n) |r| for (0..n) |q| for (0..n) |s| {
-        const val = g_mo.at(.{ p, q, r, s });
-
-        g_ms.set(.{ 2 * p + 0, 2 * q + 0, 2 * r + 0, 2 * s + 0 }, val);
-        g_ms.set(.{ 2 * p + 0, 2 * q + 1, 2 * r + 0, 2 * s + 1 }, val);
-        g_ms.set(.{ 2 * p + 1, 2 * q + 0, 2 * r + 1, 2 * s + 0 }, val);
-        g_ms.set(.{ 2 * p + 1, 2 * q + 1, 2 * r + 1, 2 * s + 1 }, val);
-    };
-}
-
-/// Scatters a spatial one-electron matrix into the alpha-alpha and beta-beta blocks of the spin-orbital matrix.
-pub fn scatterSpatialToSpin1e(h_ms: anytype, h_mo: anytype, n: usize) void {
-    for (0..n) |p| for (0..n) |q| {
-        h_ms.set(2 * p + 0, 2 * q + 0, h_mo.at(p, q));
-        h_ms.set(2 * p + 1, 2 * q + 1, h_mo.at(p, q));
     };
 }
 

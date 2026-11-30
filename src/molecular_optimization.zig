@@ -2,19 +2,18 @@
 
 const std = @import("std");
 
-const libint = @import("cimport.zig").libint;
-
 const Allocator = std.mem.Allocator;
 
 const Matrix = @import("tensor.zig").Matrix;
 const Vector = @import("tensor.zig").Vector;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 
+const dotSlice = @import("linear_algebra.zig").dotSlice;
 const gemv = @import("linear_algebra.zig").gemv;
 const getDensity = @import("electronic_structure.zig").getDensity;
 const getOrbitals = @import("electronic_structure.zig").getOrbitals;
 const printf = @import("read_write.zig").printf;
-const stripSecondaryOptions = @import("nuclear_derivative.zig").stripSecondaryOptions;
+const stripSecondaryOptions = @import("electronic_structure.zig").stripSecondaryOptions;
 
 /// Configuration options for BFGS quasi-Newton molecular geometry optimization.
 pub fn BfgsOptions(comptime GradOpt: type) type {
@@ -44,16 +43,161 @@ pub fn SteepestDescentOptions(comptime GradOpt: type) type {
     };
 }
 
-/// Performs molecular geometry optimization using the Broyden-Fletcher-Goldfarb-Shanno (BFGS) quasi-Newton method.
-pub fn bfgs(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, sys: *MolecularSystem(T), Pg: ?Matrix(T), log: bool, gpa: Allocator) anyerror!Matrix(T) {
-    const bfgs_opt = opt.optimize.?.bfgs;
+/// Optimizes the molecular geometry in place with the configured algorithm and returns the density of the final accepted geometry.
+pub fn optimizeGeometry(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, sys: *MolecularSystem(T), Pg: ?Matrix(T), log: bool, gpa: Allocator) anyerror!Matrix(T) {
+    return switch (opt.optimize.?) {
+        .bfgs => |o| {
+            var stepper = try Bfgs(T).init(3 * sys.atoms.len, o.step, gpa);
+            defer stepper.deinit(gpa);
 
+            return optimizeLoop(T, io, runFn, opt, o, &stepper, sys, Pg, log, gpa);
+        },
+        .steepest_descent => |o| {
+            var stepper: SteepestDescent(T) = .{ .step_size = @floatCast(o.step) };
+
+            return optimizeLoop(T, io, runFn, opt, o, &stepper, sys, Pg, log, gpa);
+        },
+    };
+}
+
+/// Quasi-Newton BFGS stepper updating an inverse Hessian estimate from accepted steps and halving the step after an energy rise.
+fn Bfgs(comptime T: type) type {
+    return struct {
+        pub const title = "BFGS";
+
+        has_history: bool = false,
+
+        H: Matrix(T),
+        s: Vector(T),
+        y: Vector(T),
+        u: Vector(T),
+
+        x_old: Vector(T),
+        g_old: Vector(T),
+
+        energy_old: T = std.math.inf(T),
+
+        alpha: T,
+
+        alpha_max: T,
+
+        /// Allocates the inverse Hessian, set to identity, and the coordinate and gradient history vectors.
+        fn init(n: usize, max_step: f64, gpa: Allocator) !@This() {
+            var self: @This() = undefined;
+
+            self.energy_old, self.alpha, self.alpha_max, self.has_history = .{ std.math.inf(T), @floatCast(max_step), @floatCast(max_step), false };
+
+            self.H = try Matrix(T).init(n, n, gpa);
+            errdefer self.H.deinit(gpa);
+
+            inline for (.{ "x_old", "g_old", "s", "y" }) |name| {
+                @field(self, name) = try Vector(T).init(n, gpa);
+                errdefer @field(self, name).deinit(gpa);
+            }
+
+            self.u = try Vector(T).init(n, gpa);
+
+            resetIdentity(T, &self.H);
+
+            return self;
+        }
+
+        /// Frees the inverse Hessian and the history vectors.
+        fn deinit(self: *@This(), gpa: Allocator) void {
+            self.H.deinit(gpa);
+
+            inline for (.{ "x_old", "g_old", "s", "y", "u" }) |name| @field(self, name).deinit(gpa);
+        }
+
+        /// Rejects a geometry whose energy rose: restores the previous point, resets H, and retries along the old gradient with half the step.
+        fn reject(self: *@This(), coors: []T, energy: T) bool {
+            if (!(energy > self.energy_old)) {
+                self.energy_old = energy;
+
+                return false;
+            }
+
+            resetIdentity(T, &self.H);
+
+            self.alpha = @max(self.alpha * 0.5, 0.1);
+
+            for (coors, self.x_old.data, self.g_old.data) |*x, x0, g0| x.* = x0 - self.alpha * g0;
+
+            return true;
+        }
+
+        /// Updates H with the curvature pair of the last step when it is well conditioned and moves along -H g.
+        fn step(self: *@This(), coors: []T, grad: []const T) void {
+            if (self.has_history) {
+                self.alpha = @min(self.alpha * 1.1, self.alpha_max);
+
+                for (self.s.data, self.y.data, coors, self.x_old.data, grad, self.g_old.data) |*sj, *yj, x, x0, g, g0| {
+                    sj.*, yj.* = .{ x - x0, g - g0 };
+                }
+
+                self.updateInverseHessian();
+            }
+
+            @memcpy(self.x_old.data, coors);
+            @memcpy(self.g_old.data, grad);
+
+            self.has_history = true;
+
+            gemv(T, &self.u, self.H, self.g_old, -1, 0, false);
+
+            for (coors, self.u.data) |*x, p| x.* += self.alpha * p;
+        }
+
+        /// Applies the BFGS inverse Hessian update when y.s is positive and the angle between s and y is below about 87 degrees.
+        fn updateInverseHessian(self: *@This()) void {
+            const s, const y = .{ self.s.data, self.y.data };
+
+            const y_dot_s, const s_sq, const y_sq = .{ dotSlice(T, y, s), dotSlice(T, s, s), dotSlice(T, y, y) };
+
+            const cos_theta = if (s_sq * y_sq > 1e-24) y_dot_s / @sqrt(s_sq * y_sq) else 0;
+
+            if (y_dot_s <= 1e-12 or cos_theta <= 0.05) return;
+
+            gemv(T, &self.u, self.H, self.y, 1, 0, false);
+
+            const u = self.u.data;
+
+            const rho, const c = .{ 1 / y_dot_s, (dotSlice(T, y, u) / y_dot_s + 1) / y_dot_s };
+
+            for (0..s.len) |j| for (0..s.len) |k| {
+                self.H.ptr(j, k).* += -rho * (s[j] * u[k] + u[j] * s[k]) + c * s[j] * s[k];
+            };
+        }
+    };
+}
+
+/// Fixed-length steepest descent stepper moving the coordinates against the energy gradient.
+fn SteepestDescent(comptime T: type) type {
+    return struct {
+        pub const title = "STEEPEST DESCENT";
+
+        step_size: T,
+
+        /// Steepest descent never rejects a geometry.
+        fn reject(_: *@This(), _: []T, _: T) bool {
+            return false;
+        }
+
+        /// Moves the coordinates by -step times the gradient.
+        fn step(self: *@This(), coors: []T, grad: []const T) void {
+            for (coors, grad) |*x, g| x.* -= self.step_size * g;
+        }
+    };
+}
+
+/// Runs the shared optimization loop: evaluate, log, let the stepper reject or accept, reuse the guess, test convergence, step.
+fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo: anytype, stepper: anytype, sys: *MolecularSystem(T), Pg: ?Matrix(T), log: bool, gpa: Allocator) anyerror!Matrix(T) {
     var run_opt = stripSecondaryOptions(opt, .{});
 
-    run_opt.gradient = bfgs_opt.gradient;
+    run_opt.gradient = algo.gradient;
 
-    if (bfgs_opt.iterations > 0 and log) {
-        const fmt = "\nBFGS OPTIMIZATION\n{s:4} {s:20} {s:9} {s:9} {s:9}\n";
+    if (algo.iterations > 0 and log) {
+        const fmt = "\n" ++ @TypeOf(stepper.*).title ++ " OPTIMIZATION\n{s:4} {s:20} {s:9} {s:9} {s:9}\n";
 
         try printf(io, fmt, .{ "ITER", "TOTAL ENERGY", "RMS(G)", "MAX(G)", "TIME" });
     }
@@ -64,22 +208,7 @@ pub fn bfgs(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, sys: *Mo
     var guess_orbitals: ?Matrix(T) = null;
     defer if (guess_orbitals) |*m| m.deinit(gpa);
 
-    var H = try Matrix(T).initZero(3 * sys.atoms.len, 3 * sys.atoms.len, gpa);
-    defer H.deinit(gpa);
-
-    for (0..3 * sys.atoms.len) |j| {
-        H.ptr(j, j).* = 1.0;
-    }
-
-    var x_old = try Matrix(T).init(sys.atoms.len, 3, gpa);
-    defer x_old.deinit(gpa);
-
-    var g_old = try Matrix(T).init(sys.atoms.len, 3, gpa);
-    defer g_old.deinit(gpa);
-
-    var energy_old: T, var alpha: T = .{ std.math.inf(T), @as(T, @floatCast(bfgs_opt.step)) };
-
-    for (0..bfgs_opt.iterations) |i| {
+    for (0..algo.iterations) |i| {
         var timer = std.Io.Timestamp.now(io, .real);
 
         var res = try runFn(T, io, run_opt, sys, guess_density, guess_orbitals, false, gpa);
@@ -98,189 +227,39 @@ pub fn bfgs(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, sys: *Mo
             try printf(io, "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9}\n", .{ i + 1, energy, rms_grad, grad.max(), time_str });
         }
 
-        if (i > 0 and energy > energy_old) {
-            for (0..sys.atoms.len) |j| for (0..3) |k| {
-                sys.coors[3 * j + k] = x_old.at(j, k);
-            };
-
-            for (0..H.nrow()) |j| for (0..H.ncol()) |k| {
-                H.ptr(j, k).* = if (j == k) 1.0 else 0.0;
-            };
-
-            alpha = @max(alpha * 0.5, 0.1);
-
-            for (0..sys.atoms.len) |j| for (0..3) |k| {
-                sys.coors[3 * j + k] -= alpha * g_old.at(j, k);
-            };
-
-            libint.libint_update_coords(sys.ptr, sys.coors.ptr);
+        if (stepper.reject(sys.coors, energy)) {
+            sys.updateCoords();
 
             continue;
         }
 
-        energy_old, const P = .{ energy, try getDensity(T, res).clone(gpa) };
+        try replaceGuess(T, &guess_density, getDensity(T, res), gpa);
+        try replaceGuess(T, &guess_orbitals, getOrbitals(T, res), gpa);
 
-        if (guess_density) |*p| p.deinit(gpa);
+        if (rms_grad < algo.threshold) break;
 
-        guess_density = P;
+        stepper.step(sys.coors, grad.data);
 
-        const C_mo = try getOrbitals(T, res).clone(gpa);
-
-        if (guess_orbitals) |*m| m.deinit(gpa);
-
-        guess_orbitals = C_mo;
-
-        if (rms_grad < bfgs_opt.threshold) {
-            break;
-        }
-
-        var x_new = try Matrix(T).init(sys.atoms.len, 3, gpa);
-        defer x_new.deinit(gpa);
-
-        for (0..x_new.nrow()) |j| for (0..x_new.ncol()) |k| {
-            x_new.ptr(j, k).* = sys.coors[j * x_new.ncol() + k];
-        };
-
-        var g_new = try grad.clone(gpa);
-        defer g_new.deinit(gpa);
-
-        if (i > 0) {
-            alpha = @min(alpha * 1.1, @as(T, @floatCast(bfgs_opt.step)));
-
-            var s = try Vector(T).init(3 * sys.atoms.len, gpa);
-            defer s.deinit(gpa);
-
-            var y = try Vector(T).init(3 * sys.atoms.len, gpa);
-            defer y.deinit(gpa);
-
-            for (0..x_new.nrow()) |j| for (0..x_new.ncol()) |k| {
-                const idx = j * x_new.ncol() + k;
-
-                s.ptr(idx).* = x_new.at(j, k) - x_old.at(j, k);
-                y.ptr(idx).* = g_new.at(j, k) - g_old.at(j, k);
-            };
-
-            var y_dot_s: T = 0;
-
-            var s_sq: T = 0;
-            var y_sq: T = 0;
-
-            for (0..s.length()) |j| {
-                y_dot_s += y.at(j) * s.at(j);
-
-                s_sq += s.at(j) * s.at(j);
-                y_sq += y.at(j) * y.at(j);
-            }
-
-            const cos_theta = if (s_sq * y_sq > 1e-24) y_dot_s / @sqrt(s_sq * y_sq) else 0;
-
-            if (y_dot_s > 1e-12 and cos_theta > 0.05) {
-                var u = try Vector(T).init(s.length(), gpa);
-                defer u.deinit(gpa);
-
-                gemv(T, &u, H, y, 1, 0, false);
-
-                var y_dot_u: T = 0;
-
-                for (0..y.length()) |j| {
-                    y_dot_u += y.at(j) * u.at(j);
-                }
-
-                const rho, const c = .{ 1 / y_dot_s, (y_dot_u / y_dot_s + 1) / y_dot_s };
-
-                for (0..H.nrow()) |j| for (0..H.ncol()) |k| {
-                    const term1 = -rho * (s.at(j) * u.at(k) + u.at(j) * s.at(k));
-
-                    H.ptr(j, k).* += term1 + c * s.at(j) * s.at(k);
-                };
-            }
-        }
-
-        for (0..x_new.nrow()) |j| for (0..x_new.ncol()) |k| {
-            x_old.ptr(j, k).* = x_new.at(j, k);
-            g_old.ptr(j, k).* = g_new.at(j, k);
-        };
-
-        var p = try Vector(T).init(3 * sys.atoms.len, gpa);
-        defer p.deinit(gpa);
-
-        gemv(T, &p, H, g_new.asVector(), -1, 0, false);
-
-        for (0..p.length()) |j| {
-            sys.coors[j] += alpha * p.at(j);
-        }
-
-        libint.libint_update_coords(sys.ptr, sys.coors.ptr);
+        sys.updateCoords();
     } else return error.OptimizationDidNotConverge;
 
     return guess_density.?;
 }
 
-/// Optimizes molecular geometry by walking in the direction of the steepest descent negative energy gradient.
-pub fn steepestDescent(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, sys: *MolecularSystem(T), Pg: ?Matrix(T), log: bool, gpa: Allocator) anyerror!Matrix(T) {
-    const sd_opt = opt.optimize.?.steepest_descent;
+/// Replaces a stored SCF guess matrix with a copy of the latest converged one.
+fn replaceGuess(comptime T: type, guess: *?Matrix(T), latest: Matrix(T), gpa: Allocator) !void {
+    const copy = try latest.clone(gpa);
 
-    var run_opt = stripSecondaryOptions(opt, .{});
+    if (guess.*) |*m| m.deinit(gpa);
 
-    run_opt.gradient = sd_opt.gradient;
+    guess.* = copy;
+}
 
-    if (sd_opt.iterations > 0 and log) {
-        const fmt = "\nSTEEPEST DESCENT OPTIMIZATION\n{s:4} {s:20} {s:9} {s:9} {s:9}\n";
+/// Overwrites a square matrix with the identity, the initial and reset inverse Hessian guess.
+fn resetIdentity(comptime T: type, H: *Matrix(T)) void {
+    H.zero();
 
-        try printf(io, fmt, .{ "ITER", "TOTAL ENERGY", "RMS(G)", "MAX(G)", "TIME" });
-    }
-
-    var guess_density: ?Matrix(T) = if (Pg) |guess| try guess.clone(gpa) else null;
-    errdefer if (guess_density) |*p| p.deinit(gpa);
-
-    var guess_orbitals: ?Matrix(T) = null;
-    defer if (guess_orbitals) |*m| m.deinit(gpa);
-
-    for (0..sd_opt.iterations) |i| {
-        var timer = std.Io.Timestamp.now(io, .real);
-
-        var res = try runFn(T, io, run_opt, sys, guess_density, guess_orbitals, false, gpa);
-        defer res.deinit(gpa);
-
-        if (res.grad.len == 0) return error.GradientNotAvailable;
-
-        const grad = res.grad[0];
-
-        const rms_grad = grad.rms();
-
-        const energy = getOptimizedEnergy(run_opt, res.energy);
-
-        if (log) {
-            const time_str = try std.fmt.allocPrint(gpa, "{f}", .{timer.untilNow(io, .real)});
-            defer gpa.free(time_str);
-
-            try printf(io, "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9}\n", .{ i + 1, energy, rms_grad, grad.max(), time_str });
-        }
-
-        const P = try getDensity(T, res).clone(gpa);
-
-        if (guess_density) |*p| p.deinit(gpa);
-
-        guess_density = P;
-
-        const C_mo = try getOrbitals(T, res).clone(gpa);
-
-        if (guess_orbitals) |*m| m.deinit(gpa);
-
-        guess_orbitals = C_mo;
-
-        if (rms_grad < sd_opt.threshold) {
-            break;
-        }
-
-        for (0..grad.nrow()) |j| for (0..grad.ncol()) |k| {
-            sys.coors[3 * j + k] -= sd_opt.step * grad.at(j, k);
-        };
-
-        libint.libint_update_coords(sys.ptr, sys.coors.ptr);
-    } else return error.OptimizationDidNotConverge;
-
-    return guess_density.?;
+    for (0..H.nrow()) |j| H.ptr(j, j).* = 1;
 }
 
 /// Retrieves the target electronic state energy for geometry optimization logging.

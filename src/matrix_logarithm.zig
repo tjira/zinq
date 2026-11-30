@@ -36,12 +36,16 @@ fn logmSliceWithWorkspace(comptime T: type, L: []T, A: []const T, work: []T) !vo
     if (n == 0) return;
 
     if (n == 1) {
+        if (A[0] < 0) return reflectionError();
+
         L[0] = 0;
 
         return;
     }
 
     if (n == 2) {
+        if (A[0] * A[3] - A[1] * A[2] < 0) return reflectionError();
+
         const theta = blockAngle(T, A[0], A[1], A[2], A[3]);
 
         L[0], L[1], L[2], L[3] = .{ 0, -theta, theta, 0 };
@@ -102,11 +106,7 @@ fn logmSliceWithWorkspace(comptime T: type, L: []T, A: []const T, work: []T) !vo
         k += 2;
     }
 
-    if (unpaired != null) {
-        std.log.err("ORTHOGONAL MATRIX HAS AN ODD NUMBER OF '-1' EIGENVALUES AND NO REAL LOGARITHM, ITS DETERMINANT MUST BE +1", .{});
-
-        return error.InvalidInput;
-    }
+    if (unpaired != null) return reflectionError();
 
     var L_mat = Matrix(T){ .data = L, .shape = .{ n, n } };
 
@@ -128,4 +128,11 @@ fn logmSliceWithWorkspace(comptime T: type, L: []T, A: []const T, work: []T) !vo
 /// Computes the rotation angle of a 2x2 real Schur block of an orthogonal matrix.
 fn blockAngle(comptime T: type, a: T, b: T, c: T, d: T) T {
     return std.math.atan2(c - b, a + d);
+}
+
+/// Logs and returns the error raised for an orthogonal matrix with determinant -1, which has no real logarithm.
+fn reflectionError() error{InvalidInput} {
+    std.log.err("ORTHOGONAL MATRIX HAS AN ODD NUMBER OF '-1' EIGENVALUES AND NO REAL LOGARITHM, ITS DETERMINANT MUST BE +1", .{});
+
+    return error.InvalidInput;
 }

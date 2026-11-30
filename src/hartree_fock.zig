@@ -75,12 +75,6 @@ pub const Options = struct {
     write: Write = .{},
 };
 
-/// Initial guess method for the self-consistent field density matrix.
-pub const Guess = enum {
-    core,
-    sad,
-};
-
 /// Angular and radial grid point specifications for numerical DFT integration.
 const DftGridOptions = struct {
     angular: usize = 302,
@@ -102,16 +96,10 @@ const ResponseOptions = struct {
     threshold: f64 = 1e-8,
 };
 
-/// File paths for exporting computed SCF matrices, molecular integrals, and geometries.
-const Write = struct {
-    coefficients: ?[]const u8 = null,
-    cube: CubeWrite = .{},
-    density: ?[]const u8 = null,
-    fock: ?[]const u8 = null,
-    geometry: ?[]const u8 = null,
-    gradient: ?[]const u8 = null,
-    hessian: ?[]const u8 = null,
-    integrals: MolecularIntegralsWrite = .{},
+/// Initial guess method for the self-consistent field density matrix.
+pub const Guess = enum {
+    core,
+    sad,
 };
 
 /// Output molecular orbitals, density, Fock matrix, orbital energies, and gradients from an SCF calculation.
@@ -155,6 +143,18 @@ pub fn Result(comptime T: type) type {
     };
 }
 
+/// File paths for exporting computed SCF matrices, molecular integrals, and geometries.
+const Write = struct {
+    coefficients: ?[]const u8 = null,
+    cube: CubeWrite = .{},
+    density: ?[]const u8 = null,
+    fock: ?[]const u8 = null,
+    geometry: ?[]const u8 = null,
+    gradient: ?[]const u8 = null,
+    hessian: ?[]const u8 = null,
+    integrals: MolecularIntegralsWrite = .{},
+};
+
 /// Container for reference pointers to density, Fock, and orbital matrices updated during SCF iterations.
 fn ScfWorkspace(comptime T: type) type {
     return struct {
@@ -174,7 +174,7 @@ pub fn calculateNuclearGradient(comptime T: type, ints: Integrals(T), ws: ScfWor
     const dS = ints.dS orelse return error.MissingIntegrals;
     const dH = ints.dH orelse return error.MissingIntegrals;
 
-    const nocc = if (generalized) ints.sys.nel else ints.sys.nel / 2;
+    const nocc = occupiedCount(generalized, ints.sys.nel);
 
     var G = try ints.sys.nuclearRepulsionGradient(gpa);
     errdefer G.deinit(gpa);
@@ -261,15 +261,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     errdefer freeMatrices(T, grad, gpa);
 
-    const VN = try sys.nrep();
+    const VN = sys.nrep();
 
-    const nocc = if (opt.generalized) sys.nel else blk: {
-        if (sys.nel % 2 != 0) {
-            return error.OnlyClosedShellSupported;
-        }
-
-        break :blk sys.nel / 2;
-    };
+    const nocc = occupiedCount(opt.generalized, sys.nel);
 
     const nbf = if (opt.generalized) 2 * sys.nbf else sys.nbf;
 
@@ -481,7 +475,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
     }
 
     if (ws.cosx) |cosx| {
-        const nocc = if (opt.generalized) ints.sys.nel else ints.sys.nel / 2;
+        const nocc = occupiedCount(opt.generalized, ints.sys.nel);
 
         try cosx.contractExchange(ws.F, ws.C.*, nocc, exch_factor, gpa);
     }
@@ -517,7 +511,9 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
 
     defer sys_min.deinit(gpa);
 
-    libint.libint_update_coords(sys_min.ptr, @ptrCast(ints.sys.coors.ptr));
+    @memcpy(sys_min.coors, ints.sys.coors);
+
+    sys_min.updateCoords();
 
     var P_min = try Matrix(T).initZero(sys_min.nbf, sys_min.nbf, gpa);
     defer P_min.deinit(gpa);
@@ -527,8 +523,10 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
     var S_cross = try ints.sys.overlapBetween(sys_min, false, opt.nthreads, gpa);
     defer S_cross.deinit(gpa);
 
-    var S_spatial = try ints.sys.oneElectron(.overlap, false, opt.nthreads, gpa);
-    defer S_spatial.deinit(gpa);
+    var S_owned = if (opt.generalized) try ints.sys.oneElectron(.overlap, false, opt.nthreads, gpa) else null;
+    defer if (S_owned) |*S| S.deinit(gpa);
+
+    const S_spatial = S_owned orelse ints.S.?;
 
     var S_copy = try S_spatial.clone(gpa);
     defer S_copy.deinit(gpa);
@@ -596,22 +594,6 @@ fn calculateElectronicEnergy(comptime T: type, ints: Integrals(T), F: Matrix(T),
     };
 
     return energy;
-}
-
-/// Computes the root-mean-square difference between current and previous density matrices.
-fn computeDensityRmsDifference(comptime T: type, P_new: Matrix(T), P_old: Matrix(T)) T {
-    std.debug.assert(P_new.shape[0] == P_old.shape[0]);
-    std.debug.assert(P_new.shape[1] == P_old.shape[1]);
-
-    var sum_sq: T = 0;
-
-    for (0..P_new.data.len) |i| {
-        const diff = P_new.data[i] - P_old.data[i];
-
-        sum_sq += diff * diff;
-    }
-
-    return @sqrt(sum_sq / @as(T, @floatFromInt(P_new.data.len)));
 }
 
 /// Computes and prints requested population and spin properties from the converged density matrix.
@@ -719,19 +701,18 @@ fn extractOrbitalsFromDensity(comptime T: type, C: *Matrix(T), e: *Vector(T), P:
     }
 }
 
-/// Solves the self-consistent field equations iteratively using a density-driven approach.
+/// Returns the number of occupied spin orbitals (generalized) or doubly occupied spatial orbitals (restricted closed shell).
+fn occupiedCount(generalized: bool, nel: usize) usize {
+    std.debug.assert(generalized or nel % 2 == 0);
+
+    return if (generalized) nel else nel / 2;
+}
+
+/// Iterates the SCF equations to convergence and returns the energy of the final density with its matching Fock matrix and orbitals.
 fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws: ScfWorkspace(T), dft: ?*DftPotential(T), log: bool, gpa: Allocator) !T {
-    const VN = try ints.sys.nrep();
+    const VN = ints.sys.nrep();
 
-    const nocc = if (opt.generalized) ints.sys.nel else blk: {
-        if (ints.sys.nel % 2 != 0) {
-            return error.OnlyClosedShellSupported;
-        }
-
-        break :blk ints.sys.nel / 2;
-    };
-
-    const nbf = if (opt.generalized) 2 * ints.sys.nbf else ints.sys.nbf;
+    const nocc, const nbf = .{ occupiedCount(opt.generalized, ints.sys.nel), ws.P.nrow() };
 
     var e_old: T = VN;
     var e_new: T = VN;
@@ -776,7 +757,9 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws: ScfWo
 
         buildDensityMatrix(T, ws.P, ws.C.*, nocc, opt.generalized);
 
-        const delta_energy, const p_rm = .{ @abs(e_new - e_old), computeDensityRmsDifference(T, ws.P.*, P_old) };
+        for (P_old.data, ws.P.data) |*d, p| d.* = p - d.*;
+
+        const delta_energy, const p_rm = .{ @abs(e_new - e_old), P_old.rms() };
 
         const elapsed = timer.untilNow(io, .real);
 
@@ -800,7 +783,11 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws: ScfWo
         }
     } else return error.ScfDidNotConverge;
 
-    return e_new;
+    try buildFockMatrix(T, ints, ws, opt, dft, gpa);
+
+    try solveRoothaanHall(T, ws.e, ws.C, ws.F.*, ints.S.?, &B);
+
+    return calculateElectronicEnergy(T, ints, ws.F.*, ws.P.*, dft) + VN;
 }
 
 /// Solves the generalized Roothaan-Hall eigenvalue problem FC = SCE for molecular orbital coefficients and energies.

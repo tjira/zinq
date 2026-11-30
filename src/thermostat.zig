@@ -4,7 +4,8 @@ const std = @import("std");
 
 const Matrix = @import("tensor.zig").Matrix;
 
-const seededPrng = @import("tensor.zig").seededPrng;
+const classicalKineticEnergy = @import("ensemble.zig").classicalKineticEnergy;
+const seededPrng = @import("random.zig").seededPrng;
 
 const AU2K = @import("constants.zig").AU2K;
 
@@ -23,7 +24,7 @@ pub const BerendsenOptions = struct {
 /// Configuration options for the Langevin thermostat.
 pub const LangevinOptions = struct {
     gamma: f64 = 1,
-    seed: u32 = 1,
+    seed: u64 = 1,
     temperature: f64,
 };
 
@@ -42,23 +43,17 @@ pub fn Berendsen(comptime T: type) type {
         pub fn apply(self: *@This(), p: *Matrix(T), m: []const T, ndof: usize, frac: T) void {
             if (ndof == 0) return;
 
-            const ndim = p.ncol();
-
             const eff_dt_over_tau = frac * self.dt_over_tau;
 
             for (0..p.nrow()) |i| {
-                var ekin: T = 0;
-
-                for (0..ndim) |j| {
-                    ekin += (p.at(i, j) * p.at(i, j)) / (2 * m[j]);
-                }
+                const ekin = classicalKineticEnergy(T, p.rowSlice(i), m);
 
                 const t_inst = 2 * ekin / @as(T, @floatFromInt(ndof));
 
                 if (t_inst > 1e-12) {
                     const factor = 1 + eff_dt_over_tau * (self.target_temp / t_inst - 1);
 
-                    for (0..ndim) |j| {
+                    for (0..p.ncol()) |j| {
                         p.ptr(i, j).* *= @sqrt(@max(0, factor));
                     }
                 }

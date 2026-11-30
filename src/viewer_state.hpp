@@ -50,14 +50,14 @@ struct OrbitCamera {
     /// Evaluates the perspective or orthographic projection matrix for the given viewport aspect ratio.
     mat4 getProjMatrix(float aspect) const {
         if (projection == ProjectionMode::Orthographic) {
-            float half_h = distance * std::tan(fov_deg * static_cast<float>(M_PI) / 360.0f);
+            float half_h = distance * std::tan(fov_deg * kPi / 360.0f);
 
             float half_w = half_h * aspect;
 
             return ortho(-half_w, half_w, -half_h, half_h, z_near, z_far);
         }
 
-        return perspective(fov_deg * static_cast<float>(M_PI) / 180.0f, aspect, z_near, z_far);
+        return perspective(fov_deg * kPi / 180.0f, aspect, z_near, z_far);
     }
 
     /// Restores camera distance, target centroid, and spatial orientation to initial defaults.
@@ -772,7 +772,7 @@ private:
 
     /// Appends the .xyz file extension if missing from the provided output path.
     static std::string ensureXyzExtension(const std::string& filepath) {
-        if (filepath.size() >= 4 && filepath.compare(filepath.size() - 4, 4, ".xyz") == 0) return filepath;
+        if (hasExtension(filepath, ".xyz")) return filepath;
 
         return filepath + ".xyz";
     }

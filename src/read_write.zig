@@ -27,10 +27,35 @@ pub const XyzQuantity = enum {
     }
 };
 
+/// Buffered output file owning its handle and an 8 KiB write buffer, opened in place because the writer points into the buffer.
+pub const FileOutput = struct {
+    file: std.Io.File,
+
+    io: std.Io,
+
+    buffer: [8192]u8,
+
+    writer: std.Io.File.Writer,
+
+    /// Creates or truncates the file at path and binds the buffered writer to this instance.
+    pub fn open(self: *@This(), io: std.Io, path: []const u8) !void {
+        self.file, self.io = .{ try std.Io.Dir.cwd().createFile(io, path, .{}), io };
+
+        self.writer = self.file.writer(io, &self.buffer);
+    }
+
+    /// Closes the file handle; callers flush the writer before closing.
+    pub fn close(self: *@This()) void {
+        self.file.close(self.io);
+    }
+};
+
 /// Wall-clock section timer that prints labelled elapsed times only when logging is enabled.
 pub const Stopwatch = struct {
     io: std.Io,
+
     log: bool,
+
     start: std.Io.Timestamp,
 
     /// Starts a stopwatch bound to the output stream and logging flag.
@@ -96,6 +121,7 @@ pub fn printf(io: std.Io, comptime format: []const u8, args: anytype) !void {
 /// Formats and prints atomic symbols and 3D nuclear coordinates in angstroms to standard output.
 pub fn printGeometry(comptime T: type, io: std.Io, atoms: []const i32, coors: []const T, title: ?[]const u8) !void {
     var buffer: [4096]u8 = undefined;
+
     var writer = std.Io.File.stdout().writerStreaming(io, &buffer);
 
     try writer.interface.print("\n{s}\n", .{title orelse "MOLECULAR GEOMETRY (Å)"});
@@ -112,7 +138,8 @@ pub fn printMatrix(comptime T: type, io: std.Io, A: Matrix(T)) !void {
 
 /// Prints a multi-dimensional real or complex tensor with its dimensions to standard output.
 pub fn printTensor(comptime T: type, comptime N: usize, io: std.Io, A: Tensor(T, N)) !void {
-    var buffer: [65536]u8 = undefined;
+    var buffer: [8192]u8 = undefined;
+
     var writer = std.Io.File.stdout().writerStreaming(io, &buffer);
 
     try writeTensorWriter(T, N, &writer.interface, A);
@@ -199,13 +226,12 @@ pub fn writeMatrix(comptime T: type, io: std.Io, fname: []const u8, A: Matrix(T)
 pub fn writeMatrixGrid(comptime T: type, io: std.Io, fname: []const u8, A: Matrix(T), start: primType(T), end: primType(T), logarithmic: bool) !void {
     const U = primType(T);
 
-    var file = try std.Io.Dir.cwd().createFile(io, fname, .{});
-    defer file.close(io);
+    var out: FileOutput = undefined;
 
-    var buffer: [65536]u8 = undefined;
-    var writer = file.writer(io, &buffer);
+    try out.open(io, fname);
+    defer out.close();
 
-    try writer.interface.print("{d} {d}\n", .{ A.nrow(), (if (comptime isComplex(T)) 2 * A.ncol() else A.ncol()) + 1 });
+    try out.writer.interface.print("{d} {d}\n", .{ A.nrow(), (if (comptime isComplex(T)) 2 * A.ncol() else A.ncol()) + 1 });
 
     const lo, const hi = if (logarithmic) .{ std.math.log10(start), std.math.log10(end) } else .{ start, end };
 
@@ -214,67 +240,65 @@ pub fn writeMatrixGrid(comptime T: type, io: std.Io, fname: []const u8, A: Matri
     for (0..A.nrow()) |i| {
         const x = lo + dt * @as(U, @floatFromInt(i));
 
-        try writer.interface.print("{d:20.14} ", .{if (logarithmic) std.math.pow(U, 10, x) else x});
+        try out.writer.interface.print("{d:20.14} ", .{if (logarithmic) std.math.pow(U, 10, x) else x});
 
-        try writeRow(T, &writer.interface, A.rowSlice(i));
+        try writeRow(T, &out.writer.interface, A.rowSlice(i));
     }
 
-    try writer.interface.flush();
+    try out.writer.interface.flush();
 }
 
-/// Horizontally concatenates two matrices, optionally truncating each to a file-column count, and writes the result.
+/// Horizontally concatenates two matrices, truncating each to whole elements within an optional file-column count, and writes the result.
 pub fn writeMatrixHjoin(comptime T: type, io: std.Io, fname: []const u8, A: Matrix(T), nca: ?usize, B: Matrix(T), ncb: ?usize) !void {
     std.debug.assert(A.nrow() == B.nrow());
 
     const per: usize = if (comptime isComplex(T)) 2 else 1;
 
-    const cols_A, const cols_B = .{ @min(nca orelse per * A.ncol(), per * A.ncol()), @min(ncb orelse per * B.ncol(), per * B.ncol()) };
+    const elems_A = @min(nca orelse per * A.ncol(), per * A.ncol()) / per;
+    const elems_B = @min(ncb orelse per * B.ncol(), per * B.ncol()) / per;
 
-    var file = try std.Io.Dir.cwd().createFile(io, fname, .{});
-    defer file.close(io);
+    var out: FileOutput = undefined;
 
-    var buffer: [65536]u8 = undefined;
-    var writer = file.writer(io, &buffer);
+    try out.open(io, fname);
+    defer out.close();
 
-    try writer.interface.print("{d} {d}\n", .{ A.nrow(), cols_A + cols_B });
+    try out.writer.interface.print("{d} {d}\n", .{ A.nrow(), per * (elems_A + elems_B) });
 
     for (0..A.nrow()) |i| {
-        for (A.rowSlice(i)[0 .. cols_A / per]) |val| {
-            try writeElement(&writer.interface, val);
+        for (A.rowSlice(i)[0..elems_A]) |val| {
+            try writeElement(&out.writer.interface, val);
 
-            try writer.interface.writeByte(' ');
+            try out.writer.interface.writeByte(' ');
         }
 
-        try writeRow(T, &writer.interface, B.rowSlice(i)[0 .. cols_B / per]);
+        try writeRow(T, &out.writer.interface, B.rowSlice(i)[0..elems_B]);
     }
 
-    try writer.interface.flush();
+    try out.writer.interface.flush();
 }
 
 /// Writes a multi-dimensional real or complex tensor to a file, serializing the shape and elements.
 pub fn writeTensor(comptime T: type, comptime N: usize, io: std.Io, fname: []const u8, A: Tensor(T, N)) !void {
-    var file = try std.Io.Dir.cwd().createFile(io, fname, .{});
-    defer file.close(io);
+    var out: FileOutput = undefined;
 
-    var buffer: [65536]u8 = undefined;
-    var writer = file.writer(io, &buffer);
+    try out.open(io, fname);
+    defer out.close();
 
-    try writeTensorWriter(T, N, &writer.interface, A);
+    try writeTensorWriter(T, N, &out.writer.interface, A);
 }
 
 /// Writes atomic symbols and 3D nuclear coordinates to a file in standard XYZ format.
 pub fn writeXyzFile(comptime T: type, io: std.Io, fname: []const u8, atoms: []const i32, coors: []const T) !void {
-    var file = try std.Io.Dir.cwd().createFile(io, fname, .{});
-    defer file.close(io);
+    var out: FileOutput = undefined;
 
-    var buffer: [65536]u8 = undefined;
-    var writer = file.writer(io, &buffer);
+    try out.open(io, fname);
+    defer out.close();
 
-    try writer.interface.print("{d}\n\n", .{atoms.len});
+    try out.writer.interface.print("{d}\n\n", .{atoms.len});
 
-    try writeXyzAtoms(T, &writer.interface, atoms, coors, .position);
+    try writeXyzAtoms(T, &out.writer.interface, atoms, coors, .position);
 
-    try writer.interface.flush();
+    try out.writer.interface.flush();
 }
 
 /// Appends a single XYZ frame of positions or momenta with timestamp and optional electronic state to a writer.
@@ -290,17 +314,16 @@ pub fn writeXyzFrame(comptime T: type, writer: *std.Io.Writer, atoms: []const i3
 
 /// Writes all rows of a trajectory matrix as consecutive XYZ frames of positions or momenta.
 pub fn writeXyzTrajectory(comptime T: type, io: std.Io, fname: []const u8, atoms: []const i32, R: Matrix(T), dt: primType(T), quantity: XyzQuantity) !void {
-    var file = try std.Io.Dir.cwd().createFile(io, fname, .{});
-    defer file.close(io);
+    var out: FileOutput = undefined;
 
-    var buffer: [65536]u8 = undefined;
-    var writer = file.writer(io, &buffer);
+    try out.open(io, fname);
+    defer out.close();
 
     for (0..R.nrow()) |i| {
-        try writeXyzFrame(T, &writer.interface, atoms, R.rowSlice(i), dt * @as(primType(T), @floatFromInt(i)), null, quantity);
+        try writeXyzFrame(T, &out.writer.interface, atoms, R.rowSlice(i), dt * @as(primType(T), @floatFromInt(i)), null, quantity);
     }
 
-    try writer.interface.flush();
+    try out.writer.interface.flush();
 }
 
 /// Writes a single real or complex floating-point element to the output writer stream.

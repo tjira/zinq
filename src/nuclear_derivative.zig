@@ -2,8 +2,6 @@
 
 const std = @import("std");
 
-const libint = @import("cimport.zig").libint;
-
 const Allocator = std.mem.Allocator;
 
 const electronic_structure = @import("electronic_structure.zig");
@@ -11,12 +9,19 @@ const electronic_structure = @import("electronic_structure.zig");
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 
+const alignPhases = @import("determinant.zig").alignPhases;
 const calculateStateSpin = @import("determinant.zig").calculateStateSpin;
 const det = @import("linear_algebra.zig").det;
+const freeDeterminants = @import("determinant.zig").freeDeterminants;
+const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
 const getSymbol = @import("constants.zig").getSymbol;
+const initMatrices = @import("tensor.zig").initMatrices;
 const mo2ms_coef = @import("integral_transform.zig").mo2ms_coef;
 const printf = @import("read_write.zig").printf;
+
+/// Quoted Cartesian axis names used in derivative log messages.
+const axis_labels = [_][]const u8{ "'x'", "'y'", "'z'" };
 
 /// Options for computing nuclear gradients analytically or numerically, optionally for selected electronic states.
 pub fn GradientOptions(comptime multistate: bool) type {
@@ -57,53 +62,27 @@ pub fn DerivativeContext(comptime T: type) type {
 
 /// Computes nuclear gradients of electronic states using central finite differences.
 pub fn calculateNumericalGradient(comptime T: type, ctx: DerivativeContext(T), runFn: anytype, opt: anytype, states: []const u32) anyerror![]Matrix(T) {
-    const generalized = electronic_structure.isGeneralized(opt);
-
-    var grad = try ctx.gpa.alloc(Matrix(T), states.len);
-    errdefer ctx.gpa.free(grad);
-
-    var grad_done: usize = 0;
-
-    errdefer for (0..grad_done) |k| grad[k].deinit(ctx.gpa);
-
-    for (0..states.len) |k| {
-        grad[k] = try Matrix(T).initZero(ctx.sys.atoms.len, 3, ctx.gpa);
-
-        grad_done += 1;
-    }
+    const grad = try initMatrices(T, states.len, ctx.sys.atoms.len, 3, ctx.gpa);
+    errdefer freeMatrices(T, grad, ctx.gpa);
 
     const h = @as(T, @floatCast(opt.gradient.?.numeric.step));
 
     if (ctx.log) try printf(ctx.io, "\n", .{});
 
-    const nbf = if (generalized) 2 * ctx.sys.nbf else ctx.sys.nbf;
-
-    var Pg = try Matrix(T).initZero(nbf, nbf, ctx.gpa);
-    defer Pg.deinit(ctx.gpa);
-
-    var max_state: usize = 0;
-
-    for (states) |s| {
-        if (s > max_state) max_state = s;
-    }
-
-    const n = max_state + 1;
+    const n = @as(usize, std.mem.max(u32, states)) + 1;
 
     const energies = try ctx.gpa.alloc(T, 2 * n);
     defer ctx.gpa.free(energies);
 
     const ep, const em = .{ energies[0..n], energies[n .. 2 * n] };
 
-    var res_ref = try runFn(T, ctx.io, stripSecondaryOptions(opt, .{}), ctx.sys, ctx.Pg, ctx.C_mo, false, ctx.gpa);
+    var res_ref = try runFn(T, ctx.io, electronic_structure.stripSecondaryOptions(opt, .{}), ctx.sys, ctx.Pg, ctx.C_mo, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
 
-    if (res_ref.energy.len <= max_state) {
-        std.log.err("STATE REQUESTED FOR NUMERICAL DERIVATIVE IS NOT AVAILABLE IN THE ELECTRONIC STRUCTURE CALCULATION", .{});
+    if (res_ref.energy.len < n) return stateUnavailable();
 
-        return error.InvalidInput;
-    }
-
-    @memcpy(Pg.data, electronic_structure.getDensity(T, res_ref).data);
+    var Pg = try electronic_structure.getDensity(T, res_ref).clone(ctx.gpa);
+    defer Pg.deinit(ctx.gpa);
 
     for (0..ctx.sys.atoms.len) |i| for (0..3) |j| {
         try getEnergies(T, ctx, runFn, opt, .{ i * 3 + j, 0 + h }, Pg, ep);
@@ -123,37 +102,14 @@ pub fn calculateNumericalGradient(comptime T: type, ctx: DerivativeContext(T), r
 
 /// Computes nuclear Hessians of electronic states using finite differences of energies.
 pub fn calculateNumericalHessian(comptime T: type, ctx: DerivativeContext(T), runFn: anytype, opt: anytype, states: []const u32) anyerror![]Matrix(T) {
-    const generalized = electronic_structure.isGeneralized(opt);
-
-    var hess = try ctx.gpa.alloc(Matrix(T), states.len);
-    errdefer ctx.gpa.free(hess);
-
-    var hess_done: usize = 0;
-
-    errdefer for (0..hess_done) |k| hess[k].deinit(ctx.gpa);
-
-    for (0..states.len) |k| {
-        hess[k] = try Matrix(T).initZero(3 * ctx.sys.atoms.len, 3 * ctx.sys.atoms.len, ctx.gpa);
-
-        hess_done += 1;
-    }
+    const hess = try initMatrices(T, states.len, 3 * ctx.sys.atoms.len, 3 * ctx.sys.atoms.len, ctx.gpa);
+    errdefer freeMatrices(T, hess, ctx.gpa);
 
     const h = @as(T, @floatCast(opt.hessian.?.numeric.step));
 
     if (ctx.log) try printf(ctx.io, "\n", .{});
 
-    const nbf = if (generalized) 2 * ctx.sys.nbf else ctx.sys.nbf;
-
-    var Pg = try Matrix(T).initZero(nbf, nbf, ctx.gpa);
-    defer Pg.deinit(ctx.gpa);
-
-    var max_state: usize = 0;
-
-    for (states) |s| {
-        if (s > max_state) max_state = s;
-    }
-
-    const n = max_state + 1;
+    const n = @as(usize, std.mem.max(u32, states)) + 1;
 
     const energies = try ctx.gpa.alloc(T, 7 * n);
     defer ctx.gpa.free(energies);
@@ -163,16 +119,13 @@ pub fn calculateNumericalHessian(comptime T: type, ctx: DerivativeContext(T), ru
     const epp, const epm = .{ energies[3 * n .. 4 * n], energies[4 * n .. 5 * n] };
     const emp, const emm = .{ energies[5 * n .. 6 * n], energies[6 * n .. 7 * n] };
 
-    var res_ref = try runFn(T, ctx.io, stripSecondaryOptions(opt, .{}), ctx.sys, ctx.Pg, ctx.C_mo, false, ctx.gpa);
+    var res_ref = try runFn(T, ctx.io, electronic_structure.stripSecondaryOptions(opt, .{}), ctx.sys, ctx.Pg, ctx.C_mo, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
 
-    if (res_ref.energy.len <= max_state) {
-        std.log.err("STATE REQUESTED FOR NUMERICAL DERIVATIVE IS NOT AVAILABLE IN THE ELECTRONIC STRUCTURE CALCULATION", .{});
+    if (res_ref.energy.len < n) return stateUnavailable();
 
-        return error.InvalidInput;
-    }
-
-    @memcpy(Pg.data, electronic_structure.getDensity(T, res_ref).data);
+    var Pg = try electronic_structure.getDensity(T, res_ref).clone(ctx.gpa);
+    defer Pg.deinit(ctx.gpa);
 
     @memcpy(er, res_ref.energy[0..er.len]);
 
@@ -216,18 +169,8 @@ pub fn calculateNumericalHessian(comptime T: type, ctx: DerivativeContext(T), ru
 pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn: anytype, opt: anytype, pairs: []const [2]u32) anyerror![]Matrix(T) {
     const generalized = electronic_structure.isGeneralized(opt);
 
-    var nacvs = try ctx.gpa.alloc(Matrix(T), pairs.len);
-    errdefer ctx.gpa.free(nacvs);
-
-    var nacvs_done: usize = 0;
-
-    errdefer for (0..nacvs_done) |k| nacvs[k].deinit(ctx.gpa);
-
-    for (0..pairs.len) |k| {
-        nacvs[k] = try Matrix(T).initZero(ctx.sys.atoms.len, 3, ctx.gpa);
-
-        nacvs_done += 1;
-    }
+    const nacvs = try initMatrices(T, pairs.len, ctx.sys.atoms.len, 3, ctx.gpa);
+    errdefer freeMatrices(T, nacvs, ctx.gpa);
 
     const h = @as(T, @floatCast(opt.nacv.?.numeric.step));
 
@@ -240,12 +183,7 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
 
     if (ctx.log) try printf(ctx.io, "\n", .{});
 
-    const nbf = if (generalized) 2 * ctx.sys.nbf else ctx.sys.nbf;
-
-    var Pg = try Matrix(T).initZero(nbf, nbf, ctx.gpa);
-    defer Pg.deinit(ctx.gpa);
-
-    const modified_opt = stripSecondaryOptions(opt, .{});
+    const modified_opt = electronic_structure.stripSecondaryOptions(opt, .{});
 
     if (comptime electronic_structure.isMultiState(@TypeOf(modified_opt))) {
         const required = @as(u32, @intCast(max_state + 1));
@@ -260,7 +198,8 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
     var res_ref = try runFn(T, ctx.io, modified_opt, ctx.sys, ctx.Pg, ctx.C_mo, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
 
-    @memcpy(Pg.data, electronic_structure.getDensity(T, res_ref).data);
+    var Pg = try electronic_structure.getDensity(T, res_ref).clone(ctx.gpa);
+    defer Pg.deinit(ctx.gpa);
 
     const C_ci_ref = res_ref.C_ci;
 
@@ -272,11 +211,7 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
 
     var dets = try electronic_structure.generateDeterminants(ctx.sys.nel, ctx.sys.nbf, opt, ctx.gpa);
 
-    defer {
-        for (0..dets.items.len) |i| ctx.gpa.free(dets.items[i]);
-
-        dets.deinit(ctx.gpa);
-    }
+    defer freeDeterminants(&dets, ctx.gpa);
 
     for (pairs) |pair| {
         const s2_0 = calculateStateSpin(T, C_ci_ref, pair[0], dets.items);
@@ -328,22 +263,22 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
 
         sys_m.coors[coord_idx] -= h;
 
-        libint.libint_update_coords(sys_m.ptr, sys_m.coors.ptr);
+        sys_m.updateCoords();
 
         defer {
             sys_m.coors[coord_idx] += h;
 
-            libint.libint_update_coords(sys_m.ptr, sys_m.coors.ptr);
+            sys_m.updateCoords();
         }
 
         sys_p.coors[coord_idx] += h;
 
-        libint.libint_update_coords(sys_p.ptr, sys_p.coors.ptr);
+        sys_p.updateCoords();
 
         defer {
             sys_p.coors[coord_idx] -= h;
 
-            libint.libint_update_coords(sys_p.ptr, sys_p.coors.ptr);
+            sys_p.updateCoords();
         }
 
         var res_m = try runFn(T, ctx.io, modified_opt, &sys_m, Pg, C_ref, false, ctx.gpa);
@@ -366,7 +301,8 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
 
         if (!generalized) mo2ms_coef(T, &C_p_ms, C_p);
 
-        alignDisplacedPhases(T, .{ &C_m_ms, &C_p_ms }, C_ref_ms, .{ &res_m.C_ci, &res_p.C_ci }, C_ci_ref, dets.items);
+        alignPhases(T, &C_m_ms, &res_m.C_ci, C_ref_ms, C_ci_ref, dets.items, true, null);
+        alignPhases(T, &C_p_ms, &res_p.C_ci, C_ref_ms, C_ci_ref, dets.items, true, null);
 
         gemm(T, &tmp, S_as, C_p_ms, 1, 0, false, false);
 
@@ -383,10 +319,8 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
 
             const fmt = "NONADIABATIC COUPLING STATES {d}/{d} FOR ATOM {d:02} ({s:2}) IN DIRECTION {s}: {d:20.14}\n";
 
-            const dirs = [_][]const u8{ "'x'", "'y'", "'z'" };
-
             for (pairs, 0..) |pair, p_idx| {
-                try printf(ctx.io, fmt, .{ pair[0], pair[1], i, sym, dirs[j], nacvs[p_idx].at(i, j) });
+                try printf(ctx.io, fmt, .{ pair[0], pair[1], i, sym, axis_labels[j], nacvs[p_idx].at(i, j) });
             }
         }
     };
@@ -394,37 +328,19 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
     return nacvs;
 }
 
-/// Strips secondary calculation blocks and property requests from electronic structure options.
-pub fn stripSecondaryOptions(opt: anytype, preserve: anytype) @TypeOf(opt) {
-    if (@typeInfo(@TypeOf(opt)) == .@"union") {
-        return switch (opt) {
-            inline else => |m, tag| @unionInit(@TypeOf(opt), @tagName(tag), stripSecondaryOptions(m, preserve)),
-        };
-    }
+/// Generates all unique upper-triangular state index pairs for nonadiabatic coupling evaluation.
+pub fn generatePairs(n: usize, gpa: Allocator) ![][2]u32 {
+    const pairs = try gpa.alloc([2]u32, if (n < 2) 0 else n * (n - 1) / 2);
 
-    var clean = opt;
+    var idx: usize = 0;
 
-    inline for (.{ "frequency", "optimize", "response" }) |field| {
-        if (comptime @hasField(@TypeOf(clean), field)) @field(clean, field) = null;
-    }
+    for (0..n) |i| for (i + 1..n) |j| {
+        pairs[idx] = .{ @intCast(i), @intCast(j) };
 
-    inline for (.{ "gradient", "hessian", "nacv" }) |field| {
-        const keep = if (comptime @hasField(@TypeOf(preserve), field)) @field(preserve, field) else false;
+        idx += 1;
+    };
 
-        if (!keep and comptime @hasField(@TypeOf(clean), field)) @field(clean, field) = null;
-    }
-
-    inline for (.{ "lowdin", "mayer", "mulliken", "wiberg" }) |pop| {
-        if (comptime @hasField(@TypeOf(clean), pop)) @field(clean, pop) = false;
-    }
-
-    if (comptime @hasField(@TypeOf(clean), "write")) clean.write = .{};
-
-    if (comptime @hasField(@TypeOf(clean), "hartree_fock")) {
-        clean.hartree_fock = stripSecondaryOptions(clean.hartree_fock, .{});
-    }
-
-    return clean;
+    return pairs;
 }
 
 /// Accumulates nonadiabatic coupling vector elements by contracting determinant overlaps with CI coefficients.
@@ -433,9 +349,6 @@ fn accumulateNacv(comptime T: type, couplings: []T, S_MS: Matrix(T), C_ci: [2]Ma
 
     var M = try Matrix(T).init(nel, nel, gpa);
     defer M.deinit(gpa);
-
-    const ipiv = try gpa.alloc(i32, nel);
-    defer gpa.free(ipiv);
 
     @memset(couplings, 0);
 
@@ -461,7 +374,7 @@ fn accumulateNacv(comptime T: type, couplings: []T, S_MS: Matrix(T), C_ci: [2]Ma
             M.ptr(r, c).* = S_MS.at(dets[a][r], dets[b][c]);
         };
 
-        const d = try det(T, &M, ipiv);
+        const d = det(T, &M);
 
         for (pairs, 0..) |pair, p_idx| {
             const C_0011 = C_ci[0].at(a, pair[0]) * C_ci[1].at(b, pair[1]);
@@ -474,54 +387,11 @@ fn accumulateNacv(comptime T: type, couplings: []T, S_MS: Matrix(T), C_ci: [2]Ma
     };
 }
 
-/// Aligns spin-orbital and CI state phase signs across displaced geometries.
-fn alignDisplacedPhases(comptime T: type, C_ms: [2]*Matrix(T), C_ref: Matrix(T), C_ci: [2]*Matrix(T), C_ci_ref: Matrix(T), dets: []const []const usize) void {
-    const nsp = C_ref.nrow();
-
-    for (0..2) |idx| {
-        for (0..nsp) |p| {
-            var d: T = 0;
-
-            for (0..nsp) |mu| {
-                d += C_ms[idx].at(mu, p) * C_ref.at(mu, p);
-            }
-
-            if (d < 0) {
-                for (0..nsp) |mu| {
-                    C_ms[idx].ptr(mu, p).* = -C_ms[idx].at(mu, p);
-                }
-
-                for (0..dets.len) |a| {
-                    if (std.mem.indexOfScalar(usize, dets[a], p) != null) {
-                        for (0..C_ci[idx].ncol()) |k| {
-                            C_ci[idx].ptr(a, k).* = -C_ci[idx].at(a, k);
-                        }
-                    }
-                }
-            }
-        }
-
-        for (0..C_ci_ref.ncol()) |k| {
-            var state_dot: T = 0;
-
-            for (0..C_ci_ref.nrow()) |r| {
-                state_dot += C_ci[idx].at(r, k) * C_ci_ref.at(r, k);
-            }
-
-            if (state_dot < 0) {
-                for (0..C_ci[idx].nrow()) |r| {
-                    C_ci[idx].ptr(r, k).* = -C_ci[idx].at(r, k);
-                }
-            }
-        }
-    }
-}
-
 /// Evaluates electronic state energies for a perturbed molecular geometry.
 fn getEnergies(comptime T: type, ctx: DerivativeContext(T), runFn: anytype, opt: anytype, perts: anytype, Pg: ?Matrix(T), out: []T) !void {
     std.debug.assert(@typeInfo(@TypeOf(perts)).@"struct".field_names.len % 2 == 0);
 
-    const modified_opt, const sys = .{ stripSecondaryOptions(opt, .{}), ctx.sys };
+    const modified_opt, const sys = .{ electronic_structure.stripSecondaryOptions(opt, .{}), ctx.sys };
 
     var original_coors: [@typeInfo(@TypeOf(perts)).@"struct".field_names.len / 2]T = undefined;
 
@@ -530,66 +400,54 @@ fn getEnergies(comptime T: type, ctx: DerivativeContext(T), runFn: anytype, opt:
         sys.coors[perts[idx * 2]] += perts[idx * 2 + 1];
     }
 
-    libint.libint_update_coords(sys.ptr, sys.coors.ptr);
+    sys.updateCoords();
 
     defer {
         inline for (0..@typeInfo(@TypeOf(perts)).@"struct".field_names.len / 2) |idx| {
             sys.coors[perts[idx * 2 + 0]] = original_coors[idx];
         }
 
-        libint.libint_update_coords(sys.ptr, sys.coors.ptr);
+        sys.updateCoords();
     }
 
     var res = try runFn(T, ctx.io, modified_opt, sys, Pg, ctx.C_mo, false, ctx.gpa);
     defer res.deinit(ctx.gpa);
 
-    if (res.energy.len <= out.len - 1) {
-        const msg = "STATE REQUESTED FOR NUMERICAL DERIVATIVE IS NOT AVAILABLE IN THE ELECTRONIC STRUCTURE CALCULATION";
-
-        std.log.err(msg, .{});
-
-        return error.InvalidInput;
-    }
+    if (res.energy.len < out.len) return stateUnavailable();
 
     @memcpy(out, res.energy[0..out.len]);
 }
 
-/// Prints numerical nuclear gradient components for single-state or multi-state calculations.
+/// Prints numerical nuclear gradient components, labelled with the electronic state for multi-state methods.
 fn logGradient(comptime T: type, io: std.Io, opt: anytype, atoms: []const i32, s: u32, i: usize, j: usize, val: T) !void {
-    const sym = try getSymbol(atoms[i]);
+    var buf: [32]u8 = undefined;
 
-    const dirs = &[_][]const u8{ "'x'", "'y'", "'z'" };
+    const state, const sym = .{ try stateLabel(opt, s, &buf), try getSymbol(atoms[i]) };
 
-    if (comptime electronic_structure.isMultiState(@TypeOf(opt))) {
-        const fmt = "NUCLEAR GRADIENT STATE {d} FOR ATOM {d:02} ({s:2}) IN DIRECTION {s}: {d:20.14}\n";
-
-        try printf(io, fmt, .{ s, i, sym, dirs[j], val });
-    }
-
-    if (!comptime electronic_structure.isMultiState(@TypeOf(opt))) {
-        const fmt = "NUCLEAR GRADIENT FOR ATOM {d:02} ({s:2}) IN DIRECTION {s}: {d:20.14}\n";
-
-        try printf(io, fmt, .{ i, sym, dirs[j], val });
-    }
+    try printf(io, "NUCLEAR GRADIENT{s} FOR ATOM {d:02} ({s:2}) IN DIRECTION {s}: {d:20.14}\n", .{ state, i, sym, axis_labels[j], val });
 }
 
-/// Prints numerical nuclear Hessian components for single-state or multi-state calculations.
+/// Prints numerical nuclear Hessian components, labelled with the electronic state for multi-state methods.
 fn logHessian(comptime T: type, io: std.Io, opt: anytype, atoms: []const i32, s: u32, a: usize, b: usize, val: T) !void {
-    const at_a, const at_b = .{ a / 3, b / 3 };
+    var buf: [32]u8 = undefined;
 
-    const sym_a, const sym_b = .{ try getSymbol(atoms[at_a]), try getSymbol(atoms[at_b]) };
+    const state, const sym_a, const sym_b = .{ try stateLabel(opt, s, &buf), try getSymbol(atoms[a / 3]), try getSymbol(atoms[b / 3]) };
 
-    const dirs = &[_][]const u8{ "'x'", "'y'", "'z'" };
+    const fmt = "NUCLEAR HESSIAN{s} FOR ATOM {d:02} ({s:2}) DIR {s} AND ATOM {d:02} ({s:2}) DIR {s}: {d:20.14}\n";
 
-    if (comptime electronic_structure.isMultiState(@TypeOf(opt))) {
-        const fmt = "NUCLEAR HESSIAN STATE {d} FOR ATOM {d:02} ({s:2}) DIR {s} AND ATOM {d:02} ({s:2}) DIR {s}: {d:20.14}\n";
+    try printf(io, fmt, .{ state, a / 3, sym_a, axis_labels[a % 3], b / 3, sym_b, axis_labels[b % 3], val });
+}
 
-        try printf(io, fmt, .{ s, at_a, sym_a, dirs[a % 3], at_b, sym_b, dirs[b % 3], val });
-    }
+/// Formats the " STATE s" label of multi-state methods into buf, returning an empty label for single-state methods.
+fn stateLabel(opt: anytype, s: u32, buf: []u8) ![]const u8 {
+    if (comptime !electronic_structure.isMultiState(@TypeOf(opt))) return "";
 
-    if (!comptime electronic_structure.isMultiState(@TypeOf(opt))) {
-        const fmt = "NUCLEAR HESSIAN FOR ATOM {d:02} ({s:2}) DIR {s} AND ATOM {d:02} ({s:2}) DIR {s}: {d:20.14}\n";
+    return try std.fmt.bufPrint(buf, " STATE {d}", .{s});
+}
 
-        try printf(io, fmt, .{ at_a, sym_a, dirs[a % 3], at_b, sym_b, dirs[b % 3], val });
-    }
+/// Logs and returns the error raised when a requested electronic state is missing from a displaced calculation.
+fn stateUnavailable() error{InvalidInput} {
+    std.log.err("STATE REQUESTED FOR NUMERICAL DERIVATIVE IS NOT AVAILABLE IN THE ELECTRONIC STRUCTURE CALCULATION", .{});
+
+    return error.InvalidInput;
 }

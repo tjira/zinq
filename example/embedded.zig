@@ -1,5 +1,8 @@
+//! Embeds the bundled Gaussian 94 basis set files into the executable as a compile-time name-to-content map.
+
 const std = @import("std");
 
+/// File stems of the bundled basis sets under example/basis, also used as their builtin names.
 const basis_names = [_][]const u8{
     "3-21g",
     "6-21g",
@@ -63,8 +66,10 @@ const basis_names = [_][]const u8{
     "sto-6g",
 };
 
+/// Maps builtin basis set names to the embedded contents of their Gaussian 94 files.
 pub const bases = std.StaticStringMap([]const u8).initComptime(buildBases());
 
+/// Builds the comptime key-value list of basis names and their embedded file contents.
 fn buildBases() [basis_names.len]struct { []const u8, []const u8 } {
     var result: [basis_names.len]struct { []const u8, []const u8 } = undefined;
 

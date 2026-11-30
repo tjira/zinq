@@ -15,6 +15,7 @@ const gemv = @import("linear_algebra.zig").gemv;
 const geru = @import("linear_algebra.zig").geru;
 const spectralMatrix = @import("linear_algebra.zig").spectralMatrix;
 const syevd = @import("linear_algebra.zig").syevd;
+const truncatedInvSqrt = @import("linear_algebra.zig").truncatedInvSqrt;
 
 /// Configuration flags selecting memory allocation for density fitting workspace buffers.
 pub const RiFlags = struct {
@@ -42,7 +43,7 @@ pub fn MetricDecomposition(comptime T: type) type {
             var U = try Matrix(T).init(naux, naux, gpa);
             errdefer U.deinit(gpa);
 
-            var J_inv_half = try Matrix(T).initZero(naux, naux, gpa);
+            var J_inv_half = try Matrix(T).init(naux, naux, gpa);
             errdefer J_inv_half.deinit(gpa);
 
             try syevd(T, &W, &U, J);
@@ -60,6 +61,11 @@ pub fn MetricDecomposition(comptime T: type) type {
             self.W.deinit(gpa);
         }
     };
+}
+
+/// Holds 3-center density fitting integrals and their nuclear derivative tensor.
+pub fn FittingDeriv(comptime T: type) type {
+    return struct { B: Tensor(T, 3), dB: Tensor(T, 3) };
 }
 
 /// Scratch memory buffers and decomposed metric for density fitting derivative evaluation.
@@ -435,55 +441,26 @@ pub fn RiWorkspace(comptime T: type) type {
 
                 gemm(T, &Z, w_mo, w_mo, z_factor, 1.0, true, false);
 
-                var D_exc = try Matrix(T).initZero(nbf_sq, naux, gpa);
+                var D_exc = try Matrix(T).init(nbf_sq, naux, gpa);
                 defer D_exc.deinit(gpa);
 
                 const y_factor: T = if (P.shape[0] != nbf) exch_factor else 4.0 * exch_factor;
 
-                var T_i = try Matrix(T).initZero(nbf, naux, gpa);
-                defer T_i.deinit(gpa);
+                var T_all = try Matrix(T).init(nocc, nbf * naux, gpa);
+                defer T_all.deinit(gpa);
 
-                if (P.shape[0] == nbf) {
-                    for (0..nocc) |i| {
-                        const B_i = B_mo_mat.sliceRows(i * nocc, nocc);
+                var D_flat = D_exc.reshape(nbf, nbf * naux);
 
-                        gemm(T, &T_i, self.C_occ.?, B_i, 1, 0, false, false);
-
-                        for (0..nbf) |mu| {
-                            const c_val = y_factor * self.C_occ.?.at(mu, i);
-
-                            for (0..nbf) |nu| for (0..naux) |Q| {
-                                D_exc.ptr(mu * nbf + nu, Q).* += c_val * T_i.at(nu, Q);
-                            };
-                        }
-                    }
-                }
-
-                if (P.shape[0] != nbf) {
-                    var T_b_i = try Matrix(T).initZero(nbf, naux, gpa);
-                    defer T_b_i.deinit(gpa);
-
-                    const C_occ_alpha = self.C_occ.?.sliceRows(0, nbf);
-
-                    const C_occ_beta = self.C_occ.?.sliceRows(nbf, nbf);
+                for (0..self.C_occ.?.nrow() / nbf) |sigma| {
+                    const C_sigma = self.C_occ.?.sliceRows(sigma * nbf, nbf);
 
                     for (0..nocc) |i| {
-                        const B_i = B_mo_mat.sliceRows(i * nocc, nocc);
+                        var T_i = T_all.rowMatrix(i, nbf, naux);
 
-                        gemm(T, &T_i, C_occ_alpha, B_i, 1, 0, false, false);
-
-                        gemm(T, &T_b_i, C_occ_beta, B_i, 1, 0, false, false);
-
-                        for (0..nbf) |mu| {
-                            const ca_val = y_factor * C_occ_alpha.at(mu, i);
-
-                            const cb_val = y_factor * C_occ_beta.at(mu, i);
-
-                            for (0..nbf) |nu| for (0..naux) |Q| {
-                                D_exc.ptr(mu * nbf + nu, Q).* += ca_val * T_i.at(nu, Q) + cb_val * T_b_i.at(nu, Q);
-                            };
-                        }
+                        gemm(T, &T_i, C_sigma, B_mo_mat.sliceRows(i * nocc, nocc), 1, 0, false, false);
                     }
+
+                    gemm(T, &D_flat, C_sigma, T_all, y_factor, if (sigma == 0) 0 else 1, false, false);
                 }
 
                 gemm(T, &Y, D_exc, J_inv_half, -1.0, 1.0, false, false);
@@ -663,11 +640,3 @@ fn metricCutoff(comptime T: type, W: Vector(T)) T {
     return @max(1e-14, 1e-10 * w_max);
 }
 
-/// Returns the scalar map w -> 1/sqrt(w) for w above the cutoff and zero otherwise, discarding linearly dependent metric directions.
-fn truncatedInvSqrt(comptime T: type) fn (T, T) T {
-    return struct {
-        fn f(w: T, cutoff: T) T {
-            return if (w > cutoff) 1 / @sqrt(w) else 0;
-        }
-    }.f;
-}

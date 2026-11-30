@@ -1,8 +1,16 @@
 //! Interface to libxc for evaluating LDA, GGA, and meta-GGA exchange-correlation functionals.
 
+const std = @import("std");
+
 const libxc = @import("cimport.zig").libxc;
 
 const primType = @import("value.zig").primType;
+
+/// Number of grid points passed to libxc per batch.
+const xc_chunk = 512;
+
+/// Length of the scratch slice required by evaluateXCFunctional for one batch of energies and potentials.
+pub const xc_scratch_len = 10 * xc_chunk;
 
 /// Holds input variables (density, gradient, kinetic energy density) for exchange-correlation evaluation.
 pub fn XCInput(comptime T: type) type {
@@ -46,16 +54,18 @@ pub const Rung = enum {
 };
 
 /// Evaluates one functional in batches and accumulates its energy density and potential derivatives into the outputs.
-pub fn evaluateXCFunctional(comptime T: type, out: XCOutput(T), func: libxc.xc_func_type, polarized: bool, inp: XCInput(T)) void {
+pub fn evaluateXCFunctional(comptime T: type, out: XCOutput(T), func: libxc.xc_func_type, polarized: bool, inp: XCInput(T), scratch: []T) void {
     if (primType(T) != f64) @compileError("FUNCTIONAL EVALUATION NOW ONLY SUPPORTS F64 NUMBERS");
-
-    const CHUNK = 512;
 
     const ns: usize, const nsig: usize, const rung = .{ if (polarized) 2 else 1, if (polarized) 3 else 1, Rung.of(func) };
 
-    var e_buf: [CHUNK]T, var r_buf: [2 * CHUNK]T, var s_buf: [3 * CHUNK]T = .{ undefined, undefined, undefined };
+    std.debug.assert(scratch.len >= xc_scratch_len);
 
-    var t_buf: [2 * CHUNK]T, var l_buf: [2 * CHUNK]T = .{ undefined, undefined };
+    const CHUNK = xc_chunk;
+
+    const e_buf, const r_buf, const s_buf = .{ scratch[0..CHUNK], scratch[CHUNK .. 3 * CHUNK], scratch[3 * CHUNK .. 6 * CHUNK] };
+
+    const t_buf, const l_buf = .{ scratch[6 * CHUNK .. 8 * CHUNK], scratch[8 * CHUNK .. 10 * CHUNK] };
 
     var i: usize = 0;
 

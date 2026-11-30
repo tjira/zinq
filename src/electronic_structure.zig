@@ -16,7 +16,6 @@ const DerivativeContext = @import("nuclear_derivative.zig").DerivativeContext;
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 
-const bfgs = @import("molecular_optimization.zig").bfgs;
 const calculateHarmonicFrequencies = @import("frequency_analysis.zig").calculateHarmonicFrequencies;
 const calculateNumericalGradient = @import("nuclear_derivative.zig").calculateNumericalGradient;
 const calculateNumericalHessian = @import("nuclear_derivative.zig").calculateNumericalHessian;
@@ -26,11 +25,11 @@ const exportCubes = @import("cube.zig").exportCubes;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 const generateCasDets = @import("determinant.zig").generateCasDets;
 const generateDets = @import("determinant.zig").generateDets;
+const optimizeGeometry = @import("molecular_optimization.zig").optimizeGeometry;
 const printGeometry = @import("read_write.zig").printGeometry;
 const printHarmonicFrequencies = @import("frequency_analysis.zig").printHarmonicFrequencies;
 const printThermochemistry = @import("frequency_analysis.zig").printThermochemistry;
 const printf = @import("read_write.zig").printf;
-const steepestDescent = @import("molecular_optimization.zig").steepestDescent;
 const suffixPath = @import("read_write.zig").suffixPath;
 const writeMatrix = @import("read_write.zig").writeMatrix;
 const writeXyzFile = @import("read_write.zig").writeXyzFile;
@@ -50,14 +49,6 @@ pub const SystemParams = struct {
     multiplicity: u32,
     system: []const u8,
 };
-
-/// Strips pointer indirection from a result type to access its fields.
-fn Deref(comptime R: type) type {
-    return switch (@typeInfo(R)) {
-        .pointer => |p| p.child,
-        else => R,
-    };
-}
 
 /// Generates electronic Slater determinants for complete active space or truncated CI excitation spaces.
 pub fn generateDeterminants(nel: usize, nbf: usize, opt: anytype, gpa: Allocator) !std.ArrayList([]const usize) {
@@ -186,10 +177,6 @@ pub fn isPostScf(comptime Opt: type) bool {
 
 /// Runs an electronic structure method on a molecular system specified by file paths and basis set.
 pub fn run(comptime T: type, io: std.Io, opt: anytype, log: bool, gpa: Allocator) !getMethod(@TypeOf(opt)).Result(T) {
-    try validation.checkInvalidInput(opt);
-
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
-
     const params = getSystemParams(opt);
 
     var sys = try MolecularSystem(T).init(io, params.system, params.basis, params.charge, params.multiplicity, gpa);
@@ -213,11 +200,8 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: anytype, sys: anytype, P
     var final_Pg: ?Matrix(T) = null;
     defer if (final_Pg) |*p| p.deinit(gpa);
 
-    if (opt.optimize) |o| {
-        switch (o) {
-            .steepest_descent => final_Pg = try steepestDescent(T, io, runFromSystem, opt, sys, Pg, log, gpa),
-            .bfgs => final_Pg = try bfgs(T, io, runFromSystem, opt, sys, Pg, log, gpa),
-        }
+    if (opt.optimize != null) {
+        final_Pg = try optimizeGeometry(T, io, runFromSystem, opt, sys, Pg, log, gpa);
 
         if (log) {
             try printGeometry(T, io, sys.atoms, sys.coors, "OPTIMIZED MOLECULAR GEOMETRY (Å)");
@@ -249,9 +233,44 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: anytype, sys: anytype, P
     return result;
 }
 
+/// Strips secondary calculation blocks and property requests from electronic structure options.
+pub fn stripSecondaryOptions(opt: anytype, preserve: anytype) @TypeOf(opt) {
+    if (@typeInfo(@TypeOf(opt)) == .@"union") {
+        return switch (opt) {
+            inline else => |m, tag| @unionInit(@TypeOf(opt), @tagName(tag), stripSecondaryOptions(m, preserve)),
+        };
+    }
+
+    var clean = opt;
+
+    inline for (.{ "frequency", "optimize", "response" }) |field| {
+        if (comptime @hasField(@TypeOf(clean), field)) @field(clean, field) = null;
+    }
+
+    inline for (.{ "gradient", "hessian", "nacv" }) |field| {
+        const keep = if (comptime @hasField(@TypeOf(preserve), field)) @field(preserve, field) else false;
+
+        if (!keep and comptime @hasField(@TypeOf(clean), field)) @field(clean, field) = null;
+    }
+
+    inline for (.{ "lowdin", "mayer", "mulliken", "wiberg" }) |pop| {
+        if (comptime @hasField(@TypeOf(clean), pop)) @field(clean, pop) = false;
+    }
+
+    if (comptime @hasField(@TypeOf(clean), "write")) clean.write = .{};
+
+    if (comptime @hasField(@TypeOf(clean), "hartree_fock")) {
+        clean.hartree_fock = stripSecondaryOptions(clean.hartree_fock, .{});
+    }
+
+    return clean;
+}
+
 /// Evaluates baseline Hartree-Fock molecular orbitals and density matrices for correlated methods.
 fn computeHfReference(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSystem(T), Pg: ?Matrix(T), log: bool, gpa: Allocator) !hartree_fock.Result(T) {
     var hf_opt = opt.hartree_fock;
+
+    hf_opt.optimize, hf_opt.hessian, hf_opt.frequency, hf_opt.write.hessian = .{ null, null, null, null };
 
     if (opt.gradient) |g| if (g == .analytic) {
         hf_opt.gradient = .{ .analytic = .{} };
@@ -268,6 +287,14 @@ fn computeHfReference(comptime T: type, io: std.Io, opt: anytype, sys: *Molecula
     cblas.openblas_set_num_threads(@intCast(opt.nthreads));
 
     return hfres;
+}
+
+/// Strips pointer indirection from a result type to access its fields.
+fn Deref(comptime R: type) type {
+    return switch (@typeInfo(R)) {
+        .pointer => |p| p.child,
+        else => R,
+    };
 }
 
 /// Evaluates analytic or finite-difference nuclear gradients and prints coordinate components.

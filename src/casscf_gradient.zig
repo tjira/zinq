@@ -8,12 +8,11 @@ const CasState = @import("casscf_orbital.zig").CasState;
 const DualMatrix = @import("dual.zig").DualMatrix;
 const DualTensor = @import("dual.zig").DualTensor;
 const FittingDerivativeWorkspace = @import("density_fitting.zig").FittingDerivativeWorkspace;
-const FittingDeriv = @import("casscf_orbital.zig").FittingDeriv;
+const FittingDeriv = @import("density_fitting.zig").FittingDeriv;
 const GeneralizedFockRiWorkspace = @import("casscf_orbital.zig").GeneralizedFockRiWorkspace;
 const TwoElectron = @import("casscf_orbital.zig").TwoElectron;
 const HartreeFockResult = @import("hartree_fock.zig").Result;
 const Matrix = @import("tensor.zig").Matrix;
-const NonRelaxedOrbitalWorkspace = @import("orbital_response.zig").NonRelaxedOrbitalWorkspace;
 const Tensor = @import("tensor.zig").Tensor;
 
 const ao2mo_1e = @import("integral_transform.zig").ao2mo_1e;
@@ -26,27 +25,60 @@ const buildGeneralizedFockDerivRi = @import("casscf_orbital.zig").buildGeneraliz
 const buildNonRedundantPairs = @import("casscf_orbital.zig").buildNonRedundantPairs;
 const buildOrbitalHessian = @import("casscf_orbital.zig").buildOrbitalHessian;
 const buildStateAveragedActRdm = @import("reduced_density_matrix.zig").buildStateAveragedActRdm;
+const freeMatrices = @import("tensor.zig").freeMatrices;
+const gemm = @import("linear_algebra.zig").gemm;
 const getrf = @import("linear_algebra.zig").getrf;
 const getrs = @import("linear_algebra.zig").getrs;
+const initMatrices = @import("tensor.zig").initMatrices;
 const scatterSpatialToSpin = @import("integral_transform.zig").scatterSpatialToSpin;
 const scatterSpatialToSpin1e = @import("integral_transform.zig").scatterSpatialToSpin1e;
 const slater = @import("slater_condon.zig").slater;
+
+/// Scratch memory buffers for evaluating non-relaxed perturbed molecular orbital coefficients.
+fn NonRelaxedOrbitalWorkspace(comptime T: type) type {
+    return struct {
+        temp: Matrix(T),
+        S_mo: Matrix(T),
+
+        /// Allocates intermediate scratch matrices for non-relaxed orbital coefficient evaluation.
+        pub fn init(nbf: usize, nmo: usize, gpa: Allocator) !@This() {
+            var temp = try Matrix(T).init(nbf, nmo, gpa);
+            errdefer temp.deinit(gpa);
+
+            var S_mo = try Matrix(T).init(nmo, nmo, gpa);
+            errdefer S_mo.deinit(gpa);
+
+            return .{ .temp = temp, .S_mo = S_mo };
+        }
+
+        /// Deallocates intermediate scratch matrices.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            self.S_mo.deinit(gpa);
+            self.temp.deinit(gpa);
+        }
+
+        /// Evaluates non-relaxed perturbed coefficients dC = -0.5 * C * (C^T * dS * C).
+        pub fn evaluate(self: *@This(), dC: *Matrix(T), C: Matrix(T), dS_ao: Matrix(T)) void {
+            gemm(T, &self.temp, dS_ao, C, 1, 0, false, false);
+
+            gemm(T, &self.S_mo, C, self.temp, 1, 0, true, false);
+
+            gemm(T, dC, C, self.S_mo, -0.5, 0, false, false);
+        }
+    };
+}
 
 /// Computes analytic nuclear gradients of CASSCF state energies using dual number differentiation and CP-MCSCF response.
 pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C: Matrix(T), C_ci: Matrix(T), cas: CasState(T), states: []const u32, gpa: Allocator) ![]Matrix(T) {
     const dets, const weights, const space = .{ cas.dets, cas.weights, cas.space };
 
-    var grads = try gpa.alloc(Matrix(T), states.len);
-    errdefer gpa.free(grads);
+    const grads = try initMatrices(T, states.len, hfres.ints.sys.atoms.len, 3, gpa);
+    errdefer freeMatrices(T, grads, gpa);
 
-    var grads_done: usize = 0;
-    errdefer for (0..grads_done) |k| grads[k].deinit(gpa);
+    var grad_nuc = try hfres.ints.sys.nuclearRepulsionGradient(gpa);
+    defer grad_nuc.deinit(gpa);
 
-    for (0..states.len) |idx| {
-        grads[idx] = try hfres.ints.sys.nuclearRepulsionGradient(gpa);
-
-        grads_done += 1;
-    }
+    for (grads) |g| @memcpy(g.data, grad_nuc.data);
 
     const natoms, const nocc = .{ hfres.ints.sys.atoms.len, space.nocc() };
 

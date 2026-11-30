@@ -9,12 +9,15 @@ const RandomDistribution = @import("tensor.zig").RandomDistribution;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 const Tensor = @import("tensor.zig").Tensor;
 
+const fillDistribution = @import("random.zig").fillDistribution;
 const primType = @import("value.zig").primType;
 const printf = @import("read_write.zig").printf;
 const printTensor = @import("read_write.zig").printTensor;
 const readTensor = @import("read_write.zig").readTensor;
 const readTensorRank = @import("read_write.zig").readTensorRank;
-const seededPrng = @import("tensor.zig").seededPrng;
+const resolveSeed = @import("random.zig").resolveSeed;
+const sampleDistribution = @import("random.zig").sampleDistribution;
+const seededPrng = @import("random.zig").seededPrng;
 const writeTensor = @import("read_write.zig").writeTensor;
 
 /// Configuration parameters for loading, executing, and saving discrete Fourier transforms.
@@ -24,6 +27,13 @@ pub const Options = struct {
     log: FftLog = .{},
     tensor: TensorSource,
     write: FftWrite = .{},
+};
+
+/// Parameters for pseudorandom tensor sampling across arbitrary multi-dimensional shapes.
+pub const RandomOptions = struct {
+    distribution: RandomDistribution = .{ .normal = .{} },
+    seed: u64 = 0,
+    shape: []const usize,
 };
 
 /// Discrete Fourier transform direction specifier for forward or backward transformation.
@@ -40,13 +50,6 @@ pub const FftLog = struct {
 /// Destination paths for persisting computed Fourier transformed tensors to disk.
 pub const FftWrite = struct {
     tensor: ?[]const u8 = null,
-};
-
-/// Parameters for pseudorandom tensor sampling across arbitrary multi-dimensional shapes.
-pub const RandomOptions = struct {
-    distribution: RandomDistribution = .{ .normal = .{} },
-    seed: u64 = 0,
-    shape: []const usize,
 };
 
 /// Input data source for loading multi-dimensional arrays from disk or procedural generation.
@@ -231,36 +234,15 @@ fn randomComplexTensor(comptime T: type, comptime N: usize, io: std.Io, opt: Ran
     var A = try Tensor(Complex(primType(T)), N).init(shape, gpa);
     errdefer A.deinit(gpa);
 
-    const now = std.Io.Timestamp.now(io, .real);
+    var rng = seededPrng(resolveSeed(io, opt.seed));
 
-    const seed = if (opt.seed == 0) @as(u64, @truncate(@as(u96, @bitCast(now.nanoseconds)))) else opt.seed;
+    const U, const random = .{ primType(T), rng.random() };
 
-    var rng = seededPrng(seed);
+    if (complex) fillDistribution(U, random, opt.distribution, std.mem.bytesAsSlice(U, std.mem.sliceAsBytes(A.data)));
 
-    const random = rng.random();
-
-    switch (opt.distribution) {
-        .normal => |norm_opt| {
-            for (0..A.data.len) |i| {
-                const re = norm_opt.mean + norm_opt.std * random.floatNorm(primType(T));
-
-                const im = if (complex) norm_opt.mean + norm_opt.std * random.floatNorm(primType(T)) else 0;
-
-                A.data[i] = Complex(primType(T)).init(re, im);
-            }
-        },
-        .uniform => |unif_opt| {
-            const diff = unif_opt.max - unif_opt.min;
-
-            for (0..A.data.len) |i| {
-                const re = unif_opt.min + diff * random.float(primType(T));
-
-                const im = if (complex) unif_opt.min + diff * random.float(primType(T)) else 0;
-
-                A.data[i] = Complex(primType(T)).init(re, im);
-            }
-        },
-    }
+    if (!complex) for (A.data) |*x| {
+        x.* = Complex(U).init(sampleDistribution(U, random, opt.distribution), 0);
+    };
 
     return A;
 }

@@ -33,7 +33,7 @@ pub fn Expression(comptime T: type) type {
             return exprtk.exprtk_evaluate_d0(self.ptr, vars.ptr, time);
         }
 
-        /// Evaluates the first derivative of the function with respect to the variable at index idx.
+        /// Evaluates the first derivative with respect to variable idx (or time when idx equals ndim) by ExprTk numerical differentiation.
         pub fn evaluate_d1(self: @This(), vars: []const T, time: T, idx: usize) T {
             std.debug.assert(vars.len == self.ndim());
 

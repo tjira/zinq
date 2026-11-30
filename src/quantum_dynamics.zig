@@ -10,7 +10,7 @@ const quantum_observables = @import("quantum_observables.zig");
 const split_operator = @import("split_operator.zig");
 
 const FluxAnalysis = @import("flux_analysis.zig").FluxAnalysis;
-const Grid = @import("wavepacket.zig").Grid;
+const Grid = @import("spatial_grid.zig").Grid;
 const Hamiltonian = @import("wavepacket.zig").Hamiltonian;
 const InitialConditions = @import("wavepacket.zig").InitialConditions;
 const Matrix = @import("tensor.zig").Matrix;
@@ -27,13 +27,10 @@ const writeMatrixHjoin = @import("read_write.zig").writeMatrixHjoin;
 const writeMatrixGrid = @import("read_write.zig").writeMatrixGrid;
 
 pub const estimateMaxJ = partial_wave.estimateMaxJ;
-pub const injectAngularFname = partial_wave.injectAngularFname;
 pub const Observables = quantum_observables.Observables;
 pub const PartialWaveContext = partial_wave.PartialWaveContext;
 pub const PartialWaveOptions = partial_wave.PartialWaveOptions;
-pub const PartialWaveWrite = partial_wave.PartialWaveWrite;
 pub const Propagator = split_operator.SplitOperator;
-pub const SplitOperator = split_operator.SplitOperator;
 
 /// Configuration options for split-operator quantum dynamics wavepacket propagation on a grid.
 pub const Options = struct {
@@ -55,14 +52,6 @@ pub const Options = struct {
     write: Write = .{},
 };
 
-/// Negative imaginary potential parameters for absorbing outgoing boundary wavepackets.
-const AbsorbingPotential = struct {
-    bounds: []const [2]f64,
-    exponent: f64 = 0.001,
-    stop_norm: ?f64 = null,
-    track_population: bool = false,
-};
-
 /// Quantum flux analysis settings for computing energy-resolved transmission cross sections.
 const FluxAnalysisOptions = struct {
     asymptotic_offset: f64 = 0,
@@ -74,11 +63,6 @@ const FluxAnalysisOptions = struct {
     write: FluxAnalysisWrite = .{},
 };
 
-/// Output file paths for recording reaction flux cross sections.
-const FluxAnalysisWrite = struct {
-    cross_section: ?[]const u8 = null,
-};
-
 /// Coordinate grid bounds and point discretization for wavefunction representation.
 const GridOptions = struct {
     bounds: []const [2]f64,
@@ -86,42 +70,11 @@ const GridOptions = struct {
     npoint: u32,
 };
 
-/// Settings for imaginary time propagation to find the lowest energy eigenstates.
-const Imaginary = struct {
-    nstate: u32 = 1,
-};
-
-/// Memory caching toggles for grid coordinates, potential surfaces, and propagators.
-const Memory = struct {
-    grid: bool = true,
-    potential: bool = true,
-    propagator: bool = true,
-};
-
 /// Spectral analysis parameters for Fourier transforming wavefunction autocorrelation functions.
 const SpectrumOptions = struct {
     padding: u32 = 0,
     threshold: f64 = 1e-6,
     write: SpectrumWrite = .{},
-};
-
-/// Output file paths for recording autocorrelation functions and absorption spectra.
-const SpectrumWrite = struct {
-    acf: ?[]const u8 = null,
-    spectrum: ?[]const u8 = null,
-};
-
-/// File paths for exporting time-dependent wavefunctions and expectation values to disk.
-const Write = struct {
-    acf: ?[]const u8 = null,
-    kinetic_energy: ?[]const u8 = null,
-    momentum: ?[]const u8 = null,
-    norm: ?[]const u8 = null,
-    population: ?[]const u8 = null,
-    position: ?[]const u8 = null,
-    potential_energy: ?[]const u8 = null,
-    total_energy: ?[]const u8 = null,
-    wavefunction: ?[]const u8 = null,
 };
 
 /// Stores accumulated quantum observables and cross sections from wavepacket propagation.
@@ -145,6 +98,50 @@ pub fn Result(comptime T: type) type {
         }
     };
 }
+
+/// Negative imaginary potential parameters for absorbing outgoing boundary wavepackets.
+const AbsorbingPotential = struct {
+    bounds: []const [2]f64,
+    exponent: f64 = 0.001,
+    stop_norm: ?f64 = null,
+    track_population: bool = false,
+};
+
+/// Output file paths for recording reaction flux cross sections.
+const FluxAnalysisWrite = struct {
+    cross_section: ?[]const u8 = null,
+};
+
+/// Settings for imaginary time propagation to find the lowest energy eigenstates.
+const Imaginary = struct {
+    nstate: u32 = 1,
+};
+
+/// Memory caching toggles for grid coordinates, potential surfaces, and propagators.
+const Memory = struct {
+    grid: bool = true,
+    potential: bool = true,
+    propagator: bool = true,
+};
+
+/// Output file paths for recording autocorrelation functions and absorption spectra.
+const SpectrumWrite = struct {
+    acf: ?[]const u8 = null,
+    spectrum: ?[]const u8 = null,
+};
+
+/// File paths for exporting time-dependent wavefunctions and expectation values to disk.
+const Write = struct {
+    acf: ?[]const u8 = null,
+    kinetic_energy: ?[]const u8 = null,
+    momentum: ?[]const u8 = null,
+    norm: ?[]const u8 = null,
+    population: ?[]const u8 = null,
+    position: ?[]const u8 = null,
+    potential_energy: ?[]const u8 = null,
+    total_energy: ?[]const u8 = null,
+    wavefunction: ?[]const u8 = null,
+};
 
 /// Accumulates time-dependent wavefunctions, autocorrelation functions, and expectation values.
 fn History(comptime T: type) type {
@@ -183,7 +180,7 @@ fn History(comptime T: type) type {
 
             const store_etot = write.total_energy != null;
 
-            const wfn_nrow = std.math.pow(usize, npoint, ndim);
+            const wfn_nrow = try std.math.powi(usize, npoint, ndim);
 
             if (write.position != null) hist.pos = try Matrix(T).init(iters, ndim, gpa);
             if (write.momentum != null) hist.mom = try Matrix(T).init(iters, ndim, gpa);
@@ -434,7 +431,7 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
     var result: Result(T) = .{ .observables = .empty };
     errdefer result.deinit(gpa);
 
-    if (log) try std.Io.File.stdout().writeStreamingAll(io, "\nQUANTUM DYNAMICS INIT: ");
+    if (log) try printf(io, "\nQUANTUM DYNAMICS INIT: ", .{});
 
     var timer = std.Io.Timestamp.now(io, .real);
 
@@ -533,7 +530,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
 
 /// Prints final energies of target vibronic states to stdout.
 fn printFinalEnergies(comptime T: type, io: std.Io, obs: std.ArrayList(Observables(T))) !void {
-    try std.Io.File.stdout().writeStreamingAll(io, "\n");
+    try printf(io, "\n", .{});
 
     for (0..obs.items.len) |i| {
         const ekin = obs.items[i].ekin orelse std.math.nan(T);
@@ -548,7 +545,7 @@ fn printFinalEnergies(comptime T: type, io: std.Io, obs: std.ArrayList(Observabl
 /// Prints the final electronic state populations to stdout.
 fn printFinalPop(comptime T: type, io: std.Io, obs: Observables(T)) !void {
     if (obs.pop) |pop| {
-        try std.Io.File.stdout().writeStreamingAll(io, "\n");
+        try printf(io, "\n", .{});
 
         for (0..pop.length()) |i| {
             try printf(io, "FINAL POPULATION OF ELECTRONIC STATE {d:02}: {d:.8}\n", .{ i, pop.at(i) });

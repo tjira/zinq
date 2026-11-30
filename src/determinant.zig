@@ -21,6 +21,59 @@ pub const PrintOptions = struct {
 /// Holds determinant index, expansion coefficient, and contribution weight for printing.
 const DetContrib = struct { d_idx: usize, coeff: f64, weight: f64 };
 
+/// Aligns orbital column signs (spin-orbital columns when gen) and CI state signs with a reference to preserve wavefunction continuity.
+pub fn alignPhases(comptime T: type, C_mo: *Matrix(T), C_ci: *Matrix(T), mo_prev: ?Matrix(T), ci_prev: ?Matrix(T), dets: []const []const usize, gen: bool, flipped: ?[]bool) void {
+    if (mo_prev) |prev| {
+        for (0..C_mo.ncol()) |p| {
+            var mo_overlap: T = 0;
+
+            for (0..C_mo.nrow()) |mu| {
+                mo_overlap += C_mo.at(mu, p) * prev.at(mu, p);
+            }
+
+            if (mo_overlap < 0) {
+                for (0..C_mo.nrow()) |mu| {
+                    C_mo.ptr(mu, p).* = -C_mo.at(mu, p);
+                }
+
+                for (dets, 0..) |det, d| {
+                    const indexOf = std.mem.indexOfScalar;
+
+                    var flip_det = (indexOf(usize, det, 2 * p) != null) != (indexOf(usize, det, 2 * p + 1) != null);
+
+                    if (gen) {
+                        flip_det = indexOf(usize, det, p) != null;
+                    }
+
+                    if (flip_det) for (0..C_ci.ncol()) |k| {
+                        C_ci.ptr(d, k).* = -C_ci.at(d, k);
+                    };
+                }
+            }
+        }
+    }
+
+    if (ci_prev) |prev| {
+        for (0..C_ci.ncol()) |k| {
+            var overlap: T = 0;
+
+            for (0..C_ci.nrow()) |d| {
+                overlap += C_ci.at(d, k) * prev.at(d, k);
+            }
+
+            if (overlap < 0) {
+                if (flipped) |f| if (k < f.len) {
+                    f[k] = true;
+                };
+
+                for (0..C_ci.nrow()) |d| {
+                    C_ci.ptr(d, k).* = -C_ci.at(d, k);
+                }
+            }
+        }
+    }
+}
+
 /// Evaluates the total spin squared expectation value <S^2> of a Slater determinant with orthonormal spatial orbitals.
 pub fn calculateDeterminantSpin(det: []const usize) f64 {
     var n_a: usize = 0;
@@ -163,15 +216,18 @@ pub fn spinFlipPhase(A: []const usize, B: []const usize) ?f64 {
     return @floatFromInt(signOfExcitations(A, diff.a[0..2]) * signOfExcitations(B, diff.b[0..2]));
 }
 
+/// Frees every determinant occupation list and the list holding them.
+pub fn freeDeterminants(dets: *std.ArrayList([]const usize), gpa: Allocator) void {
+    for (dets.items) |det| gpa.free(det);
+
+    dets.deinit(gpa);
+}
+
 /// Generates complete active space determinants preserving closed-shell core occupations.
 pub fn generateCasDets(ncore: usize, nact: usize, nact_el: usize, mult: u32, gpa: Allocator) !std.ArrayList([]const usize) {
     var dets = std.ArrayList([]const usize).empty;
 
-    errdefer {
-        for (0..dets.items.len) |i| gpa.free(dets.items[i]);
-
-        dets.deinit(gpa);
-    }
+    errdefer freeDeterminants(&dets, gpa);
 
     if (mult == 0 or (nact_el + mult - 1) % 2 != 0) return error.InvalidInput;
 
@@ -189,19 +245,11 @@ pub fn generateCasDets(ncore: usize, nact: usize, nact_el: usize, mult: u32, gpa
 
     var alpha_combs = try generateCombinations(nact, n_alpha, 0, gpa);
 
-    defer {
-        for (0..alpha_combs.items.len) |i| gpa.free(alpha_combs.items[i]);
-
-        alpha_combs.deinit(gpa);
-    }
+    defer freeDeterminants(&alpha_combs, gpa);
 
     var beta_combs = try generateCombinations(nact, n_beta, 0, gpa);
 
-    defer {
-        for (0..beta_combs.items.len) |i| gpa.free(beta_combs.items[i]);
-
-        beta_combs.deinit(gpa);
-    }
+    defer freeDeterminants(&beta_combs, gpa);
 
     const nel = 2 * ncore + nact_el;
 
@@ -233,11 +281,7 @@ pub fn generateCasDets(ncore: usize, nact: usize, nact_el: usize, mult: u32, gpa
 pub fn generateCombinations(n: usize, k: usize, offset: usize, gpa: Allocator) !std.ArrayList([]const usize) {
     var results: std.ArrayList([]const usize) = .empty;
 
-    errdefer {
-        for (0..results.items.len) |i| gpa.free(results.items[i]);
-
-        results.deinit(gpa);
-    }
+    errdefer freeDeterminants(&results, gpa);
 
     if (k > n) return results;
 
@@ -276,19 +320,13 @@ pub fn generateCombinations(n: usize, k: usize, offset: usize, gpa: Allocator) !
             current[j] = current[j - 1] + 1;
         }
     }
-
-    return results;
 }
 
 /// Generates excited Slater determinants up to specified excitation levels from a Hartree-Fock reference.
 pub fn generateDets(nel: usize, nsp: usize, excitations: []const u32, gpa: Allocator) !std.ArrayList([]const usize) {
     var dets = std.ArrayList([]const usize).empty;
 
-    errdefer {
-        for (0..dets.items.len) |i| gpa.free(dets.items[i]);
-
-        dets.deinit(gpa);
-    }
+    errdefer freeDeterminants(&dets, gpa);
 
     {
         const ref_det = try gpa.alloc(usize, nel);
@@ -307,19 +345,11 @@ pub fn generateDets(nel: usize, nsp: usize, excitations: []const u32, gpa: Alloc
 
         var occ_combs = try generateCombinations(nel, k, 0, gpa);
 
-        defer {
-            for (0..occ_combs.items.len) |j| gpa.free(occ_combs.items[j]);
-
-            occ_combs.deinit(gpa);
-        }
+        defer freeDeterminants(&occ_combs, gpa);
 
         var vir_combs = try generateCombinations(nsp - nel, k, nel, gpa);
 
-        defer {
-            for (0..vir_combs.items.len) |j| gpa.free(vir_combs.items[j]);
-
-            vir_combs.deinit(gpa);
-        }
+        defer freeDeterminants(&vir_combs, gpa);
 
         for (0..occ_combs.items.len) |j| for (0..vir_combs.items.len) |l| {
             var list = try std.ArrayList(usize).initCapacity(gpa, nel);
@@ -338,21 +368,6 @@ pub fn generateDets(nel: usize, nsp: usize, excitations: []const u32, gpa: Alloc
     }
 
     return dets;
-}
-
-/// Generates all unique upper-triangular state index pairs for nonadiabatic coupling evaluation.
-pub fn generatePairs(n: usize, gpa: Allocator) ![][2]u32 {
-    const pairs = try gpa.alloc([2]u32, if (n < 2) 0 else n * (n - 1) / 2);
-
-    var idx: usize = 0;
-
-    for (0..n) |i| for (i + 1..n) |j| {
-        pairs[idx] = .{ @intCast(i), @intCast(j) };
-
-        idx += 1;
-    };
-
-    return pairs;
 }
 
 /// Prints leading electronic determinants, configuration interaction coefficients, and weights for each state.

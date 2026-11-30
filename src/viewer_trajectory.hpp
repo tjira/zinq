@@ -60,7 +60,7 @@ public:
     /// Constructs a default empty molecular geometry structure.
     Geometry() = default;
 
-    /// Parses an XYZ format stream to construct a molecular geometry with connectivity bonds.
+    /// Parses natoms XYZ atom lines from a stream, returning an empty geometry if any line is missing or malformed.
     static Geometry Load(std::istream& is, int natoms);
 
     /// Returns a constant reference to the collection of atoms in the geometry.

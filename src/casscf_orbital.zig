@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 
 const Matrix = @import("tensor.zig").Matrix;
 const Tensor = @import("tensor.zig").Tensor;
+const FittingDeriv = @import("density_fitting.zig").FittingDeriv;
 const Vector = @import("tensor.zig").Vector;
 
 const ao2mo_1e = @import("integral_transform.zig").ao2mo_1e;
@@ -67,11 +68,6 @@ pub fn CasState(comptime T: type) type {
         weights: []const T,
         space: CasSpace,
     };
-}
-
-/// Holds 3-center density fitting integrals and their nuclear derivative tensor.
-pub fn FittingDeriv(comptime T: type) type {
-    return struct { B: Tensor(T, 3), dB: Tensor(T, 3) };
 }
 
 /// Molecular-orbital two-electron integrals held either as RI fitting tensors B_pq^P or full physicist-order tensors <pq|rs>.

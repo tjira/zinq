@@ -3,6 +3,8 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
+const expectSliceApprox = @import("expect.zig").expectSliceApprox;
+
 const TEST_TOLERANCE = 1e-8;
 
 test "CASSCF(2, 2) on Water with Analytical Gradient (STO-3G)" {
@@ -31,15 +33,7 @@ test "CASSCF(2, 2) on Water with Analytical Gradient (STO-3G)" {
     try std.testing.expectApproxEqAbs(-74.9609874914254400, res.energy[0], TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(-74.6000541696338800, res.energy[1], TEST_TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(expected_grad[0], res.grad[0].at(0, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[1], res.grad[0].at(0, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[2], res.grad[0].at(0, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[3], res.grad[0].at(1, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[4], res.grad[0].at(1, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[5], res.grad[0].at(1, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[6], res.grad[0].at(2, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[7], res.grad[0].at(2, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[8], res.grad[0].at(2, 2), TEST_TOLERANCE);
+    try expectSliceApprox(expected_grad[0..9], res.grad[0].data[0..9], TEST_TOLERANCE);
 }
 
 test "CASSCF(2, 2) on Water with RI Analytical Gradient (STO-3G)" {
@@ -70,13 +64,5 @@ test "CASSCF(2, 2) on Water with RI Analytical Gradient (STO-3G)" {
     try std.testing.expectApproxEqAbs(-74.9614650952427000, res.energy[0], TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(-74.6004456626998100, res.energy[1], TEST_TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(expected_grad[0], res.grad[0].at(0, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[1], res.grad[0].at(0, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[2], res.grad[0].at(0, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[3], res.grad[0].at(1, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[4], res.grad[0].at(1, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[5], res.grad[0].at(1, 2), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[6], res.grad[0].at(2, 0), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[7], res.grad[0].at(2, 1), TEST_TOLERANCE);
-    try std.testing.expectApproxEqAbs(expected_grad[8], res.grad[0].at(2, 2), TEST_TOLERANCE);
+    try expectSliceApprox(expected_grad[0..9], res.grad[0].data[0..9], TEST_TOLERANCE);
 }

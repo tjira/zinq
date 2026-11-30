@@ -10,8 +10,6 @@
 #include <string_view>
 #include <type_traits>
 
-static constexpr float  kBohr2Ang = 0.529177210544f;
-
 /// Streams ASCII lines and numeric tokens from a Gaussian cube file through a fixed-size sliding buffer.
 struct BufferedCubeStream {
     std::ifstream     file;

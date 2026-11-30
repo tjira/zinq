@@ -7,8 +7,12 @@ const Allocator = std.mem.Allocator;
 const Matrix = @import("tensor.zig").Matrix;
 const Vector = @import("tensor.zig").Vector;
 
-const seededPrng = @import("tensor.zig").seededPrng;
+const angularMomentum = @import("rigid_body.zig").angularMomentum;
+const centerOfMass = @import("rigid_body.zig").centerOfMass;
+const inertiaTensor = @import("rigid_body.zig").inertiaTensor;
+const seededPrng = @import("random.zig").seededPrng;
 const syevd = @import("linear_algebra.zig").syevd;
+const totalMass = @import("rigid_body.zig").totalMass;
 
 const AU2K = @import("constants.zig").AU2K;
 
@@ -62,13 +66,7 @@ pub fn Ensemble(comptime T: type) type {
 
             if (natom < 2) return;
 
-            var m_tot: T = 0;
-
-            for (0..natom) |k| {
-                m_tot += self.m[k * 3];
-            }
-
-            if (m_tot <= 0) return;
+            if (totalMass(T, self.m, natom, 3) <= 0) return;
 
             var axes_removed: usize = 0;
 
@@ -76,11 +74,11 @@ pub fn Ensemble(comptime T: type) type {
                 const r_row = self.r.rowSlice(i);
                 const p_row = self.p.rowSlice(i);
 
-                const r_cm = computeCenterOfMass(T, r_row, self.m, m_tot);
+                const r_cm = centerOfMass(T, r_row, self.m, 3);
 
-                const l_and_i = computeInertiaTensor(T, r_row, p_row, self.m, r_cm);
+                const L, const inertia = .{ angularMomentum(T, r_row, p_row, r_cm), inertiaTensor(T, r_row, self.m, 3, r_cm) };
 
-                const ang = computeAngularVelocity(T, l_and_i.L, l_and_i.I);
+                const ang = computeAngularVelocity(T, L, inertia);
 
                 if (i == 0 or axes_removed == 0) axes_removed = ang.axes_removed;
 
@@ -92,9 +90,9 @@ pub fn Ensemble(comptime T: type) type {
 
         /// Removes center-of-mass momentum drift from all trajectories in the ensemble.
         pub fn removeTranslation(self: *@This()) void {
-            const natom, var m_tot: T = .{ self.m.len / 3, 0 };
+            const natom = self.m.len / 3;
 
-            for (0..natom) |k| m_tot += self.m[k * 3];
+            const m_tot = totalMass(T, self.m, natom, 3);
 
             if (m_tot <= 0) return;
 
@@ -117,6 +115,11 @@ pub fn Ensemble(comptime T: type) type {
             self.ndof -|= 3;
         }
 
+        /// Returns the classical kinetic energy sum p^2 / 2m of trajectory i.
+        pub fn kineticEnergy(self: @This(), i: usize) T {
+            return classicalKineticEnergy(T, self.p.rowSlice(i), self.m);
+        }
+
         /// Rescales all momenta by one factor so the ensemble-averaged kinetic temperature matches the target, keeping the thermal spread.
         pub fn rescaleTemperature(self: *@This(), temp_k: T) void {
             if (self.ndof == 0 or self.p.nrow() == 0) return;
@@ -125,9 +128,7 @@ pub fn Ensemble(comptime T: type) type {
 
             var mean_ekin: T = 0;
 
-            for (0..self.p.nrow()) |i| for (0..self.p.ncol()) |j| {
-                mean_ekin += (self.p.at(i, j) * self.p.at(i, j)) / (2 * self.m[j]);
-            };
+            for (0..self.p.nrow()) |i| mean_ekin += self.kineticEnergy(i);
 
             mean_ekin /= @floatFromInt(self.p.nrow());
 
@@ -186,56 +187,6 @@ pub fn Ensemble(comptime T: type) type {
             };
 
             return .{ .omega = omega, .axes_removed = cur_axes };
-        }
-
-        /// Computes the mass-weighted center of mass coordinate vector.
-        fn computeCenterOfMass(comptime U: type, r: []const U, m: []const U, m_tot: U) [3]U {
-            const natom, var r_cm = .{ m.len / 3, [3]U{ 0, 0, 0 } };
-
-            for (0..natom) |k| for (0..3) |c| {
-                r_cm[c] += m[k * 3 + c] * r[k * 3 + c];
-            };
-
-            for (0..3) |c| r_cm[c] /= m_tot;
-
-            return r_cm;
-        }
-
-        /// Calculates the angular momentum vector and inertia tensor relative to the center of mass.
-        fn computeInertiaTensor(comptime U: type, r: []const U, p: []const U, m: []const U, r_cm: [3]U) struct { L: [3]U, I: [9]U } {
-            const natom, var L = .{ m.len / 3, [3]U{ 0, 0, 0 } };
-
-            var I_mat = [9]U{ 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-
-            for (0..natom) |k| {
-                const mk = m[k * 3];
-
-                const rx = r[k * 3 + 0] - r_cm[0];
-                const ry = r[k * 3 + 1] - r_cm[1];
-                const rz = r[k * 3 + 2] - r_cm[2];
-
-                const px = p[k * 3 + 0];
-                const py = p[k * 3 + 1];
-                const pz = p[k * 3 + 2];
-
-                L[0] += ry * pz - rz * py;
-                L[1] += rz * px - rx * pz;
-                L[2] += rx * py - ry * px;
-
-                I_mat[0] += mk * (ry * ry + rz * rz);
-                I_mat[4] += mk * (rx * rx + rz * rz);
-                I_mat[8] += mk * (rx * rx + ry * ry);
-
-                I_mat[1] -= mk * rx * ry;
-                I_mat[2] -= mk * rx * rz;
-                I_mat[5] -= mk * ry * rz;
-            }
-
-            I_mat[3] = I_mat[1];
-            I_mat[6] = I_mat[2];
-            I_mat[7] = I_mat[5];
-
-            return .{ .L = L, .I = I_mat };
         }
 
         /// Subtracts rotational linear momentum from trajectory coordinates.
@@ -297,4 +248,13 @@ pub fn Ensemble(comptime T: type) type {
             };
         }
     };
+}
+
+/// Returns the classical kinetic energy sum_j p_j^2 / (2 m_j) of one momentum vector with per-coordinate masses.
+pub fn classicalKineticEnergy(comptime T: type, p: []const T, m: []const T) T {
+    var ekin: T = 0;
+
+    for (p, m) |pj, mj| ekin += pj * pj / (2 * mj);
+
+    return ekin;
 }

@@ -27,35 +27,16 @@ pub fn BasisGrid(comptime T: type) type {
 
         /// Allocates a BasisGrid structure for basis functions and optional derivatives at grid points.
         pub fn init(n_grid: usize, nbf: usize, needs_deriv: bool, has_mgga: bool, gpa: Allocator) !@This() {
-            var phi = try Matrix(T).init(n_grid, nbf, gpa);
-            errdefer phi.deinit(gpa);
+            var self: @This() = .{ .phi = try Matrix(T).init(n_grid, nbf, gpa) };
+            errdefer self.deinit(gpa);
 
-            var dphi_dx: ?Matrix(T) = null;
-            var dphi_dy: ?Matrix(T) = null;
-            var dphi_dz: ?Matrix(T) = null;
+            if (needs_deriv) inline for (.{ "dphi_dx", "dphi_dy", "dphi_dz" }) |name| {
+                @field(self, name) = try Matrix(T).init(n_grid, nbf, gpa);
+            };
 
-            var lapl: ?Matrix(T) = null;
+            if (has_mgga) self.lapl = try Matrix(T).init(n_grid, nbf, gpa);
 
-            if (needs_deriv) {
-                dphi_dx = try Matrix(T).init(n_grid, nbf, gpa);
-                errdefer if (dphi_dx) |*d| d.deinit(gpa);
-
-                dphi_dy = try Matrix(T).init(n_grid, nbf, gpa);
-                errdefer if (dphi_dy) |*d| d.deinit(gpa);
-
-                dphi_dz = try Matrix(T).init(n_grid, nbf, gpa);
-                errdefer if (dphi_dz) |*d| d.deinit(gpa);
-            }
-
-            errdefer if (dphi_dx) |*d| d.deinit(gpa);
-            errdefer if (dphi_dy) |*d| d.deinit(gpa);
-            errdefer if (dphi_dz) |*d| d.deinit(gpa);
-
-            if (has_mgga) {
-                lapl = try Matrix(T).init(n_grid, nbf, gpa);
-            }
-
-            return .{ .phi = phi, .dphi_dx = dphi_dx, .dphi_dy = dphi_dy, .dphi_dz = dphi_dz, .lapl = lapl };
+            return self;
         }
 
         /// Frees allocated memory for basis functions and derivative values at grid points.
@@ -121,27 +102,11 @@ pub fn Becke(comptime T: type) type {
 
         /// Generates Becke partitioned grid points and weights for multicenter molecular integration.
         pub fn get(self: @This(), sys: MolecularSystem(T), gpa: Allocator) !struct { Matrix(T), Vector(T) } {
-            var centers = std.ArrayList([3]T).empty;
-            defer centers.deinit(gpa);
-
-            var atomic_numbers = std.ArrayList(usize).empty;
-            defer atomic_numbers.deinit(gpa);
-
             const lebedev_points = try getLebedevGrid(self.n_leb);
 
-            for (0..sys.atoms.len) |i| {
-                try atomic_numbers.append(gpa, @intCast(sys.atoms[i]));
+            const nat, const xyz, const Z = .{ sys.atoms.len, sys.coors, sys.atoms };
 
-                const c = [3]T{
-                    @floatCast(sys.coors[3 * i + 0]),
-                    @floatCast(sys.coors[3 * i + 1]),
-                    @floatCast(sys.coors[3 * i + 2]),
-                };
-
-                try centers.append(gpa, c);
-            }
-
-            const total_pts = centers.items.len * self.n_rad * self.n_leb;
+            const total_pts = nat * self.n_rad * self.n_leb;
 
             var pts = try Matrix(T).init(total_pts, 3, gpa);
             errdefer pts.deinit(gpa);
@@ -149,67 +114,48 @@ pub fn Becke(comptime T: type) type {
             var wgh = try Vector(T).init(total_pts, gpa);
             errdefer wgh.deinit(gpa);
 
-            var W_vals = try gpa.alloc(T, centers.items.len);
+            const W_vals = try gpa.alloc(T, nat);
             defer gpa.free(W_vals);
 
-            const r_pt = try gpa.alloc(T, centers.items.len);
+            const r_pt = try gpa.alloc(T, nat);
             defer gpa.free(r_pt);
 
-            var R_AB = try gpa.alloc(T, centers.items.len * centers.items.len);
+            const R_AB = try gpa.alloc(T, nat * nat);
             defer gpa.free(R_AB);
 
-            var a_AB = try gpa.alloc(T, centers.items.len * centers.items.len);
+            const a_AB = try gpa.alloc(T, nat * nat);
             defer gpa.free(a_AB);
 
-            for (0..centers.items.len) |A| for (0..centers.items.len) |B| {
-                const dx = centers.items[A][0] - centers.items[B][0];
-                const dy = centers.items[A][1] - centers.items[B][1];
-                const dz = centers.items[A][2] - centers.items[B][2];
+            for (0..nat) |A| for (0..nat) |B| {
+                R_AB[A * nat + B] = distance(T, xyz[3 * A ..][0..3].*, xyz[3 * B ..][0..3].*);
 
-                R_AB[A * centers.items.len + B] = std.math.sqrt(dx * dx + dy * dy + dz * dz);
+                const radius_A, const radius_B = .{ getBraggSlaterRadius(T, @intCast(Z[A])), getBraggSlaterRadius(T, @intCast(Z[B])) };
 
-                if (A == B) a_AB[A * centers.items.len + B] = 0;
+                const u = (radius_A - radius_B) / (radius_A + radius_B);
 
-                if (A != B) {
-                    const radius_A = getBraggSlaterRadius(T, atomic_numbers.items[A]);
-                    const radius_B = getBraggSlaterRadius(T, atomic_numbers.items[B]);
-
-                    const u = (radius_A - radius_B) / (radius_A + radius_B);
-
-                    a_AB[A * centers.items.len + B] = std.math.clamp(u / (u * u - 1), -0.5, 0.5);
-                }
+                a_AB[A * nat + B] = if (A == B) 0 else std.math.clamp(u / (u * u - 1), -0.5, 0.5);
             };
 
             var idx: usize = 0;
 
-            for (0..centers.items.len) |A| for (0..self.n_rad) |ir| {
-                const r, const w_r = self.getRadialNode(ir, getBraggSlaterRadius(T, atomic_numbers.items[A]));
+            for (0..nat) |A| for (0..self.n_rad) |ir| {
+                const r, const w_r = self.getRadialNode(ir, radialScale(T, @intCast(Z[A])));
 
                 for (lebedev_points.nodes, lebedev_points.nweights) |lebedev_node, lebedev_weight| {
-                    pts.ptr(idx, 0).* = centers.items[A][0] + r * @as(T, @floatCast(lebedev_node[0]));
-                    pts.ptr(idx, 1).* = centers.items[A][1] + r * @as(T, @floatCast(lebedev_node[1]));
-                    pts.ptr(idx, 2).* = centers.items[A][2] + r * @as(T, @floatCast(lebedev_node[2]));
+                    for (0..3) |c| pts.ptr(idx, c).* = xyz[3 * A + c] + r * @as(T, @floatCast(lebedev_node[c]));
+
+                    for (0..nat) |I| r_pt[I] = distance(T, pts.rowSlice(idx)[0..3].*, xyz[3 * I ..][0..3].*);
 
                     var P_sum: T = 0;
 
-                    for (0..centers.items.len) |I| {
-                        const dx = pts.at(idx, 0) - centers.items[I][0];
-                        const dy = pts.at(idx, 1) - centers.items[I][1];
-                        const dz = pts.at(idx, 2) - centers.items[I][2];
-
-                        r_pt[I] = std.math.sqrt(dx * dx + dy * dy + dz * dz);
-                    }
-
-                    for (0..centers.items.len) |I| {
+                    for (0..nat) |I| {
                         var W_I: T = 1;
 
-                        for (0..centers.items.len) |J| {
-                            if (I == J) continue;
+                        for (0..nat) |J| if (I != J) {
+                            const mu = (r_pt[I] - r_pt[J]) / R_AB[I * nat + J];
 
-                            const mu = (r_pt[I] - r_pt[J]) / R_AB[I * centers.items.len + J];
-
-                            W_I *= beckeStep(mu + a_AB[I * centers.items.len + J] * (1 - mu * mu));
-                        }
+                            W_I *= beckeStep(mu + a_AB[I * nat + J] * (1 - mu * mu));
+                        };
 
                         W_vals[I], P_sum = .{ W_I, P_sum + W_I };
                     }
@@ -349,4 +295,16 @@ pub fn getBraggSlaterRadius(comptime T: type, Z: usize) T {
     };
 
     return r * A2BOHR;
+}
+
+/// Returns the Euclidean distance between two Cartesian points.
+fn distance(comptime T: type, a: [3]T, b: [3]T) T {
+    const d = [3]T{ a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+
+    return @sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+/// Returns the Becke radial mapping midpoint: half the Bragg-Slater radius, or the full radius for hydrogen.
+fn radialScale(comptime T: type, Z: usize) T {
+    return (if (Z == 1) @as(T, 1) else 0.5) * getBraggSlaterRadius(T, Z);
 }

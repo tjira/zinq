@@ -16,6 +16,7 @@ const XCInput = @import("xc_functional.zig").XCInput;
 const XCOutput = @import("xc_functional.zig").XCOutput;
 
 const evaluateXCFunctional = @import("xc_functional.zig").evaluateXCFunctional;
+const xc_scratch_len = @import("xc_functional.zig").xc_scratch_len;
 const gemm = @import("linear_algebra.zig").gemm;
 
 /// Constructs a struct representing the DFT exchange-correlation potential, its integration grid, and cached basis values.
@@ -156,7 +157,7 @@ pub fn DftPotential(comptime T: type) type {
             };
 
             inline for (.{ "exch", "corr", "exco" }) |field| if (@field(self, field)) |func| {
-                evaluateXCFunctional(T, out, func, self.polarized, inp);
+                evaluateXCFunctional(T, out, func, self.polarized, inp, fields.scratch);
             };
 
             self.E_xc = 0;
@@ -341,6 +342,8 @@ fn GridFields(comptime T: type) type {
 
         vrho: []T,
 
+        scratch: []T,
+
         /// Allocates zeroed grid arrays for the requested functional rung from an arena allocator.
         fn init(ng: usize, ns: usize, nsig: usize, gga: bool, mgga: bool, alloc: Allocator) !@This() {
             const zeros = struct {
@@ -353,7 +356,9 @@ fn GridFields(comptime T: type) type {
                 }
             }.f;
 
-            var self: @This() = .{ .rho = try zeros(alloc, ng * ns), .exc = try zeros(alloc, ng), .vrho = try zeros(alloc, ng * ns) };
+            const rho, const exc, const vrho = .{ try zeros(alloc, ng * ns), try zeros(alloc, ng), try zeros(alloc, ng * ns) };
+
+            var self: @This() = .{ .rho = rho, .exc = exc, .vrho = vrho, .scratch = try alloc.alloc(T, xc_scratch_len) };
 
             if (gga) {
                 self.grad = try zeros(alloc, 3 * ng * ns);

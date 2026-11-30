@@ -9,6 +9,7 @@ const Allocator = std.mem.Allocator;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 const Value = @import("value.zig").Value;
 
+const fillDistribution = @import("random.zig").fillDistribution;
 const gemm = @import("linear_algebra.zig").gemm;
 const printMatrix = @import("read_write.zig").printMatrix;
 const printTensor = @import("read_write.zig").printTensor;
@@ -16,6 +17,8 @@ const printf = @import("read_write.zig").printf;
 const readMatrix = @import("read_write.zig").readMatrix;
 const readTensor = @import("read_write.zig").readTensor;
 const readTensorRank = @import("read_write.zig").readTensorRank;
+const resolveSeed = @import("random.zig").resolveSeed;
+const seededPrng = @import("random.zig").seededPrng;
 const syevd = @import("linear_algebra.zig").syevd;
 const writeMatrix = @import("read_write.zig").writeMatrix;
 const writeTensor = @import("read_write.zig").writeTensor;
@@ -25,18 +28,48 @@ pub const Options = struct {
     operation: Operation,
 };
 
-/// Flags for printing computed eigenvalues and eigenvectors to terminal output.
-pub const EigLog = struct {
-    eigenvalues: bool = false,
-    eigenvectors: bool = false,
-};
-
 /// Parameters, logging preferences, and output destinations for symmetric eigendecomposition.
 pub const EigOptions = struct {
     matrix: MatrixSource,
     log: EigLog = .{},
     nthreads: u32 = 1,
     write: EigWrite = .{},
+};
+
+/// Parameters, logging preferences, and output destinations for matrix formatting.
+pub const FormatOptions = struct {
+    complex: bool = false,
+    log: FormatLog = .{},
+    matrix: []const u8,
+    write: FormatWrite = .{},
+};
+
+/// Parameters and output destinations for matrix-matrix multiplication.
+pub const MatmulOptions = struct {
+    a: MatrixSource,
+    b: MatrixSource,
+    alpha: f64 = 1,
+    log: MatmulLog = .{},
+    nthreads: u32 = 1,
+    trans_a: bool = false,
+    trans_b: bool = false,
+    write: MatmulWrite = .{},
+};
+
+/// Parameters, distribution type, and output destinations for random matrix generation.
+pub const RandomOptions = struct {
+    distribution: RandomDistribution = .{ .normal = .{} },
+    log: RandomLog = .{},
+    seed: u64 = 0,
+    shape: [2]usize,
+    symmetric: bool = false,
+    write: RandomWrite = .{},
+};
+
+/// Flags for printing computed eigenvalues and eigenvectors to terminal output.
+pub const EigLog = struct {
+    eigenvalues: bool = false,
+    eigenvectors: bool = false,
 };
 
 /// Output target file paths for saving computed eigenvalues and eigenvectors.
@@ -50,14 +83,6 @@ pub const FormatLog = struct {
     matrix: bool = false,
 };
 
-/// Parameters, logging preferences, and output destinations for matrix formatting.
-pub const FormatOptions = struct {
-    complex: bool = false,
-    log: FormatLog = .{},
-    matrix: []const u8,
-    write: FormatWrite = .{},
-};
-
 /// Output target file paths for saving formatted matrices.
 pub const FormatWrite = struct {
     matrix: ?[]const u8 = null,
@@ -66,18 +91,6 @@ pub const FormatWrite = struct {
 /// Flags for printing computed matrix multiplication quantities to terminal output.
 pub const MatmulLog = struct {
     product: bool = false,
-};
-
-/// Parameters and output destinations for matrix-matrix multiplication.
-pub const MatmulOptions = struct {
-    a: MatrixSource,
-    b: MatrixSource,
-    alpha: f64 = 1,
-    log: MatmulLog = .{},
-    nthreads: u32 = 1,
-    trans_a: bool = false,
-    trans_b: bool = false,
-    write: MatmulWrite = .{},
 };
 
 /// Output target file paths for saving matrix multiplication products.
@@ -116,16 +129,6 @@ pub const RandomLog = struct {
     matrix: bool = false,
 };
 
-/// Parameters, distribution type, and output destinations for random matrix generation.
-pub const RandomOptions = struct {
-    distribution: RandomDistribution = .{ .normal = .{} },
-    log: RandomLog = .{},
-    seed: u64 = 0,
-    shape: [2]usize,
-    symmetric: bool = false,
-    write: RandomWrite = .{},
-};
-
 /// Output target file paths for saving generated random matrices.
 pub const RandomWrite = struct {
     matrix: ?[]const u8 = null,
@@ -148,7 +151,7 @@ pub fn Matrix(comptime T: type) type {
 
         /// Allocates memory for a matrix of size rows * cols.
         pub fn init(rows: usize, cols: usize, gpa: std.mem.Allocator) !@This() {
-            return .{ .data = try gpa.alloc(T, rows * cols), .shape = .{ rows, cols } };
+            return .{ .data = try gpa.alloc(T, try std.math.mul(usize, rows, cols)), .shape = .{ rows, cols } };
         }
 
         /// Frees the allocated memory of the container.
@@ -171,9 +174,6 @@ pub fn Matrix(comptime T: type) type {
 
         /// Multiplies all elements by a scalar in-place.
         pub const muls = C.muls;
-
-        /// Returns the rank (number of dimensions) of the container.
-        pub const rank = C.rank;
 
         /// Computes the root-mean-square value of the elements.
         pub const rms = C.rms;
@@ -301,7 +301,11 @@ pub fn Tensor(comptime T: type, comptime N: usize) type {
 
         /// Allocates memory for a tensor with the given multi-index shape.
         pub fn init(shape: [N]usize, gpa: std.mem.Allocator) !@This() {
-            return .{ .data = try gpa.alloc(T, shapeSize(N, shape)), .shape = shape };
+            var size: usize = 1;
+
+            for (shape) |dim| size = try std.math.mul(usize, size, dim);
+
+            return .{ .data = try gpa.alloc(T, size), .shape = shape };
         }
 
         /// Frees the allocated memory of the container.
@@ -315,9 +319,6 @@ pub fn Tensor(comptime T: type, comptime N: usize) type {
 
         /// Fills all elements with a uniform scalar value.
         pub const fill = C.fill;
-
-        /// Returns the rank (number of dimensions) of the container.
-        pub const rank = C.rank;
 
         /// Sets all elements to zero.
         pub const zero = C.zero;
@@ -429,9 +430,6 @@ pub fn Vector(comptime T: type) type {
         /// Multiplies all elements by a scalar in-place.
         pub const muls = C.muls;
 
-        /// Returns the rank (number of dimensions) of the container.
-        pub const rank = C.rank;
-
         /// Sets all elements to zero.
         pub const zero = C.zero;
 
@@ -538,11 +536,6 @@ fn Common(comptime Self: type, comptime T: type) type {
             for (self.data) |*x| x.* = Value(T).init(x.*).mul(Value(T).init(scalar)).val;
         }
 
-        /// Returns the rank (number of dimensions) of the container.
-        pub fn rank(self: Self) usize {
-            return self.shape.len;
-        }
-
         /// Computes the root-mean-square value of the elements.
         pub fn rms(self: Self) T {
             var sum_sq: T = 0;
@@ -564,6 +557,21 @@ pub fn freeMatrices(comptime T: type, mats: []Matrix(T), gpa: Allocator) void {
     for (mats) |*m| m.deinit(gpa);
 
     if (mats.len > 0) gpa.free(mats);
+}
+
+/// Allocates n zero-initialized matrices of shape rows by cols, freeing the partial set on failure.
+pub fn initMatrices(comptime T: type, n: usize, rows: usize, cols: usize, gpa: Allocator) ![]Matrix(T) {
+    const mats = try gpa.alloc(Matrix(T), n);
+
+    errdefer gpa.free(mats);
+
+    var done: usize = 0;
+
+    errdefer for (mats[0..done]) |*m| m.deinit(gpa);
+
+    while (done < n) : (done += 1) mats[done] = try Matrix(T).initZero(rows, cols, gpa);
+
+    return mats;
 }
 
 /// Executes tensor or matrix operations specified by options and writes results to files.
@@ -696,25 +704,14 @@ pub fn runRandom(comptime T: type, io: std.Io, opt: RandomOptions, log: bool, gp
 
     try sw.begin("\nINITIALIZE RANDOM MATRIX: ");
 
-    const seed = if (opt.seed == 0) @as(u64, @truncate(@as(u96, @bitCast(sw.start.nanoseconds)))) else opt.seed;
+    var rng = seededPrng(resolveSeed(io, opt.seed));
 
-    var rng = seededPrng(seed);
-
-    const random = rng.random();
-
-    switch (opt.distribution) {
-        .normal => |n| for (A.data) |*x| {
-            x.* = n.mean + n.std * random.floatNorm(T);
-        },
-        .uniform => |u| for (A.data) |*x| {
-            x.* = u.min + (u.max - u.min) * random.float(T);
-        },
-    }
+    fillDistribution(T, rng.random(), opt.distribution, A.data);
 
     try sw.end();
 
     if (opt.symmetric) {
-        try sw.begin("SYMMETRIZE RANDOM MATRIX: ");
+        try sw.begin("\nSYMMETRIZE RANDOM MATRIX: ");
 
         A.symmetrize();
 
@@ -732,13 +729,6 @@ pub fn runRandom(comptime T: type, io: std.Io, opt: RandomOptions, log: bool, gp
     try logMatrix(T, io, opt.log.matrix, "\nMATRIX:\n", A);
 
     return try wrapResult(T, &.{A}, gpa);
-}
-
-/// Creates the default pseudorandom generator from a user seed, decorrelating nearby seeds through one SplitMix64 step.
-pub fn seededPrng(seed: u64) std.Random.DefaultPrng {
-    var split_mix = std.Random.SplitMix64.init(seed);
-
-    return std.Random.DefaultPrng.init(split_mix.next());
 }
 
 /// Loads a matrix operator from a storage file or generates it using random distributions.
@@ -777,7 +767,7 @@ fn runFormatRank(comptime T: type, comptime E: type, comptime N: usize, io: std.
     try sw.end();
 
     if (opt.write.matrix) |path| {
-        try sw.begin("SAVE TENSOR: ");
+        try sw.begin("\nSAVE TENSOR: ");
 
         try writeTensor(E, N, io, path, A);
 

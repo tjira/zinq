@@ -175,22 +175,33 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
 
     var sw = Stopwatch.init(io, log);
 
-    var sys = try MolecularSystem(T).init(io, opt.system, opt.basis, opt.charge, opt.multiplicity, gpa);
-    defer sys.deinit(gpa);
+    var ints: Result(T) = .{ .sys = try MolecularSystem(T).init(io, opt.system, opt.basis, opt.charge, opt.multiplicity, gpa) };
+    errdefer ints.deinit(gpa);
 
     try sw.lap("\nSYSTEM INITIALIZATION: ");
 
-    return try runFromSystem(T, io, opt, sys, log, gpa);
+    try computeIntegrals(T, io, opt, &ints, log, gpa);
+
+    return ints;
 }
 
-/// Evaluates molecular integrals and gradients directly on an initialized molecular system.
+/// Evaluates molecular integrals and gradients on a copy of an initialized molecular system.
 pub fn runFromSystem(comptime T: type, io: std.Io, opt: Options, sys: MolecularSystem(T), log: bool, gpa: Allocator) !Result(T) {
     try checkInvalidInput(opt);
 
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
-
     var ints: Result(T) = .{ .sys = try sys.clone(gpa) };
     errdefer ints.deinit(gpa);
+
+    try computeIntegrals(T, io, opt, &ints, log, gpa);
+
+    return ints;
+}
+
+/// Computes the requested integrals and derivatives on the molecular system held by the integral result.
+fn computeIntegrals(comptime T: type, io: std.Io, opt: Options, ints: *Result(T), log: bool, gpa: Allocator) !void {
+    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
+
+    const sys = ints.sys;
 
     const c, const gen, const nt = .{ opt.calculate, opt.generalized, opt.nthreads };
 
@@ -280,9 +291,9 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: Options, sys: MolecularS
 
             if (ints.J == null) ints.J = try sys.coulomb2c(aux, nt, gpa);
 
-            ints.dB = try fittingDerivative(T, ints, gpa);
+            ints.dB = try fittingDerivative(T, ints.*, gpa);
 
-            releaseRiParts(T, &ints, c, gpa);
+            releaseRiParts(T, ints, c, gpa);
 
             try sw.lap("FITTING INTEGRALS DERIVATIVE: ");
         }
@@ -290,9 +301,7 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: Options, sys: MolecularS
 
     if (c.hamiltonian_d1) ints.dH = try sumIntegrals(Tensor(T, 3), ints.dK.?, ints.dV.?, gpa);
 
-    try exportIntegrals(T, io, opt, ints, log);
-
-    return ints;
+    try exportIntegrals(T, io, opt, ints.*, log);
 }
 
 /// Assembles the fitted 3-center derivative dB = dI J^{-1/2} + I d(J^{-1/2}) per nuclear coordinate via Daleckii-Krein.

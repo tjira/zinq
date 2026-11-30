@@ -25,6 +25,7 @@ const Stopwatch = @import("read_write.zig").Stopwatch;
 const Tensor = @import("tensor.zig").Tensor;
 const Vector = @import("tensor.zig").Vector;
 
+const freeDeterminants = @import("determinant.zig").freeDeterminants;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 
 const applySpinPenalty = @import("slater_condon.zig").applySpinPenalty;
@@ -34,6 +35,7 @@ const buildHamiltonianMatrix = @import("slater_condon.zig").buildHamiltonianMatr
 const gemm = @import("linear_algebra.zig").gemm;
 const generateCasDets = @import("determinant.zig").generateCasDets;
 const generateDets = @import("determinant.zig").generateDets;
+const initMatrices = @import("tensor.zig").initMatrices;
 const printDeterminants = @import("determinant.zig").printDeterminants;
 const printf = @import("read_write.zig").printf;
 const scatterSpatialToSpin = @import("integral_transform.zig").scatterSpatialToSpin;
@@ -72,15 +74,6 @@ pub const SpaceOptions = union(enum) {
     excitations: []const u32,
 };
 
-/// Output file destinations for CI geometry, gradients, Hessians, and nonadiabatic coupling vectors.
-const Write = struct {
-    cube: CubeWrite = .{},
-    geometry: ?[]const u8 = null,
-    gradient: ?[]const u8 = null,
-    hessian: ?[]const u8 = null,
-    nacv: ?[]const u8 = null,
-};
-
 /// Holds CI results: reference SCF results, state energies, wavefunctions, and optional nuclear derivatives.
 pub fn Result(comptime T: type) type {
     return struct {
@@ -108,62 +101,18 @@ pub fn Result(comptime T: type) type {
     };
 }
 
+/// Output file destinations for CI geometry, gradients, Hessians, and nonadiabatic coupling vectors.
+const Write = struct {
+    cube: CubeWrite = .{},
+    geometry: ?[]const u8 = null,
+    gradient: ?[]const u8 = null,
+    hessian: ?[]const u8 = null,
+    nacv: ?[]const u8 = null,
+};
+
 /// CI state energies and determinant coefficient vectors returned by a Hamiltonian diagonalization.
 fn CiSolution(comptime T: type) type {
     return struct { Vector(T), Matrix(T) };
-}
-
-/// Aligns molecular orbital and CI state phases with a reference step to preserve wavefunction continuity.
-pub fn alignPhases(comptime T: type, C_mo: *Matrix(T), C_ci: *Matrix(T), mo_prev: ?Matrix(T), ci_prev: ?Matrix(T), dets: []const []const usize, gen: bool, flipped: ?[]bool) void {
-    if (mo_prev) |prev| {
-        for (0..C_mo.ncol()) |p| {
-            var mo_overlap: T = 0;
-
-            for (0..C_mo.nrow()) |mu| {
-                mo_overlap += C_mo.at(mu, p) * prev.at(mu, p);
-            }
-
-            if (mo_overlap < 0) {
-                for (0..C_mo.nrow()) |mu| {
-                    C_mo.ptr(mu, p).* = -C_mo.at(mu, p);
-                }
-
-                for (dets, 0..) |det, d| {
-                    const indexOf = std.mem.indexOfScalar;
-
-                    var flip_det = (indexOf(usize, det, 2 * p) != null) != (indexOf(usize, det, 2 * p + 1) != null);
-
-                    if (gen) {
-                        flip_det = indexOf(usize, det, p) != null;
-                    }
-
-                    if (flip_det) for (0..C_ci.ncol()) |k| {
-                        C_ci.ptr(d, k).* = -C_ci.at(d, k);
-                    };
-                }
-            }
-        }
-    }
-
-    if (ci_prev) |prev| {
-        for (0..C_ci.ncol()) |k| {
-            var overlap: T = 0;
-
-            for (0..C_ci.nrow()) |d| {
-                overlap += C_ci.at(d, k) * prev.at(d, k);
-            }
-
-            if (overlap < 0) {
-                if (flipped) |f| if (k < f.len) {
-                    f[k] = true;
-                };
-
-                for (0..C_ci.nrow()) |d| {
-                    C_ci.ptr(d, k).* = -C_ci.at(d, k);
-                }
-            }
-        }
-    }
 }
 
 /// Evaluates Hamiltonian matrix elements in the determinant basis and diagonalizes to get CI state energies.
@@ -287,11 +236,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         .excitations => |ex| try generateDets(hfres.ints.sys.nel, 2 * hfres.ints.sys.nbf, ex, gpa),
     };
 
-    defer {
-        for (0..dets.items.len) |i| gpa.free(dets.items[i]);
-
-        dets.deinit(gpa);
-    }
+    defer freeDeterminants(&dets, gpa);
 
     if (opt.nstate > dets.items.len) {
         std.log.err("NUMBER OF REQUESTED CI STATES EXCEEDS DETERMINANT COUNT", .{});
@@ -308,7 +253,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         .excitations => .{ null, 0.0 },
     };
 
-    const nrep = try hfres.ints.sys.nrep();
+    const nrep = hfres.ints.sys.nrep();
 
     const io_ci = if (log) io else null;
 
@@ -400,17 +345,13 @@ pub fn solveEigenvalueProblem(comptime T: type, H_ci: Matrix(T), VN: T, gpa: All
 fn calculateCiGradient(comptime T: type, hfres: HartreeFockResult(T), C_ci: Matrix(T), dets: []const []const usize, states: []const u32, gpa: Allocator) ![]Matrix(T) {
     const generalized = hfres.ints.sys.nbf != hfres.C_mo.shape[0];
 
-    var grads = try gpa.alloc(Matrix(T), states.len);
-    errdefer gpa.free(grads);
+    const grads = try initMatrices(T, states.len, hfres.ints.sys.atoms.len, 3, gpa);
+    errdefer freeMatrices(T, grads, gpa);
 
-    var grads_done: usize = 0;
-    errdefer for (0..grads_done) |k| grads[k].deinit(gpa);
+    var grad_nuc = try hfres.ints.sys.nuclearRepulsionGradient(gpa);
+    defer grad_nuc.deinit(gpa);
 
-    for (0..states.len) |idx| {
-        grads[idx] = try hfres.ints.sys.nuclearRepulsionGradient(gpa);
-
-        grads_done += 1;
-    }
+    for (grads) |g| @memcpy(g.data, grad_nuc.data);
 
     var deriv_ws: ?FittingDerivativeWorkspace(T) = null;
 

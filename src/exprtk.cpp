@@ -63,7 +63,11 @@ extern "C" {
 
     /// Evaluates the first derivative of the expression with respect to variable index or time.
     double exprtk_evaluate_d1(Expression* expr, const double* vars, double time, size_t idx) try {
-        if (!expr or idx > expr->vars.size()) return 0;
+        if (!expr) return 0;
+
+        if (idx > expr->vars.size()) {
+            std::fprintf(stderr, "\nEXPRTK DERIVATIVE INDEX '%zu' EXCEEDS THE VARIABLE COUNT OF THE EXPRESSION\n", idx); std::abort();
+        }
 
         std::copy(vars, vars + expr->vars.size(), expr->vars.begin());
 

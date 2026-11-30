@@ -13,20 +13,11 @@ const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Vector = @import("tensor.zig").Vector;
 
 const calculateNormalModes = @import("frequency_analysis.zig").calculateNormalModes;
-const seededPrng = @import("tensor.zig").seededPrng;
-const stripSecondaryOptions = @import("nuclear_derivative.zig").stripSecondaryOptions;
+const seededPrng = @import("random.zig").seededPrng;
+const stripSecondaryOptions = @import("electronic_structure.zig").stripSecondaryOptions;
 
 const AMU2AU = @import("constants.zig").AMU2AU;
 const AU2K = @import("constants.zig").AU2K;
-
-/// Initial phase space parameters and distribution configuration for trajectory sampling.
-pub const InitialConditions = struct {
-    distribution: ?DistributionOptions = null,
-    momentum: ?[]const f64 = null,
-    position: ?[]const f64 = null,
-    seed: u32 = 1,
-    state: u32 = 0,
-};
 
 /// Tagged union selecting thermal Maxwell-Boltzmann or quantum harmonic Wigner distributions.
 pub const DistributionOptions = union(enum) {
@@ -44,6 +35,15 @@ pub const WignerOptions = struct {
     gamma: ?[]const f64 = null,
     method: ?MethodOptions = null,
     temperature: ?f64 = null,
+};
+
+/// Initial phase space parameters and distribution configuration for trajectory sampling.
+pub const InitialConditions = struct {
+    distribution: ?DistributionOptions = null,
+    momentum: ?[]const f64 = null,
+    position: ?[]const f64 = null,
+    seed: u64 = 1,
+    state: u32 = 0,
 };
 
 /// Extracts or configures electronic structure method options for ab initio Wigner Hessian calculations.

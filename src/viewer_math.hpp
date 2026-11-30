@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cmath>
 
-inline constexpr float kRad2Deg = 180.0f / static_cast<float>(M_PI);
+inline constexpr float kPi = 3.1415926535897932f;
+inline constexpr float kRad2Deg = 180.0f / kPi;
+inline constexpr float kBohr2Ang = 0.529177210544f;
+inline constexpr float kAng2Bohr = 1.0f / kBohr2Ang;
 
 /// 3D Cartesian floating-point vector for spatial coordinates, normals, and colors.
 struct vec3 {
@@ -373,7 +376,7 @@ inline float computeAngle(const vec3& p1, const vec3& p2, const vec3& p3) {
     return std::acos(cos_theta);
 }
 
-/// Computes the dihedral angle in radians formed by four sequential spatial atom positions.
+/// Computes the IUPAC dihedral angle in radians of four sequential positions, positive for clockwise rotation viewed along p2 to p3.
 inline float computeDihedral(const vec3& p1, const vec3& p2, const vec3& p3, const vec3& p4) {
     vec3 b1 = p2 - p1;
     vec3 b2 = p3 - p2;
@@ -384,5 +387,5 @@ inline float computeDihedral(const vec3& p1, const vec3& p2, const vec3& p3, con
 
     vec3 m1 = cross(n1, normalize(b2));
 
-    return std::atan2(dot(m1, n2), dot(n1, n2));
+    return std::atan2(-dot(m1, n2), dot(n1, n2));
 }

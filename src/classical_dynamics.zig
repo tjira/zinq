@@ -31,12 +31,9 @@ const writeXyzTrajectory = @import("read_write.zig").writeXyzTrajectory;
 const AMU2AU = @import("constants.zig").AMU2AU;
 const AU2K = @import("constants.zig").AU2K;
 
-pub const DistributionOptions = initial_conditions_mod.DistributionOptions;
 pub const Ensemble = ensemble_mod.Ensemble;
 pub const GradientBuffer = classical_forces.GradientBuffer;
 pub const InitialConditions = initial_conditions_mod.InitialConditions;
-pub const MaxwellBoltzmannOptions = initial_conditions_mod.MaxwellBoltzmannOptions;
-pub const WignerOptions = initial_conditions_mod.WignerOptions;
 
 const sampleWignerAbInitio = initial_conditions_mod.sampleWignerAbInitio;
 
@@ -62,6 +59,18 @@ pub const NonadiabaticOptions = union(enum) {
     surface_hopping: SurfaceHoppingOptions,
 };
 
+/// Container structure holding the results and observables computed during classical propagation.
+pub fn Result(comptime T: type) type {
+    return struct {
+        observables: Observables(T),
+
+        /// Deallocates memory associated with the trajectory simulation result observables.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            self.observables.deinit(gpa);
+        }
+    };
+}
+
 /// Output paths for recording or streaming trajectory observables to disk during dynamics.
 const Write = struct {
     kinetic_energy: ?[]const u8 = null,
@@ -74,18 +83,6 @@ const Write = struct {
     temperature: ?[]const u8 = null,
     total_energy: ?[]const u8 = null,
 };
-
-/// Container structure holding the results and observables computed during classical propagation.
-pub fn Result(comptime T: type) type {
-    return struct {
-        observables: Observables(T),
-
-        /// Deallocates memory associated with the trajectory simulation result observables.
-        pub fn deinit(self: *@This(), gpa: Allocator) void {
-            self.observables.deinit(gpa);
-        }
-    };
-}
 
 /// Trajectory observables named after the write and stream option fields that request them.
 const Quantity = enum {
@@ -181,7 +178,7 @@ const StreamWriter = struct {
 
     /// Appends the current step's per-trajectory values of every streamed observable.
     pub fn write(self: @This(), comptime T: type, io: std.Io, sim: SimulationState(T), atoms: []const i32, time: T) !void {
-        var buffer: [65536]u8 = undefined;
+        var buffer: [8192]u8 = undefined;
 
         const ndim, const nstate = .{ sim.elpoten.ndim(), sim.elpoten.nstate() };
 
@@ -385,7 +382,7 @@ fn Propagator(comptime T: type) type {
         }
 
         /// Integrates equations of motion using the Velocity Verlet algorithm.
-        pub fn step(self: *@This(), ens: *Ensemble(T), gb: *GradientBuffer(T), pot: Potential(T), time: T) !void {
+        pub fn step(self: *@This(), ens: *Ensemble(T), gb: *GradientBuffer(T), pot: *Potential(T), time: T) !void {
             if (self.thermo) |*thermo| {
                 thermo.apply(&ens.p, ens.m, ens.ndof, 0.5);
             }
@@ -404,11 +401,9 @@ fn Propagator(comptime T: type) type {
                 try n.ehrenfest.step(ens, gb.V, gb.W, gb.U, gb.grad_V, pot.isTd(), self.dt);
             };
 
-            const nonadia = self.nonadia_dynamic;
+            const coefics = self.ehrenfestCoefs();
 
-            const coefics = if (nonadia) |*n| (if (n.* == .ehrenfest) &n.ehrenfest.prop.coefics else null) else null;
-
-            gb.apply(ens, pot, coefics);
+            gb.apply(ens, pot.*, if (coefics) |*c| c else null);
 
             for (0..ens.r.nrow()) |i| for (0..ens.r.ncol()) |j| {
                 ens.p.ptr(i, j).* += 0.5 * ens.m[j] * ens.a.at(i, j) * self.dt;
@@ -421,8 +416,8 @@ fn Propagator(comptime T: type) type {
             if (self.nonadia_dynamic) |*n| if (n.* == .surface_hopping) {
                 if (try n.surface_hopping.hop(ens, gb.V, gb.W, gb.U, gb.grad_V, pot.isTd(), self.dt)) {
                     for (0..ens.s.length()) |i| if (ens.s.at(i) != n.surface_hopping.targets[i]) {
-                        switch (pot) {
-                            .ab_initio => |ab| {
+                        switch (pot.*) {
+                            .ab_initio => |*ab| {
                                 try ab.updateTrajectoryGradient(&gb.V, &gb.grad_V, ens.r, i, ens.s.at(i));
 
                                 for (0..pot.nstate()) |k| {
@@ -434,7 +429,7 @@ fn Propagator(comptime T: type) type {
                         }
                     };
 
-                    gb.apply(ens, pot, null);
+                    gb.apply(ens, pot.*, null);
                 }
             };
         }
@@ -577,7 +572,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
 
     const is_ehrenfest = if (opt.nonadiabatic) |na| na == .ehrenfest else false;
 
-    try gb.update(ensemble.r, pot, 0, if (is_ehrenfest) null else ensemble.s.data);
+    try gb.update(ensemble.r, &pot, 0, if (is_ehrenfest) null else ensemble.s.data);
 
     if (prop.nonadia_dynamic) |*n| if (n.* == .surface_hopping) {
         n.surface_hopping.update(if (opt.adiabatic) gb.W else gb.V, gb.U);
@@ -603,7 +598,7 @@ fn printFinalPop(comptime T: type, io: std.Io, obs: Observables(T), opt: Options
     if (obs.pop) |pop| {
         if (pop.length() <= 1) return;
 
-        try std.Io.File.stdout().writeStreamingAll(io, "\n");
+        try printf(io, "\n", .{});
 
         const na = opt.nonadiabatic.?;
 
@@ -625,7 +620,7 @@ fn printFinalPop(comptime T: type, io: std.Io, obs: Observables(T), opt: Options
 
 /// Prints the column headers for the real-time dynamics logging output.
 fn printHeader(io: std.Io, ndim: usize, nstate: usize, has_thermo: bool) !void {
-    try std.Io.File.stdout().writeStreamingAll(io, "\nREAL-TIME PROPAGATION");
+    try printf(io, "\nREAL-TIME PROPAGATION", .{});
 
     const col_width = @as(usize, 12) * @min(ndim, @as(usize, 3)) + (if (ndim > 3) @as(usize, 5) else @as(usize, 0));
     const pop_width = @as(usize, 11) * @min(nstate, @as(usize, 3)) + (if (nstate > 3) @as(usize, 5) else @as(usize, 0));
@@ -729,7 +724,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Ob
     for (0..iters) |i| {
         const time = @as(T, @floatFromInt(i)) * ctx.opt.time_step;
 
-        if (i > 0) try ctx.sim.propag.step(&ctx.sim.ensemble, &ctx.sim.gb, ctx.sim.elpoten, time);
+        if (i > 0) try ctx.sim.propag.step(&ctx.sim.ensemble, &ctx.sim.gb, &ctx.sim.elpoten, time);
 
         try stream_writer.write(T, io, ctx.sim.*, atoms, time);
 
@@ -780,9 +775,9 @@ fn trajValues(comptime T: type, sim: SimulationState(T), q: Quantity, k: usize, 
             o.* = if (gb.adia) gb.W.at(k, m) else gb.V.at(k, m * n + m);
         },
         .kinetic_energy, .temperature, .total_energy, .potential_energy => {
-            var ekin: T, var epot: T = .{ 0, 0 };
+            const ekin = ens.kineticEnergy(k);
 
-            for (0..ens.p.ncol()) |j| ekin += ens.p.at(k, j) * ens.p.at(k, j) / (2 * ens.m[j]);
+            var epot: T = 0;
 
             if (coefs) |c| for (0..n) |l| for (0..n) |m| {
                 const rho = c.at(k, l).conjugate().mul(c.at(k, m)).re;

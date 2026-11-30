@@ -61,7 +61,7 @@ pub fn MolecularSystem(comptime T: type) type {
                 return error.InvalidInput;
             }
 
-            const atoms = try gpa.alloc(i32, 1 * nat);
+            const atoms = try gpa.alloc(i32, nat);
             errdefer gpa.free(atoms);
 
             const coors = try gpa.alloc(T, 3 * nat);
@@ -74,19 +74,17 @@ pub fn MolecularSystem(comptime T: type) type {
             libint.libint_coors(coors.ptr, ptr);
             libint.libint_bf2at(bf2at.ptr, ptr);
 
-            var nel: usize = 0;
+            var nuclear_charge: i64 = 0;
 
-            for (0..atoms.len) |i| {
-                nel += @intCast(atoms[i]);
-            }
+            for (atoms) |z| nuclear_charge += z;
 
-            if (@as(i32, @intCast(nel)) - charge <= 0) {
+            if (nuclear_charge - charge <= 0) {
                 std.log.err("NUMBER OF ELECTRONS MUST BE GREATER THAN 0", .{});
 
                 return error.InvalidInput;
             }
 
-            nel = @intCast(@as(i32, @intCast(nel)) - charge);
+            const nel: usize = @intCast(nuclear_charge - charge);
 
             if (multiplicity == 0 or (nel + multiplicity - 1) % 2 != 0) {
                 std.log.err("CHARGE AND MULTIPLICITY ARE INCOMPATIBLE WITH THE NUMBER OF ELECTRONS", .{});
@@ -117,20 +115,14 @@ pub fn MolecularSystem(comptime T: type) type {
             const ptr = libint.libint_clone(self.ptr) orelse return error.InitializationFailed;
             errdefer libint.libint_deinit(ptr);
 
-            const atoms = try gpa.alloc(i32, self.atoms.len);
+            const atoms = try gpa.dupe(i32, self.atoms);
             errdefer gpa.free(atoms);
 
-            @memcpy(atoms, self.atoms);
-
-            const coors = try gpa.alloc(T, self.coors.len);
+            const coors = try gpa.dupe(T, self.coors);
             errdefer gpa.free(coors);
 
-            @memcpy(coors, self.coors);
-
-            const bf2at = try gpa.alloc(i32, self.bf2at.len);
+            const bf2at = try gpa.dupe(i32, self.bf2at);
             errdefer gpa.free(bf2at);
-
-            @memcpy(bf2at, self.bf2at);
 
             return .{ .ptr = ptr, .nbf = self.nbf, .atoms = atoms, .coors = coors, .bf2at = bf2at, .nel = self.nel };
         }
@@ -200,7 +192,7 @@ pub fn MolecularSystem(comptime T: type) type {
         }
 
         /// Calculates the classical nuclear-nuclear electrostatic repulsion energy of the molecular system.
-        pub fn nrep(self: @This()) !T {
+        pub fn nrep(self: @This()) T {
             var energy: T = 0;
 
             for (0..self.atoms.len) |i| for (0..i) |j| {
@@ -264,6 +256,11 @@ pub fn MolecularSystem(comptime T: type) type {
             };
 
             return I;
+        }
+
+        /// Moves the integral engine shell centers to the current nuclear coordinates stored in coors.
+        pub fn updateCoords(self: @This()) void {
+            libint.libint_update_coords(self.ptr, self.coors.ptr);
         }
 
         /// Evaluates a Coulomb integral tensor involving the auxiliary basis with its shape fixed by the integral class.

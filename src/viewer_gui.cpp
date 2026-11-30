@@ -25,6 +25,7 @@ static constexpr FileDialogSpec kDialogs[] = {
     { "save_trajectory", "Save Molecular Trajectory",          ".xyz",          "trajectory.xyz", ImGuiFileDialogFlags_ConfirmOverwrite },
 };
 
+/// Releases ImGui backend and context resources.
 ViewerGui::~ViewerGui() {
     if (!initialized) return;
 
@@ -33,6 +34,7 @@ ViewerGui::~ViewerGui() {
     initialized = false;
 }
 
+/// Initializes Dear ImGui context and attaches GLFW window callbacks and OpenGL3 pipeline.
 bool ViewerGui::init(GLFWwindow* window) {
     IMGUI_CHECKVERSION(); ImGui::CreateContext();
 
@@ -53,10 +55,12 @@ bool ViewerGui::init(GLFWwindow* window) {
     return true;
 }
 
+/// Initiates a new ImGui input polling and frame rendering cycle.
 void ViewerGui::newFrame() {
     ImGui_ImplOpenGL3_NewFrame(); ImGui_ImplGlfw_NewFrame(); ImGui::NewFrame();
 }
 
+/// Toggles a modal file selection dialog of the given kind.
 void ViewerGui::toggleDialog(FileDialogKind kind) {
     if (isDialogOpen(kind)) closeDialog();
 
@@ -65,6 +69,7 @@ void ViewerGui::toggleDialog(FileDialogKind kind) {
     }
 }
 
+/// Opens a modal file selection dialog of the given kind.
 void ViewerGui::openDialog(FileDialogKind kind) {
     const auto& spec = kDialogs[static_cast<int>(kind)];
 
@@ -77,16 +82,19 @@ void ViewerGui::openDialog(FileDialogKind kind) {
     ImGuiFileDialog::Instance()->OpenDialog(spec.key, spec.title, spec.filter, config);
 }
 
+/// Closes any currently active modal file selection dialog.
 void ViewerGui::closeDialog() {
     if (isAnyDialogOpen()) ImGuiFileDialog::Instance()->Close();
 }
 
+/// Checks whether the specified modal file selection dialog is currently open.
 bool ViewerGui::isDialogOpen(FileDialogKind kind) const {
     if (!initialized) return false;
 
     return ImGuiFileDialog::Instance()->IsOpened(kDialogs[static_cast<int>(kind)].key);
 }
 
+/// Checks whether any modal file selection dialog is currently open.
 bool ViewerGui::isAnyDialogOpen() const {
     if (!initialized) return false;
 
@@ -97,6 +105,7 @@ bool ViewerGui::isAnyDialogOpen() const {
     return false;
 }
 
+/// Returns whether any part of the graphical user interface overlay is currently displayed.
 bool ViewerGui::isVisible(const ViewerState* state) const {
     bool has_sel = state && !state->selected_atoms.empty();
 
@@ -106,6 +115,7 @@ bool ViewerGui::isVisible(const ViewerState* state) const {
     return show_controls || show_ptable || has_sel || add_active || labels_active || isAnyDialogOpen();
 }
 
+/// Constructs interactive control widgets, trajectory timelines, and rendering configuration panels.
 void ViewerGui::render(ViewerState& state) {
     if (!isVisible(&state)) return;
 
@@ -122,22 +132,27 @@ void ViewerGui::render(ViewerState& state) {
     renderControls(state); renderFileDialogs(state); renderPeriodicTable(state); renderAddModeBanner(state);
 }
 
+/// Dispatches generated ImGui geometry draw commands to the active OpenGL rasterizer.
 void ViewerGui::draw() {
     ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
 
+/// Queries whether the Dear ImGui subsystem currently consumes cursor pointing events.
 bool ViewerGui::wantsCaptureMouse() const {
     return initialized && ImGui::GetIO().WantCaptureMouse;
 }
 
+/// Queries whether the Dear ImGui subsystem currently consumes keyboard text input.
 bool ViewerGui::wantsCaptureKeyboard() const {
     return initialized && isVisible() && ImGui::GetIO().WantCaptureKeyboard;
 }
 
+/// Queries whether an ImGui text input field is actively capturing keyboard characters.
 bool ViewerGui::wantsTextInput() const {
     return initialized && isVisible() && ImGui::GetIO().WantTextInput;
 }
 
+/// Constructs parameter tuning and camera optics control panels.
 void ViewerGui::renderControls(ViewerState& state) {
     if (!show_controls) return;
 
@@ -378,6 +393,7 @@ void ViewerGui::renderControls(ViewerState& state) {
     ImGui::End();
 }
 
+/// Constructs the collapsible orbital and volumetric cube isosurface controls section.
 void ViewerGui::renderOrbitalControls(ViewerState& state) {
     if (!ImGui::CollapsingHeader("Orbitals & Surfaces", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
@@ -437,6 +453,7 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
     ImGui::ColorEdit3("Negative Lobe", &state.neg_lobe_color.x);
 }
 
+/// Manages structure loading and export file browser modals.
 void ViewerGui::renderFileDialogs(ViewerState& state) {
     const ImVec2 min_size(500.0f, 350.0f), max_size(1000.0f, 700.0f);
 
@@ -462,6 +479,7 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
     }
 }
 
+/// Constructs the collapsible selection inspector and detailed measurement section inside the controls panel.
 void ViewerGui::renderSelectionInspector(ViewerState& state) {
     if (!ImGui::CollapsingHeader("Selection & Inspector", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
@@ -474,8 +492,6 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
     }
 
     const auto& atoms = geom->getAtoms();
-
-    const float kAng2Bohr = 1.8897261246f;
 
     size_t count = state.selected_atoms.size();
 
@@ -536,6 +552,7 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
     if (ImGui::Button("Delete (Del)", ImVec2(btn_w, 0.0f))) state.deleteSelectedAtoms();
 }
 
+/// Renders the periodic table element picker window for choosing atoms to add.
 void ViewerGui::renderPeriodicTable(ViewerState& state) {
     if (!show_ptable) return;
 
@@ -625,6 +642,7 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
     ImGui::End();
 }
 
+/// Renders the compact top-right status indicator when add-atom placement mode is active.
 void ViewerGui::renderAddModeBanner(ViewerState& state) {
     if (!state.add_mode) return;
 
@@ -711,6 +729,7 @@ static vec3 drawArc3D(ImDrawList* dl, const ViewerState& state, const vec3& cent
     return center + mid_rot.xyz() * (radius * 1.25f);
 }
 
+/// Renders 3D dashed guides, angle arcs, and metric pills in the viewport for 2 to 4 selected atoms.
 void ViewerGui::renderMeasurementOverlays3D(const ViewerState& state, const Geometry& geom) {
     const auto& atoms = geom.getAtoms();
 
@@ -812,6 +831,7 @@ void ViewerGui::renderMeasurementOverlays3D(const ViewerState& state, const Geom
     }
 }
 
+/// Renders in-viewport floating atom index and symbol identification badges.
 void ViewerGui::renderFloatingLabels(const ViewerState& state, const Geometry& geom) {
     ImDrawList* draw_list = ImGui::GetBackgroundDrawList();
 

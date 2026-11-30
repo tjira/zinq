@@ -2,8 +2,6 @@
 
 const std = @import("std");
 
-const libint = @import("cimport.zig").libint;
-
 const Allocator = std.mem.Allocator;
 
 const electronic_structure = @import("electronic_structure.zig");
@@ -17,11 +15,12 @@ const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const MollerPlessetOptions = @import("moller_plesset.zig").Options;
 const Value = @import("value.zig").Value;
 
-const alignPhases = @import("configuration_interaction.zig").alignPhases;
-const generatePairs = @import("determinant.zig").generatePairs;
+const alignPhases = @import("determinant.zig").alignPhases;
+const freeDeterminants = @import("determinant.zig").freeDeterminants;
+const generatePairs = @import("nuclear_derivative.zig").generatePairs;
 const isDual = @import("value.zig").isDual;
 const readMatrix = @import("read_write.zig").readMatrix;
-const stripSecondaryOptions = @import("nuclear_derivative.zig").stripSecondaryOptions;
+const stripSecondaryOptions = @import("electronic_structure.zig").stripSecondaryOptions;
 
 const CM2EV = @import("constants.zig").CM2EV;
 const EV2AU = @import("constants.zig").EV2AU;
@@ -98,7 +97,7 @@ const MorseOptions = struct {
     r0: f64 = 0,
 };
 
-/// Coupling strength and slope for time-dependent linear curve crossing.
+/// Slope and crossing time a and diabatic coupling g of the time-dependent linear curve crossing V = +-a (t - a).
 const TimeLinearOptions = struct {
     a: f64 = 10,
     g: f64 = 2,
@@ -225,10 +224,10 @@ fn AbInitio(comptime T: type) type {
         options: AbInitioOptions,
         msys: MolecularSystem(T),
 
-        Pg: *std.ArrayList(?Matrix(T)),
+        Pg: std.ArrayList(?Matrix(T)) = .empty,
 
-        C_ci: *std.ArrayList(?Matrix(T)),
-        C_mo: *std.ArrayList(?Matrix(T)),
+        C_ci: std.ArrayList(?Matrix(T)) = .empty,
+        C_mo: std.ArrayList(?Matrix(T)) = .empty,
 
         /// Initializes the molecular system and electronic structure method configuration.
         pub fn init(io: std.Io, options: AbInitioOptions, gpa: Allocator) !@This() {
@@ -248,64 +247,18 @@ fn AbInitio(comptime T: type) type {
                 inline else => |opt| electronic_structure.getSystemParams(opt),
             };
 
-            var msys = try MolecularSystem(T).init(io, params.system, params.basis, params.charge, params.multiplicity, gpa);
-            errdefer msys.deinit(gpa);
+            const msys = try MolecularSystem(T).init(io, params.system, params.basis, params.charge, params.multiplicity, gpa);
 
-            const C_ci_list = try gpa.create(std.ArrayList(?Matrix(T)));
-            errdefer gpa.destroy(C_ci_list);
-
-            C_ci_list.* = .empty;
-
-            const C_mo_list = try gpa.create(std.ArrayList(?Matrix(T)));
-            errdefer gpa.destroy(C_mo_list);
-
-            C_mo_list.* = .empty;
-
-            const Pg_list = try gpa.create(std.ArrayList(?Matrix(T)));
-            errdefer gpa.destroy(Pg_list);
-
-            Pg_list.* = .empty;
-
-            return .{
-                .options = clean_opt,
-
-                .inpout = io,
-                .msys = msys,
-
-                .Pg = Pg_list,
-
-                .C_ci = C_ci_list,
-                .C_mo = C_mo_list,
-
-                .gpa = gpa,
-            };
+            return .{ .options = clean_opt, .inpout = io, .msys = msys, .gpa = gpa };
         }
 
         /// Deallocates molecular system resources and cached density matrix.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
-            for (self.C_mo.items) |*c| {
-                if (c.*) |*m| m.deinit(gpa);
+            inline for (.{ &self.C_mo, &self.C_ci, &self.Pg }) |list| {
+                for (list.items) |*c| if (c.*) |*m| m.deinit(gpa);
+
+                list.deinit(gpa);
             }
-
-            self.C_mo.deinit(gpa);
-
-            gpa.destroy(self.C_mo);
-
-            for (self.C_ci.items) |*c| {
-                if (c.*) |*m| m.deinit(gpa);
-            }
-
-            self.C_ci.deinit(gpa);
-
-            gpa.destroy(self.C_ci);
-
-            for (self.Pg.items) |*p| {
-                if (p.*) |*m| m.deinit(gpa);
-            }
-
-            self.Pg.deinit(gpa);
-
-            gpa.destroy(self.Pg);
 
             self.msys.deinit(gpa);
         }
@@ -318,10 +271,10 @@ fn AbInitio(comptime T: type) type {
         }
 
         /// Evaluates the electronic energy and Cartesian nuclear gradients at coordinates r.
-        pub fn evalGrad(self: @This(), V: []T, grad_V: []T, r: []const T, active_state: ?usize, traj: usize, eval_nacv: bool) !void {
+        pub fn evalGrad(self: *@This(), V: []T, grad_V: []T, r: []const T, active_state: ?usize, traj: usize, eval_nacv: bool) !void {
             @memcpy(self.msys.coors, r);
 
-            libint.libint_update_coords(self.msys.ptr, self.msys.coors.ptr);
+            self.msys.updateCoords();
 
             switch (self.options) {
                 inline .casscf, .configuration_interaction => |opt| {
@@ -353,7 +306,7 @@ fn AbInitio(comptime T: type) type {
         }
 
         /// Updates potential values and gradients for all batch trajectory coordinate rows.
-        pub fn updateGradients(self: @This(), V: *Matrix(T), grad_V: *Matrix(T), r: Matrix(T), states: ?[]const usize) !void {
+        pub fn updateGradients(self: *@This(), V: *Matrix(T), grad_V: *Matrix(T), r: Matrix(T), states: ?[]const usize) !void {
             for (0..r.nrow()) |i| {
                 const s = if (states) |st| st[i] else null;
 
@@ -362,12 +315,12 @@ fn AbInitio(comptime T: type) type {
         }
 
         /// Updates potential value and gradient for a specific trajectory row and active electronic state.
-        pub fn updateTrajectoryGradient(self: @This(), V: *Matrix(T), grad_V: *Matrix(T), r: Matrix(T), i: usize, active_state: usize) !void {
+        pub fn updateTrajectoryGradient(self: *@This(), V: *Matrix(T), grad_V: *Matrix(T), r: Matrix(T), i: usize, active_state: usize) !void {
             try self.evalGrad(V.rowSlice(i), grad_V.rowSlice(i), r.rowSlice(i), active_state, i, false);
         }
 
         /// Evaluates multi-state electronic energies, state nuclear gradients, and nonadiabatic couplings.
-        fn evalGradMulti(self: @This(), V: []T, grad_V: []T, opt: anytype, active_state: ?usize, traj: usize, eval_nacv: bool) !void {
+        fn evalGradMulti(self: *@This(), V: []T, grad_V: []T, opt: anytype, active_state: ?usize, traj: usize, eval_nacv: bool) !void {
             var run_opt = opt;
 
             if (!eval_nacv) {
@@ -397,7 +350,7 @@ fn AbInitio(comptime T: type) type {
             while (self.Pg.items.len <= traj) try self.Pg.append(self.gpa, null);
             while (self.C_mo.items.len <= traj) try self.C_mo.append(self.gpa, null);
 
-            const msys, const prev_Pg, const prev_C_mo = .{ @constCast(&self.msys), self.Pg.items[traj], self.C_mo.items[traj] };
+            const msys, const prev_Pg, const prev_C_mo = .{ &self.msys, self.Pg.items[traj], self.C_mo.items[traj] };
 
             var res = try electronic_structure.runFromSystem(T, self.inpout, run_opt, msys, prev_Pg, prev_C_mo, false, self.gpa);
             defer res.deinit(self.gpa);
@@ -421,11 +374,7 @@ fn AbInitio(comptime T: type) type {
 
             var dets = try electronic_structure.generateDeterminants(self.msys.nel, self.msys.nbf, opt, self.gpa);
 
-            defer {
-                for (0..dets.items.len) |idx| self.gpa.free(dets.items[idx]);
-
-                dets.deinit(self.gpa);
-            }
+            defer freeDeterminants(&dets, self.gpa);
 
             var C_mo = electronic_structure.getOrbitals(T, res);
 
@@ -484,11 +433,11 @@ fn AbInitio(comptime T: type) type {
         }
 
         /// Evaluates electronic energy and nuclear gradients for single-reference electronic structure methods.
-        fn evalGradSingle(self: @This(), V: []T, grad_V: []T, opt: anytype, traj: usize) !void {
+        fn evalGradSingle(self: *@This(), V: []T, grad_V: []T, opt: anytype, traj: usize) !void {
             while (self.Pg.items.len <= traj) try self.Pg.append(self.gpa, null);
             while (self.C_mo.items.len <= traj) try self.C_mo.append(self.gpa, null);
 
-            const msys, const prev_Pg, const prev_C_mo = .{ @constCast(&self.msys), self.Pg.items[traj], self.C_mo.items[traj] };
+            const msys, const prev_Pg, const prev_C_mo = .{ &self.msys, self.Pg.items[traj], self.C_mo.items[traj] };
 
             var res = try electronic_structure.runFromSystem(T, self.inpout, opt, msys, prev_Pg, prev_C_mo, false, self.gpa);
             defer res.deinit(self.gpa);
@@ -572,7 +521,7 @@ fn Custom(comptime T: type) type {
             allocator.free(self.expressions);
         }
 
-        /// Evaluates custom potentials by parsing expressions using ExprTk.
+        /// Evaluates custom ExprTk potentials, propagating dual parts through numerical (not exact) ExprTk derivatives.
         pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, t: U) !void {
             if (comptime U == T) for (0..self.nstate()) |i| for (0..self.nstate()) |j| {
                 V[i * self.nstate() + j] = self.expressions[i * self.nstate() + j].evaluate_d0(r, t);
@@ -644,7 +593,7 @@ fn File(comptime T: type) type {
 
             const nst, const size = .{ std.math.sqrt(ncoef), gridSize(U.nrow(), ndims) };
 
-            if (ndims == 0 or nst == 0 or nst * nst != ncoef or size < 2 or std.math.pow(usize, size, ndims) != U.nrow()) {
+            if (ndims == 0 or nst == 0 or nst * nst != ncoef or size < 2 or (std.math.powi(usize, size, ndims) catch 0) != U.nrow()) {
                 std.log.err("POTENTIAL FILE '{s}' IS NOT A SQUARE GRID WITH A SQUARE STATE MATRIX", .{path});
 
                 return error.InvalidInput;
@@ -739,7 +688,7 @@ fn HenonHeiles(comptime T: type) type {
             return .{ .k = k, .l = l };
         }
 
-        /// Evaluates the Henon-Heiles potential energy: V = 0.5 * omg^2 * (x^2 + y^2) + lmb * (x^2 * y - y^3 / 3).
+        /// Evaluates the Henon-Heiles potential energy: V = 0.5 * k * (x^2 + y^2) + l * (x^2 * y - y^3 / 3).
         pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
             std.debug.assert(r.len == 2);
 
@@ -960,7 +909,7 @@ fn TimeLinear(comptime T: type) type {
             return .{ .a = a, .g = g };
         }
 
-        /// Evaluates the two-state time-dependent linear coupling potential matrix.
+        /// Evaluates the two-state matrix with diagonal +-a (t - a), crossing at t = a with slope a, and constant coupling g.
         pub fn eval(self: @This(), comptime U: type, V: []U, _: []const U, t: U) !void {
             const a = Value(U).fromFloat(self.a);
             const g = Value(U).fromFloat(self.g);

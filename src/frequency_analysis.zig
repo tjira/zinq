@@ -8,10 +8,13 @@ const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Vector = @import("tensor.zig").Vector;
 
+const centerOfMass = @import("rigid_body.zig").centerOfMass;
 const gemm = @import("linear_algebra.zig").gemm;
 const getMass = @import("constants.zig").getMass;
+const inertiaTensor = @import("rigid_body.zig").inertiaTensor;
 const printf = @import("read_write.zig").printf;
 const syevd = @import("linear_algebra.zig").syevd;
+const totalMass = @import("rigid_body.zig").totalMass;
 
 const a0 = @import("constants.zig").a0;
 const h = @import("constants.zig").h;
@@ -73,30 +76,14 @@ fn MassInertia(comptime T: type) type {
 
         /// Evaluates masses, center of mass, and the inertia tensor of a molecular geometry.
         fn init(sys: MolecularSystem(T), gpa: Allocator) !@This() {
-            var self: @This() = .{ .masses = try gpa.alloc(T, sys.atoms.len), .total = 0, .com = .{ 0, 0, 0 }, .inertia = @splat(0) };
-            errdefer gpa.free(self.masses);
+            const masses = try gpa.alloc(T, sys.atoms.len);
+            errdefer gpa.free(masses);
 
-            for (sys.atoms, 0..) |z, a| {
-                self.masses[a] = try getMass(T, z);
+            for (sys.atoms, masses) |z, *m| m.* = try getMass(T, z);
 
-                self.total += self.masses[a];
+            const com, const total = .{ centerOfMass(T, sys.coors, masses, 1), totalMass(T, masses, masses.len, 1) };
 
-                for (0..3) |c| self.com[c] += self.masses[a] * sys.coors[3 * a + c];
-            }
-
-            for (0..3) |c| self.com[c] /= self.total;
-
-            for (0..sys.atoms.len) |a| {
-                const r = self.relative(sys, a);
-
-                const r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
-
-                for (0..3) |i| for (0..3) |j| {
-                    self.inertia[3 * i + j] += self.masses[a] * ((if (i == j) r2 else 0) - r[i] * r[j]);
-                };
-            }
-
-            return self;
+            return .{ .masses = masses, .total = total, .com = com, .inertia = inertiaTensor(T, sys.coors, masses, 1, com) };
         }
 
         /// Returns the position of atom a relative to the center of mass.
@@ -273,27 +260,6 @@ pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSy
     };
 }
 
-/// Gram-Schmidt orthonormalizes column k against previous columns, returning false if it is linearly dependent.
-fn orthonormalizeColumn(comptime T: type, U: *Matrix(T), k: usize) bool {
-    for (0..k) |j| {
-        var d: T = 0;
-
-        for (0..U.nrow()) |r| d += U.at(r, k) * U.at(r, j);
-
-        for (0..U.nrow()) |r| U.ptr(r, k).* -= d * U.at(r, j);
-    }
-
-    var norm: T = 0;
-
-    for (0..U.nrow()) |r| norm += U.at(r, k) * U.at(r, k);
-
-    norm = @sqrt(norm);
-
-    for (0..U.nrow()) |r| U.ptr(r, k).* = if (norm > 1e-6) U.at(r, k) / norm else 0;
-
-    return norm > 1e-6;
-}
-
 /// Formats and prints harmonic frequencies in wavenumbers (cm^-1) to the output stream.
 pub fn printHarmonicFrequencies(comptime T: type, io: std.Io, freqs: Vector(T), method_str: []const u8) !void {
     try printf(io, "\n{s} HARMONIC VIBRATIONAL FREQUENCIES (cm^-1)\n", .{method_str});
@@ -334,4 +300,25 @@ pub fn printThermochemistry(comptime T: type, io: std.Io, opt: Options, th: Ther
     try printf(io, "E_TOTL: {d:20.14} Eh\n", .{energy + th.E_thrm});
     try printf(io, "H_TOTL: {d:20.14} Eh\n", .{energy + th.H_corr});
     try printf(io, "G_TOTL: {d:20.14} Eh\n", .{energy + th.G_corr});
+}
+
+/// Gram-Schmidt orthonormalizes column k against previous columns, returning false if it is linearly dependent.
+fn orthonormalizeColumn(comptime T: type, U: *Matrix(T), k: usize) bool {
+    for (0..k) |j| {
+        var d: T = 0;
+
+        for (0..U.nrow()) |r| d += U.at(r, k) * U.at(r, j);
+
+        for (0..U.nrow()) |r| U.ptr(r, k).* -= d * U.at(r, j);
+    }
+
+    var norm: T = 0;
+
+    for (0..U.nrow()) |r| norm += U.at(r, k) * U.at(r, k);
+
+    norm = @sqrt(norm);
+
+    for (0..U.nrow()) |r| U.ptr(r, k).* = if (norm > 1e-6) U.at(r, k) / norm else 0;
+
+    return norm > 1e-6;
 }

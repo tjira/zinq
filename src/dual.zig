@@ -67,11 +67,6 @@ pub fn ScalarDual(comptime T: type) type {
         pub fn sub(self: @This(), other: @This()) @This() {
             return .{ .val = self.val - other.val, .der = self.der - other.der };
         }
-
-        /// Subtracts a constant scalar from a dual number, leaving the derivative term unchanged.
-        pub fn subs(self: @This(), scalar: T) @This() {
-            return .{ .val = self.val - scalar, .der = self.der };
-        }
     };
 }
 

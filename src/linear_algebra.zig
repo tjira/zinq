@@ -22,41 +22,45 @@ pub fn axpy(comptime T: type, y: *Vector(T), x: Vector(T), alpha: T) void {
     axpySlice(T, y.data, x.data, alpha);
 }
 
-/// Computes the determinant of a square matrix from its LU factorization, overwriting A with its LU factors when n > 2.
-pub fn det(comptime T: type, A: *Matrix(T), ipiv: []i32) !T {
+/// Returns the scalar map w -> sqrt(max(floor, w)) used for positive semi-definite square roots.
+pub fn clampedSqrt(comptime T: type) fn (T, T) T {
+    return struct {
+        fn f(w: T, floor: T) T {
+            return @sqrt(@max(floor, w));
+        }
+    }.f;
+}
+
+/// Computes the determinant of a square matrix by Gaussian elimination with partial pivoting, overwriting A with its U factor.
+pub fn det(comptime T: type, A: *Matrix(T)) T {
     std.debug.assert(A.nrow() == A.ncol());
-    std.debug.assert(ipiv.len == A.nrow());
 
-    ensureF64(T, "det");
-
-    const n = A.nrow();
-
-    if (n == 0) {
-        return 1;
-    }
-
-    if (n == 1) {
-        return A.at(0, 0);
-    }
-
-    if (n == 2) {
-        return A.at(0, 0) * A.at(1, 1) - A.at(0, 1) * A.at(1, 0);
-    }
-
-    const info = lapacke.LAPACKE_dgetrf(lapacke.LAPACK_ROW_MAJOR, @intCast(n), @intCast(n), A.data.ptr, @intCast(n), ipiv.ptr);
-
-    if (info < 0) {
-        return error.LapackError;
-    }
-
-    if (info > 0) return 0;
+    const n, const lu = .{ A.nrow(), A.data };
 
     var d: T = 1;
 
     for (0..n) |k| {
-        if (ipiv[k] != @as(i32, @intCast(k + 1))) d = -d;
+        var piv = k;
 
-        d *= A.at(k, k);
+        for (k + 1..n) |i| if (@abs(lu[i * n + k]) > @abs(lu[piv * n + k])) {
+            piv = i;
+        };
+
+        if (lu[piv * n + k] == 0) return 0;
+
+        if (piv != k) {
+            for (0..n) |j| std.mem.swap(T, &lu[k * n + j], &lu[piv * n + j]);
+
+            d = -d;
+        }
+
+        d *= lu[k * n + k];
+
+        for (k + 1..n) |i| {
+            const f = lu[i * n + k] / lu[k * n + k];
+
+            for (k..n) |j| lu[i * n + j] -= f * lu[k * n + j];
+        }
     }
 
     return d;
@@ -69,6 +73,15 @@ pub fn dot(comptime T: type, x: Vector(T), y: Vector(T)) T {
     return dotSlice(T, x.data, y.data);
 }
 
+/// Computes the dot product of two contiguous slices using CBLAS ddot.
+pub fn dotSlice(comptime T: type, x: []const T, y: []const T) T {
+    std.debug.assert(x.len == y.len);
+
+    ensureF64(T, "dot");
+
+    return cblas.cblas_ddot(@intCast(x.len), x.ptr, 1, y.ptr, 1);
+}
+
 /// Validates that numeric scalar type is strictly 64-bit real floating-point.
 pub fn ensureF64(comptime T: type, comptime op: []const u8) void {
     if (comptime isDual(T)) {
@@ -78,6 +91,15 @@ pub fn ensureF64(comptime T: type, comptime op: []const u8) void {
     if (comptime T != f64) {
         @compileError("OPERATION '" ++ op ++ "' ONLY SUPPORTS F64, FOUND TYPE '" ++ @typeName(T) ++ "' INSTEAD");
     }
+}
+
+/// Returns the scalar map w -> 1/sqrt(max(floor, w)) used for Lowdin orthogonalization of a possibly near-singular overlap.
+pub fn flooredInvSqrt(comptime T: type) fn (T, T) T {
+    return struct {
+        fn f(w: T, floor: T) T {
+            return 1 / @sqrt(@max(floor, w));
+        }
+    }.f;
 }
 
 /// Computes the real Schur factorization of a square matrix A = Z * T * Z^T using LAPACKE dgees.
@@ -163,11 +185,6 @@ pub fn getrs(comptime T: type, X: *Matrix(T), LU: Matrix(T), ipiv: []const i32, 
     try getrsSlice(T, X.data, LU.data, ipiv, B.data);
 }
 
-/// Computes the Euclidean L2 norm of a vector using CBLAS dnrm2.
-pub fn nrm2(comptime T: type, x: Vector(T)) T {
-    return nrm2Slice(T, x.data);
-}
-
 /// Assembles the symmetric matrix function F = U diag(f(w_k, c)) U^T from an eigendecomposition A = U diag(w) U^T.
 pub fn spectralMatrix(comptime T: type, F: *Matrix(T), U: Matrix(T), W: Vector(T), comptime f: fn (T, T) T, c: T, gpa: Allocator) !void {
     const n = U.nrow();
@@ -241,6 +258,15 @@ pub fn symmetricMatrixFunction(comptime T: type, A: Matrix(T), comptime f: fn (T
     return F;
 }
 
+/// Returns the scalar map w -> 1/sqrt(w) for w above the cutoff and zero otherwise, discarding linearly dependent metric directions.
+pub fn truncatedInvSqrt(comptime T: type) fn (T, T) T {
+    return struct {
+        fn f(w: T, cutoff: T) T {
+            return if (w > cutoff) 1 / @sqrt(w) else 0;
+        }
+    }.f;
+}
+
 /// Performs the AXPY operation (y = alpha * x + y) on contiguous slices using CBLAS daxpy or zaxpy.
 fn axpySlice(comptime T: type, y: []T, x: []const T, alpha: T) void {
     std.debug.assert(x.len == y.len);
@@ -254,15 +280,6 @@ fn axpySlice(comptime T: type, y: []T, x: []const T, alpha: T) void {
     if (comptime isComplex(T)) {
         return cblas.cblas_zaxpy(@intCast(x.len), &alpha, x.ptr, 1, y.ptr, 1);
     }
-}
-
-/// Computes the dot product of two contiguous slices using CBLAS ddot.
-fn dotSlice(comptime T: type, x: []const T, y: []const T) T {
-    std.debug.assert(x.len == y.len);
-
-    ensureF64(T, "dot");
-
-    return cblas.cblas_ddot(@intCast(x.len), x.ptr, 1, y.ptr, 1);
 }
 
 /// Validates that numeric scalar type is either 64-bit real floating-point or complex double precision.
@@ -386,13 +403,6 @@ fn getrsSlice(comptime T: type, X: []T, LU: []const T, ipiv: []const i32, B: []c
     const info = lapacke.LAPACKE_dgetrs(lapacke.LAPACK_ROW_MAJOR, 'N', n, nofrhs, LU.ptr, n, ipiv.ptr, X.ptr, nofrhs);
 
     if (info != 0) return error.LapackError;
-}
-
-/// Computes the Euclidean L2 norm of a slice using CBLAS dnrm2.
-fn nrm2Slice(comptime T: type, x: []const T) primType(T) {
-    ensureF64(T, "nrm2");
-
-    return cblas.cblas_dnrm2(@intCast(x.len), x.ptr, 1);
 }
 
 /// Solves the symmetric eigenvalue problem on contiguous slices using LAPACKE dsyevd.

@@ -13,49 +13,14 @@ const RiWorkspace = @import("density_fitting.zig").RiWorkspace;
 const Tensor = @import("tensor.zig").Tensor;
 const Vector = @import("tensor.zig").Vector;
 
-const ao2mo_1e = @import("integral_transform.zig").ao2mo_1e;
+const ao2mo_1e_scratch = @import("integral_transform.zig").ao2mo_1e_scratch;
 const contractFockDerivative = @import("two_electron_contraction.zig").contractFockDerivative;
 const contractResponseHessian = @import("two_electron_contraction.zig").contractResponseHessian;
-const gemm = @import("linear_algebra.zig").gemm;
 const mo2ao_1e = @import("integral_transform.zig").mo2ao_1e;
 const printf = @import("read_write.zig").printf;
 
 /// Orbital energy gap below which orbital pairs are treated as degenerate and their rotation fixed by orthonormality alone.
 const DEGENERACY_THRESHOLD = 1e-6;
-
-/// Scratch memory buffers for evaluating non-relaxed perturbed molecular orbital coefficients.
-pub fn NonRelaxedOrbitalWorkspace(comptime T: type) type {
-    return struct {
-        temp: Matrix(T),
-        S_mo: Matrix(T),
-
-        /// Allocates intermediate scratch matrices for non-relaxed orbital coefficient evaluation.
-        pub fn init(nbf: usize, nmo: usize, gpa: Allocator) !@This() {
-            var temp = try Matrix(T).init(nbf, nmo, gpa);
-            errdefer temp.deinit(gpa);
-
-            var S_mo = try Matrix(T).init(nmo, nmo, gpa);
-            errdefer S_mo.deinit(gpa);
-
-            return .{ .temp = temp, .S_mo = S_mo };
-        }
-
-        /// Deallocates intermediate scratch matrices.
-        pub fn deinit(self: *@This(), gpa: Allocator) void {
-            self.S_mo.deinit(gpa);
-            self.temp.deinit(gpa);
-        }
-
-        /// Evaluates non-relaxed perturbed coefficients dC = -0.5 * C * (C^T * dS * C).
-        pub fn evaluate(self: *@This(), dC: *Matrix(T), C: Matrix(T), dS_ao: Matrix(T)) void {
-            gemm(T, &self.temp, dS_ao, C, 1, 0, false, false);
-
-            gemm(T, &self.S_mo, C, self.temp, 1, 0, true, false);
-
-            gemm(T, dC, C, self.S_mo, -0.5, 0, false, false);
-        }
-    };
-}
 
 /// Scratch memory buffers for storing perturbed density, potential, and orbital rotation matrices during CPHF iterations.
 fn CphfWorkspace(comptime T: type) type {
@@ -71,63 +36,30 @@ fn CphfWorkspace(comptime T: type) type {
         V_x_mo: Matrix(T),
 
         dC_x: Matrix(T),
+        half: Matrix(T),
 
-        /// Allocates intermediate scratch matrices required for CPHF orbital response calculations.
+        /// Allocates every square scratch matrix required for CPHF orbital response calculations.
         pub fn init(nbf: usize, gpa: Allocator) !@This() {
-            var F_x = try Matrix(T).init(nbf, nbf, gpa);
-            errdefer F_x.deinit(gpa);
+            const names = @typeInfo(@This()).@"struct".field_names;
 
-            var P_x = try Matrix(T).init(nbf, nbf, gpa);
-            errdefer P_x.deinit(gpa);
+            var self: @This() = undefined;
 
-            var U_x = try Matrix(T).init(nbf, nbf, gpa);
-            errdefer U_x.deinit(gpa);
+            var done: usize = 0;
 
-            var U_p = try Matrix(T).init(nbf, nbf, gpa);
-            errdefer U_p.deinit(gpa);
+            errdefer inline for (names, 0..) |name, k| if (k < done) @field(self, name).deinit(gpa);
 
-            var V_x = try Matrix(T).init(nbf, nbf, gpa);
-            errdefer V_x.deinit(gpa);
+            inline for (names) |name| {
+                @field(self, name) = try Matrix(T).init(nbf, nbf, gpa);
 
-            var F_x_mo = try Matrix(T).init(nbf, nbf, gpa);
-            errdefer F_x_mo.deinit(gpa);
+                done += 1;
+            }
 
-            var S_x_mo = try Matrix(T).init(nbf, nbf, gpa);
-            errdefer S_x_mo.deinit(gpa);
-
-            var V_x_mo = try Matrix(T).init(nbf, nbf, gpa);
-            errdefer V_x_mo.deinit(gpa);
-
-            const dC_x = try Matrix(T).init(nbf, nbf, gpa);
-
-            return .{
-                .F_x = F_x,
-                .P_x = P_x,
-                .U_x = U_x,
-                .U_p = U_p,
-                .V_x = V_x,
-
-                .F_x_mo = F_x_mo,
-                .S_x_mo = S_x_mo,
-                .V_x_mo = V_x_mo,
-
-                .dC_x = dC_x,
-            };
+            return self;
         }
 
         /// Deallocates all intermediate scratch matrices allocated for CPHF iterations.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
-            self.F_x.deinit(gpa);
-            self.P_x.deinit(gpa);
-            self.U_x.deinit(gpa);
-            self.U_p.deinit(gpa);
-            self.V_x.deinit(gpa);
-
-            self.F_x_mo.deinit(gpa);
-            self.S_x_mo.deinit(gpa);
-            self.V_x_mo.deinit(gpa);
-
-            self.dC_x.deinit(gpa);
+            inline for (@typeInfo(@This()).@"struct".field_names) |name| @field(self, name).deinit(gpa);
         }
     };
 }
@@ -223,9 +155,9 @@ pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T)
 
         ws.F_x.symmetrize();
 
-        try ao2mo_1e(T, &ws.F_x_mo, ws.F_x, C, gpa);
+        ao2mo_1e_scratch(T, &ws.F_x_mo, ws.F_x, C, &ws.half);
 
-        try ao2mo_1e(T, &ws.S_x_mo, dS.slice(c).asMatrix(), C, gpa);
+        ao2mo_1e_scratch(T, &ws.S_x_mo, dS.slice(c).asMatrix(), C, &ws.half);
 
         initOrbitalRotations(T, &ws.U_x, ws.F_x_mo, ws.S_x_mo, e, nocc);
 
@@ -252,7 +184,7 @@ pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T)
 
             ws.V_x.symmetrize();
 
-            try ao2mo_1e(T, &ws.V_x_mo, ws.V_x, C, gpa);
+            ao2mo_1e_scratch(T, &ws.V_x_mo, ws.V_x, C, &ws.half);
 
             const rms_du = updateOrbitalRotations(T, &ws.U_x, ws.F_x_mo, ws.V_x_mo, ws.S_x_mo, e, nocc);
 
