@@ -35,6 +35,7 @@ const computeCasCi = @import("configuration_interaction.zig").computeCasCi;
 const computeOrbitalGradient = @import("casscf_orbital.zig").computeOrbitalGradient;
 const ensureDerivativeIntegrals = @import("molecular_integrals.zig").ensureDerivativeIntegrals;
 const flooredInvSqrt = @import("linear_algebra.zig").flooredInvSqrt;
+const formatElapsed = @import("read_write.zig").formatElapsed;
 const freeDeterminants = @import("determinant.zig").freeDeterminants;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
@@ -296,8 +297,9 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
         const grad_norm = computeOrbitalGradient(T, &g_orb, F_gen, space);
 
         if (log) {
-            const time_str = try std.fmt.allocPrint(gpa, "{f}", .{sw.start.untilNow(io, .real)});
-            defer gpa.free(time_str);
+            var time_buf: [32]u8 = undefined;
+
+            const time_str = formatElapsed(&time_buf, sw.start.untilNow(io, .real));
 
             try printf(io, "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9}\n", .{ iter + 1, sa_energy, e_diff, grad_norm, time_str });
         }

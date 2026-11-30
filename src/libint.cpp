@@ -2,6 +2,7 @@
 
 #include <libint2/chemistry/sto3g_atomic_density.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -47,6 +48,15 @@ static void skip_basis_block(std::istream& is) {
     }
 }
 
+/// Checks whether a Gaussian 94 element header tag such as "RB-ECP" opens an effective core potential block.
+static bool is_ecp_tag(const std::string& tag) {
+    std::string upper(tag);
+
+    for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+
+    return upper.find("-ECP") != std::string::npos;
+}
+
 /// Maps a single-letter Gaussian 94 shell label (S P D F G H I K M ...) to its angular momentum, skipping J and the SP alias L.
 static int g94_angular_momentum(const std::string& tag) {
     static constexpr const char* kLabels = "SPDFGHIKMNOQRTUVWXYZ";
@@ -58,8 +68,8 @@ static int g94_angular_momentum(const std::string& tag) {
     return static_cast<int>(hit - kLabels);
 }
 
-/// Parses a Gaussian 94 format basis set stream into Libint shell specifications.
-static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istream& is) {
+/// Parses a Gaussian 94 basis stream into Libint shells, recording the atomic numbers of elements that carry an ECP block.
+static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istream& is, std::vector<size_t>* ecp_z) {
     std::vector<std::vector<libint2::Shell>> ref_shells; std::string line, tag; size_t Z = 0;
 
     while (is >> tag) {
@@ -82,12 +92,18 @@ static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istre
         }
 
         if (tag.size() > 2) {
+            if (ecp_z && is_ecp_tag(tag)) ecp_z->push_back(Z);
+
             skip_basis_block(is); Z = 0;
 
             continue;
         }
 
         size_t nprim = 0; is >> nprim; std::getline(is, line);
+
+        libint2::fortran_dfloats_to_efloats(line); double scale = 1;
+
+        if (!(std::istringstream(line) >> scale) || scale <= 0) scale = 1;
 
         bool is_sp = (tag == "SP" || tag == "sp" || tag == "L" || tag == "l");
 
@@ -102,7 +118,7 @@ static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istre
 
             double e = 0, ca = 0, cb = 0; iss >> e >> ca;
 
-            exps.push_back(e); c1.push_back(ca);
+            exps.push_back(e * scale * scale); c1.push_back(ca);
 
             if (is_sp) { iss >> cb; c2.push_back(cb); }
         }
@@ -121,21 +137,31 @@ static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istre
     return ref_shells;
 }
 
-/// Loads and parses basis set shells from an inline string or file path.
-static std::vector<std::vector<libint2::Shell>> load_basis(const char *basis_str) {
+/// Loads basis set shells from an inline string or file path, throwing when an atom requires an unsupported ECP.
+static std::vector<std::vector<libint2::Shell>> load_basis(const char *basis_str, const std::vector<libint2::Atom>& atoms) {
     if (!basis_str) return {};
 
-    if (std::strchr(basis_str, '\n')) {
-        std::istringstream iss(basis_str);
+    std::vector<size_t> ecp_z; std::vector<std::vector<libint2::Shell>> shells;
 
-        return read_g94_basis_stream(iss);
+    if (std::strchr(basis_str, '\n')) {
+        std::istringstream iss(basis_str); shells = read_g94_basis_stream(iss, &ecp_z);
     }
 
-    std::ifstream file(basis_str);
+    else {
+        std::ifstream file(basis_str);
 
-    if (!file.is_open()) return {};
+        if (!file.is_open()) return {};
 
-    return read_g94_basis_stream(file);
+        shells = read_g94_basis_stream(file, &ecp_z);
+    }
+
+    for (const auto& atom : atoms) if (std::find(ecp_z.begin(), ecp_z.end(), static_cast<size_t>(atom.atomic_number)) != ecp_z.end()) {
+        std::string z = std::to_string(atom.atomic_number);
+
+        throw std::runtime_error("ATOMIC NUMBER '" + z + "' REQUIRES AN EFFECTIVE CORE POTENTIAL WHICH IS NOT SUPPORTED");
+    }
+
+    return shells;
 }
 
 extern "C" {
@@ -152,7 +178,7 @@ extern "C" {
 
             if (!libint2::initialized()) libint2::initialize();
 
-            return new SystemData{atoms, BasisSet(atoms, load_basis(basis))};
+            return new SystemData{atoms, BasisSet(atoms, load_basis(basis, atoms))};
         }
 
         catch (const std::exception &err) {
@@ -222,7 +248,7 @@ extern "C" {
     size_t libint_aux_nbf(SystemData *sys, const char *aux_basis) {
         if (!sys) return 0;
 
-        try { return BasisSet(sys->atoms, load_basis(aux_basis)).nbf(); } catch (...) { return 0; }
+        try { return BasisSet(sys->atoms, load_basis(aux_basis, sys->atoms)).nbf(); } catch (...) { return 0; }
     }
 
     /// Retrieves atomic numbers for all atoms in the molecular system.
@@ -620,7 +646,7 @@ extern "C" {
 
     /// Computes two-center Coulomb metric integrals (P|Q) over auxiliary basis functions.
     void libint_coulomb_2c(double *J, SystemData *sys, const char *aux_basis, size_t nthreads) try {
-        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis)); size_t n = aux.nbf();
+        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis, sys->atoms)); size_t n = aux.nbf();
 
         Engine engine(Operator::coulomb, aux.max_nprim(), aux.max_l(), 0, 1e-14, default_params(Operator::coulomb), BraKet::xs_xs);
 
@@ -631,7 +657,7 @@ extern "C" {
 
     /// Computes first nuclear derivatives of the two-center Coulomb metric integrals.
     void libint_coulomb_2c_deriv(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) try {
-        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis)); size_t n = aux.nbf(), nat = sys->atoms.size();
+        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis, sys->atoms)); size_t n = aux.nbf(), nat = sys->atoms.size();
 
         auto sh2at = shell_atoms(aux, sys->atoms);
 
@@ -648,7 +674,7 @@ extern "C" {
 
     /// Computes three-center Coulomb integrals (pq|P) over orbital and auxiliary bases with the aux index fastest.
     void libint_coulomb_3c(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) try {
-        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis)); const BasisSet &obs = sys->obs;
+        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis, sys->atoms)); const BasisSet &obs = sys->obs;
 
         size_t n = obs.nbf(), naux = aux.nbf(); auto aux_bf = aux.shell2bf();
 
@@ -680,7 +706,7 @@ extern "C" {
 
     /// Computes first nuclear derivatives of the three-center Coulomb integrals with the aux index fastest.
     void libint_coulomb_3c_deriv(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) try {
-        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis)); const BasisSet &obs = sys->obs;
+        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis, sys->atoms)); const BasisSet &obs = sys->obs;
 
         size_t n = obs.nbf(), naux = aux.nbf(), nat = sys->atoms.size();
 

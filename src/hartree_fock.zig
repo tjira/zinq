@@ -30,6 +30,7 @@ const calculateTotalSpin = @import("spin_analysis.zig").calculateTotalSpin;
 const contractFock = @import("two_electron_contraction.zig").contractFock;
 const contractGradient = @import("two_electron_contraction.zig").contractGradient;
 const dot = @import("linear_algebra.zig").dot;
+const formatElapsed = @import("read_write.zig").formatElapsed;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
 const getrf = @import("linear_algebra.zig").getrf;
@@ -140,6 +141,11 @@ pub fn Result(comptime T: type) type {
             if (self.dC_mo) |*dC_mo| dC_mo.deinit(gpa);
             if (self.de_mo) |*de_mo| de_mo.deinit(gpa);
         }
+
+        /// Returns true when the orbitals are generalized spin orbitals spanning twice the spatial basis.
+        pub fn isGeneralized(self: @This()) bool {
+            return self.ints.sys.nbf != self.C_mo.shape[0];
+        }
     };
 }
 
@@ -217,6 +223,23 @@ pub fn calculateNuclearGradient(comptime T: type, ints: Integrals(T), ws: ScfWor
     }
 
     return G;
+}
+
+/// Returns the Hartree-Fock exchange scaling K of the Fock build: 1 for spin orbitals and 1/2 for a restricted total density.
+pub fn hfExchangeFactor(comptime T: type, generalized: bool) T {
+    return if (generalized) 1 else 0.5;
+}
+
+/// Returns the occupation number of an occupied orbital: 1 for spin orbitals and 2 for restricted closed-shell spatial orbitals.
+pub fn occupationNumber(comptime T: type, generalized: bool) T {
+    return if (generalized) 1 else 2;
+}
+
+/// Returns the number of occupied spin orbitals (generalized) or doubly occupied spatial orbitals (restricted closed shell).
+pub fn occupiedCount(generalized: bool, nel: usize) usize {
+    std.debug.assert(generalized or nel % 2 == 0);
+
+    return if (generalized) nel else nel / 2;
 }
 
 /// Computes the self-consistent field molecular orbitals, density matrix, and ground-state electronic energy.
@@ -324,7 +347,6 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     defer if (cosx_ws) |*w| w.deinit(gpa);
 
     const ri_flags = RiFlags{
-        .coulomb = true,
         .exchange = exch_factor > 0 and opt.cosx == null,
         .generalized = opt.generalized,
     };
@@ -407,7 +429,7 @@ fn buildDensityMatrix(comptime T: type, P: *Matrix(T), C: Matrix(T), nocc: usize
     std.debug.assert(C.shape[0] == P.shape[0]);
     std.debug.assert(C.shape[1] == P.shape[1]);
 
-    const n: i32, const k: i32, const factor: T = .{ @intCast(P.shape[0]), @intCast(nocc), if (generalized) 1 else 2 };
+    const n: i32, const k: i32, const factor: T = .{ @intCast(P.shape[0]), @intCast(nocc), occupationNumber(T, generalized) };
 
     const no: c_uint, const tr: c_uint = .{ @intCast(cblas.CblasNoTrans), @intCast(cblas.CblasTrans) };
 
@@ -418,7 +440,7 @@ fn buildDensityMatrix(comptime T: type, P: *Matrix(T), C: Matrix(T), nocc: usize
 fn buildEnergyWeightedDensity(comptime T: type, W: *Matrix(T), C: Matrix(T), e: Vector(T), nocc: usize, generalized: bool) void {
     @setFloatMode(.optimized);
 
-    const factor: T = if (generalized) 1 else 2;
+    const factor = occupationNumber(T, generalized);
 
     for (0..W.nrow()) |mu| for (0..W.ncol()) |nu| {
         var sum: T = 0;
@@ -670,7 +692,7 @@ fn exportMatrices(comptime T: type, io: std.Io, write: Write, C: Matrix(T), P: M
 
 /// Returns the exact-exchange scaling of the Fock build: 1/2 for restricted densities and the hybrid fraction for DFT.
 fn exchangeFactor(comptime T: type, generalized: bool, dft: anytype) T {
-    const base: T = if (generalized) 1 else 0.5;
+    const base = hfExchangeFactor(T, generalized);
 
     return if (dft) |pot| base * pot.a_x else base;
 }
@@ -695,13 +717,6 @@ fn extractOrbitalsFromDensity(comptime T: type, C: *Matrix(T), e: *Vector(T), P:
     }
 }
 
-/// Returns the number of occupied spin orbitals (generalized) or doubly occupied spatial orbitals (restricted closed shell).
-fn occupiedCount(generalized: bool, nel: usize) usize {
-    std.debug.assert(generalized or nel % 2 == 0);
-
-    return if (generalized) nel else nel / 2;
-}
-
 /// Iterates the SCF equations to convergence and returns the energy of the final density with its matching Fock matrix and orbitals.
 fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws: ScfWorkspace(T), dft: ?*DftPotential(T), log: bool, gpa: Allocator) !T {
     const VN = ints.sys.nrep();
@@ -717,7 +732,7 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws: ScfWo
     var P_old = try Matrix(T).init(nbf, nbf, gpa);
     defer P_old.deinit(gpa);
 
-    if (opt.iterations > 0 and log) {
+    if (log) {
         const fmt = "\nSELF CONSISTENT FIELD\n{s:4} {s:20} {s:9} {s:9} {s:9}\n";
 
         try printf(io, fmt, .{ "ITER", "TOTAL ENERGY (Eh)", "|DE| (Eh)", "RMS(DP)", "TIME" });
@@ -760,8 +775,9 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws: ScfWo
         if (log) {
             const fmt = "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9} {s}\n";
 
-            const time_str = try std.fmt.allocPrint(gpa, "{f}", .{elapsed});
-            defer gpa.free(time_str);
+            var time_buf: [32]u8 = undefined;
+
+            const time_str = formatElapsed(&time_buf, elapsed);
 
             const de = if (i == 0) 0 else delta_energy;
 

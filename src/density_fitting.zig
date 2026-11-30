@@ -19,7 +19,6 @@ const truncatedInvSqrt = @import("linear_algebra.zig").truncatedInvSqrt;
 
 /// Configuration flags selecting memory allocation for density fitting workspace buffers.
 pub const RiFlags = struct {
-    coulomb: bool = false,
     exchange: bool = false,
     generalized: bool = false,
     response: bool = false,
@@ -154,13 +153,11 @@ pub fn RiWorkspace(comptime T: type) type {
 
             const nspin, const nbf_sq = .{ if (flags.generalized) 2 * nbf else nbf, nbf * nbf };
 
-            if (flags.coulomb) {
-                self.q_aux = try Vector(T).initZero(naux, gpa);
+            self.q_aux = try Vector(T).initZero(naux, gpa);
 
-                if (flags.generalized) {
-                    self.P_tot = try Vector(T).initZero(nbf_sq, gpa);
-                    self.v_vec = try Vector(T).initZero(nbf_sq, gpa);
-                }
+            if (flags.generalized) {
+                self.P_tot = try Vector(T).initZero(nbf_sq, gpa);
+                self.v_vec = try Vector(T).initZero(nbf_sq, gpa);
             }
 
             if (flags.exchange) {

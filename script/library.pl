@@ -17,7 +17,10 @@ my @lib_names = qw(eigen libint libxc openblas exprtk openmp glad glfw imgui stb
 my (%build, %versions);
 
 # DEFINE DEFAULT TARGET
-my $host_arch = qx(uname -m); chomp $host_arch; my $target = "$host_arch-$^O";
+my $host_arch = qx(uname -m); chomp $host_arch; $host_arch =~ s/^arm64$/aarch64/;
+
+# MAP PERL OS NAME TO ZIG OS TAG
+my $host_os = $^O eq "darwin" ? "macos" : $^O eq "MSWin32" ? "windows" : $^O; my $target = "$host_arch-$host_os";
 
 # GET THE NUMBER OF CPU CORES
 my $cores = qx(nproc --all); chomp $cores; $cores ||= 1;

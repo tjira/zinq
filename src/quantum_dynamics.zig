@@ -161,7 +161,7 @@ fn History(comptime T: type) type {
 
         flux_acc: ?Matrix(Complex(T)) = null,
         flux_phs: ?Vector(Complex(T)) = null,
-        wfn_init: ?Matrix(Complex(T)) = null,
+
         e_thrs: T = 0,
 
         index: usize = 0,
@@ -211,8 +211,6 @@ fn History(comptime T: type) type {
                 hist.flux_acc = try Matrix(Complex(T)).initZero(n * nstate, wfn_nrow, gpa);
 
                 hist.flux_phs = try Vector(Complex(T)).init(n, gpa);
-
-                hist.wfn_init = try Matrix(Complex(T)).init(nstate, wfn_nrow, gpa);
             }
 
             return hist;
@@ -234,38 +232,15 @@ fn History(comptime T: type) type {
 
             if (self.flux_acc) |*flux_acc| flux_acc.deinit(gpa);
             if (self.flux_phs) |*flux_phs| flux_phs.deinit(gpa);
-            if (self.wfn_init) |*wfn_init| wfn_init.deinit(gpa);
         }
 
         /// Appends the current wavefunction and observables to the propagation history.
-        pub fn append(self: *@This(), wfn: Wavefunction(T), obs: Observables(T), opt: Options) void {
-            const step_idx, const t = .{ self.index, @as(T, @floatFromInt(self.index)) * opt.time_step };
+        pub fn append(self: *@This(), wfn: Wavefunction(T), obs: Observables(T)) void {
+            const step_idx = self.index;
 
             if (self.wfn) |*storage| for (0..wfn.W.ncol()) |j| for (0..wfn.W.nrow()) |i| {
                 storage.ptr(j, 2 * (step_idx * wfn.W.nrow() + i) + 0).* = wfn.W.at(i, j).re;
                 storage.ptr(j, 2 * (step_idx * wfn.W.nrow() + i) + 1).* = wfn.W.at(i, j).im;
-            };
-
-            if (self.flux_acc) |*accum| {
-                const flux_opt, const phases = .{ opt.flux_analysis.?, self.flux_phs.? };
-
-                const n_energies, const n_states = .{ phases.length(), wfn.W.nrow() };
-
-                for (0..n_energies) |ei| {
-                    const E = FluxAnalysis(T).getCollisionEnergy(flux_opt, ei) + self.e_thrs;
-
-                    phases.data[ei] = Complex(T).init(std.math.cos(E * t), std.math.sin(E * t));
-                }
-
-                for (0..n_states) |f| {
-                    var a_mat = accum.sliceRows(f * n_energies, n_energies);
-
-                    geru(Complex(T), &a_mat, phases, wfn.W.row(f), Complex(T).init(1, 0));
-                }
-            }
-
-            if (step_idx == 0 and self.wfn_init != null) for (0..wfn.W.nrow()) |i| for (0..wfn.W.ncol()) |j| {
-                self.wfn_init.?.ptr(i, j).* = wfn.W.at(i, j);
             };
 
             if (self.pos) |*pos| if (obs.pos) |v| {
@@ -303,8 +278,27 @@ fn History(comptime T: type) type {
             self.index += 1;
         }
 
+        /// Adds the diabatic wavefunction weighted by exp(iEt) to the energy-resolved flux accumulator, called before append.
+        pub fn appendFlux(self: *@This(), wfn: Wavefunction(T), opt: Options) void {
+            const accum, const phases = .{ self.flux_acc orelse return, self.flux_phs.? };
+
+            const t = @as(T, @floatFromInt(self.index)) * opt.time_step;
+
+            for (0..phases.length()) |ei| {
+                const E = FluxAnalysis(T).getCollisionEnergy(opt.flux_analysis.?, ei) + self.e_thrs;
+
+                phases.data[ei] = Complex(T).init(std.math.cos(E * t), std.math.sin(E * t));
+            }
+
+            for (0..wfn.W.nrow()) |f| {
+                var a_mat = accum.sliceRows(f * phases.length(), phases.length());
+
+                geru(Complex(T), &a_mat, phases, wfn.W.row(f), Complex(T).init(1, 0));
+            }
+        }
+
         /// Writes the accumulated history and calculated spectra to output files.
-        pub fn exportWrite(self: *@This(), io: std.Io, grid: Grid(T), opt: Options, pot: Potential(T), gpa: Allocator) !?Matrix(T) {
+        pub fn exportWrite(self: *@This(), io: std.Io, grid: Grid(T), opt: Options, ham: Hamiltonian(T), pot: Potential(T), gpa: Allocator) !?Matrix(T) {
             const dt, const end = .{ opt.time_step, opt.time_step * @as(T, @floatFromInt(self.index - 1)) };
 
             if (opt.write.acf) |path| {
@@ -365,7 +359,10 @@ fn History(comptime T: type) type {
                 var fa = try FluxAnalysis(T).init(opt, gpa);
                 defer fa.deinit(gpa);
 
-                var sigma = try fa.run(grid, self.wfn_init.?, self.flux_acc.?, gpa);
+                var rotation = if (opt.adiabatic) try adiabaticRotation(T, grid, ham, pot, gpa) else null;
+                defer if (rotation) |*u| u.deinit(gpa);
+
+                var sigma = try fa.run(grid, self.flux_acc.?, pot.nstate(), rotation, gpa);
                 errdefer sigma.deinit(gpa);
 
                 if (flux_opt.write.cross_section) |path| {
@@ -476,6 +473,20 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
     return result;
 }
 
+/// Collects the local potential eigenvectors U of every grid point, one row of nstate^2 entries per point, for adiabatic flux.
+fn adiabaticRotation(comptime T: type, grid: Grid(T), ham: Hamiltonian(T), pot: Potential(T), gpa: Allocator) !Matrix(T) {
+    var U = try Matrix(T).init(grid.nrow(), pot.nstate() * pot.nstate(), gpa);
+    errdefer U.deinit(gpa);
+
+    for (0..grid.nrow()) |j| {
+        _, const u, _ = try ham.getTriple(grid, pot, 0, j);
+
+        @memcpy(U.rowSlice(j), u);
+    }
+
+    return U;
+}
+
 /// Initializes the grid, wavefunction, Hamiltonian, and Fourier plans.
 fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationState(T) {
     var pot = try Potential(T).init(io, opt.potential, gpa);
@@ -526,6 +537,21 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
         .pop_apabs = pop_apabs,
         .orthw = .empty,
     };
+}
+
+/// Returns the flat index of the grid point nearest to a position, with the last axis varying fastest as in the grid layout.
+fn nearestGridPoint(comptime T: type, grid: Grid(T), position: []const f64) usize {
+    var index: usize = 0;
+
+    for (grid.lim, position) |lim, x| {
+        const step = (lim[1] - lim[0]) / @as(T, @floatFromInt(grid.npoint));
+
+        const n = std.math.clamp(@round((@as(T, @floatCast(x)) - lim[0]) / step), 0, @as(T, @floatFromInt(grid.npoint - 1)));
+
+        index = index * grid.npoint + @as(usize, @intFromFloat(n));
+    }
+
+    return index;
 }
 
 /// Prints final energies of target vibronic states to stdout.
@@ -597,35 +623,13 @@ fn printIteration(comptime T: type, io: std.Io, obs: Observables(T), i: usize, t
 
     try printf(io, "{d:8} {d:12.6} {d:12.6} {d:12.6} ", .{ i, ekin, epot, etot });
 
-    if (obs.pos) |pos| {
+    inline for (.{ obs.pos, obs.mom, obs.pop }, .{ 10, 10, 9 }) |maybe, width| if (maybe) |v| {
         try printf(io, "[", .{});
 
-        for (0..pos.length()) |j| {
-            try printf(io, "{d:10.4}{s}", .{ pos.at(j), if (j == pos.length() - 1) "" else ", " });
-        }
+        for (v.data, 0..) |x, j| try printf(io, "{[0]d:[1].4}{[2]s}", .{ x, width, if (j == v.length() - 1) "" else ", " });
 
         try printf(io, "] ", .{});
-    }
-
-    if (obs.mom) |mom| {
-        try printf(io, "[", .{});
-
-        for (0..mom.length()) |j| {
-            try printf(io, "{d:10.4}{s}", .{ mom.at(j), if (j == mom.length() - 1) "" else ", " });
-        }
-
-        try printf(io, "] ", .{});
-    }
-
-    if (obs.pop) |pop| {
-        try printf(io, "[", .{});
-
-        for (0..pop.length()) |j| {
-            try printf(io, "{d:9.4}{s}", .{ pop.at(j), if (j == pop.length() - 1) "" else ", " });
-        }
-
-        try printf(io, "] ", .{});
-    }
+    };
 
     if (obs.norm) |norm| {
         try printf(io, "{e:10.3} ", .{norm});
@@ -750,7 +754,9 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
     hist.e_thrs = e_thrs;
 
     if (opt.initial_conditions.adiabatic) {
-        try ctx.sim.wfn.toDia(ctx.sim.hams, ctx.sim.wfn_kpgrids, ctx.sim.epoten, 0, gpa);
+        const ref = nearestGridPoint(T, ctx.sim.wfn_kpgrids, opt.initial_conditions.position);
+
+        try ctx.sim.wfn.toDiaAligned(ctx.sim.hams, ctx.sim.wfn_kpgrids, ctx.sim.epoten, 0, ref, gpa);
     }
 
     const track_cap_pop = if (opt.absorbing_potential) |ap| ap.track_population else false;
@@ -794,13 +800,15 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
         var obs = try Observables(T).init(ctx.sim, wfn0, opt.write, opt.adiabatic, is_log_step, obst, gpa);
         defer obs.deinit(gpa);
 
-        const need_a_wfn = (opt.write.wavefunction != null or opt.flux_analysis != null) and opt.adiabatic;
+        hist.appendFlux(ctx.sim.wfn, opt);
+
+        const need_a_wfn = opt.write.wavefunction != null and opt.adiabatic;
 
         if (need_a_wfn) {
             try ctx.sim.wfn.toAdia(ctx.sim.hams, ctx.sim.wfn_kpgrids, ctx.sim.epoten, obst, gpa);
         }
 
-        hist.append(ctx.sim.wfn, obs, opt);
+        hist.append(ctx.sim.wfn, obs);
 
         if (need_a_wfn) {
             try ctx.sim.wfn.toDia(ctx.sim.hams, ctx.sim.wfn_kpgrids, ctx.sim.epoten, obst, gpa);
@@ -826,7 +834,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
         };
     }
 
-    const maybe_sigma = try hist.exportWrite(io, ctx.sim.wfn_kpgrids, opt, ctx.sim.epoten, gpa);
+    const maybe_sigma = try hist.exportWrite(io, ctx.sim.wfn_kpgrids, opt, ctx.sim.hams, ctx.sim.epoten, gpa);
 
     var result: Result(T) = .{ .observables = .empty, .cross_section = maybe_sigma };
     errdefer result.deinit(gpa);

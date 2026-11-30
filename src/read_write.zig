@@ -108,6 +108,11 @@ pub fn suffixPath(gpa: std.mem.Allocator, path: []const u8, comptime fmt: []cons
     return try std.fmt.allocPrint(gpa, "{s}_" ++ fmt ++ "{s}", .{path[0 .. path.len - ext.len]} ++ args ++ .{ext});
 }
 
+/// Formats an elapsed wall-clock duration into a caller buffer for fixed-width iteration logs without a heap allocation.
+pub fn formatElapsed(buf: []u8, elapsed: anytype) []const u8 {
+    return std.fmt.bufPrint(buf, "{f}", .{elapsed}) catch buf[0..0];
+}
+
 /// Formats and prints a string to standard output, flushing the writer buffer.
 pub fn printf(io: std.Io, comptime format: []const u8, args: anytype) !void {
     var buffer: [4096]u8 = undefined;

@@ -411,7 +411,7 @@ pub fn buildOrbitalHessian(comptime T: type, A: *Matrix(T), h_mo: Matrix(T), two
         for (pairs, 0..) |pair_j, j| {
             const p, const q = .{ pair_j.p, pair_j.q };
 
-            rotateOneElectron(T, &dh, h_mo, p, q);
+            rotateOrbitalPair(T, dh.data, h_mo.data, nmo, 1, p, q);
 
             const dg = RotatedIntegrals(T){ .g = two_e, .p = p, .q = q, .shape = two_e.shape };
 
@@ -435,16 +435,9 @@ pub fn buildOrbitalHessian(comptime T: type, A: *Matrix(T), h_mo: Matrix(T), two
         for (pairs, 0..) |pair_j, j| {
             const p, const q = .{ pair_j.p, pair_j.q };
 
-            rotateOneElectron(T, &dh, h_mo, p, q);
+            rotateOrbitalPair(T, dh.data, h_mo.data, nmo, 1, p, q);
 
-            @memset(dB.data, 0);
-
-            for (0..nmo) |idx| for (0..naux) |P| {
-                dB.ptr(.{ p, idx, P }).* += two_e.at(.{ q, idx, P });
-                dB.ptr(.{ q, idx, P }).* -= two_e.at(.{ p, idx, P });
-                dB.ptr(.{ idx, p, P }).* += two_e.at(.{ idx, q, P });
-                dB.ptr(.{ idx, q, P }).* -= two_e.at(.{ idx, p, P });
-            };
+            rotateOrbitalPair(T, dB.data, two_e.data, nmo, naux, p, q);
 
             try buildGeneralizedFockDerivRi(T, &dF_gen, dh, .{ .B = two_e, .dB = dB }, .{ D_act, d_act }, space, ws, gpa);
 
@@ -758,16 +751,16 @@ fn buildActColumnsDerivRi(comptime T: type, dF: *Matrix(T), dF_core: Matrix(T), 
     };
 }
 
-/// Differentiates a one-electron MO matrix by the rotation of pair (p, q), in which phi_p gains phi_q and phi_q loses phi_p.
-fn rotateOneElectron(comptime T: type, dh: *Matrix(T), h: Matrix(T), p: usize, q: usize) void {
-    @memset(dh.data, 0);
+/// Differentiates an (n, n, inner) MO tensor by the rotation of pair (p, q) in both orbital indices: phi_p gains phi_q, phi_q loses phi_p.
+fn rotateOrbitalPair(comptime T: type, dst: []T, src: []const T, n: usize, inner: usize, p: usize, q: usize) void {
+    @memset(dst, 0);
 
-    for (0..h.nrow()) |idx| {
-        dh.ptr(p, idx).* += h.at(q, idx);
-        dh.ptr(q, idx).* -= h.at(p, idx);
-        dh.ptr(idx, p).* += h.at(idx, q);
-        dh.ptr(idx, q).* -= h.at(idx, p);
-    }
+    for (0..n) |idx| for (0..inner) |P| {
+        dst[(p * n + idx) * inner + P] += src[(q * n + idx) * inner + P];
+        dst[(q * n + idx) * inner + P] -= src[(p * n + idx) * inner + P];
+        dst[(idx * n + p) * inner + P] += src[(idx * n + q) * inner + P];
+        dst[(idx * n + q) * inner + P] -= src[(idx * n + p) * inner + P];
+    };
 }
 
 /// Accumulates the closed-shell core density fitted onto the auxiliary basis, v_P += 2 sum_i B_iiP.

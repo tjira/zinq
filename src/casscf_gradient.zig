@@ -15,6 +15,7 @@ const HartreeFockResult = @import("hartree_fock.zig").Result;
 const Matrix = @import("tensor.zig").Matrix;
 const Tensor = @import("tensor.zig").Tensor;
 
+const accumulateCiGradient = @import("slater_condon.zig").accumulateCiGradient;
 const ao2mo_1e = @import("integral_transform.zig").ao2mo_1e;
 const ao2mo_2e = @import("integral_transform.zig").ao2mo_2e;
 const ao2mo_3c = @import("integral_transform.zig").ao2mo_3c;
@@ -32,7 +33,6 @@ const getrs = @import("linear_algebra.zig").getrs;
 const initMatrices = @import("tensor.zig").initMatrices;
 const scatterSpatialToSpin = @import("integral_transform.zig").scatterSpatialToSpin;
 const scatterSpatialToSpin1e = @import("integral_transform.zig").scatterSpatialToSpin1e;
-const slater = @import("slater_condon.zig").slater;
 
 /// Scratch memory buffers for evaluating non-relaxed perturbed molecular orbital coefficients.
 fn NonRelaxedOrbitalWorkspace(comptime T: type) type {
@@ -192,6 +192,8 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
     var g_mo_d: DualTensor(T, 4) = undefined;
     var g_ms_d: DualTensor(T, 4) = undefined;
 
+    var g_ms: Tensor(T, 4) = undefined;
+
     if (is_ri) {
         B_mo_d = try DualTensor(T, 3).initZero(.{ nmo, nmo, naux }, gpa);
 
@@ -200,6 +202,8 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
 
     if (!is_ri) {
         g_mo_d = try DualTensor(T, 4).init(.{ nmo, nmo, nmo, nmo }, gpa);
+
+        g_ms = try Tensor(T, 4).initZero(.{ nsp, nsp, nsp, nsp }, gpa);
     }
 
     defer {
@@ -210,14 +214,13 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
 
         if (!is_ri) {
             g_mo_d.deinit(gpa);
+
+            g_ms.deinit(gpa);
         }
     }
 
     var h_ms = try Matrix(T).initZero(nsp, nsp, gpa);
     defer h_ms.deinit(gpa);
-
-    var g_ms = try Tensor(T, 4).initZero(.{ nsp, nsp, nsp, nsp }, gpa);
-    defer g_ms.deinit(gpa);
 
     var dF_gen = try Matrix(T).initZero(nmo, nmo, gpa);
     defer dF_gen.deinit(gpa);
@@ -257,15 +260,7 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
             g_ms_der = g_ms;
         }
 
-        for (0..dets.len) |m| for (m..dets.len) |n| {
-            const factor: T = if (m == n) 1 else 2;
-
-            const der = slater(T, dets[m], dets[n], h_ms, g_ms_der);
-
-            for (states, 0..) |s, s_idx| {
-                grads[s_idx].ptr(coord / 3, coord % 3).* += factor * C_ci.at(m, s) * C_ci.at(n, s) * der;
-            }
-        };
+        accumulateCiGradient(T, grads, coord, C_ci, states, dets, h_ms, g_ms_der);
 
         if (relax) {
             if (is_ri) {

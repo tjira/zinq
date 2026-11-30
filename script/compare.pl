@@ -219,17 +219,17 @@ for my $t (@targets) {
     my ($eo, $to) = parse_orca_output($orca_out);
 
     # COMPUTE ENERGY DIFFERENCE
-    my $de = (defined $ez && defined $eo) ? ($ez - $eo) : 0;
+    my $de = (defined $ez && defined $eo) ? sprintf("%.8f", $ez - $eo) : "N/A";
 
     # PRINT LIVE RESULT ENERGIES
     printf "  ZINQ: %14.8f Eh (%s)\n", $ez // 0, $tz // "N/A";
     printf "  ORCA: %14.8f Eh (%s)\n", $eo // 0, $to // "N/A";
 
     # PRINT LIVE RESULT DIFFERENCE
-    printf "  DE:   %14.8f Eh\n\n",   $de;
+    printf "  DE:   %14s Eh\n\n",    $de;
 
     # GENERATE FORMATTED TABLE ROW
-    my $row = sprintf("%-12s %-8s %-10s %16.8f %-12s %16.8f %-10s %16.8f", $method, $system, $basis, $ez // 0, "($tz)", $eo // 0, "($to)", $de);
+    my $row = sprintf("%-12s %-8s %-10s %16.8f %-12s %16.8f %-10s %16s", $method, $system, $basis, $ez // 0, "($tz)", $eo // 0, "($to)", $de);
 
     # STORE ROW IN TABLE
     push @table, $row;
