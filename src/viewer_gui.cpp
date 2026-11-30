@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iterator>
+#include <limits>
 #include <string>
 
 /// Defines configuration parameters for each modal file browser dialog.
@@ -18,12 +19,40 @@ struct FileDialogSpec {
     const char* key; const char* title; const char* filter; const char* default_name; ImGuiFileDialogFlags flags;
 };
 
+/// Resets the visible file type when opening a viewer dialog, even after another dialog changed the filter.
+class ViewerFileDialog : public ImGuiFileDialog {
+public:
+    /// Opens a workspace file browser with the first listed extension selected.
+    void open(const FileDialogSpec& spec) {
+        IGFD::FileDialogConfig config;
+
+        config.path = "."; config.countSelectionMax = 1; config.flags = spec.flags;
+
+        if (spec.default_name) config.fileName = spec.default_name;
+
+        OpenDialog(spec.key, spec.title, spec.filter, config);
+
+        if (!IsOpened(spec.key)) return;
+
+        const std::string filters(spec.filter);
+
+        m_FileDialogInternal.filterManager.SetSelectedFilterWithExt(filters.substr(0, filters.find(',')));
+    }
+};
+
 static constexpr FileDialogSpec kDialogs[] = {
-    { "xyz",             "Open Structure / Trajectory / Cube", ".xyz,.cube,.*", nullptr,          ImGuiFileDialogFlags_None             },
+    { "xyz",             "Open Molecule / Trajectory",         ".xyz,.cube,.*", nullptr,          ImGuiFileDialogFlags_None             },
+    { "cube",            "Open Cube",                          ".cube,.xyz,.*", nullptr,          ImGuiFileDialogFlags_None             },
     { "screenshot",      "Save Molecular View Screenshot",     ".png",          "screenshot.png", ImGuiFileDialogFlags_ConfirmOverwrite },
     { "save_geometry",   "Save Molecular Geometry",            ".xyz",          "geometry.xyz",   ImGuiFileDialogFlags_ConfirmOverwrite },
     { "save_trajectory", "Save Molecular Trajectory",          ".xyz",          "trajectory.xyz", ImGuiFileDialogFlags_ConfirmOverwrite },
 };
+
+/// Provides the file browser shared by the molecular viewer's open and save actions.
+static ViewerFileDialog& fileDialog() {
+    static ViewerFileDialog dialog;
+    return dialog;
+}
 
 /// Releases ImGui backend and context resources.
 ViewerGui::~ViewerGui() {
@@ -71,27 +100,19 @@ void ViewerGui::toggleDialog(FileDialogKind kind) {
 
 /// Opens a modal file selection dialog of the given kind.
 void ViewerGui::openDialog(FileDialogKind kind) {
-    const auto& spec = kDialogs[static_cast<int>(kind)];
-
-    IGFD::FileDialogConfig config;
-
-    config.path = "."; config.countSelectionMax = 1; config.flags = spec.flags;
-
-    if (spec.default_name) config.fileName = spec.default_name;
-
-    ImGuiFileDialog::Instance()->OpenDialog(spec.key, spec.title, spec.filter, config);
+    fileDialog().open(kDialogs[static_cast<int>(kind)]);
 }
 
 /// Closes any currently active modal file selection dialog.
 void ViewerGui::closeDialog() {
-    if (isAnyDialogOpen()) ImGuiFileDialog::Instance()->Close();
+    if (isAnyDialogOpen()) fileDialog().Close();
 }
 
 /// Checks whether the specified modal file selection dialog is currently open.
 bool ViewerGui::isDialogOpen(FileDialogKind kind) const {
     if (!initialized) return false;
 
-    return ImGuiFileDialog::Instance()->IsOpened(kDialogs[static_cast<int>(kind)].key);
+    return fileDialog().IsOpened(kDialogs[static_cast<int>(kind)].key);
 }
 
 /// Checks whether any modal file selection dialog is currently open.
@@ -99,7 +120,7 @@ bool ViewerGui::isAnyDialogOpen() const {
     if (!initialized) return false;
 
     for (const auto& spec : kDialogs) {
-        if (ImGuiFileDialog::Instance()->IsOpened(spec.key)) return true;
+        if (fileDialog().IsOpened(spec.key)) return true;
     }
 
     return false;
@@ -160,7 +181,7 @@ void ViewerGui::renderControls(ViewerState& state) {
 
     if (ImGui::Begin("Molecular Viewer Controls", &show_controls)) {
         if (ImGui::Button("Open Molecule / Trajectory (Ctrl+O)", ImVec2(-1.0f, 0.0f))) {
-            openDialog(FileDialogKind::Open);
+            openDialog(FileDialogKind::OpenGeometry);
         }
 
         const Geometry* cur_geom = state.trajectory.currentGeometry();
@@ -278,6 +299,8 @@ void ViewerGui::renderControls(ViewerState& state) {
 
             if (ImGui::Combo("Style (Tab)", &style_idx, styles, 4)) {
                 state.style = static_cast<ViewStyle>(style_idx);
+
+                state.refreshAutomaticOrbitalIsovalue();
             }
 
             ImGui::ColorEdit3("Background Color", &state.bg_color.x);
@@ -288,7 +311,7 @@ void ViewerGui::renderControls(ViewerState& state) {
 
             if (is_licorice) ImGui::BeginDisabled();
 
-            ImGui::SliderFloat("Atom Scale", &state.atom_scale, 0.2f, 3.0f, "%.2f");
+            if (ImGui::SliderFloat("Atom Scale", &state.atom_scale, 0.2f, 3.0f, "%.2f")) state.refreshAutomaticOrbitalIsovalue();
 
             if (is_licorice) ImGui::EndDisabled();
 
@@ -356,6 +379,8 @@ void ViewerGui::renderControls(ViewerState& state) {
 
             if (ImGui::SliderFloat("Bond Radius", &state.bond_radius, 0.01f, 0.30f, "%.3f")) {
                 state.trajectory.rebind(state.bond_tolerance, state.bond_radius, state.bond_style);
+
+                if (state.style == ViewStyle::Licorice) state.refreshAutomaticOrbitalIsovalue();
             }
 
             if (state.gradient_bonds) ImGui::BeginDisabled();
@@ -397,21 +422,19 @@ void ViewerGui::renderControls(ViewerState& state) {
 void ViewerGui::renderOrbitalControls(ViewerState& state) {
     if (!ImGui::CollapsingHeader("Orbitals & Surfaces", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
-    bool has_cube = !state.cube.empty();
-
     float btn_w = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
 
-    if (ImGui::Button("Load Cube (.cube)", ImVec2(btn_w, 0.0f))) openDialog(FileDialogKind::Open);
+    if (ImGui::Button("Load Cube (.cube)", ImVec2(btn_w, 0.0f))) openDialog(FileDialogKind::OpenCube);
 
     ImGui::SameLine();
 
-    if (!has_cube) ImGui::BeginDisabled();
+    ImGui::BeginDisabled(state.cube.empty());
 
     if (ImGui::Button("Clear Cube", ImVec2(btn_w, 0.0f))) state.clearCube();
 
-    if (!has_cube) {
-        ImGui::EndDisabled();
+    ImGui::EndDisabled();
 
+    if (state.cube.empty()) {
         ImGui::TextDisabled("No volumetric cube loaded");
 
         return;
@@ -425,9 +448,7 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
         for (int k = 0; k < nfields; ++k) {
             bool selected = (k == state.active_cube_field);
 
-            if (ImGui::Selectable(state.cube.fields[k].label.c_str(), selected)) {
-                state.active_cube_field = k; state.orbital_mesh_dirty = true;
-            }
+            if (ImGui::Selectable(state.cube.fields[k].label.c_str(), selected)) state.setActiveCubeField(k);
 
             if (selected) ImGui::SetItemDefaultFocus();
         }
@@ -443,8 +464,38 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
         if (ImGui::Button(" Next MO > ")) state.stepCubeField(1);
     }
 
-    if (ImGui::SliderFloat("Isovalue", &state.orbital_isovalue, 0.002f, 0.200f, "%.4f")) {
-        state.orbital_mesh_dirty = true;
+    bool automatic = state.auto_orbital_isovalue;
+
+    if (ImGui::Checkbox("Auto isovalue", &automatic)) {
+        if (!automatic) state.setManualOrbitalIsovalue(state.getOrbitalIsovalue());
+
+        state.auto_orbital_isovalue = automatic; state.orbital_mesh_dirty = true;
+    }
+
+    const CubeIsovalueRange& range = state.cube.fields[state.active_cube_field].getIsovalueRange();
+
+    double exact = state.getOrbitalIsovalue();
+
+    const double lower = state.auto_orbital_isovalue && exact > 0 ? std::min<double>(range.lower, exact) : range.lower, upper = range.upper;
+
+    bool edited = false;
+
+    if (lower > 0.0 && lower < upper) {
+        ImGuiSliderFlags flags = ImGuiSliderFlags_NoRoundToFormat;
+
+        if (lower >= 1e-9) flags |= ImGuiSliderFlags_Logarithmic;
+
+        edited = ImGui::SliderScalar("Isovalue", ImGuiDataType_Double, &exact, &lower, &upper, "%.9g", flags);
+
+        ImGui::SetItemTooltip("Ctrl-click to enter an exact isovalue.");
+    }
+
+    else {
+        edited = ImGui::InputDouble("Isovalue", &exact, 0.0, 0.0, "%.9g");
+    }
+
+    if (edited && exact >= std::numeric_limits<float>::denorm_min() && exact <= std::numeric_limits<float>::max()) {
+        state.setManualOrbitalIsovalue(static_cast<float>(exact));
     }
 
     ImGui::SliderFloat("Opacity", &state.orbital_opacity, 0.05f, 1.00f, "%.2f");
@@ -456,25 +507,30 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
 /// Manages structure loading and export file browser modals.
 void ViewerGui::renderFileDialogs(ViewerState& state) {
     const ImVec2 min_size(500.0f, 350.0f), max_size(1000.0f, 700.0f);
+    auto& dialog = fileDialog();
 
     for (size_t i = 0; i < std::size(kDialogs); ++i) {
         const char* key = kDialogs[i].key;
 
-        if (!ImGuiFileDialog::Instance()->IsOpened(key)) continue;
+        if (!dialog.IsOpened(key)) continue;
 
-        if (ImGuiFileDialog::Instance()->Display(key, ImGuiWindowFlags_NoCollapse, min_size, max_size)) {
-            if (ImGuiFileDialog::Instance()->IsOk()) {
-                std::string path = ImGuiFileDialog::Instance()->GetFilePathName();
+        if (dialog.Display(key, ImGuiWindowFlags_NoCollapse, min_size, max_size)) {
+            if (dialog.IsOk()) {
+                const auto kind = static_cast<FileDialogKind>(i);
+                const bool opening = kind == FileDialogKind::OpenGeometry || kind == FileDialogKind::OpenCube;
+                const auto mode = opening ? IGFD_ResultMode_KeepInputFile : IGFD_ResultMode_AddIfNoFileExt;
+                const std::string path = dialog.GetFilePathName(mode);
 
-                switch (static_cast<FileDialogKind>(i)) {
-                    case FileDialogKind::Open:           state.loadFile(path);                 break;
+                switch (kind) {
+                    case FileDialogKind::OpenGeometry:
+                    case FileDialogKind::OpenCube:       state.loadFile(path);                 break;
                     case FileDialogKind::Screenshot:     state.pending_screenshot_path = path; break;
                     case FileDialogKind::SaveGeometry:   state.saveGeometry(path);             break;
                     case FileDialogKind::SaveTrajectory: state.saveTrajectory(path);           break;
                 }
             }
 
-            ImGuiFileDialog::Instance()->Close();
+            dialog.Close();
         }
     }
 }
@@ -521,9 +577,12 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
             const vec3& p3 = atoms[state.selected_atoms[2]].position;
             const vec3& p4 = atoms[state.selected_atoms[3]].position;
 
-            float ph = computeDihedral(p1, p2, p3, p4);
-
-            ImGui::Text("Dihedral Angle (1-2-3-4): %.2f deg (%.4f rad)", ph * kRad2Deg, ph);
+            if (const auto torsion = computeDihedral(p1, p2, p3, p4)) {
+                ImGui::Text("Dihedral Angle (1-2-3-4): %.2f deg (%.4f rad)", torsion->angle * kRad2Deg, torsion->angle);
+            }
+            else {
+                ImGui::TextDisabled("Dihedral angle undefined");
+            }
         }
 
         ImGui::Separator();
@@ -800,33 +859,29 @@ void ViewerGui::renderMeasurementOverlays3D(const ViewerState& state, const Geom
     drawDashedLine3D(dl, state, p2, p3, line_col, 2.0f);
     drawDashedLine3D(dl, state, p3, p4, line_col, 2.0f);
 
-    vec3 b2 = normalize(p3 - p2), mid = (p2 + p3) * 0.5f;
-
-    vec3 u1 = (p1 - p2) - b2 * dot(p1 - p2, b2);
-    vec3 u4 = (p4 - p3) - b2 * dot(p4 - p3, b2);
-
-    float ph = computeDihedral(p1, p2, p3, p4);
-
+    const vec3 mid = (p2 + p3) * 0.5f;
+    const auto torsion = computeDihedral(p1, p2, p3, p4);
     vec3 label_pos = mid;
 
-    if (length(u1) > 1e-4f && length(u4) > 1e-4f) {
-        u1 = normalize(u1); u4 = normalize(u4);
+    if (torsion) {
+        const float r = std::clamp(length(p3 - p2) * 0.45f, 0.25f, 0.85f);
+        const vec3 start = torsion->start * r, end = torsion->end * r;
 
-        float r = 0.45f;
+        drawDashedLine3D(dl, state, p2 + start, mid + start, arc_col, 1.5f);
+        drawDashedLine3D(dl, state, p3 + end, mid + end, arc_col, 1.5f);
+        drawDashedLine3D(dl, state, mid, mid + start, arc_col, 1.5f);
+        drawDashedLine3D(dl, state, mid, mid + end, arc_col, 1.5f);
 
-        drawDashedLine3D(dl, state, mid, mid + u1 * r, arc_col, 1.5f);
-        drawDashedLine3D(dl, state, mid, mid + u4 * r, arc_col, 1.5f);
-
-        float sweep = std::atan2(dot(b2, cross(u1, u4)), std::clamp(dot(u1, u4), -1.0f, 1.0f));
-
-        label_pos = drawArc3D(dl, state, mid, u1, b2, r, sweep, arc_col);
+        label_pos = drawArc3D(dl, state, mid, torsion->start, torsion->axis, r, torsion->angle, arc_col);
+        std::snprintf(buf, sizeof(buf), "%.1f deg", torsion->angle * kRad2Deg);
+    }
+    else {
+        std::snprintf(buf, sizeof(buf), "Undefined dihedral");
     }
 
     float sx = 0.0f, sy = 0.0f;
 
     if (state.projectToScreen(label_pos, sx, sy)) {
-        std::snprintf(buf, sizeof(buf), "%.1f deg", ph * kRad2Deg);
-
         drawPillLabel(dl, ImVec2(sx, sy), buf, arc_col, arc_col);
     }
 }

@@ -6,10 +6,11 @@ struct ViewerState; class Geometry;
 
 /// Identifies the active modal file browser dialog mode for opening or exporting files.
 enum class FileDialogKind {
-    Open           = 0,
-    Screenshot     = 1,
-    SaveGeometry   = 2,
-    SaveTrajectory = 3
+    OpenGeometry,
+    OpenCube,
+    Screenshot,
+    SaveGeometry,
+    SaveTrajectory
 };
 
 /// Manages Dear ImGui context lifecycle, HUD overlay rendering, and user parameter bindings for molecular viewing.

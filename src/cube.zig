@@ -15,9 +15,9 @@ const gemm = @import("linear_algebra.zig").gemm;
 const printf = @import("read_write.zig").printf;
 const suffixPath = @import("read_write.zig").suffixPath;
 
-/// Options specifying orbital cube file destination, target MO indices, and single- vs multi-file output.
+/// Options specifying the cube destination and whether to split files. Omit indices to export every molecular orbital.
 pub const CubeOrbitalsOptions = struct {
-    indices: []const u32,
+    indices: ?[]const u32 = null,
     path: []const u8,
     split: bool = false,
 };
@@ -130,18 +130,21 @@ fn computeGridBox(comptime T: type, sys: MolecularSystem(T), padding: f64, spaci
 
 /// Exports selected molecular orbitals into one multi-MO cube file or, when split, per-orbital files in batches of 64.
 fn exportOrbitalCubes(comptime T: type, io: std.Io, orb: CubeOrbitalsOptions, box: GridBox, sys: MolecularSystem(T), C_mo: Matrix(T), nthreads: usize, gpa: Allocator) !void {
-    for (orb.indices) |idx| if (idx >= C_mo.ncol()) {
-        std.log.err("ORBITAL INDEX '{d}' EXCEEDS AVAILABLE MOLECULAR ORBITALS '{d}'", .{ idx, C_mo.ncol() });
+    const indices = orb.indices orelse try allOrbitalIndices(C_mo.ncol(), gpa);
+    defer if (orb.indices == null) gpa.free(indices);
+
+    for (indices) |idx| if (idx >= C_mo.ncol()) {
+        std.log.err("ORBITAL INDEX '{d}' IS OUT OF RANGE FOR THE '{d}' AVAILABLE MOLECULAR ORBITALS", .{ idx, C_mo.ncol() });
 
         return error.InvalidInput;
     };
 
-    const batch: usize, const single = .{ if (orb.split) 64 else orb.indices.len, [_][]const u8{orb.path} };
+    const batch: usize, const single = .{ if (orb.split) 64 else indices.len, [_][]const u8{orb.path} };
 
     var start: usize = 0;
 
-    while (start < orb.indices.len) : (start += batch) {
-        const ids = orb.indices[start..@min(start + batch, orb.indices.len)];
+    while (start < indices.len) : (start += batch) {
+        const ids = indices[start..@min(start + batch, indices.len)];
 
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
@@ -153,6 +156,15 @@ fn exportOrbitalCubes(comptime T: type, io: std.Io, orb: CubeOrbitalsOptions, bo
 
         try writeCubeBatch(T, io, paths, box, sys, .{ .coef = C, .ids = ids }, nthreads, gpa);
     }
+}
+
+/// Enumerates every molecular orbital coefficient column in its original order.
+fn allOrbitalIndices(nmo: usize, gpa: Allocator) ![]u32 {
+    const indices = try gpa.alloc(u32, nmo);
+
+    for (indices, 0..) |*index, i| index.* = @intCast(i);
+
+    return indices;
 }
 
 /// Builds per-orbital output paths by inserting the MO index before the file extension.

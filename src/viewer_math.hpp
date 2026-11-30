@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 inline constexpr float kPi = 3.1415926535897932f;
 inline constexpr float kRad2Deg = 180.0f / kPi;
@@ -376,16 +377,26 @@ inline float computeAngle(const vec3& p1, const vec3& p2, const vec3& p3) {
     return std::acos(cos_theta);
 }
 
-/// Computes the IUPAC dihedral angle in radians of four sequential positions, positive for clockwise rotation viewed along p2 to p3.
-inline float computeDihedral(const vec3& p1, const vec3& p2, const vec3& p3, const vec3& p4) {
-    vec3 b1 = p2 - p1;
-    vec3 b2 = p3 - p2;
-    vec3 b3 = p4 - p3;
+/// Stores the central bond axis, projected terminal bonds, and signed torsion in radians.
+struct Dihedral {
+    vec3 axis, start, end; float angle;
+};
 
-    vec3 n1 = cross(b1, b2);
-    vec3 n2 = cross(b2, b3);
+/// Computes the clockwise-positive torsion viewed from p2 toward p3, with collinear bond planes treated as undefined.
+inline std::optional<Dihedral> computeDihedral(const vec3& p1, const vec3& p2, const vec3& p3, const vec3& p4) {
+    const vec3 central = p3 - p2;
 
-    vec3 m1 = cross(n1, normalize(b2));
+    const float bond_length = length(central);
 
-    return std::atan2(-dot(m1, n2), dot(n1, n2));
+    if (bond_length <= 1e-6f) return std::nullopt;
+
+    const vec3 axis = central / bond_length, first = normalize(p1 - p2), last = normalize(p4 - p3);
+
+    vec3 start = first - axis * dot(first, axis), end = last - axis * dot(last, axis);
+
+    if (length(start) <= 1e-5f || length(end) <= 1e-5f) return std::nullopt;
+
+    start = normalize(start); end = normalize(end);
+
+    return Dihedral{axis, start, end, std::atan2(dot(axis, cross(start, end)), dot(start, end))};
 }

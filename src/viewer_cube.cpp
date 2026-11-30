@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -123,6 +124,72 @@ struct BufferedCubeStream {
     }
 };
 
+/// Estimates and caches contour levels from the integrated orbital probability or electron density on the grid.
+const CubeIsovalueRange& CubeField::getIsovalueRange() {
+    if (isovalue_range) return *isovalue_range;
+
+    auto& range = isovalue_range.emplace(); std::vector<float> magnitudes;
+
+    magnitudes.reserve(values.size());
+
+    const auto weight = [this](double magnitude) { return electron_density ? magnitude : magnitude * magnitude; };
+
+    double total = 0.0;
+
+    float min_sample = 0.0f, max_sample = 0.0f;
+
+    bool have_sample = false;
+
+    for (float value : values) {
+        if (!std::isfinite(value)) continue;
+
+        min_sample = have_sample ? std::min(min_sample, value) : value;
+        max_sample = have_sample ? std::max(max_sample, value) : value;
+
+        have_sample = true;
+
+        const float magnitude = electron_density ? value : std::abs(value);
+
+        if (magnitude <= 0.0f) continue;
+
+        magnitudes.push_back(magnitude);
+
+        total += weight(magnitude);
+    }
+
+    if (magnitudes.empty()) return range;
+
+    std::sort(magnitudes.begin(), magnitudes.end());
+
+    const float upper = std::nextafter(magnitudes.back(), 0.0f), closest = std::max(0.0f, std::max(min_sample, -max_sample));
+
+    if (closest >= upper) return range;
+
+    range.upper = upper;
+
+    if (closest > 0.0f) range.minimum = std::nextafter(closest, upper);
+
+    double excluded = 0.0;
+
+    for (float magnitude : magnitudes) {
+        excluded += weight(magnitude);
+
+        if (range.lower == 0.0f && excluded >= 0.001 * total) range.lower = magnitude;
+
+        if (excluded < 0.10 * total) continue;
+
+        range.automatic = std::clamp(magnitude, range.minimum, range.upper);
+
+        break;
+    }
+
+    if (range.lower >= range.upper) range.lower = 0.1f * range.upper;
+
+    range.lower = std::max(range.lower, range.minimum);
+
+    return range;
+}
+
 /// Parses a single- or multi-MO Gaussian cube file by streaming, converting Bohr coordinates to Angstroms.
 CubeData CubeData::Load(const std::string& filepath) {
     BufferedCubeStream stream(filepath);
@@ -185,6 +252,14 @@ CubeData CubeData::Load(const std::string& filepath) {
     std::string title = (a == std::string::npos) ? "Field 0" : comment2.substr(a, comment2.find_last_not_of(" \t\r\n") - a + 1);
 
     cube.fields.resize(nfields);
+
+    if (!multi_mo) {
+        std::string description = title;
+
+        std::transform(description.begin(), description.end(), description.begin(), [](unsigned char c) { return std::tolower(c); });
+
+        cube.fields.front().electron_density = description.find("electron density") != std::string::npos;
+    }
 
     for (int k = 0; k < nfields; ++k) {
         cube.fields[k].values.resize(npts);

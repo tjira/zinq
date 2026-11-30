@@ -102,12 +102,18 @@ struct OrbitCamera {
 
     static constexpr float kOrbitSensitivity = 0.008f;
 
-    /// Rotates the camera orientation around screen-aligned vertical and horizontal viewport axes.
-    void orbit(float dx, float dy) {
+    /// Orbits a fixed world-space point along screen-aligned axes while preserving its position in the view.
+    void orbit(float dx, float dy, const vec3& pivot) {
         quat rot_y = quat::fromAxisAngle(vec3(0.0f, 1.0f, 0.0f), -dx * kOrbitSensitivity);
         quat rot_x = quat::fromAxisAngle(vec3(1.0f, 0.0f, 0.0f), -dy * kOrbitSensitivity);
 
+        const quat inverse_orientation(orientation.w, -orientation.x, -orientation.y, -orientation.z);
+
+        const vec3 offset = inverse_orientation.rotate(target - pivot);
+
         orientation = normalize(orientation * (rot_x * rot_y));
+
+        target = pivot + orientation.rotate(offset);
     }
 
     /// Rotates the camera orientation around the line-of-sight view axis.
@@ -151,6 +157,7 @@ struct MouseState {
     bool drag_moved      = false;
     bool press_valid     = false;
 
+    vec3 orbit_pivot       = vec3(0.0f);
     vec3 drag_plane_point  = vec3(0.0f);
     vec3 drag_last_hit     = vec3(0.0f);
 
@@ -237,13 +244,15 @@ struct ViewerState {
     Mesh pos_lobe_mesh;
     Mesh neg_lobe_mesh;
 
-    bool show_orbital       =  true;
-    bool orbital_mesh_dirty = false;
+    bool show_orbital          =  true;
+    bool orbital_mesh_dirty    = false;
+    bool auto_orbital_isovalue =  true;
 
     int active_cube_field = 0;
 
-    float orbital_isovalue = 0.03f;
-    float orbital_opacity  = 0.55f;
+    float automatic_orbital_isovalue = 0.0f;
+    float manual_orbital_isovalue = 0.00f;
+    float orbital_opacity         = 0.55f;
 
     vec3 pos_lobe_color = vec3(0.23f, 0.53f, 1.00f);
     vec3 neg_lobe_color = vec3(1.00f, 0.30f, 0.43f);
@@ -335,7 +344,9 @@ struct ViewerState {
 
         loaded.origin += trajectory.getCenterOffset();
 
-        cube = std::move(loaded); active_cube_field = 0; show_orbital = true; orbital_mesh_dirty = true;
+        cube = std::move(loaded); show_orbital = true;
+
+        setActiveCubeField(0);
 
         return true;
     }
@@ -344,14 +355,37 @@ struct ViewerState {
     void clearCube() {
         cube = CubeData{}; pos_lobe_mesh = Mesh(); neg_lobe_mesh = Mesh();
 
+        automatic_orbital_isovalue = 0.0f;
         active_cube_field = 0; orbital_mesh_dirty = false;
     }
 
     /// Rebuilds positive and negative lobe isosurface meshes for the active cube field and isovalue.
     void rebuildOrbitalMeshes() {
-        buildIsosurfaceMeshes(cube, active_cube_field, orbital_isovalue, pos_lobe_mesh, neg_lobe_mesh);
+        if (auto_orbital_isovalue && !cube.empty()) automatic_orbital_isovalue = computeAutomaticOrbitalIsovalue();
+
+        buildIsosurfaceMeshes(cube, active_cube_field, getOrbitalIsovalue(), pos_lobe_mesh, neg_lobe_mesh);
 
         orbital_mesh_dirty = false;
+    }
+
+    /// Returns the automatic contour level for the active field or the locked absolute isovalue.
+    float getOrbitalIsovalue() const { return auto_orbital_isovalue ? automatic_orbital_isovalue : manual_orbital_isovalue; }
+
+    /// Locks the contour at the supplied isovalue so it can be compared across fields.
+    void setManualOrbitalIsovalue(float isovalue) {
+        manual_orbital_isovalue = isovalue;
+
+        auto_orbital_isovalue = false; orbital_mesh_dirty = true;
+    }
+
+    /// Selects the volumetric field used to build the displayed contour meshes.
+    void setActiveCubeField(int index) {
+        active_cube_field = index; orbital_mesh_dirty = true;
+    }
+
+    /// Refreshes the automatic contour when the atom spheres that can obscure it change size.
+    void refreshAutomaticOrbitalIsovalue() {
+        if (auto_orbital_isovalue && !cube.empty()) orbital_mesh_dirty = true;
     }
 
     /// Cycles the active volumetric cube field index by delta with wrap-around.
@@ -360,9 +394,7 @@ struct ViewerState {
 
         int n = static_cast<int>(cube.fields.size());
 
-        active_cube_field = ((active_cube_field + delta) % n + n) % n;
-
-        orbital_mesh_dirty = true;
+        setActiveCubeField(((active_cube_field + delta) % n + n) % n);
     }
 
     /// Loads a new molecular trajectory from disk, recenters the viewport, and clears previous orbital grids.
@@ -699,6 +731,8 @@ struct ViewerState {
         bond_color = kDefaultBondColor;
 
         trajectory.rebind(bond_tolerance, bond_radius, bond_style);
+
+        if (style == ViewStyle::Licorice) refreshAutomaticOrbitalIsovalue();
     }
 
     /// Exports the current active molecular geometry frame to an XYZ file on disk.
@@ -714,6 +748,49 @@ struct ViewerState {
     }
 
 private:
+    /// Lowers compact contours using field samples outside the rendered atom spheres.
+    float computeAutomaticOrbitalIsovalue() {
+        auto& field = cube.fields[active_cube_field];
+
+        const auto& range = field.getIsovalueRange();
+
+        const Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom || geom->getAtoms().empty() || style == ViewStyle::Wireframe || range.automatic <= 0.0f) return range.automatic;
+
+        constexpr float kExposedFraction = 0.5f; float exposed_peak = 0.0f;
+
+        const auto& atoms = geom->getAtoms();
+
+        const size_t nz = cube.nz, plane = static_cast<size_t>(cube.ny) * nz;
+
+        for (size_t i = 0; i < field.values.size(); ++i) {
+            const float value = field.electron_density ? field.values[i] : std::abs(field.values[i]);
+
+            if (!(value > exposed_peak) || !std::isfinite(value)) continue;
+
+            const vec3 point = cube.gridPos(static_cast<int>(i / plane), static_cast<int>(i % plane / nz), static_cast<int>(i % nz));
+
+            const bool occluded = std::any_of(atoms.begin(), atoms.end(), [&](const Geometry::Atom& atom) {
+                const vec3 delta = point - atom.position;
+
+                const float radius = getAtomRenderRadius(atom);
+
+                return dot(delta, delta) <= radius * radius;
+            });
+
+            if (occluded) continue;
+
+            exposed_peak = value;
+
+            if (kExposedFraction * exposed_peak >= range.automatic) return range.automatic;
+        }
+
+        if (exposed_peak <= range.minimum) return range.lower;
+
+        return std::clamp(kExposedFraction * exposed_peak, range.minimum, range.automatic);
+    }
+
     /// Resets camera framing, filename, and editing history after loading a molecular structure or cube file.
     void resetViewportForTrajectory(const std::string& new_path) {
         filename = new_path;

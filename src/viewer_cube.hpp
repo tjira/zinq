@@ -3,12 +3,28 @@
 #include "viewer_math.hpp"
 #include "viewer_trajectory.hpp"
 
+#include <optional>
 #include <string>
 #include <vector>
 
+/// Stores the useful amplitude interval and automatic contour level for a sampled cube field.
+struct CubeIsovalueRange {
+    float minimum = 0.0f;
+
+    float lower = 0.0f;
+    float upper = 0.0f;
+
+    float automatic = 0.0f;
+};
+
 /// Stores a single named 3D volumetric scalar field evaluated on the parent cube grid.
 struct CubeField {
-    std::string label; std::vector<float> values;
+    std::string label; std::vector<float> values; bool electron_density = false;
+
+    std::optional<CubeIsovalueRange> isovalue_range;
+
+    /// Estimates and caches contour levels from the integrated orbital probability or electron density on the grid.
+    const CubeIsovalueRange& getIsovalueRange();
 };
 
 /// Stores parsed Gaussian cube nuclear coordinates, voxel grid geometry, and volumetric orbital or density fields.

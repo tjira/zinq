@@ -373,10 +373,10 @@ static void mouseButtonCallback(GLFWwindow* window, int button, int action, int 
     if (button == GLFW_MOUSE_BUTTON_LEFT) state->mouse.press_valid = true;
 
     if (button == GLFW_MOUSE_BUTTON_LEFT) {
+        const Geometry* geom = state->trajectory.currentGeometry();
+
         if (!state->add_mode) {
             int picked = state->pickAtom(static_cast<float>(x), static_cast<float>(y));
-
-            const Geometry* geom = state->trajectory.currentGeometry();
 
             if (geom && state->isAtomSelected(picked) && picked < static_cast<int>(geom->getAtoms().size())) {
                 vec3 plane_point  = geom->getAtoms()[picked].position, plane_normal = state->camera.getForward(), hit;
@@ -392,6 +392,8 @@ static void mouseButtonCallback(GLFWwindow* window, int button, int action, int 
                 }
             }
         }
+
+        state->mouse.orbit_pivot = geom && !geom->getAtoms().empty() ? geom->getCenter() : state->camera.target;
 
         state->mouse.dragging_left = true;
     }
@@ -455,7 +457,7 @@ static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     }
 
     else if (state->mouse.dragging_left) {
-        state->camera.orbit(dx, dy);
+        state->camera.orbit(dx, dy, state->mouse.orbit_pivot);
     }
 
     else if (state->mouse.dragging_right) {
@@ -568,7 +570,7 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
     if (state->gui.wantsTextInput()) return;
 
     if (key == GLFW_KEY_O && ctrl && !shift && !alt) {
-        state->gui.toggleDialog(FileDialogKind::Open); return;
+        state->gui.toggleDialog(FileDialogKind::OpenGeometry); return;
     }
 
     if (key == GLFW_KEY_Z && ctrl && !shift && !alt) {
@@ -647,6 +649,7 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
 
             else {
                 state->style = static_cast<ViewStyle>((static_cast<int>(state->style) + 1) % 4);
+                state->refreshAutomaticOrbitalIsovalue();
             }
 
             break;
