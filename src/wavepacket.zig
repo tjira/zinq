@@ -458,26 +458,30 @@ pub fn Wavefunction(comptime T: type) type {
             errdefer value.deinit(gpa);
 
             for (0..self.W.ncol()) |j| {
-                const triple = try ham.getTriple(grid, pot, t, j);
+                _, const u, _ = try ham.getTriple(grid, pot, t, j);
 
-                for (0..self.W.nrow()) |i| {
-                    var adia_re: T = 0;
-                    var adia_im: T = 0;
-
-                    for (0..self.W.nrow()) |k| {
-                        const U_jk = triple[1][k * self.W.nrow() + i];
-
-                        adia_re += self.W.at(k, j).re * U_jk;
-                        adia_im += self.W.at(k, j).im * U_jk;
-                    }
-
-                    value.ptr(i).* += adia_re * adia_re + adia_im * adia_im;
-                }
+                self.accumAdiabaticDensity(u, j, 1, value.data);
             }
 
             value.muls(grid.dr);
 
             return value;
+        }
+
+        /// Adds weight * |sum_k U_ki psi_k(r_j)|^2, the adiabatic state densities at grid point j, to the accumulator out.
+        pub fn accumAdiabaticDensity(self: @This(), u: []const T, j: usize, weight: T, out: []T) void {
+            const nstate = self.W.nrow();
+
+            for (0..nstate) |i| {
+                var adia_re: T, var adia_im: T = .{ 0, 0 };
+
+                for (0..nstate) |k| {
+                    adia_re += self.W.at(k, j).re * u[k * nstate + i];
+                    adia_im += self.W.at(k, j).im * u[k * nstate + i];
+                }
+
+                out[i] += weight * (adia_re * adia_re + adia_im * adia_im);
+            }
         }
 
         /// Computes position expectation value of the wavepacket.
@@ -524,51 +528,34 @@ pub fn Wavefunction(comptime T: type) type {
 
         /// Transforms the wavepacket from diabatic to adiabatic representation.
         pub fn toAdia(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, gpa: Allocator) !void {
-            var temp = try gpa.alloc(Complex(T), self.W.nrow());
-            defer gpa.free(temp);
-
-            for (0..self.W.ncol()) |j| {
-                for (0..self.W.nrow()) |i| {
-                    temp[i] = self.W.at(i, j);
-                }
-
-                _, const u, _ = try ham.getTriple(grid, pot, t, j);
-
-                for (0..self.W.nrow()) |i| {
-                    var sum = Complex(T).init(0, 0);
-
-                    for (0..self.W.nrow()) |k| {
-                        const u_kj = u[k * self.W.nrow() + i];
-
-                        sum.re += temp[k].re * u_kj;
-                        sum.im += temp[k].im * u_kj;
-                    }
-
-                    self.W.ptr(i, j).* = sum;
-                }
-            }
+            try self.rotateStates(ham, grid, pot, t, true, gpa);
         }
 
         /// Transforms the wavepacket from adiabatic to diabatic representation.
         pub fn toDia(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, gpa: Allocator) !void {
-            var temp = try gpa.alloc(Complex(T), self.W.nrow());
+            try self.rotateStates(ham, grid, pot, t, false, gpa);
+        }
+
+        /// Applies U^T (to adiabatic) or U (to diabatic) of the local potential eigenvectors to the state vector at every grid point.
+        fn rotateStates(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, comptime to_adia: bool, gpa: Allocator) !void {
+            const nstate = self.W.nrow();
+
+            var temp = try gpa.alloc(Complex(T), nstate);
             defer gpa.free(temp);
 
             for (0..self.W.ncol()) |j| {
-                for (0..self.W.nrow()) |i| {
-                    temp[i] = self.W.at(i, j);
-                }
+                for (0..nstate) |i| temp[i] = self.W.at(i, j);
 
                 _, const u, _ = try ham.getTriple(grid, pot, t, j);
 
-                for (0..self.W.nrow()) |i| {
+                for (0..nstate) |i| {
                     var sum = Complex(T).init(0, 0);
 
-                    for (0..self.W.nrow()) |k| {
-                        const u_jk = u[i * self.W.nrow() + k];
+                    for (0..nstate) |k| {
+                        const u_ik = if (to_adia) u[k * nstate + i] else u[i * nstate + k];
 
-                        sum.re += temp[k].re * u_jk;
-                        sum.im += temp[k].im * u_jk;
+                        sum.re += temp[k].re * u_ik;
+                        sum.im += temp[k].im * u_ik;
                     }
 
                     self.W.ptr(i, j).* = sum;

@@ -59,10 +59,10 @@ public:
     bool wantsCaptureMouse() const;
 
     /// Queries whether the Dear ImGui subsystem currently consumes keyboard text input.
-    bool wantsCaptureKeyboard() const;
+    bool wantsCaptureKeyboard(const ViewerState* state) const;
 
     /// Queries whether an ImGui text input field is actively capturing keyboard characters.
-    bool wantsTextInput() const;
+    bool wantsTextInput(const ViewerState* state) const;
 
 private:
     bool initialized = false;

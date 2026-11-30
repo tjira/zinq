@@ -221,8 +221,6 @@ pub fn calculateNuclearGradient(comptime T: type, ints: Integrals(T), ws: ScfWor
 
 /// Computes the self-consistent field molecular orbitals, density matrix, and ground-state electronic energy.
 pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T), guess: ?Matrix(T), log: bool, gpa: Allocator) !Result(T) {
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
-
     const analytic_grad = if (opt.gradient) |g| g == .analytic else false;
 
     const needs_derivs = analytic_grad or opt.response != null;
@@ -491,11 +489,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
 
 /// Constructs the initial density matrix by projecting spherically averaged atomic electron densities onto the molecular basis.
 fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: *Vector(T), ints: Integrals(T), B: *Matrix(T), opt: Options, nocc: usize, gpa: Allocator) !void {
-    for (ints.sys.atoms) |z| {
-        if (z > 53 or z <= 0) {
-            return buildCoreGuess(T, P, C, e, ints.H.?, ints.S.?, B, nocc, opt.generalized);
-        }
-    }
+    if (!libint.libint_soad_supported(ints.sys.ptr)) return buildCoreGuess(T, P, C, e, ints.H.?, ints.S.?, B, nocc, opt.generalized);
 
     var neutral_nel: usize = 0;
 

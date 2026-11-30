@@ -567,7 +567,7 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
         return;
     }
 
-    if (state->gui.wantsTextInput()) return;
+    if (state->gui.wantsTextInput(state)) return;
 
     if (key == GLFW_KEY_O && ctrl && !shift && !alt) {
         state->gui.toggleDialog(FileDialogKind::OpenGeometry); return;
@@ -605,7 +605,7 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
         state->pending_screenshot_path = time_buf; return;
     }
 
-    if (state->gui.wantsCaptureKeyboard() || ctrl || alt) return;
+    if (state->gui.wantsCaptureKeyboard(state) || ctrl || alt) return;
 
     switch (key) {
         case GLFW_KEY_SPACE:

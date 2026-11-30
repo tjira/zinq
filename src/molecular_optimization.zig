@@ -90,12 +90,17 @@ fn Bfgs(comptime T: type) type {
             self.H = try Matrix(T).init(n, n, gpa);
             errdefer self.H.deinit(gpa);
 
-            inline for (.{ "x_old", "g_old", "s", "y" }) |name| {
-                @field(self, name) = try Vector(T).init(n, gpa);
-                errdefer @field(self, name).deinit(gpa);
-            }
+            const names = .{ "x_old", "g_old", "s", "y", "u" };
 
-            self.u = try Vector(T).init(n, gpa);
+            var done: usize = 0;
+
+            errdefer inline for (names, 0..) |name, k| if (k < done) @field(self, name).deinit(gpa);
+
+            inline for (names) |name| {
+                @field(self, name) = try Vector(T).init(n, gpa);
+
+                done += 1;
+            }
 
             resetIdentity(T, &self.H);
 

@@ -334,24 +334,9 @@ pub const Parser = struct {
 
         const is_random = parsed.options.contains("--random");
 
-        if (parsed.positional.len > 1) {
-            const msg = if (is_random) "MULTIPLE DIMENSIONS SPECIFIED\n" else "MULTIPLE MATRIX FILES SPECIFIED\n";
+        if (is_random) try requirePositional(io, parsed, 1, "DIMENSIONS", "eig");
 
-            try printf(io, "{s}", .{msg});
-
-            return if (is_random) error.MultipleDimensions else error.MultipleMatrixFiles;
-        }
-
-        if (parsed.positional.len == 0) {
-            const msg = if (is_random)
-                "DIMENSION ARGUMENT IS REQUIRED FOR RANDOM 'eig' SUBCOMMAND\n"
-            else
-                "MATRIX FILE IS REQUIRED FOR 'eig' SUBCOMMAND\n";
-
-            try printf(io, "{s}", .{msg});
-
-            return if (is_random) error.MissingDimension else error.MissingMatrixFile;
-        }
+        if (!is_random) try requirePositional(io, parsed, 1, "MATRIX FILES", "eig");
 
         const eigenvalues_opt = try optionValue(io, parsed, Flag.eigenvalues);
 
@@ -404,25 +389,9 @@ pub const Parser = struct {
 
         const is_random = parsed.options.contains("--random");
 
-        if (!is_random) {
-            try limitPositional(io, parsed, 1, "TENSOR FILES", "fft");
+        if (!is_random) try requirePositional(io, parsed, 1, "TENSOR FILES", "fft");
 
-            if (parsed.positional.len == 0) {
-                try printf(io, "TENSOR FILE IS REQUIRED FOR 'fft' SUBCOMMAND\n", .{});
-
-                return error.MissingTensorFile;
-            }
-        }
-
-        if (is_random) {
-            if (parsed.positional.len == 0) {
-                try printf(io, "SHAPE ARGUMENTS ARE REQUIRED FOR RANDOM 'fft' SUBCOMMAND\n", .{});
-
-                return error.MissingShapeArgument;
-            }
-
-            try limitPositional(io, parsed, 5, "SHAPE ARGUMENTS", "fft");
-        }
+        if (is_random) try requirePositional(io, parsed, 5, "SHAPE ARGUMENTS", "fft");
 
         const output_opt = try optionValue(io, parsed, Flag.output);
 
@@ -487,17 +456,7 @@ pub const Parser = struct {
             return;
         }
 
-        if (parsed.positional.len > 1) {
-            try printf(io, "MULTIPLE TENSOR FILES SPECIFIED\n", .{});
-
-            return error.MultipleTensorFiles;
-        }
-
-        if (parsed.positional.len == 0) {
-            try printf(io, "TENSOR FILE IS REQUIRED FOR 'mform' SUBCOMMAND\n", .{});
-
-            return error.MissingTensorFile;
-        }
+        try requirePositional(io, parsed, 1, "TENSOR FILES", "mform");
 
         const output_opt = try optionValue(io, parsed, Flag.output);
 
@@ -539,44 +498,18 @@ pub const Parser = struct {
             return;
         }
 
-        if (parsed.positional.len > 1) {
-            try printf(io, "MULTIPLE MOLECULE FILES SPECIFIED\n", .{});
-
-            return error.MultipleMoleculeFiles;
-        }
-
-        if (parsed.positional.len == 0) {
-            try printf(io, "MOLECULE FILE IS REQUIRED FOR 'hf' SUBCOMMAND\n", .{});
-
-            return error.MissingMoleculeFile;
-        }
-
-        const basis_opt = try optionValue(io, parsed, Flag.basis);
-
-        const multiplicity = try optionInt(io, parsed, u32, Flag.multiplicity, 1, 1);
-
-        const charge = try optionInt(io, parsed, i32, Flag.charge, 0, std.math.minInt(i32));
-
-        const basis_resolved = try builtinBasis(arena, basis_opt orelse "sto-3g");
-
-        const aux_basis_opt = try optionValue(io, parsed, Flag.aux_basis);
-
-        const aux_basis_resolved = if (aux_basis_opt) |b| try builtinBasis(arena, b) else null;
-
-        const optimize = parsed.options.contains("--optimize");
-
-        const opt_geom_path = if (optimize) try std.mem.concat(arena, u8, &.{ parsed.positional[0], ".opt" }) else null;
+        const sys = try parseSystemArgs(io, parsed, arena, "hf");
 
         const opt = hartree_fock.Options{
-            .system = parsed.positional[0],
-            .basis = basis_resolved,
-            .aux_basis = aux_basis_resolved,
-            .multiplicity = multiplicity,
-            .charge = charge,
-            .generalized = parsed.options.contains("--generalized"),
+            .system = sys.system,
+            .basis = sys.basis,
+            .aux_basis = sys.aux_basis,
+            .multiplicity = sys.multiplicity,
+            .charge = sys.charge,
+            .generalized = sys.generalized,
             .integral_direct = parsed.options.contains("--direct"),
-            .optimize = if (optimize) .{ .bfgs = .{} } else null,
-            .write = .{ .geometry = opt_geom_path },
+            .optimize = if (sys.geometry != null) .{ .bfgs = .{} } else null,
+            .write = .{ .geometry = sys.geometry },
         };
 
         var result = try electronic_structure.run(f64, io, opt, true, gpa);
@@ -622,19 +555,11 @@ pub const Parser = struct {
             if (parsed.positional.len < 2) {
                 try printf(io, "TWO MATRIX FILES ARE REQUIRED FOR 'mm' SUBCOMMAND\n", .{});
 
-                return error.MissingMatrixFile;
+                return error.MissingArgument;
             }
         }
 
-        if (is_random) {
-            if (parsed.positional.len == 0) {
-                try printf(io, "SHAPE ARGUMENTS ARE REQUIRED FOR RANDOM 'mm' SUBCOMMAND\n", .{});
-
-                return error.MissingShapeArgument;
-            }
-
-            try limitPositional(io, parsed, 3, "SHAPE ARGUMENTS", "mm");
-        }
+        if (is_random) try requirePositional(io, parsed, 3, "SHAPE ARGUMENTS", "mm");
 
         const alpha_opt = try optionValue(io, parsed, Flag.alpha);
 
@@ -708,29 +633,7 @@ pub const Parser = struct {
             return;
         }
 
-        if (parsed.positional.len > 1) {
-            try printf(io, "MULTIPLE MOLECULE FILES SPECIFIED FOR 'molint' SUBCOMMAND\n", .{});
-
-            return error.MultipleMoleculeFiles;
-        }
-
-        if (parsed.positional.len == 0) {
-            try printf(io, "MOLECULE FILE IS REQUIRED FOR 'molint' SUBCOMMAND\n", .{});
-
-            return error.MissingMoleculeFile;
-        }
-
-        const basis_opt = try optionValue(io, parsed, Flag.basis);
-
-        const basis_resolved = try builtinBasis(arena, basis_opt orelse "sto-3g");
-
-        const aux_basis_opt = try optionValue(io, parsed, Flag.aux_basis);
-
-        const aux_basis_resolved = if (aux_basis_opt) |b| try builtinBasis(arena, b) else null;
-
-        const multiplicity = try optionInt(io, parsed, u32, Flag.multiplicity, 1, 1);
-
-        const charge = try optionInt(io, parsed, i32, Flag.charge, 0, std.math.minInt(i32));
+        const sys = try parseSystemArgs(io, parsed, arena, "molint");
 
         const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, 1, 1);
 
@@ -753,15 +656,15 @@ pub const Parser = struct {
         }
 
         const opt = molecular_integrals.Options{
-            .aux_basis = aux_basis_resolved,
-            .basis = basis_resolved,
+            .aux_basis = sys.aux_basis,
+            .basis = sys.basis,
             .calculate = calc,
-            .charge = charge,
-            .generalized = parsed.options.contains("--generalized"),
+            .charge = sys.charge,
+            .generalized = sys.generalized,
             .log = log,
-            .multiplicity = multiplicity,
+            .multiplicity = sys.multiplicity,
             .nthreads = nthreads,
-            .system = parsed.positional[0],
+            .system = sys.system,
             .write = write,
         };
 
@@ -798,50 +701,24 @@ pub const Parser = struct {
             return;
         }
 
-        if (parsed.positional.len > 1) {
-            try printf(io, "MULTIPLE MOLECULE FILES SPECIFIED\n", .{});
-
-            return error.MultipleMoleculeFiles;
-        }
-
-        if (parsed.positional.len == 0) {
-            try printf(io, "MOLECULE FILE IS REQUIRED FOR 'mp' SUBCOMMAND\n", .{});
-
-            return error.MissingMoleculeFile;
-        }
-
-        const basis_opt = try optionValue(io, parsed, Flag.basis);
+        const sys = try parseSystemArgs(io, parsed, arena, "mp");
 
         const order = try optionInt(io, parsed, u32, Flag.order, 2, 0);
 
-        const multiplicity = try optionInt(io, parsed, u32, Flag.multiplicity, 1, 1);
-
-        const charge = try optionInt(io, parsed, i32, Flag.charge, 0, std.math.minInt(i32));
-
-        const basis_resolved = try builtinBasis(arena, basis_opt orelse "sto-3g");
-
-        const aux_basis_opt = try optionValue(io, parsed, Flag.aux_basis);
-
-        const aux_basis_resolved = if (aux_basis_opt) |b| try builtinBasis(arena, b) else null;
-
-        const optimize = parsed.options.contains("--optimize");
-
-        const opt_geom_path = if (optimize) try std.mem.concat(arena, u8, &.{ parsed.positional[0], ".opt" }) else null;
-
         const opt = moller_plesset.Options{
-            .aux_basis = aux_basis_resolved,
+            .aux_basis = sys.aux_basis,
             .hartree_fock = .{
-                .system = parsed.positional[0],
-                .basis = basis_resolved,
-                .aux_basis = aux_basis_resolved,
-                .multiplicity = multiplicity,
-                .charge = charge,
-                .generalized = parsed.options.contains("--generalized"),
+                .system = sys.system,
+                .basis = sys.basis,
+                .aux_basis = sys.aux_basis,
+                .multiplicity = sys.multiplicity,
+                .charge = sys.charge,
+                .generalized = sys.generalized,
                 .integral_direct = parsed.options.contains("--direct"),
             },
             .order = order,
-            .optimize = if (optimize) .{ .bfgs = .{} } else null,
-            .write = .{ .geometry = opt_geom_path },
+            .optimize = if (sys.geometry != null) .{ .bfgs = .{} } else null,
+            .write = .{ .geometry = sys.geometry },
         };
 
         var result = try electronic_structure.run(f64, io, opt, true, gpa);
@@ -1147,6 +1024,38 @@ pub const Parser = struct {
         return error.TooManyArguments;
     }
 
+    /// Requires between one and max positional arguments, naming the argument kind and the subcommand in the message.
+    fn requirePositional(io: std.Io, parsed: ParsedArgs, max: usize, comptime what: []const u8, comptime cmd: []const u8) !void {
+        try limitPositional(io, parsed, max, what, cmd);
+
+        if (parsed.positional.len > 0) return;
+
+        try printf(io, what ++ " ARE REQUIRED FOR '" ++ cmd ++ "' SUBCOMMAND\n", .{});
+
+        return error.MissingArgument;
+    }
+
+    /// Parses the molecule file, basis sets, charge, multiplicity, spin treatment, and optimized geometry path of a subcommand.
+    fn parseSystemArgs(io: std.Io, parsed: ParsedArgs, arena: Allocator, comptime cmd: []const u8) !SystemArgs {
+        try requirePositional(io, parsed, 1, "MOLECULE FILES", cmd);
+
+        const basis = try builtinBasis(arena, try optionValue(io, parsed, Flag.basis) orelse "sto-3g");
+
+        const aux = try optionValue(io, parsed, Flag.aux_basis);
+
+        const optimize = parsed.options.contains("--optimize");
+
+        return .{
+            .aux_basis = if (aux) |b| try builtinBasis(arena, b) else null,
+            .basis = basis,
+            .charge = try optionInt(io, parsed, i32, Flag.charge, 0, std.math.minInt(i32)),
+            .generalized = parsed.options.contains("--generalized"),
+            .geometry = if (optimize) try std.mem.concat(arena, u8, &.{ parsed.positional[0], ".opt" }) else null,
+            .multiplicity = try optionInt(io, parsed, u32, Flag.multiplicity, 1, 1),
+            .system = parsed.positional[0],
+        };
+    }
+
     /// Prefixes a basis set name with the builtin tag that selects the basis sets embedded in the binary.
     fn builtinBasis(arena: Allocator, name: []const u8) ![]const u8 {
         return std.mem.concat(arena, u8, &.{ "builtin:", name });
@@ -1170,6 +1079,17 @@ pub const Subcommand = enum {
 pub const SubcommandAction = struct {
     name: Subcommand,
     args: []const []const u8,
+};
+
+/// Molecular system specification shared by the electronic structure subcommands, with the optimized geometry path when optimizing.
+const SystemArgs = struct {
+    aux_basis: ?[]const u8,
+    basis: []const u8,
+    charge: i32,
+    generalized: bool,
+    geometry: ?[]const u8,
+    multiplicity: u32,
+    system: []const u8,
 };
 
 /// Command-line option identified by its short and long spelling, with the label used in its error messages.

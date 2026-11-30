@@ -24,6 +24,7 @@ const validation = @import("validation.zig");
 const getMass = @import("constants.zig").getMass;
 const getTrajectoryPath = @import("read_write.zig").getTrajectoryPath;
 const printf = @import("read_write.zig").printf;
+const resolveSeed = @import("random.zig").resolveSeed;
 const writeMatrixGrid = @import("read_write.zig").writeMatrixGrid;
 const writeXyzFrame = @import("read_write.zig").writeXyzFrame;
 const writeXyzTrajectory = @import("read_write.zig").writeXyzTrajectory;
@@ -461,8 +462,10 @@ fn SolveContext(comptime T: type) type {
 }
 
 /// Runs the classical dynamics simulation and returns the accumulated observables.
-pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator) !Result(T) {
-    try validation.checkInvalidInput(opt);
+pub fn run(comptime T: type, io: std.Io, input: Options, log: bool, gpa: Allocator) !Result(T) {
+    try validation.checkInvalidInput(input);
+
+    const opt = resolveSeeds(io, input);
 
     var timer = std.Io.Timestamp.now(io, .real);
 
@@ -495,6 +498,23 @@ fn checkDimensions(opt: Options, ndim: usize) !void {
 
         return error.InvalidInput;
     };
+}
+
+/// Replaces every zero pseudorandom seed (sampling, Langevin thermostat, surface hopping) with a seed taken from the wall clock.
+fn resolveSeeds(io: std.Io, opt: Options) Options {
+    var resolved = opt;
+
+    resolved.initial_conditions.seed = resolveSeed(io, opt.initial_conditions.seed);
+
+    if (resolved.thermostat) |*thermo| if (thermo.* == .langevin) {
+        thermo.langevin.seed = resolveSeed(io, thermo.langevin.seed);
+    };
+
+    if (resolved.nonadiabatic) |*na| if (na.* == .surface_hopping) switch (na.surface_hopping) {
+        inline else => |*sh| sh.seed = resolveSeed(io, sh.seed),
+    };
+
+    return resolved;
 }
 
 /// Initializes the simulation state, potential, and initial ensemble.
@@ -623,58 +643,36 @@ fn printHeader(io: std.Io, ndim: usize, nstate: usize, has_thermo: bool) !void {
     try printf(io, "\nREAL-TIME PROPAGATION", .{});
 
     const col_width = @as(usize, 12) * @min(ndim, @as(usize, 3)) + (if (ndim > 3) @as(usize, 5) else @as(usize, 0));
+
     const pop_width = @as(usize, 11) * @min(nstate, @as(usize, 3)) + (if (nstate > 3) @as(usize, 5) else @as(usize, 0));
 
-    if (has_thermo) {
-        const fmt = "\n{[0]s:8} {[1]s:12} {[2]s:12} {[3]s:12} {[4]s:12} {[5]s:[6]} {[7]s:[8]} {[9]s:[10]} {[11]s:4}\n";
+    const fmt = "\n{[0]s:8} {[1]s:12} {[2]s:12} {[3]s:12} {[4]s}{[5]s:[6]} {[7]s:[8]} {[9]s:[10]} {[11]s:4}\n";
 
-        const tuple = .{
-            "ITER",
+    const tuple = .{
+        "ITER",
 
-            "EKIN (Eh)",
-            "EPOT (Eh)",
-            "ETOT (Eh)",
-            "TEMP (K)",
+        "EKIN (Eh)",
+        "EPOT (Eh)",
+        "ETOT (Eh)",
 
-            "POS (a0)",
-            col_width,
+        if (has_thermo) "TEMP (K)     " else "",
 
-            "MOM (hb/a0)",
-            col_width,
+        "POS (a0)",
 
-            "POP (-)",
-            pop_width,
+        col_width,
 
-            "TIME",
-        };
+        "MOM (hb/a0)",
 
-        try printf(io, fmt, tuple);
-    }
+        col_width,
 
-    if (!has_thermo) {
-        const fmt = "\n{[0]s:8} {[1]s:12} {[2]s:12} {[3]s:12} {[4]s:[5]} {[6]s:[7]} {[8]s:[9]} {[10]s:4}\n";
+        "POP (-)",
 
-        const tuple = .{
-            "ITER",
+        pop_width,
 
-            "EKIN (Eh)",
-            "EPOT (Eh)",
-            "ETOT (Eh)",
+        "TIME",
+    };
 
-            "POS (a0)",
-            col_width,
-
-            "MOM (hb/a0)",
-            col_width,
-
-            "POP (-)",
-            pop_width,
-
-            "TIME",
-        };
-
-        try printf(io, fmt, tuple);
-    }
+    try printf(io, fmt, tuple);
 }
 
 /// Prints the current iteration step's physical observables and elapsed time.

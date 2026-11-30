@@ -25,6 +25,15 @@ pub const RiFlags = struct {
     response: bool = false,
 };
 
+/// Auxiliary Coulomb integral classes to make available: metric J, 3-center I, fitted tensor B, and the nuclear derivatives of J and I.
+pub const FittingRequest = struct {
+    metric: bool = false,
+    three_center: bool = false,
+    fitted: bool = false,
+    metric_d1: bool = false,
+    three_center_d1: bool = false,
+};
+
 /// Spectral decomposition and inverse square root of the auxiliary Coulomb metric.
 pub fn MetricDecomposition(comptime T: type) type {
     return struct {
@@ -130,8 +139,6 @@ pub fn RiWorkspace(comptime T: type) type {
         dC_occ: ?Matrix(T) = null,
         W_resp: ?Matrix(T) = null,
 
-        J_x_vec: ?Vector(T) = null,
-
         C_occ: ?Matrix(T) = null,
         P_tot: ?Vector(T) = null,
         q_aux: ?Vector(T) = null,
@@ -170,8 +177,6 @@ pub fn RiWorkspace(comptime T: type) type {
                 self.W_resp = try Matrix(T).initZero(nspin, nocc * naux, gpa);
 
                 self.dC_occ = try Matrix(T).initZero(nspin, nocc, gpa);
-
-                if (flags.generalized) self.J_x_vec = try Vector(T).initZero(nbf_sq, gpa);
             }
 
             return self;
@@ -181,8 +186,6 @@ pub fn RiWorkspace(comptime T: type) type {
         pub fn deinit(self: *@This(), gpa: Allocator) void {
             if (self.dC_occ) |*m| m.deinit(gpa);
             if (self.W_resp) |*m| m.deinit(gpa);
-
-            if (self.J_x_vec) |*v| v.deinit(gpa);
 
             if (self.C_occ) |*m| m.deinit(gpa);
             if (self.P_tot) |*v| v.deinit(gpa);
@@ -195,39 +198,11 @@ pub fn RiWorkspace(comptime T: type) type {
 
         /// Contracts the 3-center density fitting tensor with the density matrix to form the Coulomb Fock contribution.
         pub fn contractCoulomb(self: *@This(), F: *Matrix(T), B: Tensor(T, 3), P: Matrix(T)) void {
-            const nbf = B.shape[0];
-
             const B_mat = B.asMatrix();
 
-            if (P.shape[0] != nbf) {
-                for (0..nbf) |mu| {
-                    for (0..nbf) |nu| {
-                        self.P_tot.?.ptr(mu * nbf + nu).* = P.at(mu, nu) + P.at(mu + nbf, nu + nbf);
-                    }
-                }
+            gemv(T, &self.q_aux.?, B_mat, self.foldDensity(P, B.shape[0]), 1, 0, true);
 
-                gemv(T, &self.q_aux.?, B_mat, self.P_tot.?, 1, 0, true);
-
-                gemv(T, &self.v_vec.?, B_mat, self.q_aux.?, 1, 0, false);
-
-                for (0..nbf) |mu| {
-                    for (0..nbf) |nu| {
-                        const j_val = self.v_vec.?.at(mu * nbf + nu);
-
-                        F.ptr(mu, nu).* += j_val;
-
-                        F.ptr(mu + nbf, nu + nbf).* += j_val;
-                    }
-                }
-            }
-
-            if (P.shape[0] == nbf) {
-                gemv(T, &self.q_aux.?, B_mat, P.asVector(), 1, 0, true);
-
-                var F_vec = F.asVector();
-
-                gemv(T, &F_vec, B_mat, self.q_aux.?, 1, 1, false);
-            }
+            self.addCoulomb(F, B_mat, self.q_aux.?);
         }
 
         /// Contracts 3-center fitting tensors with molecular orbital coefficients to form the exchange Fock matrix.
@@ -250,41 +225,9 @@ pub fn RiWorkspace(comptime T: type) type {
 
         /// Contracts fitting tensors with perturbed MO coefficients to evaluate exchange response.
         pub fn contractExchangeResponse(self: *@This(), V_x: *Matrix(T), B: Tensor(T, 3), dC_x: Matrix(T)) void {
-            const nbf, const naux = .{ B.shape[0], B.shape[2] };
+            loadOccupied(T, &self.dC_occ.?, dC_x);
 
-            const nspin, const nocc = .{ self.dC_occ.?.shape[0], self.dC_occ.?.shape[1] };
-
-            for (0..nspin) |nu| for (0..nocc) |i| {
-                self.dC_occ.?.ptr(nu, i).* = dC_x.at(nu, i);
-            };
-
-            if (nspin == nbf) {
-                for (0..nbf) |mu| {
-                    const B_mu = B.slice(mu).asMatrix();
-
-                    var W_resp_mu = self.W_resp.?.rowMatrix(mu, nocc, naux);
-
-                    gemm(T, &W_resp_mu, self.dC_occ.?, B_mu, 1, 0, true, false);
-                }
-            }
-
-            if (nspin != nbf) {
-                const dC_alpha = self.dC_occ.?.sliceRows(0, nbf);
-
-                const dC_beta = self.dC_occ.?.sliceRows(nbf, nbf);
-
-                for (0..nbf) |mu| {
-                    const B_mu = B.slice(mu).asMatrix();
-
-                    var W_resp_a = self.W_resp.?.rowMatrix(mu, nocc, naux);
-
-                    gemm(T, &W_resp_a, dC_alpha, B_mu, 1, 0, true, false);
-
-                    var W_resp_b = self.W_resp.?.rowMatrix(nbf + mu, nocc, naux);
-
-                    gemm(T, &W_resp_b, dC_beta, B_mu, 1, 0, true, false);
-                }
-            }
+            halfTransform(T, &self.W_resp.?, self.dC_occ.?, B);
 
             gemm(T, V_x, self.W_resp.?, self.W_exc.?, -1.0, 1.0, false, true);
             gemm(T, V_x, self.W_exc.?, self.W_resp.?, -1.0, 1.0, false, true);
@@ -299,83 +242,22 @@ pub fn RiWorkspace(comptime T: type) type {
 
         /// Contracts fitting tensor derivatives with density and orbitals to form the 2e Fock response.
         pub fn contractFockDerivative(self: *@This(), F_x: *Matrix(T), B: Tensor(T, 3), dB: Tensor(T, 3), P: Matrix(T), C: Matrix(T)) void {
-            const nbf, const naux = .{ B.shape[0], B.shape[2] };
+            const B_mat, const dB_mat, const P_vec = .{ B.asMatrix(), dB.asMatrix(), self.foldDensity(P, B.shape[0]) };
 
-            const nocc = self.C_occ.?.shape[1];
+            gemv(T, &self.q_aux.?, B_mat, P_vec, 1, 0, true);
 
-            const B_mat, const dB_mat = .{ B.asMatrix(), dB.asMatrix() };
+            gemv(T, &self.q_der.?, dB_mat, P_vec, 1, 0, true);
 
-            if (P.shape[0] != nbf) {
-                for (0..nbf) |mu| for (0..nbf) |nu| {
-                    self.P_tot.?.ptr(mu * nbf + nu).* = P.at(mu, nu) + P.at(mu + nbf, nu + nbf);
-                };
+            self.addCoulomb(F_x, dB_mat, self.q_aux.?);
 
-                gemv(T, &self.q_aux.?, B_mat, self.P_tot.?, 1, 0, true);
+            self.addCoulomb(F_x, B_mat, self.q_der.?);
 
-                gemv(T, &self.q_der.?, dB_mat, self.P_tot.?, 1, 0, true);
+            loadOccupied(T, &self.C_occ.?, C);
 
-                gemv(T, &self.J_x_vec.?, dB_mat, self.q_aux.?, 1, 0, false);
+            halfTransform(T, &self.W_der.?, self.C_occ.?, dB);
 
-                gemv(T, &self.J_x_vec.?, B_mat, self.q_der.?, 1, 1, false);
-
-                for (0..nbf) |mu| for (0..nbf) |nu| {
-                    const j_val = self.J_x_vec.?.at(mu * nbf + nu);
-
-                    F_x.ptr(mu, nu).* += j_val;
-
-                    F_x.ptr(mu + nbf, nu + nbf).* += j_val;
-                };
-
-                for (0..2 * nbf) |nu| for (0..nocc) |i| {
-                    self.C_occ.?.ptr(nu, i).* = C.at(nu, i);
-                };
-
-                const C_occ_alpha = self.C_occ.?.sliceRows(0, nbf);
-
-                const C_occ_beta = self.C_occ.?.sliceRows(nbf, nbf);
-
-                for (0..nbf) |mu| {
-                    const dB_mu = dB.slice(mu).asMatrix();
-
-                    var W_der_a = self.W_der.?.rowMatrix(mu, nocc, naux);
-
-                    gemm(T, &W_der_a, C_occ_alpha, dB_mu, 1, 0, true, false);
-
-                    var W_der_b = self.W_der.?.rowMatrix(nbf + mu, nocc, naux);
-
-                    gemm(T, &W_der_b, C_occ_beta, dB_mu, 1, 0, true, false);
-                }
-
-                gemm(T, F_x, self.W_der.?, self.W_exc.?, -1.0, 1.0, false, true);
-                gemm(T, F_x, self.W_exc.?, self.W_der.?, -1.0, 1.0, false, true);
-            }
-
-            if (P.shape[0] == nbf) {
-                gemv(T, &self.q_aux.?, B_mat, P.asVector(), 1, 0, true);
-
-                gemv(T, &self.q_der.?, dB_mat, P.asVector(), 1, 0, true);
-
-                var F_vec = F_x.asVector();
-
-                gemv(T, &F_vec, dB_mat, self.q_aux.?, 1, 1, false);
-
-                gemv(T, &F_vec, B_mat, self.q_der.?, 1, 1, false);
-
-                for (0..nbf) |nu| for (0..nocc) |i| {
-                    self.C_occ.?.ptr(nu, i).* = C.at(nu, i);
-                };
-
-                for (0..nbf) |mu| {
-                    const dB_mu = dB.slice(mu).asMatrix();
-
-                    var W_der_mu = self.W_der.?.rowMatrix(mu, nocc, naux);
-
-                    gemm(T, &W_der_mu, self.C_occ.?, dB_mu, 1, 0, true, false);
-                }
-
-                gemm(T, F_x, self.W_der.?, self.W_exc.?, -1.0, 1.0, false, true);
-                gemm(T, F_x, self.W_exc.?, self.W_der.?, -1.0, 1.0, false, true);
-            }
+            gemm(T, F_x, self.W_der.?, self.W_exc.?, -1.0, 1.0, false, true);
+            gemm(T, F_x, self.W_exc.?, self.W_der.?, -1.0, 1.0, false, true);
         }
 
         /// Contracts 3-center and 2-center derivative integrals with density and fitting coefficients for gradients.
@@ -398,13 +280,7 @@ pub fn RiWorkspace(comptime T: type) type {
             var w_aux = try Vector(T).initZero(naux, gpa);
             defer w_aux.deinit(gpa);
 
-            const P_vec = if (P.shape[0] == nbf) P.asVector() else blk: {
-                for (0..nbf) |mu| for (0..nbf) |nu| {
-                    self.P_tot.?.ptr(mu * nbf + nu).* = P.at(mu, nu) + P.at(mu + nbf, nu + nbf);
-                };
-
-                break :blk self.P_tot.?;
-            };
+            const P_vec = self.foldDensity(P, nbf);
 
             gemv(T, &self.q_aux.?, B_mat, P_vec, 1, 0, true);
 
@@ -481,82 +357,71 @@ pub fn RiWorkspace(comptime T: type) type {
 
         /// Transforms 3-center fitting tensors to half-MO basis scratch buffers.
         pub fn updateExchange(self: *@This(), B: Tensor(T, 3), C: Matrix(T)) void {
-            const nbf, const naux = .{ B.shape[0], B.shape[2] };
+            loadOccupied(T, &self.C_occ.?, C);
 
-            const nspin, const nocc = .{ self.C_occ.?.shape[0], self.C_occ.?.shape[1] };
+            halfTransform(T, &self.W_exc.?, self.C_occ.?, B);
+        }
 
-            if (nspin == nbf) {
-                for (0..nbf) |nu| {
-                    for (0..nocc) |i| {
-                        self.C_occ.?.ptr(nu, i).* = C.at(nu, i);
-                    }
-                }
+        /// Adds the fitted Coulomb matrix B q to F, to both diagonal spin blocks when F is a generalized spin-orbital matrix.
+        fn addCoulomb(self: *@This(), F: *Matrix(T), B_mat: Matrix(T), q: Vector(T)) void {
+            const nbf = std.math.sqrt(B_mat.nrow());
 
-                for (0..nbf) |mu| {
-                    const B_mu = B.slice(mu).asMatrix();
+            if (F.nrow() == nbf) {
+                var F_vec = F.asVector();
 
-                    var W_mu = self.W_exc.?.rowMatrix(mu, nocc, naux);
-
-                    gemm(T, &W_mu, self.C_occ.?, B_mu, 1, 0, true, false);
-                }
+                return gemv(T, &F_vec, B_mat, q, 1, 1, false);
             }
 
-            if (nspin != nbf) {
-                for (0..2 * nbf) |nu| {
-                    for (0..nocc) |i| {
-                        self.C_occ.?.ptr(nu, i).* = C.at(nu, i);
-                    }
-                }
+            const v_vec = &self.v_vec.?;
 
-                const C_occ_alpha = self.C_occ.?.sliceRows(0, nbf);
+            gemv(T, v_vec, B_mat, q, 1, 0, false);
 
-                const C_occ_beta = self.C_occ.?.sliceRows(nbf, nbf);
+            for (0..nbf) |mu| for (0..nbf) |nu| {
+                F.ptr(mu, nu).* += v_vec.at(mu * nbf + nu);
 
-                for (0..nbf) |mu| {
-                    const B_mu = B.slice(mu).asMatrix();
+                F.ptr(mu + nbf, nu + nbf).* += v_vec.at(mu * nbf + nu);
+            };
+        }
 
-                    var W_a_mu = self.W_exc.?.rowMatrix(mu, nocc, naux);
+        /// Returns the spatial density as a flat vector, summing the alpha-alpha and beta-beta blocks of a generalized density.
+        fn foldDensity(self: *@This(), P: Matrix(T), nbf: usize) Vector(T) {
+            if (P.shape[0] == nbf) return P.asVector();
 
-                    gemm(T, &W_a_mu, C_occ_alpha, B_mu, 1, 0, true, false);
+            for (0..nbf) |mu| for (0..nbf) |nu| {
+                self.P_tot.?.ptr(mu * nbf + nu).* = P.at(mu, nu) + P.at(mu + nbf, nu + nbf);
+            };
 
-                    var W_b_mu = self.W_exc.?.rowMatrix(nbf + mu, nocc, naux);
-
-                    gemm(T, &W_b_mu, C_occ_beta, B_mu, 1, 0, true, false);
-                }
-            }
+            return self.P_tot.?;
         }
     };
 }
 
 /// Evaluates and assigns auxiliary Coulomb integrals and derivatives for density fitting.
 pub fn buildFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const u8, needs_derivs: bool, nthreads: usize, gpa: Allocator) !void {
-    if (ints.J == null) {
-        ints.J = try ints.sys.coulomb2c(aux_basis, nthreads, gpa);
-    }
+    const req: FittingRequest = .{ .metric = true, .three_center = needs_derivs, .fitted = true, .metric_d1 = needs_derivs, .three_center_d1 = needs_derivs };
 
-    if (ints.I == null and (ints.B == null or needs_derivs)) {
-        ints.I = try ints.sys.coulomb3c(aux_basis, nthreads, gpa);
-    }
+    try ensureFittingIntegrals(T, ints, aux_basis, req, nthreads, gpa);
+}
 
-    if (ints.B == null) {
-        if (ints.J_inv_half == null) {
-            ints.J_inv_half = try invertMetric(T, ints.J.?, gpa);
-        }
+/// Computes every requested auxiliary Coulomb integral class (P|Q), (pq|P), B = (pq|Q)J^{-1/2}, and their derivatives that is still missing.
+pub fn ensureFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const u8, req: FittingRequest, nthreads: usize, gpa: Allocator) !void {
+    const need_fit = req.fitted and ints.B == null;
+
+    if ((req.metric or need_fit) and ints.J == null) ints.J = try ints.sys.coulomb2c(aux_basis, nthreads, gpa);
+
+    if ((req.three_center or need_fit) and ints.I == null) ints.I = try ints.sys.coulomb3c(aux_basis, nthreads, gpa);
+
+    if (need_fit) {
+        if (ints.J_inv_half == null) ints.J_inv_half = try invertMetric(T, ints.J.?, gpa);
 
         ints.B = try Tensor(T, 3).initZero(ints.I.?.shape, gpa);
 
         contractMetric(T, &ints.B.?, ints.I.?, ints.J_inv_half.?);
     }
 
-    if (needs_derivs) {
-        if (ints.dJ == null) {
-            ints.dJ = try ints.sys.coulomb2cD1(aux_basis, nthreads, gpa);
-        }
+    if (req.metric_d1 and ints.dJ == null) ints.dJ = try ints.sys.coulomb2cD1(aux_basis, nthreads, gpa);
 
-        if (ints.dI == null) {
-            ints.dI = try ints.sys.coulomb3cD1(aux_basis, nthreads, gpa);
-        }
-    }
+    if (req.three_center_d1 and ints.dI == null) ints.dI = try ints.sys.coulomb3cD1(aux_basis, nthreads, gpa);
 }
 
 /// Evaluates Daleckii-Krein kernel matrix for the matrix inverse square root derivative.
@@ -631,6 +496,26 @@ pub fn invertMetric(comptime T: type, J: Matrix(T), gpa: Allocator) !Matrix(T) {
     return decomp.J_inv_half;
 }
 
+/// Half-transforms the fitting tensor into W[(s mu), (i P)] = sum_nu C[(s nu), i] B[mu, nu, P] for every spin block s of C.
+fn halfTransform(comptime T: type, W: *Matrix(T), C_occ: Matrix(T), B: Tensor(T, 3)) void {
+    const nbf, const naux, const nocc = .{ B.shape[0], B.shape[2], C_occ.ncol() };
+
+    for (0..C_occ.nrow() / nbf) |sigma| {
+        const C_sigma = C_occ.sliceRows(sigma * nbf, nbf);
+
+        for (0..nbf) |mu| {
+            var W_mu = W.rowMatrix(sigma * nbf + mu, nocc, naux);
+
+            gemm(T, &W_mu, C_sigma, B.slice(mu).asMatrix(), 1, 0, true, false);
+        }
+    }
+}
+
+/// Copies the leading occupied columns of a coefficient matrix into the occupied coefficient buffer.
+fn loadOccupied(comptime T: type, C_occ: *Matrix(T), C: Matrix(T)) void {
+    for (0..C_occ.nrow()) |nu| @memcpy(C_occ.rowSlice(nu), C.rowSlice(nu)[0..C_occ.ncol()]);
+}
+
 /// Returns the relative eigenvalue cutoff below which auxiliary metric directions are treated as linearly dependent.
 fn metricCutoff(comptime T: type, W: Vector(T)) T {
     var w_max: T = 0;
@@ -639,4 +524,3 @@ fn metricCutoff(comptime T: type, W: Vector(T)) T {
 
     return @max(1e-14, 1e-10 * w_max);
 }
-

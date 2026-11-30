@@ -164,13 +164,13 @@ bool ViewerGui::wantsCaptureMouse() const {
 }
 
 /// Queries whether the Dear ImGui subsystem currently consumes keyboard text input.
-bool ViewerGui::wantsCaptureKeyboard() const {
-    return initialized && isVisible() && ImGui::GetIO().WantCaptureKeyboard;
+bool ViewerGui::wantsCaptureKeyboard(const ViewerState* state) const {
+    return initialized && isVisible(state) && ImGui::GetIO().WantCaptureKeyboard;
 }
 
 /// Queries whether an ImGui text input field is actively capturing keyboard characters.
-bool ViewerGui::wantsTextInput() const {
-    return initialized && isVisible() && ImGui::GetIO().WantTextInput;
+bool ViewerGui::wantsTextInput(const ViewerState* state) const {
+    return initialized && isVisible(state) && ImGui::GetIO().WantTextInput;
 }
 
 /// Constructs parameter tuning and camera optics control panels.

@@ -143,14 +143,12 @@ pub fn getSystemParams(opt: anytype) SystemParams {
         };
     }
 
-    if (!comptime isPostScf(@TypeOf(opt))) {
-        return .{
-            .basis = opt.basis,
-            .charge = opt.charge,
-            .multiplicity = opt.multiplicity,
-            .system = opt.system,
-        };
-    }
+    return .{
+        .basis = opt.basis,
+        .charge = opt.charge,
+        .multiplicity = opt.multiplicity,
+        .system = opt.system,
+    };
 }
 
 /// Determines whether spin-unrestricted or generalized orbital treatment is enabled.
@@ -273,12 +271,10 @@ fn computeHfReference(comptime T: type, io: std.Io, opt: anytype, sys: *Molecula
     hf_opt.optimize, hf_opt.hessian, hf_opt.frequency, hf_opt.write.hessian = .{ null, null, null, null };
 
     if (opt.gradient) |g| if (g == .analytic) {
-        hf_opt.gradient = .{ .analytic = .{} };
+        if (comptime getMethodKind(@TypeOf(opt)) == .moller_plesset) hf_opt.gradient = .{ .analytic = .{} };
 
         if (comptime getMethodKind(@TypeOf(opt)) != .casscf) {
-            if (hf_opt.response == null) {
-                hf_opt.response = .{};
-            }
+            if (hf_opt.response == null) hf_opt.response = .{};
         }
     };
 
@@ -287,6 +283,11 @@ fn computeHfReference(comptime T: type, io: std.Io, opt: anytype, sys: *Molecula
     cblas.openblas_set_num_threads(@intCast(opt.nthreads));
 
     return hfres;
+}
+
+/// Bundles the system, IO, and the converged density and orbitals of a result into a finite-difference derivative context.
+fn derivativeContext(comptime T: type, io: std.Io, sys: *MolecularSystem(T), result: anytype, log: bool, gpa: Allocator) DerivativeContext(T) {
+    return .{ .gpa = gpa, .io = io, .log = log, .sys = sys, .Pg = getDensity(T, result), .C_mo = getOrbitals(T, result) };
 }
 
 /// Strips pointer indirection from a result type to access its fields.
@@ -310,9 +311,7 @@ fn evaluateGradients(comptime T: type, io: std.Io, opt: anytype, sys: *Molecular
             }
         },
         .numeric => {
-            const Pg, const C_mo = .{ getDensity(T, result), getOrbitals(T, result) };
-
-            const ctx: DerivativeContext(T) = .{ .gpa = gpa, .io = io, .log = log, .sys = sys, .Pg = Pg, .C_mo = C_mo };
+            const ctx = derivativeContext(T, io, sys, result, log, gpa);
 
             const num_grads = try calculateNumericalGradient(T, ctx, runFromSystem, opt, grad_states);
 
@@ -335,9 +334,7 @@ fn evaluateHessians(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularS
 
     const hess_states = getHessianStates(opt);
 
-    const Pg, const C_mo = .{ getDensity(T, result), getOrbitals(T, result) };
-
-    const ctx: DerivativeContext(T) = .{ .gpa = gpa, .io = io, .log = log, .sys = sys, .Pg = Pg, .C_mo = C_mo };
+    const ctx = derivativeContext(T, io, sys, result, log, gpa);
 
     const hess = try calculateNumericalHessian(T, ctx, runFromSystem, opt, hess_states);
 
@@ -355,11 +352,9 @@ fn evaluateHessians(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularS
 
             try printHarmonicFrequencies(T, io, freqs, method_str);
 
-            const energy_val = if (state < result.energy.len) result.energy[state] else result.energy[0];
-
             const thermo = try calculateThermochemistry(T, opt.frequency.?, sys.*, freqs, mult, gpa);
 
-            try printThermochemistry(T, io, opt.frequency.?, thermo, energy_val, method_str);
+            try printThermochemistry(T, io, opt.frequency.?, thermo, result.energy[state], method_str);
         }
     }
 
@@ -374,9 +369,7 @@ fn evaluateNacvs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
 
     const nacv_pairs = getNacvPairs(opt);
 
-    const Pg, const C_mo = .{ getDensity(T, result), getOrbitals(T, result) };
-
-    const ctx: DerivativeContext(T) = .{ .gpa = gpa, .io = io, .log = log, .sys = sys, .Pg = Pg, .C_mo = C_mo };
+    const ctx = derivativeContext(T, io, sys, result, log, gpa);
 
     const nacv = try calculateNumericalNacv(T, ctx, runFromSystem, opt, nacv_pairs);
 
@@ -407,39 +400,9 @@ fn exportOutputs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
         try writeXyzFile(T, io, fname, sys.atoms, sys.coors);
     }
 
-    if (opt.write.gradient) |fname| {
-        if (result.grad.len == 1) {
-            try writeMatrix(T, io, fname, result.grad[0]);
-        }
+    if (opt.write.gradient) |fname| try writeStateMatrices(T, io, fname, result.grad, getGradientStates(opt), gpa);
 
-        if (result.grad.len > 1) {
-            const grad_states = getGradientStates(opt);
-
-            for (result.grad, 0..) |g, idx| {
-                const path = try suffixPath(gpa, fname, "{d}", .{grad_states[idx]});
-                defer gpa.free(path);
-
-                try writeMatrix(T, io, path, g);
-            }
-        }
-    }
-
-    if (opt.write.hessian) |fname| {
-        if (result.hess.len == 1) {
-            try writeMatrix(T, io, fname, result.hess[0]);
-        }
-
-        if (result.hess.len > 1) {
-            const hess_states = getHessianStates(opt);
-
-            for (result.hess, 0..) |h, idx| {
-                const path = try suffixPath(gpa, fname, "{d}", .{hess_states[idx]});
-                defer gpa.free(path);
-
-                try writeMatrix(T, io, path, h);
-            }
-        }
-    }
+    if (opt.write.hessian) |fname| try writeStateMatrices(T, io, fname, result.hess, getHessianStates(opt), gpa);
 
     if (@hasField(@TypeOf(opt.write), "nacv") and @hasField(@TypeOf(result), "nacv")) {
         if (opt.write.nacv) |fname| {
@@ -471,13 +434,18 @@ fn exportOutputs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
     }
 }
 
+/// Extracts the electronic state indices of a gradient or Hessian request, defaulting to the ground state.
+fn getDerivativeStates(opt: anytype, comptime field: []const u8) []const u32 {
+    if (!@hasField(@TypeOf(opt), field) or @field(opt, field) == null) return &.{};
+
+    return switch (@field(opt, field).?) {
+        inline else => |d| if (@hasField(@TypeOf(d), "states")) d.states orelse &.{0} else &.{0},
+    };
+}
+
 /// Extracts the electronic state indices targeted for nuclear energy gradient evaluation.
 fn getGradientStates(opt: anytype) []const u32 {
-    if (!@hasField(@TypeOf(opt), "gradient") or opt.gradient == null) return &.{};
-
-    return switch (opt.gradient.?) {
-        inline else => |g| if (@hasField(@TypeOf(g), "states")) g.states orelse &.{0} else &.{0},
-    };
+    return getDerivativeStates(opt, "gradient");
 }
 
 /// Generates the method label used in gradient and frequency headers, including the state index for multistate methods.
@@ -492,11 +460,7 @@ fn getMethodLabel(opt: anytype, state: u32, gpa: Allocator) ![]const u8 {
 
 /// Extracts the electronic state indices targeted for nuclear Hessian evaluation.
 fn getHessianStates(opt: anytype) []const u32 {
-    if (!@hasField(@TypeOf(opt), "hessian") or opt.hessian == null) return &.{};
-
-    return switch (opt.hessian.?) {
-        inline else => |h| if (@hasField(@TypeOf(h), "states")) h.states orelse &.{0} else &.{0},
-    };
+    return getDerivativeStates(opt, "hessian");
 }
 
 /// Determines the electronic structure method module corresponding to an options configuration type.
@@ -528,5 +492,17 @@ fn logGradients(comptime T: type, io: std.Io, opt: anytype, grad: []Matrix(T), g
         try printf(io, "\n{s} {s} NUCLEAR ENERGY GRADIENT (Eh/a0)\n", .{ label, if (is_analytic) "ANALYTIC" else "NUMERIC" });
 
         for (0..g.nrow()) |j| try printf(io, "{d:20.14} {d:20.14} {d:20.14}\n", .{ g.at(j, 0), g.at(j, 1), g.at(j, 2) });
+    }
+}
+
+/// Writes one matrix per electronic state, adding the state index to the file name when more than one state is present.
+fn writeStateMatrices(comptime T: type, io: std.Io, fname: []const u8, mats: []const Matrix(T), states: []const u32, gpa: Allocator) !void {
+    if (mats.len == 1) return try writeMatrix(T, io, fname, mats[0]);
+
+    for (mats, 0..) |m, idx| {
+        const path = try suffixPath(gpa, fname, "{d}", .{states[idx]});
+        defer gpa.free(path);
+
+        try writeMatrix(T, io, path, m);
     }
 }

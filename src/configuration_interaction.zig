@@ -2,8 +2,6 @@
 
 const std = @import("std");
 
-const cblas = @import("cimport.zig").cblas;
-
 const Allocator = std.mem.Allocator;
 
 const CasSpace = @import("casscf_orbital.zig").CasSpace;
@@ -33,8 +31,7 @@ const b2ms = @import("integral_transform.zig").b2ms;
 const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegrals;
 const buildHamiltonianMatrix = @import("slater_condon.zig").buildHamiltonianMatrix;
 const gemm = @import("linear_algebra.zig").gemm;
-const generateCasDets = @import("determinant.zig").generateCasDets;
-const generateDets = @import("determinant.zig").generateDets;
+const generateDeterminants = @import("electronic_structure.zig").generateDeterminants;
 const initMatrices = @import("tensor.zig").initMatrices;
 const printDeterminants = @import("determinant.zig").printDeterminants;
 const printf = @import("read_write.zig").printf;
@@ -196,8 +193,6 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     var hfres = ref;
     errdefer hfres.deinit(gpa);
 
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
-
     const generalized = opt.hartree_fock.generalized;
 
     const nel = hfres.ints.sys.nel;
@@ -227,14 +222,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     const timer = std.Io.Timestamp.now(io, .real);
 
-    var dets = switch (opt.space) {
-        .cas => |c| blk: {
-            const ncore = (hfres.ints.sys.nel - c.active_electrons) / 2;
-
-            break :blk try generateCasDets(ncore, c.active_orbitals, c.active_electrons, c.multiplicity, gpa);
-        },
-        .excitations => |ex| try generateDets(hfres.ints.sys.nel, 2 * hfres.ints.sys.nbf, ex, gpa),
-    };
+    var dets = try generateDeterminants(nel, hfres.ints.sys.nbf, opt, gpa);
 
     defer freeDeterminants(&dets, gpa);
 
@@ -285,7 +273,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         }
 
         const ncore = switch (opt.space) {
-            .cas => |c| (hfres.ints.sys.nel - c.active_electrons) / 2,
+            .cas => |c| (nel - c.active_electrons) / 2,
             .excitations => 0,
         };
 

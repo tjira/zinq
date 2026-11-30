@@ -2,8 +2,6 @@
 
 const std = @import("std");
 
-const cblas = @import("cimport.zig").cblas;
-
 const Allocator = std.mem.Allocator;
 
 const CasSpace = @import("casscf_orbital.zig").CasSpace;
@@ -35,11 +33,12 @@ const calculateCasscfGradient = @import("casscf_gradient.zig").calculateCasscfGr
 const canonicalizeOrbitals = @import("casscf_orbital.zig").canonicalizeOrbitals;
 const computeCasCi = @import("configuration_interaction.zig").computeCasCi;
 const computeOrbitalGradient = @import("casscf_orbital.zig").computeOrbitalGradient;
+const ensureDerivativeIntegrals = @import("molecular_integrals.zig").ensureDerivativeIntegrals;
 const flooredInvSqrt = @import("linear_algebra.zig").flooredInvSqrt;
 const freeDeterminants = @import("determinant.zig").freeDeterminants;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
-const generateCasDets = @import("determinant.zig").generateCasDets;
+const generateDeterminants = @import("electronic_structure.zig").generateDeterminants;
 const printDeterminants = @import("determinant.zig").printDeterminants;
 const printf = @import("read_write.zig").printf;
 const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
@@ -113,8 +112,6 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     var hfres = ref;
     errdefer hfres.deinit(gpa);
 
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
-
     var timer = std.Io.Timestamp.now(io, .real);
 
     const space = try CasSpace.init(hfres.ints.sys.nel, opt.active_electrons, opt.active_orbitals, hfres.C_mo.ncol());
@@ -125,7 +122,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         try printf(io, fmt, .{ timer.untilNow(io, .real), opt.active_electrons, space.nact });
     }
 
-    var dets = try generateCasDets(space.ncore, space.nact, opt.active_electrons, opt.multiplicity, gpa);
+    var dets = try generateDeterminants(hfres.ints.sys.nel, hfres.ints.sys.nbf, opt, gpa);
 
     defer freeDeterminants(&dets, gpa);
 
@@ -224,6 +221,8 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
             const states = a.states orelse &[_]u32{0};
 
             const cas_st: CasState(T) = .{ .dets = dets.items, .weights = weights, .space = space };
+
+            try ensureDerivativeIntegrals(T, &hfres.ints, opt.nthreads, gpa);
 
             grad = try calculateCasscfGradient(T, hfres, C, final_C_ci, cas_st, states, gpa);
         },
@@ -373,4 +372,3 @@ fn projectOrbitals(comptime T: type, C: *Matrix(T), guess: Matrix(T), S: Matrix(
 
     gemm(T, C, guess, S_inv_half, 1, 0, false, false);
 }
-

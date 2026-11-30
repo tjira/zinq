@@ -269,18 +269,6 @@ fn FewestSwitches(comptime T: type) type {
 
         /// Allocates and initializes wavefunction coefficients and Tully integrator.
         pub fn init(opt: anytype, nstate: usize, ntraj: usize, istate: usize, adia: bool, gpa: Allocator) !@This() {
-            if (opt.alpha) |a| {
-                if (!adia or std.math.isNan(a) or a <= 0) return error.InvalidInput;
-            }
-
-            const coupling: ?std.meta.Tag(CouplingOptions) = if (opt.coupling) |c| switch (c) {
-                inline else => |_, tag| tag,
-            } else null;
-
-            if (opt.reflect_frustrated and (coupling == null or coupling.? != .nacv)) {
-                return error.InvalidInput;
-            }
-
             const itg, const nt = .{ opt.integrator, opt.norm_tolerance };
 
             var prop = try ElectronicPropagator(T).init(opt.coupling, itg, nt, opt.nstep, nstate, ntraj, istate, adia, gpa);

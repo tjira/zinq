@@ -2,8 +2,6 @@
 
 const std = @import("std");
 
-const cblas = @import("cimport.zig").cblas;
-
 const Allocator = std.mem.Allocator;
 
 const CubeWrite = @import("cube.zig").CubeWrite;
@@ -98,8 +96,6 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     var hfres = ref;
     errdefer hfres.deinit(gpa);
 
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
-
     var energy = try gpa.alloc(T, 1);
     errdefer gpa.free(energy);
 
@@ -159,34 +155,7 @@ pub fn calculateCanonicalMp2Energy(comptime T: type, g: anytype, C: anytype, e: 
     var e_corr = Value(OutType).fromFloat(0);
 
     for (0..nocc) |i| for (0..nocc) |j| {
-        const val_ei = Value(OutType).init(e.at(i));
-        const val_ej = Value(OutType).init(e.at(j));
-
-        for (0..nvir) |a| {
-            const val_ea = Value(OutType).init(e.at(nocc + a));
-
-            for (0..nvir) |b| {
-                const val_eb = Value(OutType).init(e.at(nocc + b));
-
-                const denom = val_ei.add(val_ej).sub(val_ea).sub(val_eb);
-
-                const g_ijab = Value(OutType).init(g_mo.at(.{ i, j, a, b }));
-                const g_ijba = Value(OutType).init(g_mo.at(.{ i, j, b, a }));
-
-                var num = Value(OutType).fromFloat(0);
-
-                if (gen) {
-                    const diff = g_ijab.sub(g_ijba);
-                    num = diff.mul(diff).muls(0.25);
-                }
-
-                if (!gen) {
-                    num = g_ijab.mul(g_ijab.muls(2).sub(g_ijba));
-                }
-
-                e_corr = e_corr.add(num.div(denom));
-            }
-        }
+        e_corr = e_corr.add(pairEnergy(OutType, g_mo.slice(i).slice(j).asMatrix(), e, i, j, nocc, gen));
     };
 
     return e_corr.val;
@@ -209,25 +178,11 @@ pub fn calculateCorrelationEnergies(comptime T: type, ord: usize, ints: anytype,
         energies[0] = Value(OutType).fromFloat(0).val;
         energies[1] = Value(OutType).fromFloat(0).val;
 
-        if (comptime isDualTensor(@TypeOf(g))) {
-            if (g.val.shape.len == 4) {
-                energies[2] = try calculateCanonicalMp2Energy(T, g, C, e, nocc, gen, gpa);
-            }
-
-            if (g.val.shape.len == 3) {
-                energies[2] = try calculateRiMp2Energy(T, g, C, e, nocc, gpa);
-            }
-        }
-
-        if (comptime !isDualTensor(@TypeOf(g))) {
-            if (g.shape.len == 4) {
-                energies[2] = try calculateCanonicalMp2Energy(T, g, C, e, nocc, gen, gpa);
-            }
-
-            if (g.shape.len == 3) {
-                energies[2] = try calculateRiMp2Energy(T, g, C, e, nocc, gpa);
-            }
-        }
+        energies[2] = switch (g.shape.len) {
+            4 => try calculateCanonicalMp2Energy(T, g, C, e, nocc, gen, gpa),
+            3 => try calculateRiMp2Energy(T, g, C, e, nocc, gpa),
+            else => @compileError("TWO-ELECTRON TENSOR MUST HAVE RANK 3 OR 4"),
+        };
 
         return energies;
     }
@@ -266,40 +221,11 @@ pub fn calculateRiMp2Energy(comptime T: type, B_ao: anytype, C: anytype, e: anyt
 
     var e_corr = Value(OutType).fromFloat(0);
 
-    for (0..nocc) |i| {
-        for (0..nocc) |j| {
-            gemm(T, &M_ij, B_mo.slice(i).asMatrix(), B_mo.slice(j).asMatrix(), 1, 0, false, true);
+    for (0..nocc) |i| for (0..nocc) |j| {
+        gemm(T, &M_ij, B_mo.slice(i).asMatrix(), B_mo.slice(j).asMatrix(), 1, 0, false, true);
 
-            const val_ei = Value(OutType).init(e.at(i));
-            const val_ej = Value(OutType).init(e.at(j));
-
-            for (0..nvir) |a| {
-                const val_ea = Value(OutType).init(e.at(nocc + a));
-
-                for (0..nvir) |b| {
-                    const val_eb = Value(OutType).init(e.at(nocc + b));
-
-                    const denom = val_ei.add(val_ej).sub(val_ea).sub(val_eb);
-
-                    const g_ijab = Value(OutType).init(M_ij.at(a, b));
-                    const g_ijba = Value(OutType).init(M_ij.at(b, a));
-
-                    var num = Value(OutType).fromFloat(0);
-
-                    if (generalized) {
-                        const diff = g_ijab.sub(g_ijba);
-                        num = diff.mul(diff).muls(0.25);
-                    }
-
-                    if (!generalized) {
-                        num = g_ijab.mul(g_ijab.muls(2).sub(g_ijba));
-                    }
-
-                    e_corr = e_corr.add(num.div(denom));
-                }
-            }
-        }
-    }
+        e_corr = e_corr.add(pairEnergy(OutType, M_ij, e, i, j, nocc, generalized));
+    };
 
     return e_corr.val;
 }
@@ -355,6 +281,27 @@ fn evaluateEnergyCorrection(comptime T: type, m: usize, H_dets: Matrix(T), c_det
     for (1..ndets) |j| {
         sum = sum.add(Value(T).init(H_dets.at(0, j)).mul(c_dets[(m - 1) * ndets + j]));
     }
+
+    return sum;
+}
+
+/// Sums the MP2 energy of occupied pair ij from its virtual block <ij|ab>, using spin-orbital or restricted spin-adapted numerators.
+fn pairEnergy(comptime OutType: type, block: anytype, e: anytype, i: usize, j: usize, nocc: usize, gen: bool) Value(OutType) {
+    @setFloatMode(.optimized);
+
+    const nvir, const e_ij = .{ block.nrow(), Value(OutType).init(e.at(i)).add(Value(OutType).init(e.at(j))) };
+
+    var sum = Value(OutType).fromFloat(0);
+
+    for (0..nvir) |a| for (0..nvir) |b| {
+        const denom = e_ij.sub(Value(OutType).init(e.at(nocc + a))).sub(Value(OutType).init(e.at(nocc + b)));
+
+        const g_ab, const g_ba = .{ Value(OutType).init(block.at(a, b)), Value(OutType).init(block.at(b, a)) };
+
+        const num = if (gen) g_ab.sub(g_ba).mul(g_ab.sub(g_ba)).muls(0.25) else g_ab.mul(g_ab.muls(2).sub(g_ba));
+
+        sum = sum.add(num.div(denom));
+    };
 
     return sum;
 }

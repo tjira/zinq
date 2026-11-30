@@ -392,35 +392,23 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
 
     try checkWriteCalculated(opt);
 
-    if (opt.gradient == null or opt.gradient.? != .analytic) {
-        if (opt.write.integrals.coulomb_d1 != null) {
-            return fail("COULOMB DERIVATIVE WRITE REQUESTED BUT COULOMB DERIVATIVE IS NOT CALCULATED");
-        }
+    const needs_derivs = (opt.gradient != null and opt.gradient.? == .analytic) or opt.response != null;
 
-        if (opt.write.integrals.hamiltonian_d1 != null) {
-            return fail("HAMILTONIAN DERIVATIVE WRITE REQUESTED BUT HAMILTONIAN DERIVATIVE IS NOT CALCULATED");
-        }
+    if (!needs_derivs) inline for (.{ "coulomb", "hamiltonian", "kinetic", "nuclear", "overlap" }) |name| {
+        const upper = comptime blk: {
+            var buf: [name.len]u8 = undefined;
 
-        if (opt.write.integrals.kinetic_d1 != null) {
-            return fail("KINETIC DERIVATIVE WRITE REQUESTED BUT KINETIC DERIVATIVE IS NOT CALCULATED");
-        }
+            break :blk std.ascii.upperString(&buf, name)[0..name.len].*;
+        };
 
-        if (opt.write.integrals.nuclear_d1 != null) {
-            return fail("NUCLEAR DERIVATIVE WRITE REQUESTED BUT NUCLEAR DERIVATIVE IS NOT CALCULATED");
+        if (@field(opt.write.integrals, name ++ "_d1") != null) {
+            return fail(upper ++ " DERIVATIVE WRITE REQUESTED BUT " ++ upper ++ " DERIVATIVE IS NOT CALCULATED");
         }
-
-        if (opt.write.integrals.overlap_d1 != null) {
-            return fail("OVERLAP DERIVATIVE WRITE REQUESTED BUT OVERLAP DERIVATIVE IS NOT CALCULATED");
-        }
-    }
+    };
 
     if (opt.multiplicity == 0) return fail("MULTIPLICITY MUST BE GREATER THAN 0");
 
-    if (opt.multiplicity > 1 and !opt.generalized) {
-        std.log.err("OPEN SHELL IS NOT SUPPORTED UNLESS GENERALIZED HARTREE-FOCK IS ENABLED", .{});
-
-        return error.OnlyClosedShellSupported;
-    }
+    if (opt.multiplicity > 1 and !opt.generalized) return fail("OPEN SHELL IS NOT SUPPORTED UNLESS GENERALIZED HARTREE-FOCK IS ENABLED");
 
     if (opt.system.len == 0) return fail("MOLECULAR SYSTEM XYZ PATH IS EMPTY");
 
@@ -610,9 +598,7 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
     if (opt.grid.npoint == 0) return fail("GRID POINT COUNT MUST BE GREATER THAN 0");
 
     if (!std.math.isPowerOfTwo(opt.grid.npoint)) {
-        std.log.err("GRID POINT COUNT '{d}' MUST BE A POWER OF TWO FOR THE FOURIER TRANSFORM", .{opt.grid.npoint});
-
-        return error.InvalidInput;
+        return failFmt("GRID POINT COUNT '{d}' MUST BE A POWER OF TWO FOR THE FOURIER TRANSFORM", .{opt.grid.npoint});
     }
 
     if (opt.grid.bounds.len == 0) return fail("GRID BOUNDS MUST NOT BE EMPTY");
@@ -781,6 +767,13 @@ fn checkReference(comptime label: []const u8, opt: anytype) !void {
 /// Logs a configuration error message and returns the invalid input error.
 fn fail(comptime msg: []const u8) error{InvalidInput} {
     std.log.err(msg, .{});
+
+    return error.InvalidInput;
+}
+
+/// Logs a configuration error message formatted with the offending values and returns the invalid input error.
+fn failFmt(comptime msg: []const u8, args: anytype) error{InvalidInput} {
+    std.log.err(msg, args);
 
     return error.InvalidInput;
 }

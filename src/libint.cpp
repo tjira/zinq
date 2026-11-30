@@ -16,6 +16,9 @@
 inline int omp_get_thread_num() { return 0; }
 #endif
 
+/// Largest atomic number with a tabulated STO-3G atomic occupation vector for the SAD guess.
+static constexpr int kSoadMaxZ = 53;
+
 struct SystemData {
     std::vector<libint2::Atom> atoms; libint2::BasisSet obs;
 };
@@ -44,9 +47,9 @@ static void skip_basis_block(std::istream& is) {
     }
 }
 
-/// Maps a single-letter Gaussian 94 shell label (S P D F G H I J K L M ...) to its angular momentum, throwing on unknown labels.
+/// Maps a single-letter Gaussian 94 shell label (S P D F G H I K M ...) to its angular momentum, skipping J and the SP alias L.
 static int g94_angular_momentum(const std::string& tag) {
-    static constexpr const char* kLabels = "SPDFGHIJKLMNOQRTUVWXYZ";
+    static constexpr const char* kLabels = "SPDFGHIKMNOQRTUVWXYZ";
 
     const char* hit = tag.size() == 1 ? std::strchr(kLabels, std::toupper(static_cast<unsigned char>(tag[0]))) : nullptr;
 
@@ -86,7 +89,7 @@ static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istre
 
         size_t nprim = 0; is >> nprim; std::getline(is, line);
 
-        bool is_sp = (tag == "SP" || tag == "sp");
+        bool is_sp = (tag == "SP" || tag == "sp" || tag == "L" || tag == "l");
 
         int l = is_sp ? 0 : g94_angular_momentum(tag);
 
@@ -106,7 +109,7 @@ static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istre
 
         if (Z >= ref_shells.size()) ref_shells.resize(Z + 1);
 
-        bool pure = l > 1;
+        bool pure = l > 1; // SPHERICAL D AND HIGHER SHELLS FOR EVERY BASIS INCLUDING POPLE SETS, MATCHING ORCA CONVENTIONS
 
         ref_shells[Z].push_back(libint2::Shell{is_sp ? exps : std::move(exps), {{l, pure, std::move(c1)}}, {{0, 0, 0}}});
 
@@ -196,7 +199,7 @@ extern "C" {
         for (const auto &atom : sys->atoms) {
             const auto Z = atom.atomic_number;
 
-            if (Z <= 0 || Z > 53) continue;
+            if (Z <= 0 || Z > kSoadMaxZ) continue;
 
             const auto &occvec = libint2::sto3g_ao_occupation_vector(Z);
 
@@ -205,6 +208,15 @@ extern "C" {
             }
         }
     } catch (...) { abort_on_exception(__func__); }
+
+    /// Returns true when every atom of the system has a tabulated STO-3G atomic occupation for the SAD guess.
+    bool libint_soad_supported(SystemData *sys) {
+        if (!sys) return false;
+
+        for (const auto &atom : sys->atoms) if (atom.atomic_number <= 0 || atom.atomic_number > kSoadMaxZ) return false;
+
+        return true;
+    }
 
     /// Returns the number of contracted basis functions in the auxiliary basis set.
     size_t libint_aux_nbf(SystemData *sys, const char *aux_basis) {

@@ -178,23 +178,9 @@ pub fn SplitOperator(comptime T: type) type {
 
         /// Computes adiabatic absorbed boundary population contributions for a grid point.
         fn accumAbsorbedAdia(comptime U: type, sim: anytype, sums: []U, w: U, t: U, j: usize) !void {
-            const nstate = sim.wfn.W.nrow();
+            _, const u, _ = try sim.hams.getTriple(sim.wfn_kpgrids, sim.epoten, t, j);
 
-            const triple = try sim.hams.getTriple(sim.wfn_kpgrids, sim.epoten, t, j);
-
-            for (0..nstate) |i| {
-                var adia_re: U = 0;
-                var adia_im: U = 0;
-
-                for (0..nstate) |k| {
-                    const u = triple[1][k * nstate + i];
-
-                    adia_re += sim.wfn.W.at(k, j).re * u;
-                    adia_im += sim.wfn.W.at(k, j).im * u;
-                }
-
-                sums[i] += w * (adia_re * adia_re + adia_im * adia_im);
-            }
+            sim.wfn.accumAdiabaticDensity(u, j, w, sums);
         }
 
         /// Computes diabatic absorbed boundary population contributions for a grid point.
@@ -232,13 +218,8 @@ pub fn SplitOperator(comptime T: type) type {
             try self.applyRSlow(sim, capopt, t, gpa);
         }
 
-        /// Fast potential propagation in coordinate space for small state spaces using stack-allocated structures.
+        /// Fast potential propagation for small state spaces using stack-allocated rows and the cached or on-the-fly propagator.
         fn applyRFast(self: @This(), comptime N: usize, sim: anytype, capopt: anytype, t: T) !void {
-            return if (self.R) |_| self.applyRFastStatic(N, sim) else self.applyRFastDynamic(N, sim, capopt, t);
-        }
-
-        /// Fast potential propagation in coordinate space with on-the-fly propagator computation.
-        fn applyRFastDynamic(self: @This(), comptime N: usize, sim: anytype, capopt: anytype, t: T) !void {
             var rows: [N][]Complex(T) = undefined;
 
             var w_col: [N]Complex(T) = undefined;
@@ -251,41 +232,6 @@ pub fn SplitOperator(comptime T: type) type {
 
             for (0..ncol) |j| {
                 const R_j = try self.getR(sim.wfn_kpgrids, sim.hams, sim.epoten, t, capopt, j);
-
-                inline for (0..N) |k| {
-                    w_col[k] = rows[k][j];
-                }
-
-                inline for (0..N) |i| {
-                    var sum_re: T = 0;
-                    var sum_im: T = 0;
-
-                    inline for (0..N) |k| {
-                        const r, const w = .{ R_j[i * N + k], w_col[k] };
-
-                        sum_re += r.re * w.re - r.im * w.im;
-                        sum_im += r.re * w.im + r.im * w.re;
-                    }
-
-                    rows[i][j] = Complex(T).init(sum_re, sum_im);
-                }
-            }
-        }
-
-        /// Fast potential propagation in coordinate space with precomputed static propagator matrices.
-        fn applyRFastStatic(self: @This(), comptime N: usize, sim: anytype) void {
-            var rows: [N][]Complex(T) = undefined;
-
-            var w_col: [N]Complex(T) = undefined;
-
-            inline for (0..N) |k| {
-                rows[k] = sim.wfn.W.rowSlice(k);
-            }
-
-            const ncol = sim.wfn.W.ncol();
-
-            for (0..ncol) |j| {
-                const R_j = self.R.?.rowSlice(j);
 
                 inline for (0..N) |k| {
                     w_col[k] = rows[k][j];

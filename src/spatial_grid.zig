@@ -57,26 +57,11 @@ pub fn Grid(comptime T: type) type {
             var k = try Matrix(T).init(total_points, bounds.len, gpa);
             errdefer k.deinit(gpa);
 
-            for (0..total_points) |i| {
-                var temp = i;
+            for (0..total_points) |i| for (0..bounds.len) |j| {
+                const n = axisIndex(i, j, bounds.len, npoint);
 
-                for (0..bounds.len) |l| {
-                    const j = bounds.len - l - 1;
-
-                    const n = @as(T, @floatFromInt(temp % npoint));
-
-                    const min = bounds[j][0];
-                    const max = bounds[j][1];
-
-                    r.ptr(i, j).* = min + n * (max - min) / @as(T, @floatFromInt(npoint));
-
-                    const dki = 2 * std.math.pi / (max - min);
-
-                    k.ptr(i, j).* = (if (temp % npoint < npoint / 2) n else n - @as(T, @floatFromInt(npoint))) * dki;
-
-                    temp /= npoint;
-                }
-            }
+                r.ptr(i, j).*, k.ptr(i, j).* = .{ coordinate(T, bounds[j], n, npoint), wavenumber(T, bounds[j], n, npoint) };
+            };
 
             return .{
                 .r = r,
@@ -101,38 +86,14 @@ pub fn Grid(comptime T: type) type {
         pub fn getK(self: @This(), i: usize, j: usize) T {
             if (self.k) |k| return k.at(i, j);
 
-            const exponent, var div: usize = .{ self.lim.len - j - 1, 1 };
-
-            for (0..exponent) |_| {
-                div *= self.npoint;
-            }
-
-            const n_idx = (i / div) % self.npoint;
-
-            const min = self.lim[j][0];
-            const max = self.lim[j][1];
-
-            const dki, const n = .{ 2 * std.math.pi / (max - min), @as(T, @floatFromInt(n_idx)) };
-
-            return (if (n_idx < self.npoint / 2) n else n - @as(T, @floatFromInt(self.npoint))) * dki;
+            return wavenumber(T, self.lim[j], axisIndex(i, j, self.lim.len, self.npoint), self.npoint);
         }
 
         /// Calculates the grid coordinate value along dimension j at grid index i.
         pub fn getR(self: @This(), i: usize, j: usize) T {
             if (self.r) |r| return r.at(i, j);
 
-            const exponent, var div: usize = .{ self.lim.len - j - 1, 1 };
-
-            for (0..exponent) |_| {
-                div *= self.npoint;
-            }
-
-            const n_idx = (i / div) % self.npoint;
-
-            const min = self.lim[j][0];
-            const max = self.lim[j][1];
-
-            return min + @as(T, @floatFromInt(n_idx)) * (max - min) / @as(T, @floatFromInt(self.npoint));
+            return coordinate(T, self.lim[j], axisIndex(i, j, self.lim.len, self.npoint), self.npoint);
         }
 
         /// Returns the number of dimensions/axes in the multi-dimensional grid.
@@ -149,4 +110,21 @@ pub fn Grid(comptime T: type) type {
             return std.math.pow(usize, self.npoint, self.lim.len);
         }
     };
+}
+
+/// Returns the point index along axis j of flat grid index i, with the last axis varying fastest.
+fn axisIndex(i: usize, j: usize, ndim: usize, npoint: usize) usize {
+    return (i / std.math.pow(usize, npoint, ndim - j - 1)) % npoint;
+}
+
+/// Returns the coordinate min + n (max - min) / npoint of point n on a periodic axis spanning the given bounds.
+fn coordinate(comptime T: type, bounds: [2]T, n: usize, npoint: usize) T {
+    return bounds[0] + @as(T, @floatFromInt(n)) * (bounds[1] - bounds[0]) / @as(T, @floatFromInt(npoint));
+}
+
+/// Returns the FFT-ordered wavenumber 2 pi n / L of point n, folding the upper half of the indices to negative frequencies.
+fn wavenumber(comptime T: type, bounds: [2]T, n: usize, npoint: usize) T {
+    const shifted = @as(T, @floatFromInt(n)) - if (n < npoint / 2) 0 else @as(T, @floatFromInt(npoint));
+
+    return shifted * 2 * std.math.pi / (bounds[1] - bounds[0]);
 }

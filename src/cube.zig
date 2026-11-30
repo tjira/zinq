@@ -167,11 +167,11 @@ fn allOrbitalIndices(nmo: usize, gpa: Allocator) ![]u32 {
     return indices;
 }
 
-/// Builds per-orbital output paths by inserting the MO index before the file extension.
+/// Builds per-orbital output paths by inserting the 1-based MO index, matching the cube header numbering, before the file extension.
 fn splitPaths(path: []const u8, ids: []const u32, gpa: Allocator) ![]const []const u8 {
     const paths = try gpa.alloc([]const u8, ids.len);
 
-    for (ids, paths) |id, *p| p.* = try suffixPath(gpa, path, "{d}", .{id});
+    for (ids, paths) |id, *p| p.* = try suffixPath(gpa, path, "{d}", .{id + 1});
 
     return paths;
 }

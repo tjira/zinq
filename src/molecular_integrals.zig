@@ -13,8 +13,7 @@ const Tensor = @import("tensor.zig").Tensor;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 
 const checkInvalidInput = @import("validation.zig").checkInvalidInput;
-const contractMetric = @import("density_fitting.zig").contractMetric;
-const invertMetric = @import("density_fitting.zig").invertMetric;
+const ensureFittingIntegrals = @import("density_fitting.zig").ensureFittingIntegrals;
 const printMatrix = @import("read_write.zig").printMatrix;
 const printTensor = @import("read_write.zig").printTensor;
 const printf = @import("read_write.zig").printf;
@@ -169,9 +168,27 @@ pub const integral_table = [_]struct { name: []const u8, field: []const u8, labe
     .{ .name = "coulomb_ri_d1", .field = "dB", .file = "dB.mat", .label = "FITTING INTEGRALS DERIVATIVE" },
 };
 
+/// Computes the overlap, core Hamiltonian, and (without density fitting) two-electron nuclear derivative integrals still missing.
+pub fn ensureDerivativeIntegrals(comptime T: type, ints: *Result(T), nthreads: usize, gpa: Allocator) !void {
+    const gen = ints.S.?.nrow() == 2 * ints.sys.nbf;
+
+    if (ints.dS == null) ints.dS = try ints.sys.oneElectronD1(.overlap, gen, nthreads, gpa);
+
+    if (ints.dH == null) {
+        if (ints.dK == null) ints.dK = try ints.sys.oneElectronD1(.kinetic, gen, nthreads, gpa);
+        if (ints.dV == null) ints.dV = try ints.sys.oneElectronD1(.nuclear, gen, nthreads, gpa);
+
+        ints.dH = try sumIntegrals(Tensor(T, 3), ints.dK.?, ints.dV.?, gpa);
+    }
+
+    if (ints.B == null and ints.g != null and ints.dg == null) ints.dg = try ints.sys.coulombD1(gen, nthreads, gpa);
+}
+
 /// Computes molecular integrals and nuclear derivatives from a geometry file and basis set path.
 pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator) !Result(T) {
     try checkInvalidInput(opt);
+
+    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
 
     var sw = Stopwatch.init(io, log);
 
@@ -199,8 +216,6 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: Options, sys: MolecularS
 
 /// Computes the requested integrals and derivatives on the molecular system held by the integral result.
 fn computeIntegrals(comptime T: type, io: std.Io, opt: Options, ints: *Result(T), log: bool, gpa: Allocator) !void {
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
-
     const sys = ints.sys;
 
     const c, const gen, const nt = .{ opt.calculate, opt.generalized, opt.nthreads };
@@ -228,20 +243,16 @@ fn computeIntegrals(comptime T: type, io: std.Io, opt: Options, ints: *Result(T)
     if (c.coulomb_2c or c.coulomb_3c or c.coulomb_ri) {
         const aux = opt.aux_basis orelse return error.AuxiliaryBasisNotSpecified;
 
-        if (c.coulomb_2c or c.coulomb_ri) ints.J = try sys.coulomb2c(aux, nt, gpa);
+        try ensureFittingIntegrals(T, ints, aux, .{ .metric = c.coulomb_2c or c.coulomb_ri }, nt, gpa);
 
         if (c.coulomb_2c) try sw.lap("COULOMB 2C MATRIX: ");
 
-        if (c.coulomb_3c or c.coulomb_ri) ints.I = try sys.coulomb3c(aux, nt, gpa);
+        try ensureFittingIntegrals(T, ints, aux, .{ .three_center = c.coulomb_3c or c.coulomb_ri }, nt, gpa);
 
         if (c.coulomb_3c) try sw.lap("COULOMB 3C TENSOR: ");
 
         if (c.coulomb_ri) {
-            ints.J_inv_half = try invertMetric(T, ints.J.?, gpa);
-
-            ints.B = try Tensor(T, 3).initZero(ints.I.?.shape, gpa);
-
-            contractMetric(T, &ints.B.?, ints.I.?, ints.J_inv_half.?);
+            try ensureFittingIntegrals(T, ints, aux, .{ .fitted = true }, nt, gpa);
 
             if (!c.coulomb_3c and !c.coulomb_ri_d1) {
                 ints.I.?.deinit(gpa);
@@ -278,18 +289,16 @@ fn computeIntegrals(comptime T: type, io: std.Io, opt: Options, ints: *Result(T)
     if (c.coulomb_2c_d1 or c.coulomb_3c_d1 or c.coulomb_ri_d1) {
         const aux = opt.aux_basis orelse return error.AuxiliaryBasisNotSpecified;
 
-        if (c.coulomb_2c_d1 or c.coulomb_ri_d1) ints.dJ = try sys.coulomb2cD1(aux, nt, gpa);
+        try ensureFittingIntegrals(T, ints, aux, .{ .metric_d1 = c.coulomb_2c_d1 or c.coulomb_ri_d1 }, nt, gpa);
 
         if (c.coulomb_2c_d1) try sw.lap("COULOMB 2C DERIVATIVE TENSOR: ");
 
-        if (c.coulomb_3c_d1 or c.coulomb_ri_d1) ints.dI = try sys.coulomb3cD1(aux, nt, gpa);
+        try ensureFittingIntegrals(T, ints, aux, .{ .three_center_d1 = c.coulomb_3c_d1 or c.coulomb_ri_d1 }, nt, gpa);
 
         if (c.coulomb_3c_d1) try sw.lap("COULOMB 3C DERIVATIVE TENSOR: ");
 
         if (c.coulomb_ri_d1) {
-            if (ints.I == null) ints.I = try sys.coulomb3c(aux, nt, gpa);
-
-            if (ints.J == null) ints.J = try sys.coulomb2c(aux, nt, gpa);
+            try ensureFittingIntegrals(T, ints, aux, .{ .metric = true, .three_center = true }, nt, gpa);
 
             ints.dB = try fittingDerivative(T, ints.*, gpa);
 

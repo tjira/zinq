@@ -411,14 +411,7 @@ pub fn buildOrbitalHessian(comptime T: type, A: *Matrix(T), h_mo: Matrix(T), two
         for (pairs, 0..) |pair_j, j| {
             const p, const q = .{ pair_j.p, pair_j.q };
 
-            @memset(dh.data, 0);
-
-            for (0..nmo) |idx| {
-                dh.ptr(p, idx).* += h_mo.at(q, idx);
-                dh.ptr(q, idx).* -= h_mo.at(p, idx);
-                dh.ptr(idx, p).* += h_mo.at(idx, q);
-                dh.ptr(idx, q).* -= h_mo.at(idx, p);
-            }
+            rotateOneElectron(T, &dh, h_mo, p, q);
 
             const dg = RotatedIntegrals(T){ .g = two_e, .p = p, .q = q, .shape = two_e.shape };
 
@@ -442,14 +435,7 @@ pub fn buildOrbitalHessian(comptime T: type, A: *Matrix(T), h_mo: Matrix(T), two
         for (pairs, 0..) |pair_j, j| {
             const p, const q = .{ pair_j.p, pair_j.q };
 
-            @memset(dh.data, 0);
-
-            for (0..nmo) |idx| {
-                dh.ptr(p, idx).* += h_mo.at(q, idx);
-                dh.ptr(q, idx).* -= h_mo.at(p, idx);
-                dh.ptr(idx, p).* += h_mo.at(idx, q);
-                dh.ptr(idx, q).* -= h_mo.at(idx, p);
-            }
+            rotateOneElectron(T, &dh, h_mo, p, q);
 
             @memset(dB.data, 0);
 
@@ -770,6 +756,18 @@ fn buildActColumnsDerivRi(comptime T: type, dF: *Matrix(T), dF_core: Matrix(T), 
 
         dF.ptr(p, U).* = sum;
     };
+}
+
+/// Differentiates a one-electron MO matrix by the rotation of pair (p, q), in which phi_p gains phi_q and phi_q loses phi_p.
+fn rotateOneElectron(comptime T: type, dh: *Matrix(T), h: Matrix(T), p: usize, q: usize) void {
+    @memset(dh.data, 0);
+
+    for (0..h.nrow()) |idx| {
+        dh.ptr(p, idx).* += h.at(q, idx);
+        dh.ptr(q, idx).* -= h.at(p, idx);
+        dh.ptr(idx, p).* += h.at(idx, q);
+        dh.ptr(idx, q).* -= h.at(idx, p);
+    }
 }
 
 /// Accumulates the closed-shell core density fitted onto the auxiliary basis, v_P += 2 sum_i B_iiP.

@@ -9,6 +9,7 @@ const Matrix = @import("tensor.zig").Matrix;
 const Potential = @import("potential.zig").Potential;
 
 const printf = @import("read_write.zig").printf;
+const suffixPath = @import("read_write.zig").suffixPath;
 
 /// Configuration options for quantum partial wave scattering calculations.
 pub const PartialWaveOptions = struct {
@@ -250,11 +251,5 @@ pub fn injectAngularFname(path: []const u8, j: u32, allocator: Allocator) ![]con
         return try std.fmt.allocPrint(allocator, "{s}{d}{s}", .{ path[0..idx], j, path[idx + 3 ..] });
     }
 
-    const last_dot = std.mem.lastIndexOfScalar(u8, path, '.');
-
-    if (last_dot) |dot_idx| {
-        return try std.fmt.allocPrint(allocator, "{s}_J{d}{s}", .{ path[0..dot_idx], j, path[dot_idx..] });
-    }
-
-    return try std.fmt.allocPrint(allocator, "{s}_J{d}", .{ path, j });
+    return try suffixPath(allocator, path, "J{d}", .{j});
 }

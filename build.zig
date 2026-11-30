@@ -126,7 +126,7 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
         };
 
         inline for (viewer_sources) |src| {
-            module.addCSourceFile(.{ .file = b.path(src), .flags = flags });
+            module.addCSourceFile(.{ .file = b.path(src), .flags = exact_flags });
         }
     }
 

@@ -137,4 +137,3 @@ fn bondOrders(comptime T: type, sys: MolecularSystem(T), M: Matrix(T), transpose
 fn matrixSquareRoot(comptime T: type, S: Matrix(T), gpa: Allocator) !Matrix(T) {
     return symmetricMatrixFunction(T, S, clampedSqrt(T), 0, gpa);
 }
-

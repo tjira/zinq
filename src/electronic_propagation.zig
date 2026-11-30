@@ -48,13 +48,7 @@ pub fn ElectronicPropagator(comptime T: type) type {
 
         /// Allocates electronic coefficients, Hamiltonian histories, and Runge-Kutta workspaces.
         pub fn init(cpl: ?CouplingOptions, itg_m: anytype, tol: ?f64, nstep: u32, nstate: usize, ntraj: usize, istate: usize, adia: bool, gpa: Allocator) !@This() {
-            if (adia and cpl == null) {
-                return error.InvalidInput;
-            }
-
-            if (!adia and cpl != null) {
-                return error.InvalidInput;
-            }
+            std.debug.assert(adia == (cpl != null));
 
             var coef = try Matrix(Complex(T)).init(ntraj, nstate, gpa);
             errdefer coef.deinit(gpa);

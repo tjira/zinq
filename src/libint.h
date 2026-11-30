@@ -1,5 +1,6 @@
 #include "libint2/config.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 typedef struct SystemData SystemData;
@@ -99,3 +100,6 @@ void libint_evaluate_basis_vgl(double *phi, double *dphi_dx, double *dphi_dy, do
 
 /// Constructs the initial Superposition of Atomic Densities (SAD) guess density matrix.
 void libint_soad_density(double *D, SystemData *sys);
+
+/// Returns true when every atom of the system has a tabulated STO-3G atomic occupation for the SAD guess.
+bool libint_soad_supported(SystemData *sys);

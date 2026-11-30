@@ -44,27 +44,11 @@ pub fn ao2mo_1e_scratch(comptime T: type, A_mo: anytype, A_ao: anytype, C: anyty
 
 /// Transforms two-electron repulsion integrals from the atomic orbital basis to a (possibly truncated) molecular orbital basis.
 pub fn ao2mo_2e(comptime T: type, g_mo: anytype, g_ao: anytype, C: anytype, gpa: Allocator) !void {
-    const N, const M = .{ C.shape[0], C.shape[1] };
+    const N = C.shape[0];
 
     std.debug.assert(g_ao.shape[1] == N and g_ao.shape[2] == N and g_ao.shape[3] == N);
 
-    if (comptime !isDualTensor(@TypeOf(g_ao))) return quarterTransform(T, g_mo, g_ao, .{ C, C, C, C }, gpa);
-
-    var g_1mo = try @TypeOf(g_ao).init(.{ M, N, N, N }, gpa);
-    defer g_1mo.deinit(gpa);
-
-    var g_2mo = try @TypeOf(g_ao).init(.{ M, M, N, N }, gpa);
-    defer g_2mo.deinit(gpa);
-
-    var g_3mo = try @TypeOf(g_ao).init(.{ M, M, M, N }, gpa);
-    defer g_3mo.deinit(gpa);
-
-    try contract(T, "mi,mlns->ilns", &g_1mo, C, g_ao, 1, 0, gpa);
-
-    try contract(T, "ilns,lj->ijns", &g_2mo, g_1mo, C, 1, 0, gpa);
-    try contract(T, "ijns,na->ijas", &g_3mo, g_2mo, C, 1, 0, gpa);
-
-    try contract(T, "ijas,sb->ijab", g_mo, g_3mo, C, 1, 0, gpa);
+    try transformQuarters(T, g_mo, g_ao, .{ C, C, C, C }, gpa);
 }
 
 /// Transforms atomic orbital integrals to a restricted molecular orbital subset of occupied and virtual orbitals.
@@ -101,22 +85,7 @@ pub fn ao2mo_oovv(comptime T: type, g_oovv: anytype, g_ao: anytype, C: anytype, 
         C_vir.set(mu, a, C.at(mu, nocc + a));
     };
 
-    if (comptime !isDualTensor(@TypeOf(g_ao))) return quarterTransform(T, g_oovv, g_ao, .{ C_occ, C_occ, C_vir, C_vir }, gpa);
-
-    var g_1mo = try @TypeOf(g_ao).init(.{ nocc, N, N, N }, gpa);
-    defer g_1mo.deinit(gpa);
-
-    var g_2mo = try @TypeOf(g_ao).init(.{ nocc, nocc, N, N }, gpa);
-    defer g_2mo.deinit(gpa);
-
-    var g_3mo = try @TypeOf(g_ao).init(.{ nocc, nocc, nvir, N }, gpa);
-    defer g_3mo.deinit(gpa);
-
-    try contract(T, "mi,mlns->ilns", &g_1mo, C_occ, g_ao, 1, 0, gpa);
-
-    try contract(T, "ilns,lj->ijns", &g_2mo, g_1mo, C_occ, 1, 0, gpa);
-    try contract(T, "ijns,na->ijas", &g_3mo, g_2mo, C_vir, 1, 0, gpa);
-    try contract(T, "ijas,sb->ijab", g_oovv, g_3mo, C_vir, 1, 0, gpa);
+    try transformQuarters(T, g_oovv, g_ao, .{ C_occ, C_occ, C_vir, C_vir }, gpa);
 }
 
 /// Transforms three-center density fitting tensors from the atomic orbital basis to occupied-virtual molecular orbitals.
@@ -381,18 +350,7 @@ pub fn transformIntsRi(comptime T: type, mo: anytype, H: anytype, B: anytype, gp
     var B_tot = try Ten3Type.init(.{ nsp, nsp, naux }, gpa);
     defer B_tot.deinit(gpa);
 
-    if (comptime isDualTensor(Ten3Type)) {
-        for (0..B_tot.val.data.len) |i| {
-            B_tot.val.data[i] = B_a.val.data[i] + B_b.val.data[i];
-            B_tot.der.data[i] = B_a.der.data[i] + B_b.der.data[i];
-        }
-    }
-
-    if (comptime !isDualTensor(Ten3Type)) {
-        for (0..B_tot.data.len) |i| {
-            B_tot.data[i] = B_a.data[i] + B_b.data[i];
-        }
-    }
+    addTensors(&B_tot, B_a, B_b);
 
     const M = B_tot.matrixView(nsp * nsp, naux);
 
@@ -412,6 +370,17 @@ pub fn transformIntsRi(comptime T: type, mo: anytype, H: anytype, B: anytype, gp
     };
 
     return .{ h_ms, g_ms };
+}
+
+/// Writes the element-wise sum of two equally shaped real or dual tensors into the destination tensor.
+fn addTensors(dst: anytype, a: anytype, b: anytype) void {
+    if (comptime isDualTensor(@TypeOf(a))) {
+        addTensors(&dst.val, a.val, b.val);
+
+        return addTensors(&dst.der, a.der, b.der);
+    }
+
+    for (dst.data, a.data, b.data) |*d, x, y| d.* = x + y;
 }
 
 /// Extracts an n-by-n spatial orbital block from a 3-center tensor into a flattened matrix buffer.
@@ -461,4 +430,27 @@ fn quarterTransform(comptime T: type, g_out: anytype, g_ao: Tensor(T, 4), C: [4]
     var g_out_mat = g_out.matrixView(m0 * m1 * m2, C[3].ncol());
 
     gemm(T, &g_out_mat, g_3.matrixView(m0 * m1 * m2, N), C[3], 1, 0, false, false);
+}
+
+/// Transforms (mn|ls) by the four coefficient matrices, using flat GEMMs for real tensors and Einstein contractions for dual tensors.
+fn transformQuarters(comptime T: type, g_out: anytype, g_ao: anytype, C: anytype, gpa: Allocator) !void {
+    if (comptime !isDualTensor(@TypeOf(g_ao))) return quarterTransform(T, g_out, g_ao, C, gpa);
+
+    const N, const m0, const m1, const m2 = .{ g_ao.shape[0], C[0].shape[1], C[1].shape[1], C[2].shape[1] };
+
+    var g_1 = try @TypeOf(g_ao).init(.{ m0, N, N, N }, gpa);
+    defer g_1.deinit(gpa);
+
+    var g_2 = try @TypeOf(g_ao).init(.{ m0, m1, N, N }, gpa);
+    defer g_2.deinit(gpa);
+
+    var g_3 = try @TypeOf(g_ao).init(.{ m0, m1, m2, N }, gpa);
+    defer g_3.deinit(gpa);
+
+    try contract(T, "mi,mlns->ilns", &g_1, C[0], g_ao, 1, 0, gpa);
+
+    try contract(T, "ilns,lj->ijns", &g_2, g_1, C[1], 1, 0, gpa);
+    try contract(T, "ijns,na->ijas", &g_3, g_2, C[2], 1, 0, gpa);
+
+    try contract(T, "ijas,sb->ijab", g_out, g_3, C[3], 1, 0, gpa);
 }
