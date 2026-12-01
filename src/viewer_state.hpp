@@ -636,6 +636,35 @@ struct ViewerState {
         geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
     }
 
+    /// Adjusts the dihedral angle (1-2-3-4) in degrees by rotating the fourth atom about the central 2-3 bond axis.
+    void setDihedralAngle(int idx_a, int idx_b, int idx_c, int idx_d, float target_deg) {
+        Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom) return;
+
+        const auto& cur = geom->getAtoms(); int n = static_cast<int>(cur.size());
+
+        if (idx_a < 0 || idx_a >= n || idx_b < 0 || idx_b >= n || idx_c < 0 || idx_c >= n || idx_d < 0 || idx_d >= n) return;
+
+        if (idx_a == idx_b || idx_a == idx_c || idx_a == idx_d || idx_b == idx_c || idx_b == idx_d || idx_c == idx_d) return;
+
+        const auto torsion = computeDihedral(cur[idx_a].position, cur[idx_b].position, cur[idx_c].position, cur[idx_d].position);
+
+        if (!torsion) return;
+
+        float delta_rad = target_deg * (kPi / 180.0f) - torsion->angle;
+
+        vec4 rotated = rotate(mat4(1.0f), delta_rad, torsion->axis) * vec4(cur[idx_d].position - cur[idx_c].position, 0.0f);
+
+        pushUndoState();
+
+        std::vector<Geometry::Atom> atoms = cur;
+
+        atoms[idx_d].position = cur[idx_c].position + rotated.xyz();
+
+        geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
+    }
+
     /// Checks whether any reversible geometry edits exist on the undo stack.
     bool canUndo() const { return !undo_stack.empty(); }
 

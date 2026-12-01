@@ -754,7 +754,13 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
             const vec3& p4 = atoms[state.selected_atoms[3]].position;
 
             if (const auto torsion = computeDihedral(p1, p2, p3, p4)) {
-                ImGui::Text("Dihedral Angle (1-2-3-4): %.2f deg (%.4f rad)", torsion->angle * kRad2Deg, torsion->angle);
+                float dih_deg = torsion->angle * kRad2Deg;
+
+                ImGui::Text("Dihedral Angle (1-2-3-4): %.2f deg (%.4f rad)", dih_deg, torsion->angle);
+
+                if (ImGui::InputFloat("Set Dihedral (deg)", &dih_deg, 0.0f, 0.0f, "%.2f", ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    state.setDihedralAngle(state.selected_atoms[0], state.selected_atoms[1], state.selected_atoms[2], state.selected_atoms[3], dih_deg);
+                }
             }
 
             else {

@@ -903,9 +903,9 @@ static void renderMolecularScene(const RenderPipeline& pipe, const ViewerState& 
         geom->render(pipe.sphere, pipe.cylinder, state.getRenderParams());
     }
 
-    renderSelectionOutlines(pipe.sphere, pipe.outline_shader, state, view_w, view_h);
-
     renderOrbitalSurfaces(pipe, state);
+
+    renderSelectionOutlines(pipe.sphere, pipe.outline_shader, state, view_w, view_h);
 }
 
 /// Computes target screenshot pixel dimensions from framebuffer size, scale factor, and GPU renderbuffer limits.
