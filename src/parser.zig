@@ -238,46 +238,7 @@ pub const Parser = struct {
         \\  -h, --help            PRINT THIS HELP MESSAGE AND EXIT
         \\
         \\ARGUMENTS:
-        \\  file                  OPTIONAL INPUT MOLECULE OR TRAJECTORY IN XYZ FORMAT (.xyz)
-        \\
-        \\CONTROLS:
-        \\  Left Drag             ORBIT ROTATION
-        \\  Left Drag (Selected)  MOVE SELECTED ATOMS
-        \\  Middle Drag           ROLL CAMERA
-        \\  Right Drag            PAN TRANSLATION
-        \\  Left Click            SELECT ATOM / ADD ATOM / CLEAR ON EMPTY
-        \\  Shift + Left Click    TOGGLE MULTI-SELECTION
-        \\  Scroll Wheel          SMOOTH ZOOM
-        \\  Drag & Drop           LOAD XYZ STRUCTURE / TRAJECTORY
-        \\  Space                 PLAY / PAUSE TRAJECTORY
-        \\  Left / Right Arrow    PREVIOUS / NEXT FRAME
-        \\  Home / End            FIRST / LAST FRAME
-        \\  Up / Down Arrow       INCREASE / DECREASE SPEED
-        \\  R                     RESET CAMERA VIEW
-        \\  P                     TOGGLE PROJECTION
-        \\  B                     TOGGLE BACKGROUND
-        \\  G                     TOGGLE GRADIENT BONDS
-        \\  L                     TOGGLE GLOBAL ATOM LABELS
-        \\  M                     TOGGLE 3D MEASUREMENTS
-        \\  O                     TOGGLE ORBITAL SURFACE
-        \\  [ / ]                 PREVIOUS / NEXT ORBITAL
-        \\  Tab                   CYCLE DISPLAY STYLE
-        \\  Shift + Tab           CYCLE BOND STYLE
-        \\  C                     CLEAR ATOM SELECTION
-        \\  Delete / Backspace    DELETE SELECTED ATOMS
-        \\  Ctrl + Z              UNDO GEOMETRY EDIT
-        \\  Ctrl + Y              REDO GEOMETRY EDIT
-        \\  F1                    TOGGLE GUI OVERLAY
-        \\  F2                    PERIODIC TABLE / ADD ATOM
-        \\  F3                    TOGGLE FPS COUNTER
-        \\  F11                   TOGGLE FULLSCREEN
-        \\  F12                   QUICK SCREENSHOT
-        \\  Ctrl + O              OPEN FILE DIALOG
-        \\  Ctrl + S              SAVE GEOMETRY DIALOG
-        \\  Ctrl + Shift + S      SAVE TRAJECTORY DIALOG
-        \\  Shift + S             SAVE SCREENSHOT DIALOG
-        \\  Esc                   CLOSE OVERLAY / CLEAR SELECTION
-        \\  Ctrl + Q              QUIT VIEWER
+        \\  file                  OPTIONAL INPUT MOLECULE OR TRAJECTORY IN XYZ OR CUBE FORMAT (.xyz, .cube)
         \\
     ;
 
@@ -773,8 +734,6 @@ pub const Parser = struct {
                 return err;
             };
         }
-
-        try runHelp(io, help_view);
 
         if (!try viewer.openWindow(path, gpa)) {
             try printf(io, "\nVIEWER IS NOT AVAILABLE OR FAILED TO OPEN\n", .{});

@@ -19,6 +19,8 @@ public:
     bool show_controls = false;
     bool show_ptable   = false;
     bool show_fps      = false;
+    bool show_help     = false;
+    bool show_hud      =  true;
 
     /// Constructs an uninitialized viewer GUI manager.
     ViewerGui() = default;
@@ -71,11 +73,29 @@ private:
     /// Constructs parameter tuning and camera optics control panels.
     void renderControls(ViewerState& state);
 
+    /// Constructs the Style & View tab inside the controls panel.
+    void renderStyleTab(ViewerState& state);
+
+    /// Constructs the Bonds & Trajectory tab inside the controls panel.
+    void renderBondsTab(ViewerState& state);
+
+    /// Constructs the Lighting & Camera tab inside the controls panel.
+    void renderLightingTab(ViewerState& state);
+
     /// Manages structure loading and export file browser modals.
     void renderFileDialogs(ViewerState& state);
 
     /// Renders the periodic table element picker window for choosing atoms to add.
     void renderPeriodicTable(ViewerState& state);
+
+    /// Renders the keyboard and mouse shortcuts reference modal window.
+    void renderHelpOverlay();
+
+    /// Renders a compact top-left HUD bar with quick-access buttons when the controls panel is hidden.
+    void renderCornerHint(ViewerState& state);
+
+    /// Renders a compact bottom-center trajectory playback bar when a multi-frame trajectory is loaded.
+    void renderTrajectoryBar(ViewerState& state);
 
     /// Renders the compact top-right status indicator when add-atom placement mode is active.
     void renderAddModeBanner(ViewerState& state);

@@ -232,6 +232,8 @@ CubeData CubeData::load(const std::string& filepath) {
             return CubeData{};
         }
 
+        if (z > 0) cube.total_electrons += z;
+
         cube.geometry.addAtom((z >= 1 && z <= 118) ? kPeriodicTable[z - 1].symbol : "", pos * unit);
     }
 
@@ -264,7 +266,9 @@ CubeData CubeData::load(const std::string& filepath) {
     for (int k = 0; k < nfields; ++k) {
         cube.fields[k].values.resize(npts);
 
-        cube.fields[k].label = multi_mo ? ("MO " + std::to_string(mo_ids[k])) : title;
+        cube.fields[k].mo_index = multi_mo ? mo_ids[k] : -1;
+
+        cube.fields[k].label    = multi_mo ? ("MO " + std::to_string(mo_ids[k])) : title;
     }
 
     for (size_t idx = 0; idx < npts; ++idx) {
@@ -286,4 +290,13 @@ float CubeData::at(int field_idx, int ix, int iy, int iz) const {
 /// Computes the world-space Cartesian position in Angstroms for integer voxel grid indices.
 vec3 CubeData::gridPos(int ix, int iy, int iz) const {
     return origin + step_x * static_cast<float>(ix) + step_y * static_cast<float>(iy) + step_z * static_cast<float>(iz);
+}
+
+/// Returns the 0-based field index matching a 1-based MO identifier, or -1 if absent.
+int CubeData::findFieldByMo(int mo_idx) const {
+    for (int k = 0; k < static_cast<int>(fields.size()); ++k) {
+        if (fields[k].mo_index == mo_idx) return k;
+    }
+
+    return -1;
 }

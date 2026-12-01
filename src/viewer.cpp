@@ -547,6 +547,10 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
         state->gui.show_fps = !state->gui.show_fps; return;
     }
 
+    if (key == GLFW_KEY_F4) {
+        state->gui.show_help = !state->gui.show_help; return;
+    }
+
     if (key == GLFW_KEY_F11) {
         if (state->fullscreen) {
             glfwSetWindowMonitor(window, nullptr, state->windowed_x, state->windowed_y, state->windowed_w, state->windowed_h, 0);
@@ -576,6 +580,10 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
 
         if (state->gui.show_ptable) {
             state->gui.show_ptable = false; return;
+        }
+
+        if (state->gui.show_help) {
+            state->gui.show_help = false; return;
         }
 
         if (state->add_mode) {
@@ -620,15 +628,7 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
     }
 
     if (key == GLFW_KEY_F12) {
-        std::time_t raw_time = std::time(nullptr);
-
-        std::tm* time_info = std::localtime(&raw_time);
-
-        char time_buf[64];
-
-        std::strftime(time_buf, sizeof(time_buf), "screenshot_%Y%m%d_%H%M%S.png", time_info);
-
-        state->pending_screenshot_path = time_buf; return;
+        state->triggerQuickScreenshot(); return;
     }
 
     if (state->gui.wantsCaptureKeyboard(state) || ctrl || alt) return;

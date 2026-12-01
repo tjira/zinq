@@ -19,7 +19,7 @@ struct CubeIsovalueRange {
 
 /// Stores a single named 3D volumetric scalar field evaluated on the parent cube grid.
 struct CubeField {
-    std::string label; std::vector<float> values; bool electron_density = false;
+    std::string label; std::vector<float> values; bool electron_density = false; int mo_index = -1;
 
     std::optional<CubeIsovalueRange> isovalue_range;
 
@@ -34,6 +34,8 @@ struct CubeData {
     int nx = 0;
     int ny = 0;
     int nz = 0;
+
+    int total_electrons = 0;
 
     vec3 origin = vec3(0.0f);
     vec3 step_x = vec3(0.0f);
@@ -53,4 +55,7 @@ struct CubeData {
 
     /// Computes the world-space Cartesian position in Angstroms for integer voxel grid indices.
     vec3 gridPos(int ix, int iy, int iz) const;
+
+    /// Returns the 0-based field index matching a 1-based MO identifier, or -1 if absent.
+    int findFieldByMo(int mo_idx) const;
 };

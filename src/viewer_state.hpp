@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <ctime>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -256,6 +257,7 @@ struct ViewerState {
     bool auto_orbital_isovalue =  true;
 
     int active_cube_field = 0;
+    int cube_charge       = 0;
 
     float automatic_orbital_isovalue = 0.0f;
     float manual_orbital_isovalue = 0.00f;
@@ -351,9 +353,11 @@ struct ViewerState {
 
         loaded.origin += trajectory.getCenterOffset();
 
-        cube = std::move(loaded); show_orbital = true;
+        cube = std::move(loaded); show_orbital = true; cube_charge = 0;
 
-        setActiveCubeField(0);
+        int homo_idx = (cube.total_electrons > 0) ? cube.findFieldByMo((cube.total_electrons + 1) / 2) : -1;
+
+        setActiveCubeField(homo_idx >= 0 ? homo_idx : 0);
 
         return true;
     }
@@ -363,7 +367,8 @@ struct ViewerState {
         cube = CubeData{}; pos_lobe_mesh = Mesh(); neg_lobe_mesh = Mesh();
 
         automatic_orbital_isovalue = 0.0f;
-        active_cube_field = 0; orbital_mesh_dirty = false;
+
+        active_cube_field = 0; cube_charge = 0; orbital_mesh_dirty = false;
     }
 
     /// Rebuilds positive and negative lobe isosurface meshes for the active cube field and isovalue.
@@ -559,6 +564,78 @@ struct ViewerState {
         geom->rebind(bond_tolerance, bond_radius, bond_style);
     }
 
+    /// Sets the Cartesian coordinates of a single atom in the active frame and updates covalent bonds.
+    void setAtomPosition(int index, const vec3& position) {
+        Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom || index < 0 || index >= static_cast<int>(geom->getAtoms().size())) return;
+
+        pushUndoState();
+
+        std::vector<Geometry::Atom> atoms = geom->getAtoms();
+
+        atoms[index].position = position;
+
+        geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
+    }
+
+    /// Adjusts the interatomic distance between two atoms by translating the second atom along the bond vector.
+    void setBondDistance(int idx_a, int idx_b, float target_dist) {
+        Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom || target_dist <= 0.05f) return;
+
+        const auto& cur = geom->getAtoms(); int n = static_cast<int>(cur.size());
+
+        if (idx_a < 0 || idx_a >= n || idx_b < 0 || idx_b >= n || idx_a == idx_b) return;
+
+        vec3 delta = cur[idx_b].position - cur[idx_a].position; float len = length(delta);
+
+        if (len <= 1e-5f) return;
+
+        pushUndoState();
+
+        std::vector<Geometry::Atom> atoms = cur;
+
+        atoms[idx_b].position = cur[idx_a].position + (delta / len) * target_dist;
+
+        geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
+    }
+
+    /// Adjusts the bond angle (1-2-3) in degrees by rotating the third atom about the vertex normal.
+    void setBondAngle(int idx_a, int idx_b, int idx_c, float target_deg) {
+        Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom) return;
+
+        const auto& cur = geom->getAtoms(); int n = static_cast<int>(cur.size());
+
+        if (idx_a < 0 || idx_a >= n || idx_b < 0 || idx_b >= n || idx_c < 0 || idx_c >= n) return;
+
+        if (idx_a == idx_b || idx_b == idx_c || idx_a == idx_c) return;
+
+        vec3 u = cur[idx_a].position - cur[idx_b].position;
+        vec3 v = cur[idx_c].position - cur[idx_b].position;
+
+        vec3 cr = cross(u, v);
+
+        if (length(u) <= 1e-5f || length(v) <= 1e-5f || length(cr) <= 1e-5f) return;
+
+        float current_rad = computeAngle(cur[idx_a].position, cur[idx_b].position, cur[idx_c].position);
+
+        float delta_rad = std::clamp(target_deg, 1.0f, 179.0f) * (kPi / 180.0f) - current_rad;
+
+        vec4 rotated = rotate(mat4(1.0f), delta_rad, normalize(cr)) * vec4(v, 0.0f);
+
+        pushUndoState();
+
+        std::vector<Geometry::Atom> atoms = cur;
+
+        atoms[idx_c].position = cur[idx_b].position + rotated.xyz();
+
+        geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
+    }
+
     /// Checks whether any reversible geometry edits exist on the undo stack.
     bool canUndo() const { return !undo_stack.empty(); }
 
@@ -752,6 +829,19 @@ struct ViewerState {
     /// Exports all trajectory frames to an XYZ file on disk.
     bool saveTrajectory(const std::string& filepath) const {
         return !trajectory.empty() && trajectory.save(ensureXyzExtension(filepath));
+    }
+
+    /// Queues an immediate timestamped PNG screenshot capture without opening a file dialog.
+    void triggerQuickScreenshot() {
+        std::time_t raw_time = std::time(nullptr);
+
+        std::tm* time_info = std::localtime(&raw_time);
+
+        char time_buf[64];
+
+        std::strftime(time_buf, sizeof(time_buf), "screenshot_%Y%m%d_%H%M%S.png", time_info);
+
+        pending_screenshot_path = time_buf;
     }
 
 private:
