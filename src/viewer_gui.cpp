@@ -340,7 +340,7 @@ void ViewerGui::renderControls(ViewerState& state) {
 
         ImGui::EndDisabled();
 
-        std::string add_label = state.add_mode ? ("Mode: Add " + state.active_element + " (Esc)") : "Mode: Select / Move";
+        std::string add_label = state.add_mode ? ("Mode: Edit (" + state.active_element + ") (Esc)") : "Mode: Select / Move";
 
         if (ImGui::Button(add_label.c_str(), ImVec2(w2, 0.0f))) state.add_mode = !state.add_mode;
 
@@ -782,6 +782,8 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
             }
         }
 
+        ImGui::Checkbox("Move Connected", &state.move_connected);
+
         ImGui::Separator();
     }
 
@@ -913,7 +915,7 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
         if (state.add_mode) {
             ImGui::Spacing();
 
-            if (ImGui::Button("Exit Add Mode (Esc)")) {
+            if (ImGui::Button("Exit Edit Mode (Esc)")) {
                 state.add_mode = false; show_ptable = false;
             }
         }
@@ -1089,7 +1091,7 @@ void ViewerGui::renderAddModeBanner(ViewerState& state) {
                              
 
     if (ImGui::Begin("##AddAtomBanner", nullptr, flags)) {
-        ImGui::Text("Add Atom: %s (Left Click to place)", state.active_element.c_str());
+        ImGui::Text("Edit Mode: %s (Click to place | Wheel adjusts selection)", state.active_element.c_str());
 
         ImGui::SameLine();
 

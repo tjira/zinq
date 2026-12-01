@@ -278,7 +278,8 @@ struct ViewerState {
     std::vector<HistorySnapshot> undo_stack;
     std::vector<HistorySnapshot> redo_stack;
 
-    bool add_mode = false;
+    bool add_mode       = false;
+    bool move_connected =  true;
 
     std::string active_element = "C";
 
@@ -585,7 +586,14 @@ struct ViewerState {
         geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
     }
 
-    /// Adjusts the interatomic distance between two atoms by translating the second atom along the bond vector.
+    /// Rotates a group of atoms in place around a pivot point using the supplied rotation matrix.
+    static void rotateAtomGroup(std::vector<Geometry::Atom>& atoms, const std::vector<int>& group, const vec3& pivot, const mat4& rot) {
+        for (int idx : group) {
+            atoms[idx].position = pivot + (rot * vec4(atoms[idx].position - pivot, 0.0f)).xyz();
+        }
+    }
+
+    /// Adjusts the interatomic distance between two atoms by translating the second atom (and optionally its subtree) along the bond vector.
     void setBondDistance(int idx_a, int idx_b, float target_dist) {
         Geometry* geom = trajectory.currentGeometry();
 
@@ -599,16 +607,20 @@ struct ViewerState {
 
         if (len <= 1e-5f) return;
 
+        vec3 shift = (cur[idx_a].position + (delta / len) * target_dist) - cur[idx_b].position;
+
+        std::vector<int> group = move_connected ? geom->getConnectedSubtree({ idx_b }, { idx_a }, bond_tolerance) : std::vector<int>{ idx_b };
+
         pushUndoState();
 
         std::vector<Geometry::Atom> atoms = cur;
 
-        atoms[idx_b].position = cur[idx_a].position + (delta / len) * target_dist;
+        for (int idx : group) atoms[idx].position += shift;
 
         geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
     }
 
-    /// Adjusts the bond angle (1-2-3) in degrees by rotating the third atom about the vertex normal.
+    /// Adjusts the bond angle (1-2-3) in degrees by rotating the third atom (and optionally its subtree) about the vertex normal.
     void setBondAngle(int idx_a, int idx_b, int idx_c, float target_deg) {
         Geometry* geom = trajectory.currentGeometry();
 
@@ -631,18 +643,20 @@ struct ViewerState {
 
         float delta_rad = std::clamp(target_deg, 1.0f, 179.0f) * (kPi / 180.0f) - current_rad;
 
-        vec4 rotated = rotate(mat4(1.0f), delta_rad, normalize(cr)) * vec4(v, 0.0f);
+        mat4 rot = rotate(mat4(1.0f), delta_rad, normalize(cr));
+
+        std::vector<int> group = move_connected ? geom->getConnectedSubtree({ idx_c }, { idx_a, idx_b }, bond_tolerance) : std::vector<int>{ idx_c };
 
         pushUndoState();
 
         std::vector<Geometry::Atom> atoms = cur;
 
-        atoms[idx_c].position = cur[idx_b].position + rotated.xyz();
+        rotateAtomGroup(atoms, group, cur[idx_b].position, rot);
 
         geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
     }
 
-    /// Adjusts the dihedral angle (1-2-3-4) in degrees by rotating the fourth atom about the central 2-3 bond axis.
+    /// Adjusts the dihedral angle (1-2-3-4) in degrees by rotating the fourth atom (and optionally the 3-side moiety) about the 2-3 bond axis.
     void setDihedralAngle(int idx_a, int idx_b, int idx_c, int idx_d, float target_deg) {
         Geometry* geom = trajectory.currentGeometry();
 
@@ -660,15 +674,55 @@ struct ViewerState {
 
         float delta_rad = target_deg * (kPi / 180.0f) - torsion->angle;
 
-        vec4 rotated = rotate(mat4(1.0f), delta_rad, torsion->axis) * vec4(cur[idx_d].position - cur[idx_c].position, 0.0f);
+        mat4 rot = rotate(mat4(1.0f), delta_rad, torsion->axis);
+
+        std::vector<int> group = move_connected ? geom->getConnectedSubtree({ idx_c, idx_d }, { idx_a, idx_b }, bond_tolerance) : std::vector<int>{ idx_d };
 
         pushUndoState();
 
         std::vector<Geometry::Atom> atoms = cur;
 
-        atoms[idx_d].position = cur[idx_c].position + rotated.xyz();
+        rotateAtomGroup(atoms, group, cur[idx_c].position, rot);
 
         geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
+    }
+
+    /// Adjusts the selected bond distance, angle, or dihedral by a scroll step, returning false if no 2-4 atom selection is active.
+    bool adjustSelectedInternalCoord(float delta) {
+        const Geometry* geom = trajectory.currentGeometry();
+
+        size_t count = selected_atoms.size();
+
+        if (!geom || count < 2 || count > 4) return false;
+
+        const auto& atoms = geom->getAtoms(); int n = static_cast<int>(atoms.size());
+
+        for (int idx : selected_atoms) if (idx < 0 || idx >= n) return false;
+
+        if (count == 2) {
+            float d = length(atoms[selected_atoms[1]].position - atoms[selected_atoms[0]].position);
+
+            setBondDistance(selected_atoms[0], selected_atoms[1], std::max(0.10f, d + delta * 0.05f));
+
+            return true;
+        }
+
+        if (count == 3) {
+            float th = computeAngle(atoms[selected_atoms[0]].position, atoms[selected_atoms[1]].position, atoms[selected_atoms[2]].position);
+
+            setBondAngle(selected_atoms[0], selected_atoms[1], selected_atoms[2], th * kRad2Deg + delta * 2.0f);
+
+            return true;
+        }
+
+        const auto torsion = computeDihedral(atoms[selected_atoms[0]].position, atoms[selected_atoms[1]].position,
+                                             atoms[selected_atoms[2]].position, atoms[selected_atoms[3]].position);
+
+        if (!torsion) return false;
+
+        setDihedralAngle(selected_atoms[0], selected_atoms[1], selected_atoms[2], selected_atoms[3], torsion->angle * kRad2Deg + delta * 5.0f);
+
+        return true;
     }
 
     /// Checks whether any reversible geometry edits exist on the undo stack.

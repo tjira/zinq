@@ -96,6 +96,9 @@ public:
     /// Computes covalent bond connectivity models based on pairwise covalent radii, tolerance, and active bond style.
     void rebind(float tolerance, float bond_size = kDefaultBondRadius, BondStyle bond_style = kDefaultBondStyle);
 
+    /// Returns atom indices reachable from seeds in the covalent bond graph without traversing blocked atoms.
+    std::vector<int> getConnectedSubtree(const std::vector<int>& seeds, const std::vector<int>& blocked, float tolerance) const;
+
     /// Sets descriptive comment metadata for the geometry frame.
     void setComment(const std::string& c) { comment = c; }
 

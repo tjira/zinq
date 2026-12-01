@@ -465,13 +465,17 @@ static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     }
 }
 
-/// Handles mouse wheel scroll events for interactive camera zoom.
+/// Handles mouse wheel scroll events for interactive camera zoom or internal-coordinate editing in edit mode.
 static void scrollCallback(GLFWwindow* window, double, double dy) {
     auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window));
 
-    if (state && (!state->gui.isVisible(state) || !state->gui.wantsCaptureMouse())) {
-        state->camera.zoom(static_cast<float>(dy));
-    }
+    if (!state || (state->gui.isVisible(state) && state->gui.wantsCaptureMouse())) return;
+
+    float delta = static_cast<float>(dy);
+
+    if (state->add_mode && state->adjustSelectedInternalCoord(delta)) return;
+
+    state->camera.zoom(delta);
 }
 
 /// Adjusts the OpenGL viewport on window resize.

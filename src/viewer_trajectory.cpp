@@ -465,17 +465,15 @@ bool Geometry::canReset() const {
     return false;
 }
 
-/// Computes covalent bond connectivity models based on pairwise covalent radii, tolerance, and active bond style.
-void Geometry::rebind(float tolerance, float bond_size, BondStyle bond_style) {
-    bonds.clear();
-
-    markDirty();
-
+/// Evaluates pairwise covalent bonds in the geometry and prunes valence-exceeding contacts.
+static std::vector<CovalentBond> computeRawCovalentBonds(const std::vector<Geometry::Atom>& atoms, float tolerance) {
     size_t n = atoms.size();
 
-    if (n < 2) return;
+    std::vector<CovalentBond> raw_bonds;
 
-    std::vector<CovalentBond> raw_bonds; raw_bonds.reserve(n * 2);
+    if (n < 2) return raw_bonds;
+
+    raw_bonds.reserve(n * 2);
 
     for (size_t i = 0; i < n; ++i) {
         for (size_t j = i + 1; j < n; ++j) {
@@ -490,6 +488,55 @@ void Geometry::rebind(float tolerance, float bond_size, BondStyle bond_style) {
     }
 
     filterCovalentBonds(atoms, raw_bonds);
+
+    return raw_bonds;
+}
+
+/// Returns atom indices reachable from seeds in the covalent bond graph without traversing blocked atoms.
+std::vector<int> Geometry::getConnectedSubtree(const std::vector<int>& seeds, const std::vector<int>& blocked, float tolerance) const {
+    int n = static_cast<int>(atoms.size());
+
+    std::vector<bool> visited(n, false);
+
+    for (int b : blocked) if (b >= 0 && b < n) visited[b] = true;
+
+    std::vector<int> result; std::queue<int> q;
+
+    for (int s : seeds) if (s >= 0 && s < n && !visited[s]) {
+        visited[s] = true; result.push_back(s); q.push(s);
+    }
+
+    if (q.empty()) return result;
+
+    std::vector<CovalentBond> raw_bonds = computeRawCovalentBonds(atoms, tolerance);
+
+    std::vector<std::vector<int>> adj(n);
+
+    for (const auto& rb : raw_bonds) {
+        adj[rb.i].push_back(static_cast<int>(rb.j));
+        adj[rb.j].push_back(static_cast<int>(rb.i));
+    }
+
+    while (!q.empty()) {
+        int u = q.front(); q.pop();
+
+        for (int v : adj[u]) if (!visited[v]) {
+            visited[v] = true; result.push_back(v); q.push(v);
+        }
+    }
+
+    return result;
+}
+
+/// Computes covalent bond connectivity models based on pairwise covalent radii, tolerance, and active bond style.
+void Geometry::rebind(float tolerance, float bond_size, BondStyle bond_style) {
+    bonds.clear();
+
+    markDirty();
+
+    if (atoms.size() < 2) return;
+
+    std::vector<CovalentBond> raw_bonds = computeRawCovalentBonds(atoms, tolerance);
 
     if (bond_style == BondStyle::Multiple && !raw_bonds.empty()) perceiveBondOrders(atoms, raw_bonds);
 
