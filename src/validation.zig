@@ -718,7 +718,11 @@ fn checkCubeWrite(cube: anytype) !void {
     if (cube.orbitals) |orb| {
         if (orb.path.len == 0) return fail("CUBE ORBITALS OUTPUT PATH CANNOT BE EMPTY");
 
-        if (orb.indices) |indices| if (indices.len == 0) return fail("CUBE ORBITAL INDICES LIST CANNOT BE EMPTY");
+        if (orb.indices) |indices| {
+            if (indices.len == 0) return fail("CUBE ORBITAL INDICES LIST CANNOT BE EMPTY");
+
+            for (indices) |idx| if (idx == 0) return fail("CUBE ORBITAL INDICES MUST BE 1-BASED");
+        }
     }
 }
 

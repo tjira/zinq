@@ -17,7 +17,7 @@ const gemm = @import("linear_algebra.zig").gemm;
 const printf = @import("read_write.zig").printf;
 const suffixPath = @import("read_write.zig").suffixPath;
 
-/// Options specifying the cube destination and whether to split files. Omit indices to export every molecular orbital.
+/// Options specifying the cube destination, 1-based MO indices, and file splitting. Omit indices to export every molecular orbital.
 pub const CubeOrbitalsOptions = struct {
     indices: ?[]const u32 = null,
     path: []const u8,
@@ -137,7 +137,7 @@ fn exportOrbitalCubes(comptime T: type, io: std.Io, orb: CubeOrbitalsOptions, bo
     const indices = orb.indices orelse try allOrbitalIndices(C_mo.ncol(), gpa);
     defer if (orb.indices == null) gpa.free(indices);
 
-    for (indices) |idx| if (idx >= C_mo.ncol()) {
+    for (indices) |idx| if (idx == 0 or idx > C_mo.ncol()) {
         std.log.err("ORBITAL INDEX '{d}' IS OUT OF RANGE FOR THE '{d}' AVAILABLE MOLECULAR ORBITALS", .{ idx, C_mo.ncol() });
 
         return error.InvalidInput;
@@ -162,11 +162,11 @@ fn exportOrbitalCubes(comptime T: type, io: std.Io, orb: CubeOrbitalsOptions, bo
     }
 }
 
-/// Enumerates every molecular orbital coefficient column in its original order.
+/// Enumerates every molecular orbital in 1-based order.
 fn allOrbitalIndices(nmo: usize, gpa: Allocator) ![]u32 {
     const indices = try gpa.alloc(u32, nmo);
 
-    for (indices, 0..) |*index, i| index.* = @intCast(i);
+    for (indices, 0..) |*index, i| index.* = @intCast(i + 1);
 
     return indices;
 }
@@ -175,21 +175,23 @@ fn allOrbitalIndices(nmo: usize, gpa: Allocator) ![]u32 {
 fn buildOrbitalPaths(path: []const u8, ids: []const u32, gpa: Allocator) ![]const []const u8 {
     const paths = try gpa.alloc([]const u8, ids.len);
 
-    for (ids, paths) |id, *p| p.* = try suffixPath(gpa, path, "{d}", .{id + 1});
+    for (ids, paths) |id, *p| p.* = try suffixPath(gpa, path, "{d}", .{id});
 
     return paths;
 }
 
-/// Extracts spatial MO coefficients C^a + C^b for selected columns, exact for spinors of pure alpha or beta character.
+/// Extracts spatial MO coefficients C^a + C^b for selected 1-based orbital indices, exact for spinors of pure alpha or beta character.
 fn foldSpinOrbitals(comptime T: type, C_mo: Matrix(T), nbf: usize, ids: []const u32, gpa: Allocator) !Matrix(f64) {
     const off: usize = if (C_mo.nrow() == 2 * nbf) nbf else 0;
 
     var C = try Matrix(f64).init(nbf, ids.len, gpa);
 
     for (ids, 0..) |idx, j| for (0..nbf) |mu| {
-        C.ptr(mu, j).* = @floatCast(C_mo.at(mu, idx));
+        const col = idx - 1;
 
-        if (off > 0) C.ptr(mu, j).* += @floatCast(C_mo.at(off + mu, idx));
+        C.ptr(mu, j).* = @floatCast(C_mo.at(mu, col));
+
+        if (off > 0) C.ptr(mu, j).* += @floatCast(C_mo.at(off + mu, col));
     };
 
     return C;
@@ -238,7 +240,7 @@ fn writeCubeHeader(comptime T: type, w: *std.Io.Writer, box: GridBox, sys: Molec
     try w.writeAll("ZINQ CUBE FILE\n");
 
     if (mo_ids) |ids| {
-        if (ids.len == 1) try w.print("MO {d}\n", .{ids[0] + 1});
+        if (ids.len == 1) try w.print("MO {d}\n", .{ids[0]});
 
         if (ids.len > 1) try w.writeAll("MOLECULAR ORBITALS\n");
     }
@@ -260,7 +262,7 @@ fn writeCubeHeader(comptime T: type, w: *std.Io.Writer, box: GridBox, sys: Molec
     if (multi) {
         try w.print("{d:5}", .{mo_ids.?.len});
 
-        for (mo_ids.?, 0..) |id, k| try w.print("{s}{d:5}", .{ if (k > 0 and k % 9 == 0) "\n      " else " ", id + 1 });
+        for (mo_ids.?, 0..) |id, k| try w.print("{s}{d:5}", .{ if (k > 0 and k % 9 == 0) "\n      " else " ", id });
 
         try w.writeAll("\n");
     }

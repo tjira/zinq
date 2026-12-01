@@ -208,6 +208,20 @@ void ViewerGui::render(ViewerState& state, float fps) {
 
     renderControls(state); renderFileDialogs(state); renderPeriodicTable(state); renderHelpOverlay();
 
+    if (!state.last_error.empty()) ImGui::OpenPopup("Error");
+
+    if (ImGui::BeginPopupModal("Error", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted(state.last_error.c_str());
+
+        ImGui::Spacing();
+
+        if (ImGui::Button("OK", ImVec2(120.0f, 0.0f))) {
+            state.last_error.clear(); ImGui::CloseCurrentPopup();
+        }
+
+        ImGui::EndPopup();
+    }
+
     renderCornerHint(state); renderTrajectoryBar(state); renderAddModeBanner(state);
 
     if (show_fps) renderFpsOverlay(fps);

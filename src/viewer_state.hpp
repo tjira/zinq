@@ -200,7 +200,7 @@ struct ViewerState {
 
     bool fullscreen = false;
 
-    std::string filename; std::string pending_screenshot_path;
+    std::string filename; std::string pending_screenshot_path; std::string last_error;
 
     OrbitCamera camera;
     MouseState   mouse;
@@ -349,6 +349,12 @@ struct ViewerState {
             trajectory = Trajectory::fromGeometry(std::move(loaded.geometry), bond_tolerance, bond_radius, bond_style);
 
             resetViewportForTrajectory(cube_path);
+        }
+
+        else if (!cubeMatchesGeometry(loaded)) {
+            last_error = "CUBE GEOMETRY IN '" + cube_path + "' DOES NOT MATCH THE OPENED MOLECULE";
+
+            return false;
         }
 
         loaded.origin += trajectory.getCenterOffset();
@@ -917,11 +923,68 @@ private:
         return std::clamp(kExposedFraction * exposed_peak, range.minimum, range.automatic);
     }
 
+    /// Verifies that the atomic composition and coordinates in a cube file match the active geometry frame.
+    bool cubeMatchesGeometry(const CubeData& loaded) const {
+        const Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom) return true;
+
+        const auto& cur_atoms  = geom->getAtoms(); const auto& cube_atoms = loaded.geometry.getAtoms();
+
+        if (cur_atoms.size() != cube_atoms.size()) return false;
+
+        const vec3 offset = trajectory.getCenterOffset();
+
+        constexpr float kPosTolSq = 1e-2f * 1e-2f;
+
+        for (size_t i = 0; i < cur_atoms.size(); ++i) {
+            if (cur_atoms[i].symbol != cube_atoms[i].symbol) return false;
+
+            vec3 delta = (cube_atoms[i].position + offset) - cur_atoms[i].position;
+
+            if (dot(delta, delta) > kPosTolSq) return false;
+        }
+
+        return true;
+    }
+
+    /// Computes the camera distance so the active molecular geometry fills most of the viewport without clipping.
+    float computeInitialCameraDistance() const {
+        const Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom || geom->getAtoms().empty()) return 6.0f;
+
+        float tan_y = std::tan(camera.fov_deg * kPi / 360.0f);
+
+        float aspect = (height > 0) ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+
+        float tan_x = tan_y * std::max(0.25f, aspect);
+
+        constexpr float kFillFraction = 0.85f;
+
+        float dist = 0.0f;
+
+        for (const auto& atom : geom->getAtoms()) {
+            float r = getAtomRenderRadius(atom);
+
+            float z_off = (camera.projection == ProjectionMode::Perspective) ? atom.position.z : 0.0f;
+
+            float req_x = z_off + (std::abs(atom.position.x) + r) / (kFillFraction * tan_x);
+            float req_y = z_off + (std::abs(atom.position.y) + r) / (kFillFraction * tan_y);
+
+            float req_z = atom.position.z + r + camera.z_near * 2.0f;
+
+            dist = std::max({ dist, req_x, req_y, req_z });
+        }
+
+        return std::max(0.5f, dist);
+    }
+
     /// Resets camera framing, filename, and editing history after loading a molecular structure or cube file.
     void resetViewportForTrajectory(const std::string& new_path) {
         filename = new_path;
 
-        float camera_dist = std::max(6.0f, trajectory.getMaxRadius() * 2.5f);
+        float camera_dist = computeInitialCameraDistance();
 
         camera.distance         = camera_dist;
         camera.initial_distance = camera_dist;
