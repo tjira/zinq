@@ -1,13 +1,14 @@
-//! Evaluates analytic nuclear gradients for state-averaged and state-specific CASSCF and RI-CASSCF methods.
+//! Evaluates analytic CASSCF and RI-CASSCF state gradients through the shared engine with CP-MCSCF response for state averaging.
 
 const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
+const CasSpace = @import("casscf_orbital.zig").CasSpace;
 const CasState = @import("casscf_orbital.zig").CasState;
+const DualCoulomb = @import("analytic_gradient.zig").DualCoulomb;
 const DualMatrix = @import("dual.zig").DualMatrix;
 const DualTensor = @import("dual.zig").DualTensor;
-const FittingDerivativeWorkspace = @import("density_fitting.zig").FittingDerivativeWorkspace;
 const FittingDeriv = @import("density_fitting.zig").FittingDeriv;
 const GeneralizedFockRiWorkspace = @import("casscf_orbital.zig").GeneralizedFockRiWorkspace;
 const OrbitalPair = @import("casscf_orbital.zig").OrbitalPair;
@@ -18,9 +19,9 @@ const Tensor = @import("tensor.zig").Tensor;
 const Vector = @import("tensor.zig").Vector;
 
 const accumulateDensityGradient = @import("slater_condon.zig").accumulateDensityGradient;
-const ao2mo_1e = @import("integral_transform.zig").ao2mo_1e;
-const ao2mo_2e = @import("integral_transform.zig").ao2mo_2e;
-const ao2mo_3c = @import("integral_transform.zig").ao2mo_3c;
+const ao2mo1e = @import("integral_transform.zig").ao2mo1e;
+const ao2mo2e = @import("integral_transform.zig").ao2mo2e;
+const ao2mo3c = @import("integral_transform.zig").ao2mo3c;
 const b2ms = @import("integral_transform.zig").b2ms;
 const buildActRdm = @import("reduced_density_matrix.zig").buildActRdm;
 const buildGeneralizedFock = @import("casscf_orbital.zig").buildGeneralizedFock;
@@ -28,6 +29,7 @@ const buildGeneralizedFockDerivRi = @import("casscf_orbital.zig").buildGeneraliz
 const buildNonRedundantPairs = @import("casscf_orbital.zig").buildNonRedundantPairs;
 const buildOrbitalHessian = @import("casscf_orbital.zig").buildOrbitalHessian;
 const buildStateAveragedActRdm = @import("reduced_density_matrix.zig").buildStateAveragedActRdm;
+const calculateAnalyticGradient = @import("analytic_gradient.zig").calculateAnalyticGradient;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
 const getrf = @import("linear_algebra.zig").getrf;
@@ -35,40 +37,6 @@ const getrs = @import("linear_algebra.zig").getrs;
 const initMatrices = @import("tensor.zig").initMatrices;
 const scatterSpatialToSpin = @import("integral_transform.zig").scatterSpatialToSpin;
 const scatterSpatialToSpin1e = @import("integral_transform.zig").scatterSpatialToSpin1e;
-
-/// Scratch memory buffers for evaluating non-relaxed perturbed molecular orbital coefficients.
-fn NonRelaxedOrbitalWorkspace(comptime T: type) type {
-    return struct {
-        temp: Matrix(T),
-        S_mo: Matrix(T),
-
-        /// Allocates intermediate scratch matrices for non-relaxed orbital coefficient evaluation.
-        pub fn init(nbf: usize, nmo: usize, gpa: Allocator) !@This() {
-            var temp = try Matrix(T).init(nbf, nmo, gpa);
-            errdefer temp.deinit(gpa);
-
-            var S_mo = try Matrix(T).init(nmo, nmo, gpa);
-            errdefer S_mo.deinit(gpa);
-
-            return .{ .temp = temp, .S_mo = S_mo };
-        }
-
-        /// Deallocates intermediate scratch matrices.
-        pub fn deinit(self: *@This(), gpa: Allocator) void {
-            self.S_mo.deinit(gpa);
-            self.temp.deinit(gpa);
-        }
-
-        /// Evaluates non-relaxed perturbed coefficients dC = -0.5 * C * (C^T * dS * C).
-        pub fn evaluate(self: *@This(), dC: *Matrix(T), C: Matrix(T), dS_ao: Matrix(T)) void {
-            gemm(T, &self.temp, dS_ao, C, 1, 0, false, false);
-
-            gemm(T, &self.S_mo, C, self.temp, 1, 0, true, false);
-
-            gemm(T, dC, C, self.S_mo, -0.5, 0, false, false);
-        }
-    };
-}
 
 /// Converged SA-CASSCF orbitals, MO integrals, and full CI eigenpairs defining the coupled-perturbed MCSCF response problem.
 fn ResponseContext(comptime T: type) type {
@@ -255,21 +223,168 @@ fn CpMcscf(comptime T: type) type {
     };
 }
 
-/// Computes analytic CASSCF state gradients from CI eigenpairs ci = (E, C) by dual number differentiation and orbital-CI CP-MCSCF response.
+/// Dual Slater-Condon contraction of the relaxed CI densities X and the CP-MCSCF orbital term -Z.B^x for the gradient engine.
+fn CasscfContraction(comptime T: type) type {
+    return struct {
+        dets: []const []const usize,
+
+        space: CasSpace,
+
+        pairs: []const OrbitalPair,
+
+        X: []const Matrix(T),
+        Z: []const Matrix(T),
+
+        D_act_sa: Matrix(T),
+        g_ms: ?Tensor(T, 4),
+
+        d_act_sa: Tensor(T, 4),
+        two_e: ?TwoElectron(T),
+
+        fock_ws: ?GeneralizedFockRiWorkspace(T),
+
+        h_ms: Matrix(T),
+
+        dF_gen: ?Matrix(T),
+
+        B_mo_d: ?DualTensor(T, 3),
+        g_ms_d: ?DualTensor(T, 4),
+        g_mo_d: ?DualTensor(T, 4),
+
+        h_mo_d: DualMatrix(T),
+
+        /// Allocates the per-coordinate MO buffers for fitted (naux given) or four-center integrals and the RI Fock derivative workspace.
+        pub fn init(cas: CasState(T), pairs: []const OrbitalPair, rdm_sa: anytype, two_e: ?TwoElectron(T), resp: anytype, naux: ?usize, gpa: Allocator) !@This() {
+            const nmo, const nsp = .{ cas.space.nmo, 2 * cas.space.nocc() };
+
+            var self: @This() = .{
+                .dets = cas.dets,
+                .space = cas.space,
+                .pairs = pairs,
+                .X = resp[0],
+                .Z = resp[1],
+                .D_act_sa = rdm_sa[0],
+                .d_act_sa = rdm_sa[1],
+                .two_e = two_e,
+                .fock_ws = null,
+                .h_mo_d = try DualMatrix(T).init(nmo, nmo, gpa),
+                .h_ms = undefined,
+                .dF_gen = null,
+                .B_mo_d = null,
+                .g_ms_d = null,
+                .g_mo_d = null,
+                .g_ms = null,
+            };
+
+            errdefer self.h_mo_d.deinit(gpa);
+
+            self.h_ms = try Matrix(T).initZero(nsp, nsp, gpa);
+            errdefer self.h_ms.deinit(gpa);
+
+            errdefer self.deinitOptional(gpa);
+
+            if (naux) |n| {
+                self.B_mo_d = try DualTensor(T, 3).initZero(.{ nmo, nmo, n }, gpa);
+
+                self.g_ms_d = try DualTensor(T, 4).initZero(.{ nsp, nsp, nsp, nsp }, gpa);
+            }
+
+            if (naux == null) {
+                self.g_mo_d = try DualTensor(T, 4).init(.{ nmo, nmo, nmo, nmo }, gpa);
+
+                self.g_ms = try Tensor(T, 4).initZero(.{ nsp, nsp, nsp, nsp }, gpa);
+            }
+
+            if (two_e != null) self.dF_gen = try Matrix(T).initZero(nmo, nmo, gpa);
+
+            if (two_e) |t| if (t == .ri) {
+                self.fock_ws = try GeneralizedFockRiWorkspace(T).init(t.ri, rdm_sa[0], rdm_sa[1], cas.space, gpa);
+            };
+
+            return self;
+        }
+
+        /// Frees the per-coordinate MO buffers and the RI Fock derivative workspace.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            self.deinitOptional(gpa);
+
+            self.h_ms.deinit(gpa);
+
+            self.h_mo_d.deinit(gpa);
+        }
+
+        /// Adds sum_mn X_mn dH_mn of the dual MO integrals of coord and, if state averaged, the orbital response -Z.B^x.
+        pub fn accumulate(self: *@This(), grads: []Matrix(T), coord: usize, C_d: DualMatrix(T), H_d: DualMatrix(T), two_d: DualCoulomb(T), gpa: Allocator) !void {
+            const nocc, const dets = .{ self.space.nocc(), self.dets };
+
+            try ao2mo1e(T, &self.h_mo_d, H_d, C_d, gpa);
+
+            self.h_ms.zero();
+
+            scatterSpatialToSpin1e(&self.h_ms, self.h_mo_d.der, nocc);
+
+            switch (two_d) {
+                .ri => |B_d| {
+                    try ao2mo3c(T, &self.B_mo_d.?, B_d, C_d, gpa);
+
+                    try b2ms(T, &self.g_ms_d.?, self.B_mo_d.?, gpa);
+
+                    accumulateDensityGradient(T, grads, coord, self.X, dets, self.h_ms, self.g_ms_d.?.der);
+                },
+                .four => |g_d| {
+                    try ao2mo2e(T, &self.g_mo_d.?, g_d, C_d, gpa);
+
+                    self.g_ms.?.zero();
+
+                    scatterSpatialToSpin(&self.g_ms.?, self.g_mo_d.?.der, nocc);
+
+                    accumulateDensityGradient(T, grads, coord, self.X, dets, self.h_ms, self.g_ms.?);
+                },
+            }
+
+            if (self.two_e) |two_e| try self.accumulateOrbitalResponse(grads, coord, two_e, gpa);
+        }
+
+        /// Subtracts sum_k Z_k 2(dF_pq - dF_qp) of the derivative generalized Fock matrix built from the state-averaged RDMs.
+        fn accumulateOrbitalResponse(self: *@This(), grads: []Matrix(T), coord: usize, two_e: TwoElectron(T), gpa: Allocator) !void {
+            const rdm_sa, const space, const dF_gen = .{ .{ self.D_act_sa, self.d_act_sa }, self.space, &self.dF_gen.? };
+
+            if (two_e == .ri) {
+                const f_deriv: FittingDeriv(T) = .{ .B = two_e.ri, .dB = self.B_mo_d.?.der };
+
+                try buildGeneralizedFockDerivRi(T, dF_gen, self.h_mo_d.der, f_deriv, rdm_sa, space, self.fock_ws.?, gpa);
+            }
+
+            if (two_e != .ri) {
+                try buildGeneralizedFock(T, dF_gen, self.h_mo_d.der, self.g_mo_d.?.der, self.D_act_sa, self.d_act_sa, space, gpa);
+            }
+
+            for (self.Z, grads) |z, *g| {
+                var resp: T = 0;
+
+                for (self.pairs, 0..) |pair, k| resp += z.at(k, 0) * 2 * (dF_gen.at(pair.p, pair.q) - dF_gen.at(pair.q, pair.p));
+
+                g.ptr(coord / 3, coord % 3).* -= resp;
+            }
+        }
+
+        /// Frees the optional integral buffers, the derivative Fock matrix, and the RI Fock derivative workspace that were allocated.
+        fn deinitOptional(self: *@This(), gpa: Allocator) void {
+            if (self.fock_ws) |*w| w.deinit(gpa);
+
+            if (self.dF_gen) |*m| m.deinit(gpa);
+            if (self.g_mo_d) |*t| t.deinit(gpa);
+            if (self.g_ms_d) |*t| t.deinit(gpa);
+            if (self.B_mo_d) |*t| t.deinit(gpa);
+
+            if (self.g_ms) |*t| t.deinit(gpa);
+        }
+    };
+}
+
+/// Computes analytic CASSCF state gradients from CI eigenpairs ci = (E, C) with the shared engine and orbital-CI CP-MCSCF response.
 pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C: Matrix(T), ci: anytype, cas: CasState(T), states: []const u32, gpa: Allocator) ![]Matrix(T) {
     const dets, const weights, const space, const C_ci = .{ cas.dets, cas.weights, cas.space, ci[1] };
-
-    const grads = try initMatrices(T, states.len, hfres.ints.sys.atoms.len, 3, gpa);
-    errdefer freeMatrices(T, grads, gpa);
-
-    var grad_nuc = try hfres.ints.sys.nuclearRepulsionGradient(gpa);
-    defer grad_nuc.deinit(gpa);
-
-    for (grads) |g| @memcpy(g.data, grad_nuc.data);
-
-    const natoms, const nocc = .{ hfres.ints.sys.atoms.len, space.nocc() };
-
-    const nbf, const nmo, const nsp = .{ C.nrow(), space.nmo, 2 * nocc };
 
     const pairs = try buildNonRedundantPairs(space, gpa);
     defer gpa.free(pairs);
@@ -281,14 +396,12 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
         d_act_sa.deinit(gpa);
     }
 
-    const is_ri, const naux: usize = .{ hfres.ints.B != null, if (hfres.ints.B) |B| B.shape[2] else 0 };
-
     const relax = weights.len > 1 and pairs.len > 0;
 
-    var h_mo_conv = try Matrix(T).init(nmo, nmo, gpa);
+    var h_mo_conv = try Matrix(T).init(space.nmo, space.nmo, gpa);
     defer h_mo_conv.deinit(gpa);
 
-    try ao2mo_1e(T, &h_mo_conv, hfres.ints.H.?, C, gpa);
+    try ao2mo1e(T, &h_mo_conv, hfres.ints.H.?, C, gpa);
 
     var two_e_conv: ?TwoElectron(T) = if (relax) try TwoElectron(T).transform(hfres.ints, C, gpa) else null;
     defer if (two_e_conv) |*t| t.deinit(gpa);
@@ -310,117 +423,12 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
         for (states, Z, X) |s, *z, *x| try cp.solve(z, x, s, gpa);
     }
 
-    var deriv_ws: ?FittingDerivativeWorkspace(T) = null;
+    const naux: ?usize = if (hfres.ints.B) |B| B.shape[2] else null;
 
-    if (is_ri) {
-        deriv_ws = try FittingDerivativeWorkspace(T).init(hfres.ints.J.?, hfres.ints.B.?.shape, gpa);
-    }
+    var method = try CasscfContraction(T).init(cas, pairs, .{ D_act_sa, d_act_sa }, two_e_conv, .{ X, Z }, naux, gpa);
+    defer method.deinit(gpa);
 
-    defer if (deriv_ws) |*w| w.deinit(gpa);
-
-    var fock_ws: ?GeneralizedFockRiWorkspace(T) = null;
-
-    if (two_e_conv) |two_e| if (two_e == .ri) {
-        fock_ws = try GeneralizedFockRiWorkspace(T).init(two_e.ri, D_act_sa, d_act_sa, space, gpa);
-    };
-
-    defer if (fock_ws) |*w| w.deinit(gpa);
-
-    var unrel_ws = try NonRelaxedOrbitalWorkspace(T).init(nbf, nmo, gpa);
-    defer unrel_ws.deinit(gpa);
-
-    var dC = try Matrix(T).init(nbf, nmo, gpa);
-    defer dC.deinit(gpa);
-
-    var h_mo_d = try DualMatrix(T).init(nmo, nmo, gpa);
-    defer h_mo_d.deinit(gpa);
-
-    var B_mo_d: DualTensor(T, 3) = undefined;
-    var g_mo_d: DualTensor(T, 4) = undefined;
-    var g_ms_d: DualTensor(T, 4) = undefined;
-
-    var g_ms: Tensor(T, 4) = undefined;
-
-    if (is_ri) {
-        B_mo_d = try DualTensor(T, 3).initZero(.{ nmo, nmo, naux }, gpa);
-
-        g_ms_d = try DualTensor(T, 4).initZero(.{ nsp, nsp, nsp, nsp }, gpa);
-    }
-
-    if (!is_ri) {
-        g_mo_d = try DualTensor(T, 4).init(.{ nmo, nmo, nmo, nmo }, gpa);
-
-        g_ms = try Tensor(T, 4).initZero(.{ nsp, nsp, nsp, nsp }, gpa);
-    }
-
-    defer {
-        if (is_ri) {
-            B_mo_d.deinit(gpa);
-            g_ms_d.deinit(gpa);
-        }
-
-        if (!is_ri) {
-            g_mo_d.deinit(gpa);
-
-            g_ms.deinit(gpa);
-        }
-    }
-
-    var h_ms = try Matrix(T).initZero(nsp, nsp, gpa);
-    defer h_ms.deinit(gpa);
-
-    var dF_gen = try Matrix(T).initZero(nmo, nmo, gpa);
-    defer dF_gen.deinit(gpa);
-
-    for (0..3 * natoms) |coord| {
-        unrel_ws.evaluate(&dC, C, hfres.ints.dS.?.slice(coord).asMatrix());
-
-        const C_d = DualMatrix(T).fromMatrices(C, dC);
-
-        try ao2mo_1e(T, &h_mo_d, DualMatrix(T).fromMatrices(hfres.ints.H.?, hfres.ints.dH.?.slice(coord).asMatrix()), C_d, gpa);
-
-        h_ms.zero();
-
-        scatterSpatialToSpin1e(&h_ms, h_mo_d.der, nocc);
-
-        if (is_ri) {
-            try ao2mo_3c(T, &B_mo_d, try deriv_ws.?.evaluateCoord(hfres.ints, coord, gpa), C_d, gpa);
-
-            try b2ms(T, &g_ms_d, B_mo_d, gpa);
-        }
-
-        if (!is_ri) {
-            try ao2mo_2e(T, &g_mo_d, DualTensor(T, 4).fromTensors(hfres.ints.g.?, hfres.ints.dg.?.slice(coord)), C_d, gpa);
-
-            g_ms.zero();
-
-            scatterSpatialToSpin(&g_ms, g_mo_d.der, nocc);
-        }
-
-        accumulateDensityGradient(T, grads, coord, X, dets, h_ms, if (is_ri) g_ms_d.der else g_ms);
-
-        if (relax) {
-            if (is_ri) {
-                const f_deriv: FittingDeriv(T) = .{ .B = two_e_conv.?.ri, .dB = B_mo_d.der };
-
-                try buildGeneralizedFockDerivRi(T, &dF_gen, h_mo_d.der, f_deriv, .{ D_act_sa, d_act_sa }, space, fock_ws.?, gpa);
-            }
-
-            if (!is_ri) {
-                try buildGeneralizedFock(T, &dF_gen, h_mo_d.der, g_mo_d.der, D_act_sa, d_act_sa, space, gpa);
-            }
-
-            for (Z, grads) |z, *g| {
-                var resp: T = 0;
-
-                for (pairs, 0..) |pair, k| resp += z.at(k, 0) * 2 * (dF_gen.at(pair.p, pair.q) - dF_gen.at(pair.q, pair.p));
-
-                g.ptr(coord / 3, coord % 3).* -= resp;
-            }
-        }
-    }
-
-    return grads;
+    return calculateAnalyticGradient(T, hfres.ints, C, .none, &method, states.len, gpa);
 }
 
 /// Adds scale * (c_I c_J^T + c_J c_I^T) of CI eigenvector columns I and J to the symmetric determinant-space density X.

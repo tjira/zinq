@@ -5,10 +5,9 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const CubeWrite = @import("cube.zig").CubeWrite;
+const DerivativeIntegrals = @import("analytic_gradient.zig").DerivativeIntegrals;
 const DualMatrix = @import("dual.zig").DualMatrix;
-const DualTensor = @import("dual.zig").DualTensor;
 const DualVector = @import("dual.zig").DualVector;
-const FittingDerivativeWorkspace = @import("density_fitting.zig").FittingDerivativeWorkspace;
 const FrequencyOptions = @import("frequency_analysis.zig").Options;
 const GradientOptions = @import("nuclear_derivative.zig").GradientOptions(false);
 const HessianOptions = @import("nuclear_derivative.zig").HessianOptions(false);
@@ -21,8 +20,8 @@ const ScalarDual = @import("dual.zig").ScalarDual;
 const Value = @import("value.zig").Value;
 const Vector = @import("tensor.zig").Vector;
 
-const ao2mo_oovv = @import("integral_transform.zig").ao2mo_oovv;
-const ao2mo_ov_3c = @import("integral_transform.zig").ao2mo_ov_3c;
+const ao2moOovv = @import("integral_transform.zig").ao2moOovv;
+const ao2moOv3c = @import("integral_transform.zig").ao2moOv3c;
 const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegrals;
 const buildHamiltonianMatrix = @import("slater_condon.zig").buildHamiltonianMatrix;
 const freeDeterminants = @import("determinant.zig").freeDeterminants;
@@ -81,7 +80,7 @@ const Write = struct {
 };
 
 /// Computes the nuclear gradient of Møller-Plesset correlation energies using dual number differentiation.
-pub fn calculateNuclearGradient(comptime T: type, order: usize, hfres: HartreeFockResult(T), gpa: Allocator) ![]Matrix(T) {
+pub fn calculateCorrelationGradients(comptime T: type, order: usize, hfres: HartreeFockResult(T), gpa: Allocator) ![]Matrix(T) {
     const grads = try initMatrices(T, order + 1, hfres.ints.sys.atoms.len, 3, gpa);
     errdefer freeMatrices(T, grads, gpa);
 
@@ -122,7 +121,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
             const g_arr = try gpa.alloc(Matrix(T), 1);
             errdefer gpa.free(g_arr);
 
-            grads = try calculateNuclearGradient(T, opt.order, hfres, gpa);
+            grads = try calculateCorrelationGradients(T, opt.order, hfres, gpa);
 
             g_arr[0] = g0;
 
@@ -133,7 +132,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     energy[0] = hfres.energy[0];
 
-    try evaluateMp(T, io, opt, hfres, energy, grad, grads, log, gpa);
+    try addMpCorrections(T, io, opt, hfres, energy, grad, grads, log, gpa);
 
     return .{ .hartree_fock = hfres, .energy = energy, .grad = grad, .hess = &.{} };
 }
@@ -151,7 +150,7 @@ pub fn calculateCanonicalMp2Energy(comptime T: type, g: anytype, C: anytype, e: 
     var g_mo = try @TypeOf(g).initZero(.{ nocc, nocc, nvir, nvir }, gpa);
     defer g_mo.deinit(gpa);
 
-    try ao2mo_oovv(T, &g_mo, g, C, nocc, gpa);
+    try ao2moOovv(T, &g_mo, g, C, nocc, gpa);
 
     var e_corr = Value(OutType).fromFloat(0);
 
@@ -197,7 +196,7 @@ pub fn calculateCorrelationEnergies(comptime T: type, ord: usize, ints: anytype,
         g_ms.deinit(gpa);
     }
 
-    return try solveHigherOrderRspt(T, OutType, ord, nel, nsp, gen, h_ms, g_ms, e, gpa);
+    return try calculateRsptEnergies(T, OutType, ord, nel, nsp, gen, h_ms, g_ms, e, gpa);
 }
 
 /// Evaluates the second-order Møller-Plesset correlation energy using resolution-of-the-identity density fitting.
@@ -213,7 +212,7 @@ pub fn calculateRiMp2Energy(comptime T: type, B_ao: anytype, C: anytype, e: anyt
     var B_mo = try @TypeOf(B_ao).initZero(.{ nocc, nvir, naux }, gpa);
     defer B_mo.deinit(gpa);
 
-    try ao2mo_ov_3c(T, &B_mo, B_ao, C, gpa);
+    try ao2moOv3c(T, &B_mo, B_ao, C, gpa);
 
     const MatType = if (is_dual) DualMatrix(T) else Matrix(T);
 
@@ -245,7 +244,7 @@ fn calculateZerothOrderEnergies(comptime OutType: type, E0: []Value(OutType), de
 }
 
 /// Evaluates Møller-Plesset correlation energies and nuclear gradients across perturbation orders.
-fn evaluateMp(comptime T: type, io: std.Io, opt: Options, hfres: HartreeFockResult(T), energy: []T, grad: []Matrix(T), grads: ?[]Matrix(T), log: bool, gpa: Allocator) !void {
+fn addMpCorrections(comptime T: type, io: std.Io, opt: Options, hfres: HartreeFockResult(T), energy: []T, grad: []Matrix(T), grads: ?[]Matrix(T), log: bool, gpa: Allocator) !void {
     const generalized = opt.hartree_fock.generalized;
 
     const nocc = occupiedCount(generalized, hfres.ints.sys.nel);
@@ -308,7 +307,7 @@ fn pairEnergy(comptime OutType: type, block: anytype, e: anytype, i: usize, j: u
 }
 
 /// Solves higher-order Rayleigh-Schrödinger perturbation theory across Slater determinants.
-fn solveHigherOrderRspt(comptime T: type, comptime Out: type, order: usize, nel: usize, nsp: usize, gen: bool, h_ms: anytype, g_ms: anytype, e: anytype, gpa: Allocator) ![]Out {
+fn calculateRsptEnergies(comptime T: type, comptime Out: type, order: usize, nel: usize, nsp: usize, gen: bool, h_ms: anytype, g_ms: anytype, e: anytype, gpa: Allocator) ![]Out {
     var excitations = try gpa.alloc(u32, @min(order, @min(nel, nsp - nel)));
     defer gpa.free(excitations);
 
@@ -413,31 +412,18 @@ fn calculateMpGradient(comptime T: type, grads: []Matrix(T), order: usize, hfres
 
     const nocc = occupiedCount(generalized, hfres.ints.sys.nel);
 
-    var deriv_ws: ?FittingDerivativeWorkspace(T) = null;
-
-    if (hfres.ints.B) |B| {
-        deriv_ws = try FittingDerivativeWorkspace(T).init(hfres.ints.J.?, B.shape, gpa);
-    }
-
-    defer if (deriv_ws) |*w| w.deinit(gpa);
+    var dints = try DerivativeIntegrals(T).init(hfres.ints, gpa);
+    defer dints.deinit(gpa);
 
     for (0..3 * hfres.ints.sys.atoms.len) |coord| {
         const C_d = DualMatrix(T).fromMatrices(hfres.C_mo, hfres.dC_mo.?.slice(coord).asMatrix());
 
         const e_d = DualVector(T).fromVectors(hfres.e_mo, hfres.de_mo.?.row(coord));
 
-        const H_d = DualMatrix(T).fromMatrices(hfres.ints.H.?, hfres.ints.dH.?.slice(coord).asMatrix());
-
         const mo = .{ C_d, e_d, nocc, generalized };
 
-        if (deriv_ws) |*w| {
-            try storeCorrelationDerivatives(T, grads, coord, order, .{ H_d, try w.evaluateCoord(hfres.ints, coord, gpa) }, mo, gpa);
-        }
-
-        if (deriv_ws == null) {
-            const g_d = DualTensor(T, 4).fromTensors(hfres.ints.g.?, hfres.ints.dg.?.slice(coord));
-
-            try storeCorrelationDerivatives(T, grads, coord, order, .{ H_d, g_d }, mo, gpa);
+        switch (try dints.coulomb(coord, gpa)) {
+            inline else => |g_d| try storeCorrelationDerivatives(T, grads, coord, order, .{ dints.hamiltonian(coord), g_d }, mo, gpa),
         }
     }
 }

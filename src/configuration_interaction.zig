@@ -5,10 +5,10 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const CasSpace = @import("casscf_orbital.zig").CasSpace;
+const CphfSolver = @import("orbital_response.zig").CphfSolver;
 const CubeWrite = @import("cube.zig").CubeWrite;
 const DualMatrix = @import("dual.zig").DualMatrix;
-const DualTensor = @import("dual.zig").DualTensor;
-const FittingDerivativeWorkspace = @import("density_fitting.zig").FittingDerivativeWorkspace;
+const DualCoulomb = @import("analytic_gradient.zig").DualCoulomb;
 const FrequencyOptions = @import("frequency_analysis.zig").Options;
 const GradientOptions = @import("nuclear_derivative.zig").GradientOptions(true);
 const HessianOptions = @import("nuclear_derivative.zig").HessianOptions(true);
@@ -19,6 +19,7 @@ const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(GradientOptions);
 const PrintOptions = @import("determinant.zig").PrintOptions;
+const ResponseOptions = @import("hartree_fock.zig").ResponseOptions;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 const Tensor = @import("tensor.zig").Tensor;
 const Vector = @import("tensor.zig").Vector;
@@ -31,6 +32,10 @@ const applySpinPenalty = @import("slater_condon.zig").applySpinPenalty;
 const b2ms = @import("integral_transform.zig").b2ms;
 const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegrals;
 const buildHamiltonianMatrix = @import("slater_condon.zig").buildHamiltonianMatrix;
+const buildOrbitalLagrangian = @import("analytic_gradient.zig").buildOrbitalLagrangian;
+const buildSpinOrbitalRdm = @import("reduced_density_matrix.zig").buildSpinOrbitalRdm;
+const calculateAnalyticGradient = @import("analytic_gradient.zig").calculateAnalyticGradient;
+const ensureDerivativeIntegrals = @import("molecular_integrals.zig").ensureDerivativeIntegrals;
 const gemm = @import("linear_algebra.zig").gemm;
 const generateDeterminants = @import("electronic_structure.zig").generateDeterminants;
 const initMatrices = @import("tensor.zig").initMatrices;
@@ -112,6 +117,35 @@ fn CiSolution(comptime T: type) type {
     return struct { Vector(T), Matrix(T) };
 }
 
+/// Dual Slater-Condon contraction of CI eigenvectors with the dual spin-orbital integrals of one coordinate for the gradient engine.
+fn CiContraction(comptime T: type) type {
+    return struct {
+        dets: []const []const usize,
+
+        C_ci: Matrix(T),
+
+        states: []const u32,
+
+        generalized: bool,
+
+        /// Adds sum_mn (2 - d_mn) c_m c_n dH_mn of every state from the dual coefficients C_d and the dual AO integrals of coord.
+        pub fn accumulate(self: @This(), grads: []Matrix(T), coord: usize, C_d: DualMatrix(T), H_d: DualMatrix(T), two_d: DualCoulomb(T), gpa: Allocator) !void {
+            switch (two_d) {
+                inline else => |g_d| {
+                    var h_ms_d, var g_ms_d = try transformInts(T, .{ C_d, self.generalized }, H_d, g_d, gpa);
+
+                    defer {
+                        h_ms_d.deinit(gpa);
+                        g_ms_d.deinit(gpa);
+                    }
+
+                    accumulateCiGradient(T, grads, coord, self.C_ci, self.states, self.dets, h_ms_d.der, g_ms_d.der);
+                },
+            }
+        }
+    };
+}
+
 /// Evaluates Hamiltonian matrix elements in the determinant basis and diagonalizes to get CI state energies.
 pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, dets: anytype, VN: T, gen: bool, sp: ?f64, s2: f64, gpa: Allocator) !CiSolution(T) {
     var sw = if (io) |out| Stopwatch.init(out, true) else null;
@@ -137,7 +171,7 @@ pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, det
 }
 
 /// Computes CAS-CI energies and coefficients from MO integrals restricted to the leading nocc core and active orbitals.
-pub fn computeCasCi(comptime T: type, dets: anytype, h_mo: Matrix(T), two_e: anytype, VN: T, sp: ?f64, s2: f64, nocc: usize, gpa: Allocator) !CiSolution(T) {
+pub fn diagonalizeCasHamiltonian(comptime T: type, dets: anytype, h_mo: Matrix(T), two_e: anytype, VN: T, sp: ?f64, s2: f64, nocc: usize, gpa: Allocator) !CiSolution(T) {
     const nsp = 2 * nocc;
 
     var h_ms = try Matrix(T).initZero(nsp, nsp, gpa);
@@ -160,14 +194,14 @@ pub fn diagonalizeHamiltonian(comptime T: type, dets: anytype, h_ms: Matrix(T), 
     var H_ci = try buildHamiltonianMatrix(T, dets, h_ms, g_ms, gpa);
     defer H_ci.deinit(gpa);
 
-    const pen = penalty orelse return try solveEigenvalueProblem(T, H_ci, VN, gpa);
+    const pen = penalty orelse return try diagonalizeCiMatrix(T, H_ci, VN, gpa);
 
     var H_pen = try H_ci.clone(gpa);
     defer H_pen.deinit(gpa);
 
     applySpinPenalty(T, &H_pen, dets, pen, s2);
 
-    var E, var C_ci = try solveEigenvalueProblem(T, H_pen, VN, gpa);
+    var E, var C_ci = try diagonalizeCiMatrix(T, H_pen, VN, gpa);
 
     errdefer E.deinit(gpa);
 
@@ -245,8 +279,12 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     const io_ci = if (log) io else null;
 
+    const analytic_grad = if (opt.gradient) |g| g == .analytic else false;
+
+    if (analytic_grad) try ensureDerivativeIntegrals(T, &hfres.ints, opt.nthreads, gpa);
+
     if (opt.aux_basis) |aux| {
-        try buildFittingIntegrals(T, &hfres.ints, aux, if (opt.gradient) |g| g == .analytic else false, opt.nthreads, gpa);
+        try buildFittingIntegrals(T, &hfres.ints, aux, analytic_grad, opt.nthreads, gpa);
     }
 
     var E, var C_ci = try computeCi(T, io_ci, hfres.C_mo, hfres.ints, dets.items, nrep, generalized, penalty, s2_target, gpa);
@@ -295,7 +333,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         .analytic => |a| {
             const states = a.states orelse &[_]u32{0};
 
-            grad = try calculateCiGradient(T, hfres, C_ci, dets.items, states, gpa);
+            grad = try calculateCiGradient(T, io, hfres, opt, .{ C_ci, dets.items }, states, log, gpa);
         },
         .numeric => {},
     };
@@ -313,7 +351,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 }
 
 /// Diagonalizes the CI Hamiltonian matrix to yield state energies and coefficients.
-pub fn solveEigenvalueProblem(comptime T: type, H_ci: Matrix(T), VN: T, gpa: Allocator) !CiSolution(T) {
+pub fn diagonalizeCiMatrix(comptime T: type, H_ci: Matrix(T), VN: T, gpa: Allocator) !CiSolution(T) {
     var E = try Vector(T).init(H_ci.shape[0], gpa);
     errdefer E.deinit(gpa);
 
@@ -329,52 +367,57 @@ pub fn solveEigenvalueProblem(comptime T: type, H_ci: Matrix(T), VN: T, gpa: All
     return .{ E, C_ci };
 }
 
-/// Computes analytic nuclear gradients of CI state energies from two-electron integrals or fitting tensors.
-fn calculateCiGradient(comptime T: type, hfres: HartreeFockResult(T), C_ci: Matrix(T), dets: []const []const usize, states: []const u32, gpa: Allocator) ![]Matrix(T) {
-    const generalized = hfres.isGeneralized();
+/// Computes analytic CI state gradients with the shared engine, using HF Z-vectors for excitation spaces and CPHF orbitals for CAS spaces.
+fn calculateCiGradient(comptime T: type, io: std.Io, hfres: HartreeFockResult(T), opt: Options, ci: anytype, states: []const u32, log: bool, gpa: Allocator) ![]Matrix(T) {
+    const C_ci, const dets = ci;
 
-    const grads = try initMatrices(T, states.len, hfres.ints.sys.atoms.len, 3, gpa);
-    errdefer freeMatrices(T, grads, gpa);
+    const method: CiContraction(T) = .{ .C_ci = C_ci, .dets = dets, .states = states, .generalized = hfres.isGeneralized() };
 
-    var grad_nuc = try hfres.ints.sys.nuclearRepulsionGradient(gpa);
-    defer grad_nuc.deinit(gpa);
+    if (opt.space == .cas) return calculateAnalyticGradient(T, hfres.ints, hfres.C_mo, .{ .cphf = hfres.dC_mo.? }, method, states.len, gpa);
 
-    for (grads) |g| @memcpy(g.data, grad_nuc.data);
+    var solver = try CphfSolver(T).init(hfres, opt.hartree_fock.response orelse ResponseOptions{}, gpa);
+    defer solver.deinit(gpa);
 
-    var deriv_ws: ?FittingDerivativeWorkspace(T) = null;
+    const Z = try initMatrices(T, states.len, hfres.C_mo.nrow(), hfres.C_mo.nrow(), gpa);
+    defer freeMatrices(T, Z, gpa);
 
-    if (hfres.ints.B) |B| {
-        deriv_ws = try FittingDerivativeWorkspace(T).init(hfres.ints.J.?, B.shape, gpa);
+    try solveZVectors(T, io, Z, &solver, ci, states, log, gpa);
+
+    return calculateAnalyticGradient(T, hfres.ints, hfres.C_mo, .{ .z_vector = .{ .solver = &solver, .Z = Z } }, method, states.len, gpa);
+}
+
+/// Solves the HF Z-vector equation M Z = -L of every requested state from the orbital Lagrangian of its spin-orbital RDMs.
+fn solveZVectors(comptime T: type, io: std.Io, Z: []Matrix(T), solver: *CphfSolver(T), ci: anytype, states: []const u32, log: bool, gpa: Allocator) !void {
+    const hfres, const C_ci, const dets = .{ solver.hfres, ci[0], ci[1] };
+
+    const mo, const H = .{ .{ hfres.C_mo, hfres.isGeneralized() }, hfres.ints.H.? };
+
+    var h_ms, var g_ms = if (hfres.ints.B) |B| try transformInts(T, mo, H, B, gpa) else try transformInts(T, mo, H, hfres.ints.g.?, gpa);
+
+    defer {
+        h_ms.deinit(gpa);
+        g_ms.deinit(gpa);
     }
 
-    defer if (deriv_ws) |*w| w.deinit(gpa);
+    var L = try Matrix(T).init(hfres.C_mo.nrow(), hfres.C_mo.nrow(), gpa);
+    defer L.deinit(gpa);
 
-    for (0..3 * hfres.ints.sys.atoms.len) |coord| {
-        const C_d = DualMatrix(T).fromMatrices(hfres.C_mo, hfres.dC_mo.?.slice(coord).asMatrix());
-
-        const H_d = DualMatrix(T).fromMatrices(hfres.ints.H.?, hfres.ints.dH.?.slice(coord).asMatrix());
-
-        var h_ms_d: DualMatrix(T), var g_ms_d: DualTensor(T, 4) = .{ undefined, undefined };
-
-        if (deriv_ws) |*w| {
-            const B_d = try w.evaluateCoord(hfres.ints, coord, gpa);
-
-            h_ms_d, g_ms_d = try transformInts(T, .{ C_d, generalized }, H_d, B_d, gpa);
-        }
-
-        if (deriv_ws == null) {
-            const g_d = DualTensor(T, 4).fromTensors(hfres.ints.g.?, hfres.ints.dg.?.slice(coord));
-
-            h_ms_d, g_ms_d = try transformInts(T, .{ C_d, generalized }, H_d, g_d, gpa);
-        }
+    for (states, Z) |s, *z| {
+        var gamma, var Gamma = try buildSpinOrbitalRdm(T, dets, C_ci, s, h_ms.nrow(), gpa);
 
         defer {
-            h_ms_d.deinit(gpa);
-            g_ms_d.deinit(gpa);
+            gamma.deinit(gpa);
+            Gamma.deinit(gpa);
         }
 
-        accumulateCiGradient(T, grads, coord, C_ci, states, dets, h_ms_d.der, g_ms_d.der);
-    }
+        try buildOrbitalLagrangian(T, &L, h_ms, g_ms, .{ gamma, Gamma }, solver.nocc, gpa);
 
-    return grads;
+        if (log) {
+            try printf(io, "\nSOLVING Z-VECTOR FOR STATE {d}\n", .{s});
+
+            try printf(io, "{s:4} {s:9} {s:9} {s:9}\n", .{ "ITER", "RMS(DZ)", "RMS(DP)", "TIME" });
+        }
+
+        try solver.solveZVector(z, L, io, log, gpa);
+    }
 }

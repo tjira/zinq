@@ -281,14 +281,14 @@ pub const Parser = struct {
         \\
     ;
 
-    /// Initializes the parser by mapping the raw argument space $\mathcal{P}$ to a parsed action.
+    /// Initializes the parser by classifying the command line arguments into input files, help, or a subcommand.
     pub fn init(args: []const []const u8, allocator: Allocator) !@This() {
         const action = try parse(args, allocator);
 
         return .{ .action = action };
     }
 
-    /// Directs the parsed argument action into the corresponding state space execution path.
+    /// Runs the parsed action: the input files, the help message, or the selected subcommand.
     pub fn dispatch(self: *@This(), io: std.Io, gpa: Allocator, arena: Allocator) !void {
         switch (self.action) {
             .files => |files| try runFiles(io, gpa, arena, files),
@@ -310,7 +310,7 @@ pub const Parser = struct {
         }
     }
 
-    /// Projects symmetric matrix parameters into eigenvalue and eigenvector solution states.
+    /// Runs the eig subcommand, diagonalizing a symmetric matrix from a file and writing its eigenvalues and eigenvectors.
     pub fn runEig(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
         const allowed_options = &.{
             "-e",
@@ -425,7 +425,7 @@ pub const Parser = struct {
         defer result.deinit(gpa);
     }
 
-    /// Iteratively simulates physical systems described by the parsed json files.
+    /// Runs every JSON input file in the given order.
     pub fn runFiles(io: std.Io, gpa: Allocator, arena: Allocator, files: []const []const u8) !void {
         for (files) |e| try main.run(f64, io, e, gpa, arena);
     }
@@ -461,7 +461,7 @@ pub const Parser = struct {
         defer result.deinit(gpa);
     }
 
-    /// Projects CLI subcommand parameters into Hartree-Fock electronic states.
+    /// Runs the hf subcommand, performing a Hartree-Fock calculation configured from command line options.
     pub fn runHartreeFock(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
         const allowed_options = &.{
             "-a",
@@ -502,7 +502,7 @@ pub const Parser = struct {
         defer result.deinit(gpa);
     }
 
-    /// Outputs the configuration option spectrum to guide simulation setup.
+    /// Prints the given help message.
     pub fn runHelp(io: std.Io, message: []const u8) !void {
         try printf(io, "{s}", .{message});
     }
@@ -592,7 +592,7 @@ pub const Parser = struct {
         defer result.deinit(gpa);
     }
 
-    /// Evaluates molecular orbital integrals and nuclear derivatives from parsed CLI options.
+    /// Runs the molint subcommand, computing atomic orbital integrals and their nuclear derivatives from command line options.
     pub fn runMolint(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
         const allowed_options = &.{
             "-a",
@@ -652,7 +652,7 @@ pub const Parser = struct {
         defer result.deinit(gpa);
     }
 
-    /// Projects Hartree-Fock reference states into perturbed Møller-Plesset correlation spaces.
+    /// Runs the mp subcommand, performing a Møller-Plesset calculation on a Hartree-Fock reference from command line options.
     pub fn runMollerPlesset(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
         const allowed_options = &.{
             "-a",
@@ -781,7 +781,7 @@ pub const Parser = struct {
         }
     }
 
-    /// Enforces specific subcommand constraints on physical parameter evaluation.
+    /// Dispatches a parsed subcommand to the function that runs it.
     pub fn runSubcommand(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
         switch (sub.name) {
             .eig => try runEig(io, gpa, arena, sub),
@@ -805,7 +805,7 @@ pub const Parser = struct {
         return true;
     }
 
-    /// Verifies if an argument token represents a numeric coordinate value in parameter space.
+    /// Returns true if an argument token starts like a signed integer or decimal number.
     fn isNumber(s: []const u8) bool {
         if (s.len == 0) return false;
 
@@ -824,7 +824,7 @@ pub const Parser = struct {
         return false;
     }
 
-    /// Projects the raw command line token sequence into distinct execution pathways.
+    /// Classifies the command line into input files (input.json by default), a help request, or a subcommand with its arguments.
     fn parse(args: []const []const u8, allocator: Allocator) !Action {
         if (args.len <= 1) {
             const default_files = try allocator.alloc([]const u8, 1);
@@ -856,7 +856,7 @@ pub const Parser = struct {
         return .{ .files = try files.toOwnedSlice(allocator) };
     }
 
-    /// Maps trajectories and options from raw token streams to allowed options in space $\mathcal{P}$.
+    /// Splits subcommand arguments into positional values, options with values, and flags, rejecting any not in the allowed lists.
     fn parseArgs(io: std.Io, args: []const []const u8, allocator: Allocator, comptime options_allowed: []const []const u8, comptime flags_allowed: []const []const u8) !ParsedArgs {
         var positional, var options = .{ ArrayList([]const u8).empty, StringHashMap([]const u8).init(allocator) };
 

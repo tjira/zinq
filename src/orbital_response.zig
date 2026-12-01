@@ -1,4 +1,4 @@
-//! Solves the Coupled-Perturbed Hartree-Fock equations to obtain the first-order orbital response to perturbations.
+//! Solves the Coupled-Perturbed Hartree-Fock equations for orbital responses and the Hartree-Fock Z-vector equations for gradients.
 
 const std = @import("std");
 
@@ -9,22 +9,226 @@ const HartreeFockResult = @import("hartree_fock.zig").Result;
 const Matrix = @import("tensor.zig").Matrix;
 const FittingDerivativeWorkspace = @import("density_fitting.zig").FittingDerivativeWorkspace;
 const RiFlags = @import("density_fitting.zig").RiFlags;
+const ResponseOptions = @import("hartree_fock.zig").ResponseOptions;
 const RiWorkspace = @import("density_fitting.zig").RiWorkspace;
 const Tensor = @import("tensor.zig").Tensor;
 const Vector = @import("tensor.zig").Vector;
 
-const ao2mo_1e_scratch = @import("integral_transform.zig").ao2mo_1e_scratch;
+const ao2mo1eScratch = @import("integral_transform.zig").ao2mo1eScratch;
 const contractFockDerivative = @import("two_electron_contraction.zig").contractFockDerivative;
 const contractResponseHessian = @import("two_electron_contraction.zig").contractResponseHessian;
 const formatElapsed = @import("read_write.zig").formatElapsed;
 const hfExchangeFactor = @import("hartree_fock.zig").hfExchangeFactor;
-const mo2ao_1e = @import("integral_transform.zig").mo2ao_1e;
+const rotateCoefficients = @import("integral_transform.zig").rotateCoefficients;
 const occupationNumber = @import("hartree_fock.zig").occupationNumber;
 const occupiedCount = @import("hartree_fock.zig").occupiedCount;
 const printf = @import("read_write.zig").printf;
 
 /// Orbital energy gap below which orbital pairs are treated as degenerate and their rotation fixed by orthonormality alone.
 const DEGENERACY_THRESHOLD = 1e-6;
+
+/// Iterative Hartree-Fock response solver for M U = b with M_ai,bj = (e_a - e_i) d_ab d_ij + (A + B)_ai,bj, shared by CPHF and Z-vector.
+pub fn CphfSolver(comptime T: type) type {
+    return struct {
+        hfres: HartreeFockResult(T),
+
+        opt: ResponseOptions,
+
+        ws: CphfWorkspace(T),
+
+        ri_ws: ?RiWorkspace(T),
+
+        nocc: usize,
+
+        exch_factor: T,
+        dens_factor: T,
+
+        deriv_ws: ?FittingDerivativeWorkspace(T),
+
+        /// Prepares the response workspaces, using four-center integrals when present and the reference fitting tensor otherwise.
+        pub fn init(hfres: HartreeFockResult(T), opt: ResponseOptions, gpa: Allocator) !@This() {
+            const generalized, const C = .{ hfres.isGeneralized(), hfres.C_mo };
+
+            _ = hfres.ints.dS orelse return error.MissingIntegrals;
+            _ = hfres.ints.dH orelse return error.MissingIntegrals;
+
+            const four_center = hfres.ints.g != null;
+
+            if (four_center and hfres.ints.dg == null) return error.MissingIntegrals;
+
+            if (!four_center and hfres.ints.B == null) return error.MissingIntegrals;
+
+            const nocc, const nbf = .{ occupiedCount(generalized, hfres.ints.sys.nel), C.shape[0] };
+
+            var ws = try CphfWorkspace(T).init(nbf, gpa);
+            errdefer ws.deinit(gpa);
+
+            var ri_ws: ?RiWorkspace(T) = null;
+            errdefer if (ri_ws) |*w| w.deinit(gpa);
+
+            var deriv_ws: ?FittingDerivativeWorkspace(T) = null;
+            errdefer if (deriv_ws) |*w| w.deinit(gpa);
+
+            if (!four_center) {
+                const B, const J = .{ hfres.ints.B.?, hfres.ints.J orelse return error.MissingIntegrals };
+
+                _ = hfres.ints.dI orelse return error.MissingIntegrals;
+                _ = hfres.ints.dJ orelse return error.MissingIntegrals;
+                _ = hfres.ints.I orelse return error.MissingIntegrals;
+
+                deriv_ws = try FittingDerivativeWorkspace(T).init(J, B.shape, gpa);
+
+                const flags: RiFlags = .{ .exchange = true, .generalized = generalized, .response = true };
+
+                ri_ws = try RiWorkspace(T).init(hfres.ints.sys.nbf, J.nrow(), nocc, flags, gpa);
+
+                ri_ws.?.updateExchange(B, C);
+            }
+
+            return .{
+                .hfres = hfres,
+                .opt = opt,
+                .ws = ws,
+                .ri_ws = ri_ws,
+                .deriv_ws = deriv_ws,
+                .nocc = nocc,
+                .exch_factor = hfExchangeFactor(T, generalized),
+                .dens_factor = occupationNumber(T, generalized),
+            };
+        }
+
+        /// Frees the response workspaces.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            if (self.deriv_ws) |*w| w.deinit(gpa);
+
+            if (self.ri_ws) |*w| w.deinit(gpa);
+
+            self.ws.deinit(gpa);
+        }
+
+        /// Builds the MO derivative Fock matrix F^x and overlap derivative S^x of coordinate c, reusing a precomputed dB if given.
+        pub fn buildPerturbation(self: *@This(), c: usize, dB_ao: ?Tensor(T, 3), gpa: Allocator) !void {
+            const ints, const C, const P, const ws = .{ self.hfres.ints, self.hfres.C_mo, self.hfres.P_ao, &self.ws };
+
+            @memcpy(ws.F_x.data, ints.dH.?.slice(c).data);
+
+            if (self.ri_ws) |*w| {
+                const dB = dB_ao orelse blk: {
+                    _ = try self.deriv_ws.?.evaluateCoord(ints, c, gpa);
+
+                    break :blk self.deriv_ws.?.dB_ao;
+                };
+
+                w.contractFockDerivative(&ws.F_x, ints.B.?, dB, P, C);
+            }
+
+            if (self.ri_ws == null) contractFockDerivative(T, &ws.F_x, ints.dg.?, c, P, self.exch_factor);
+
+            ws.F_x.symmetrize();
+
+            ao2mo1eScratch(T, &ws.F_x_mo, ws.F_x, C, &ws.half);
+
+            ao2mo1eScratch(T, &ws.S_x_mo, ints.dS.?.slice(c).asMatrix(), C, &ws.half);
+        }
+
+        /// Iterates U_ai = (e_i S_ai - F_ai - V_ai[U]) / (e_a - e_i) with DIIS until U and the response density converge.
+        pub fn iterate(self: *@This(), io: std.Io, log: bool, gpa: Allocator) !void {
+            const ws, const e, const nbf = .{ &self.ws, self.hfres.e_mo, self.ws.U_x.nrow() };
+
+            var diis_acc: ?Diis(T) = if (self.opt.diis) |d| if (d > 0) Diis(T).init(d) else null else null;
+            defer if (diis_acc) |*d| d.deinit(gpa);
+
+            ws.P_x.zero();
+
+            for (0..self.opt.iterations) |i| {
+                var timer = std.Io.Timestamp.now(io, .real);
+
+                if (diis_acc != null) @memcpy(ws.U_p.data, ws.U_x.data);
+
+                const rms_dp = try self.applyResponse();
+
+                const rms_du = updateOrbitalRotations(T, &ws.U_x, ws.F_x_mo, ws.V_x_mo, ws.S_x_mo, e, self.nocc);
+
+                if (diis_acc) |*d| {
+                    for (0..nbf) |p| for (0..nbf) |q| {
+                        ws.E_diis.ptr(p, q).* = ws.U_x.at(p, q) - ws.U_p.at(p, q);
+                    };
+
+                    try d.update(&ws.U_x, ws.E_diis, false, gpa);
+
+                    for (0..self.nocc) |k| for (self.nocc..nbf) |a| {
+                        ws.U_x.ptr(k, a).* = -ws.S_x_mo.at(k, a) - ws.U_x.at(a, k);
+                    };
+                }
+
+                if (log) {
+                    var time_buf: [32]u8 = undefined;
+
+                    const time_str = formatElapsed(&time_buf, timer.untilNow(io, .real));
+
+                    const diis_tag = if (diis_acc) |d| (if (d.err_hist.items.len >= 2) "DIIS" else "") else "";
+
+                    try printf(io, "{d:4} {e:9.3} {e:9.3} {s:9} {s}\n", .{ i + 1, rms_du, rms_dp, time_str, diis_tag });
+                }
+
+                if (rms_du < self.opt.threshold and rms_dp < self.opt.threshold) break;
+            } else return error.CphfDidNotConverge;
+        }
+
+        /// Solves the Z-vector equation M Z = -L for the orbital Lagrangian L_ai, storing Z_ai in the virtual-occupied block.
+        pub fn solveZVector(self: *@This(), Z: *Matrix(T), L: Matrix(T), io: std.Io, log: bool, gpa: Allocator) !void {
+            const ws = &self.ws;
+
+            @memcpy(ws.F_x_mo.data, L.data);
+
+            ws.S_x_mo.zero();
+
+            initOrbitalRotations(T, &ws.U_x, ws.F_x_mo, ws.S_x_mo, self.hfres.e_mo, self.nocc);
+
+            try self.iterate(io, log, gpa);
+
+            @memcpy(Z.data, ws.U_x.data);
+        }
+
+        /// Evaluates the CPHF residual R_ai = F_ai + V_ai[-S/2] - (e_a + e_i) S_ai / 2 of coordinate c at the unrelaxed orbital connection.
+        pub fn unrelaxedResidual(self: *@This(), R: *Matrix(T), c: usize, dB_ao: ?Tensor(T, 3), gpa: Allocator) !void {
+            const ws, const e, const nbf = .{ &self.ws, self.hfres.e_mo, self.ws.U_x.nrow() };
+
+            try self.buildPerturbation(c, dB_ao, gpa);
+
+            for (ws.U_x.data, ws.S_x_mo.data) |*u, s| u.* = -0.5 * s;
+
+            _ = try self.applyResponse();
+
+            R.zero();
+
+            for (self.nocc..nbf) |a| for (0..self.nocc) |i| {
+                R.ptr(a, i).* = ws.F_x_mo.at(a, i) + ws.V_x_mo.at(a, i) - 0.5 * (e.at(a) + e.at(i)) * ws.S_x_mo.at(a, i);
+            };
+        }
+
+        /// Contracts the response density of the occupied columns of C U into the MO response potential V[U], returning the density change.
+        fn applyResponse(self: *@This()) !T {
+            const ints, const C, const ws = .{ self.hfres.ints, self.hfres.C_mo, &self.ws };
+
+            try rotateCoefficients(T, &ws.dC_x, ws.U_x, C);
+
+            const rms_dp = computeResponseDensity(T, &ws.P_x, ws.dC_x, C, self.nocc, self.dens_factor);
+
+            ws.V_x.zero();
+
+            if (self.ri_ws) |*w| w.contractResponseHessian(&ws.V_x, ints.B.?, ws.P_x, ws.dC_x);
+
+            if (self.ri_ws == null) contractResponseHessian(T, &ws.V_x, ints.g.?, ws.P_x, self.exch_factor);
+
+            ws.V_x.symmetrize();
+
+            ao2mo1eScratch(T, &ws.V_x_mo, ws.V_x, C, &ws.half);
+
+            return rms_dp;
+        }
+    };
+}
 
 /// Scratch memory buffers for storing perturbed density, potential, and orbital rotation matrices during CPHF iterations.
 fn CphfWorkspace(comptime T: type) type {
@@ -41,6 +245,8 @@ fn CphfWorkspace(comptime T: type) type {
 
         dC_x: Matrix(T),
         half: Matrix(T),
+
+        E_diis: Matrix(T),
 
         /// Allocates every square scratch matrix required for CPHF orbital response calculations.
         pub fn init(nbf: usize, gpa: Allocator) !@This() {
@@ -69,7 +275,7 @@ fn CphfWorkspace(comptime T: type) type {
 }
 
 /// Computes the first-order derivative of molecular orbital coefficients and energies using CPHF.
-pub fn orbitalResponse(comptime T: type, io: std.Io, hfres: HartreeFockResult(T), opt: anytype, log: bool, gpa: Allocator) !struct { Tensor(T, 3), Matrix(T) } {
+pub fn orbitalResponse(comptime T: type, io: std.Io, hfres: HartreeFockResult(T), opt: ResponseOptions, log: bool, gpa: Allocator) !struct { Tensor(T, 3), Matrix(T) } {
     const nbf = hfres.C_mo.shape[0];
 
     var dC = try Tensor(T, 3).initZero(.{ 3 * hfres.ints.sys.atoms.len, nbf, nbf }, gpa);
@@ -84,54 +290,11 @@ pub fn orbitalResponse(comptime T: type, io: std.Io, hfres: HartreeFockResult(T)
 }
 
 /// Solves the Coupled-Perturbed Hartree-Fock equations to obtain the first-order orbital response to perturbations.
-pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T), hfres: HartreeFockResult(T), opt: anytype, log: bool, gpa: Allocator) !void {
-    const generalized = hfres.isGeneralized();
+pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T), hfres: HartreeFockResult(T), opt: ResponseOptions, log: bool, gpa: Allocator) !void {
+    var solver = try CphfSolver(T).init(hfres, opt, gpa);
+    defer solver.deinit(gpa);
 
-    const dS = hfres.ints.dS orelse return error.MissingIntegrals;
-    const dH = hfres.ints.dH orelse return error.MissingIntegrals;
-
-    if (hfres.ints.B == null and (hfres.ints.g == null or hfres.ints.dg == null)) {
-        return error.MissingIntegrals;
-    }
-
-    const C, const P, const e = .{ hfres.C_mo, hfres.P_ao, hfres.e_mo };
-
-    const nocc, const nbf = .{ occupiedCount(generalized, hfres.ints.sys.nel), C.shape[0] };
-
-    const exch_factor, const dens_factor = .{ hfExchangeFactor(T, generalized), occupationNumber(T, generalized) };
-
-    var ws = try CphfWorkspace(T).init(nbf, gpa);
-    defer ws.deinit(gpa);
-
-    var e_diis = try Matrix(T).init(nbf, nbf, gpa);
-    defer e_diis.deinit(gpa);
-
-    var ri_ws: ?RiWorkspace(T) = null;
-    defer if (ri_ws) |*w| w.deinit(gpa);
-
-    var deriv_ws: ?FittingDerivativeWorkspace(T) = null;
-    defer if (deriv_ws) |*w| w.deinit(gpa);
-
-    if (hfres.ints.B) |B| {
-        const J = hfres.ints.J orelse return error.MissingIntegrals;
-
-        _ = hfres.ints.dI orelse return error.MissingIntegrals;
-        _ = hfres.ints.dJ orelse return error.MissingIntegrals;
-
-        _ = hfres.ints.I orelse return error.MissingIntegrals;
-
-        deriv_ws = try FittingDerivativeWorkspace(T).init(J, B.shape, gpa);
-
-        const flags: RiFlags = .{
-            .exchange = true,
-            .generalized = generalized,
-            .response = true,
-        };
-
-        ri_ws = try RiWorkspace(T).init(hfres.ints.sys.nbf, J.nrow(), nocc, flags, gpa);
-
-        ri_ws.?.updateExchange(B, C);
-    }
+    const ws, const e = .{ &solver.ws, hfres.e_mo };
 
     for (0..3 * hfres.ints.sys.atoms.len) |c| {
         if (log) {
@@ -140,88 +303,13 @@ pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T)
             try printf(io, "{s:4} {s:9} {s:9} {s:9}\n", .{ "ITER", "RMS(DU)", "RMS(DP)", "TIME" });
         }
 
-        var diis_acc: ?Diis(T) = if (opt.diis) |d| if (d > 0) Diis(T).init(d) else null else null;
-        defer if (diis_acc) |*d| d.deinit(gpa);
+        try solver.buildPerturbation(c, null, gpa);
 
-        @memcpy(ws.F_x.data, dH.slice(c).data);
+        initOrbitalRotations(T, &ws.U_x, ws.F_x_mo, ws.S_x_mo, e, solver.nocc);
 
-        if (hfres.ints.B) |B| {
-            _ = try deriv_ws.?.evaluateCoord(hfres.ints, c, gpa);
+        try solver.iterate(io, log, gpa);
 
-            ri_ws.?.contractFockDerivative(&ws.F_x, B, deriv_ws.?.dB_ao, P, C);
-        }
-
-        if (hfres.ints.dg) |dg| {
-            contractFockDerivative(T, &ws.F_x, dg, c, P, exch_factor);
-        }
-
-        ws.F_x.symmetrize();
-
-        ao2mo_1e_scratch(T, &ws.F_x_mo, ws.F_x, C, &ws.half);
-
-        ao2mo_1e_scratch(T, &ws.S_x_mo, dS.slice(c).asMatrix(), C, &ws.half);
-
-        initOrbitalRotations(T, &ws.U_x, ws.F_x_mo, ws.S_x_mo, e, nocc);
-
-        ws.P_x.zero();
-
-        for (0..opt.iterations) |i| {
-            var timer = std.Io.Timestamp.now(io, .real);
-
-            if (diis_acc != null) @memcpy(ws.U_p.data, ws.U_x.data);
-
-            try mo2ao_1e(T, &ws.dC_x, ws.U_x, C);
-
-            const rms_dp = computeResponseDensity(T, &ws.P_x, ws.dC_x, C, nocc, dens_factor);
-
-            ws.V_x.zero();
-
-            if (hfres.ints.B) |B| {
-                ri_ws.?.contractResponseHessian(&ws.V_x, B, ws.P_x, ws.dC_x);
-            }
-
-            if (hfres.ints.g) |g| {
-                contractResponseHessian(T, &ws.V_x, g, ws.P_x, exch_factor);
-            }
-
-            ws.V_x.symmetrize();
-
-            ao2mo_1e_scratch(T, &ws.V_x_mo, ws.V_x, C, &ws.half);
-
-            const rms_du = updateOrbitalRotations(T, &ws.U_x, ws.F_x_mo, ws.V_x_mo, ws.S_x_mo, e, nocc);
-
-            if (diis_acc) |*d| {
-                for (0..nbf) |p| for (0..nbf) |q| {
-                    e_diis.ptr(p, q).* = ws.U_x.at(p, q) - ws.U_p.at(p, q);
-                };
-
-                try d.update(&ws.U_x, e_diis, false, gpa);
-
-                for (0..nocc) |k| for (nocc..nbf) |a| {
-                    ws.U_x.ptr(k, a).* = -ws.S_x_mo.at(k, a) - ws.U_x.at(a, k);
-                };
-            }
-
-            const elapsed = timer.untilNow(io, .real);
-
-            if (log) {
-                const fmt = "{d:4} {e:9.3} {e:9.3} {s:9} {s}\n";
-
-                var time_buf: [32]u8 = undefined;
-
-                const time_str = formatElapsed(&time_buf, elapsed);
-
-                const diis_tag = if (diis_acc) |d| (if (d.err_hist.items.len >= 2) "DIIS" else "") else "";
-
-                try printf(io, fmt, .{ i + 1, rms_du, rms_dp, time_str, diis_tag });
-            }
-
-            if (rms_du < opt.threshold and rms_dp < opt.threshold) {
-                break;
-            }
-        } else return error.CphfDidNotConverge;
-
-        try finalizeCoordinateResponse(T, dC, de, &ws, c, C, e);
+        try finalizeCoordinateResponse(T, dC, de, ws, c, hfres.C_mo, e);
     }
 }
 
@@ -312,7 +400,7 @@ fn finalizeCoordinateResponse(comptime T: type, dC: *Tensor(T, 3), de: *Matrix(T
         ws.U_x.ptr(p, q).* = if (@abs(delta_e) > DEGENERACY_THRESHOLD) (f + v - e.at(q) * s) / delta_e else -0.5 * s;
     };
 
-    try mo2ao_1e(T, &ws.dC_x, ws.U_x, C);
+    try rotateCoefficients(T, &ws.dC_x, ws.U_x, C);
 
     for (0..nbf) |mu| for (0..nbf) |p| {
         dC.ptr(.{ c, mu, p }).* = ws.dC_x.at(mu, p);

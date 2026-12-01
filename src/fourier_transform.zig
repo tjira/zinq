@@ -217,12 +217,12 @@ fn initComplexTensor(comptime T: type, comptime N: usize, io: std.Io, source: Te
 
             return A;
         },
-        .random => |rand_opt| return try randomComplexTensor(T, N, io, rand_opt, complex, gpa),
+        .random => |rand_opt| return try sampleComplexTensor(T, N, io, rand_opt, complex, gpa),
     }
 }
 
 /// Samples random complex tensor values from Gaussian or uniform distributions across shape bounds.
-fn randomComplexTensor(comptime T: type, comptime N: usize, io: std.Io, opt: RandomOptions, complex: bool, gpa: Allocator) !Tensor(Complex(primType(T)), N) {
+fn sampleComplexTensor(comptime T: type, comptime N: usize, io: std.Io, opt: RandomOptions, complex: bool, gpa: Allocator) !Tensor(Complex(primType(T)), N) {
     if (opt.shape.len != N) return error.InvalidRank;
 
     for (opt.shape) |dim| if (!std.math.isPowerOfTwo(dim)) return error.InvalidDimension;

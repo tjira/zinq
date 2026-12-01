@@ -136,7 +136,7 @@ pub fn Ensemble(comptime T: type) type {
         }
 
         /// Samples initial positions and momenta from a Wigner-like Gaussian distribution or reference geometry.
-        pub fn setGaussian(self: *@This(), ic: anytype, default_pos: ?[]const T) void {
+        pub fn sampleGaussian(self: *@This(), ic: anytype, default_pos: ?[]const T) void {
             var rng = seededPrng(ic.seed);
 
             for (0..self.s.length()) |i| {

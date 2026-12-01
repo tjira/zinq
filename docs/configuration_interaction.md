@@ -149,3 +149,13 @@ $$
 $$
 
 where the derivative matrix elements $\partial H_{mn}/\partial X$ arise from the nuclear coordinate derivatives of the core Hamiltonian $\mathbf{H}$, molecular orbital coefficients $\mathbf{C}$, and fitting tensor $\mathbf{B}$. Using forward-mode automatic differentiation, the unperturbed quantities and their geometric derivatives are packaged into first-order dual numbers as $\tilde{\mathbf{H}}=\mathbf{H}+\frac{\partial\mathbf{H}}{\partial X}\epsilon$, $\tilde{\mathbf{C}}=\mathbf{C}+\frac{\partial\mathbf{C}}{\partial X}\epsilon$, and $\tilde{\mathbf{B}}=\mathbf{B}+\frac{\partial\mathbf{B}}{\partial X}\epsilon$. Transforming the dual core Hamiltonian and three-center fitting tensor into the molecular spin-orbital basis automatically yields the dual determinant Hamiltonian matrix elements $\tilde{H}_{mn}=H_{mn}+\frac{\partial H_{mn}}{\partial X}\epsilon$, enabling exact nuclear gradients for ground and excited states without computing four-center integral derivatives.
+
+### 9. Z-Vector Orbital Relaxation for Excitation-Level Determinant Spaces
+
+The orbital derivative $\frac{\partial\mathbf{C}}{\partial X}$ entering the dual coefficients depends on how the determinant space is chosen. For a complete active space on Hartree–Fock orbitals, the energy depends on core–active and active–virtual rotations, so the fully relaxed Coupled-Perturbed Hartree–Fock derivatives are used for every coordinate. For determinant spaces built from excitation levels relative to the Hartree–Fock reference, the energy is invariant to occupied–occupied and virtual–virtual rotations, so the dual coefficients use only the unrelaxed connection $\frac{\partial\mathbf{C}}{\partial X}=-\frac{1}{2}\mathbf{C}\mathbf{S}^X$, and the occupied–virtual orbital relaxation is added through the Z-vector method as
+
+$$
+\frac{dE_k}{dX}=\frac{\partial V_{\text{nuc}}}{\partial X}+\left[\mathbf{c}_k^T\tilde{\mathbf{H}}\mathbf{c}_k\right]_\epsilon+\sum_{ai}Z_{ai}^{(k)}R_{ai}^X
+$$
+
+where $\mathbf{Z}^{(k)}$ solves the Hartree–Fock response equation $\mathbf{M}\mathbf{Z}^{(k)}=-\mathbf{L}^{(k)}$ once per state, $\mathbf{L}^{(k)}$ is the orbital Lagrangian assembled from the spin-orbital one- and two-particle reduced density matrices of $\mathbf{c}_k$, and $\mathbf{R}^X$ is the CPHF residual evaluated at the unrelaxed connection. The construction applies to restricted and generalized Hartree–Fock references with four-center or density-fitted integrals and is detailed in the analytic gradient documentation.

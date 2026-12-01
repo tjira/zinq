@@ -191,7 +191,7 @@ const CubeIsovalueRange& CubeField::getIsovalueRange() {
 }
 
 /// Parses a single- or multi-MO Gaussian cube file by streaming, converting Bohr coordinates to Angstroms.
-CubeData CubeData::Load(const std::string& filepath) {
+CubeData CubeData::load(const std::string& filepath) {
     BufferedCubeStream stream(filepath);
 
     if (!stream.isOpen()) {

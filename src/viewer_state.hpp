@@ -339,12 +339,12 @@ struct ViewerState {
 
     /// Loads a Gaussian cube file, initializing geometry if empty or overlaying onto the active structure.
     bool loadCube(const std::string& cube_path) {
-        CubeData loaded = CubeData::Load(cube_path);
+        CubeData loaded = CubeData::load(cube_path);
 
         if (loaded.empty()) return false;
 
         if (trajectory.empty()) {
-            trajectory = Trajectory::FromGeometry(std::move(loaded.geometry), bond_tolerance, bond_radius, bond_style);
+            trajectory = Trajectory::fromGeometry(std::move(loaded.geometry), bond_tolerance, bond_radius, bond_style);
 
             resetViewportForTrajectory(cube_path);
         }
@@ -406,7 +406,7 @@ struct ViewerState {
 
     /// Loads a new molecular trajectory from disk, recenters the viewport, and clears previous orbital grids.
     bool loadTrajectory(const std::string& new_path) {
-        Trajectory new_traj = Trajectory::Load(new_path, bond_tolerance, bond_radius, bond_style);
+        Trajectory new_traj = Trajectory::load(new_path, bond_tolerance, bond_radius, bond_style);
 
         if (new_traj.empty()) {
             std::cerr << "NO MOLECULAR COORDINATES FOUND IN '" << new_path << "' STRUCTURE FILE" << std::endl;

@@ -27,14 +27,14 @@ pub fn Expression(comptime T: type) type {
         }
 
         /// Evaluates the zeroth derivative (value) of the function for the given variables and time.
-        pub fn evaluate_d0(self: @This(), vars: []const T, time: T) T {
+        pub fn evaluateValue(self: @This(), vars: []const T, time: T) T {
             std.debug.assert(vars.len == self.ndim());
 
             return exprtk.exprtk_evaluate_d0(self.ptr, vars.ptr, time);
         }
 
         /// Evaluates the first derivative with respect to variable idx (or time when idx equals ndim) by ExprTk numerical differentiation.
-        pub fn evaluate_d1(self: @This(), vars: []const T, time: T, idx: usize) T {
+        pub fn evaluateDerivative(self: @This(), vars: []const T, time: T, idx: usize) T {
             std.debug.assert(vars.len == self.ndim());
 
             return exprtk.exprtk_evaluate_d1(self.ptr, vars.ptr, time, idx);

@@ -1,4 +1,4 @@
-//! Constructs active-space one- and two-particle reduced density matrices from configuration coefficients.
+//! Constructs active-space and spin-orbital one- and two-particle reduced density matrices from configuration coefficients.
 
 const std = @import("std");
 
@@ -71,6 +71,40 @@ pub fn buildStateAveragedActRdm(comptime T: type, dets: anytype, C_ci: Matrix(T)
     }
 
     return .{ D_act, d_act };
+}
+
+/// Builds symmetrized spin-orbital RDMs gamma + gamma^T and Gamma_pqrs + Gamma_qpsr + Gamma_rqps + Gamma_qrsp of CI state s.
+pub fn buildSpinOrbitalRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), s: usize, nsp: usize, gpa: Allocator) !struct { Matrix(T), Tensor(T, 4) } {
+    var gamma = try Matrix(T).initZero(nsp, nsp, gpa);
+    errdefer gamma.deinit(gpa);
+
+    var Gamma = try Tensor(T, 4).initZero(.{ nsp, nsp, nsp, nsp }, gpa);
+    errdefer Gamma.deinit(gpa);
+
+    for (0..dets.len) |m| for (m..dets.len) |n| {
+        const w = @as(T, if (m == n) 1 else 2) * C_ci.at(m, s) * C_ci.at(n, s);
+
+        if (@abs(w) < 1e-15) continue;
+
+        const diff = findDeterminantDifferences(dets[m], dets[n]) orelse continue;
+
+        const sA = signOfExcitations(dets[m], diff.a[0..diff.len]);
+        const sB = signOfExcitations(dets[n], diff.b[0..diff.len]);
+
+        const wp = w * @as(T, @floatFromInt(sA * sB));
+
+        switch (diff.len) {
+            0 => accumulateSpinRdmDiagonal(T, &gamma, &Gamma, dets[m], w),
+            1 => accumulateSpinRdmSingle(T, &gamma, &Gamma, dets[m], diff.a[0], diff.b[0], wp),
+            2 => {
+                addFoldedElement(T, &Gamma, .{ diff.a[0], diff.a[1], diff.b[0], diff.b[1] }, 0 + wp);
+                addFoldedElement(T, &Gamma, .{ diff.a[0], diff.a[1], diff.b[1], diff.b[0] }, 0 - wp);
+            },
+            else => {},
+        }
+    };
+
+    return .{ gamma, Gamma };
 }
 
 /// Accumulates diagonal 1-RDM and 2-RDM contributions between identical configurations.
@@ -169,4 +203,37 @@ fn accumulateRdmSingle(comptime T: type, D_act: *Matrix(T), d_act: *Tensor(T, 4)
             }
         }
     }
+}
+
+/// Adds weight w to the symmetrized density elements read by the diagonal Slater-Condon rule of det.
+fn accumulateSpinRdmDiagonal(comptime T: type, gamma: *Matrix(T), Gamma: *Tensor(T, 4), det: []const usize, w: T) void {
+    for (det, 0..) |p, i| {
+        gamma.ptr(p, p).* += 2 * w;
+
+        for (det[i + 1 ..]) |q| {
+            addFoldedElement(T, Gamma, .{ p, q, p, q }, 0 + w);
+            addFoldedElement(T, Gamma, .{ p, q, q, p }, 0 - w);
+        }
+    }
+}
+
+/// Adds weight w to the symmetrized density elements read by the single-excitation Slater-Condon rule p <- q over the orbitals of det.
+fn accumulateSpinRdmSingle(comptime T: type, gamma: *Matrix(T), Gamma: *Tensor(T, 4), det: []const usize, p: usize, q: usize, w: T) void {
+    gamma.ptr(p, q).* += w;
+    gamma.ptr(q, p).* += w;
+
+    for (det) |k| if (k != p) {
+        addFoldedElement(T, Gamma, .{ p, k, q, k }, 0 + w);
+        addFoldedElement(T, Gamma, .{ p, k, k, q }, 0 - w);
+    };
+}
+
+/// Adds w at (a,b,c,d), (b,a,d,c), (c,b,a,d), and (d,a,b,c), folding the 2-RDM by the permutational symmetry of real <pq|rs>.
+fn addFoldedElement(comptime T: type, Gamma: *Tensor(T, 4), idx: [4]usize, w: T) void {
+    const a, const b, const c, const d = idx;
+
+    Gamma.ptr(.{ a, b, c, d }).* += w;
+    Gamma.ptr(.{ b, a, d, c }).* += w;
+    Gamma.ptr(.{ c, b, a, d }).* += w;
+    Gamma.ptr(.{ d, a, b, c }).* += w;
 }

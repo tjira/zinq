@@ -273,9 +273,13 @@ fn computeHfReference(comptime T: type, io: std.Io, opt: anytype, sys: *Molecula
     if (opt.gradient) |g| if (g == .analytic) {
         if (comptime getMethodKind(@TypeOf(opt)) == .moller_plesset) hf_opt.gradient = .{ .analytic = .{} };
 
-        if (comptime getMethodKind(@TypeOf(opt)) != .casscf) {
-            if (hf_opt.response == null) hf_opt.response = .{};
-        }
+        const needs_cphf = switch (comptime getMethodKind(@TypeOf(opt))) {
+            .casscf => false,
+            .configuration_interaction => opt.space == .cas,
+            else => true,
+        };
+
+        if (needs_cphf and hf_opt.response == null) hf_opt.response = .{};
     };
 
     const hfres = try runFromSystem(T, io, hf_opt, sys, Pg, null, log, gpa);

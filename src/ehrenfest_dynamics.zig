@@ -47,11 +47,11 @@ pub fn Ehrenfest(comptime T: type) type {
             if (self.prop.coupling != null) {
                 self.prop.update(W, U);
 
-                try self.prop.stepAdia(ensemble, grad_V, is_td, dt);
+                try self.prop.stepAdiabatic(ensemble, grad_V, is_td, dt);
             }
 
             if (self.prop.coupling == null) {
-                try self.prop.stepDia(V, dt);
+                try self.prop.stepDiabatic(V, dt);
             }
         }
 

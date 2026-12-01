@@ -16,7 +16,7 @@ const foldSpinDensity = @import("spin_analysis.zig").foldSpinDensity;
 const gemm = @import("linear_algebra.zig").gemm;
 const gemv = @import("linear_algebra.zig").gemv;
 const geru = @import("linear_algebra.zig").geru;
-const spectralMatrix = @import("linear_algebra.zig").spectralMatrix;
+const assembleMatrixFunction = @import("linear_algebra.zig").assembleMatrixFunction;
 const syevd = @import("linear_algebra.zig").syevd;
 const truncatedInvSqrt = @import("linear_algebra.zig").truncatedInvSqrt;
 
@@ -59,7 +59,7 @@ pub fn MetricDecomposition(comptime T: type) type {
 
             try syevd(T, &W, &U, J);
 
-            try spectralMatrix(T, &J_inv_half, U, W, truncatedInvSqrt(T), metricCutoff(T, W), gpa);
+            try assembleMatrixFunction(T, &J_inv_half, U, W, truncatedInvSqrt(T), metricCutoff(T, W), gpa);
 
             return .{ .J_inv_half = J_inv_half, .U = U, .W = W };
         }
@@ -270,7 +270,7 @@ pub fn RiWorkspace(comptime T: type) type {
             defer if (local_inv) |*it| it.deinit(gpa);
 
             const J_inv_half = ints.J_inv_half orelse blk: {
-                local_inv = try invertMetric(T, ints.J.?, gpa);
+                local_inv = try inverseSqrtMetric(T, ints.J.?, gpa);
 
                 break :blk local_inv.?;
             };
@@ -410,7 +410,7 @@ pub fn ensureFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []cons
     if ((req.three_center or need_fit) and ints.I == null) ints.I = try ints.sys.coulomb3c(aux_basis, nthreads, gpa);
 
     if (need_fit) {
-        if (ints.J_inv_half == null) ints.J_inv_half = try invertMetric(T, ints.J.?, gpa);
+        if (ints.J_inv_half == null) ints.J_inv_half = try inverseSqrtMetric(T, ints.J.?, gpa);
 
         ints.B = try Tensor(T, 3).initZero(ints.I.?.shape, gpa);
 
@@ -482,8 +482,8 @@ pub fn evaluateMetricDeriv(comptime T: type, dJ_inv_half: *Matrix(T), dJ: Matrix
     gemm(T, dJ_inv_half, tmp2, U, 1, 0, false, true);
 }
 
-/// Inverts the auxiliary Coulomb metric matrix and evaluates its symmetric inverse square root via diagonalization.
-pub fn invertMetric(comptime T: type, J: Matrix(T), gpa: Allocator) !Matrix(T) {
+/// Returns the symmetric inverse square root J^{-1/2} of the auxiliary Coulomb metric evaluated by diagonalization.
+pub fn inverseSqrtMetric(comptime T: type, J: Matrix(T), gpa: Allocator) !Matrix(T) {
     var decomp = try MetricDecomposition(T).init(J, gpa);
 
     defer {

@@ -134,15 +134,15 @@ pub fn ElectronicPropagator(comptime T: type) type {
         }
 
         /// Evaluates time-derivative nonadiabatic couplings for a single trajectory.
-        pub fn calcCoupling(self: *@This(), traj: usize, grad_V_row: []const T, p: []const T, m: []const T, dt: T) !void {
+        pub fn computeCoupling(self: *@This(), traj: usize, grad_V_row: []const T, p: []const T, m: []const T, dt: T) !void {
             const row_sigma = self.sigmatdc.rowSlice(traj);
             const row_u_new = self.uhist[1].rowSlice(traj);
             const row_u_old = self.uhist[0].rowSlice(traj);
 
             switch (self.coupling.?) {
-                .hst => hammesSchifferTully(T, row_sigma, row_u_new, row_u_old, dt),
-                .nacv => nacvCoupling(T, row_sigma, grad_V_row, p, m),
-                .npi => try normPreservingInterpolation(T, row_sigma, row_u_new, row_u_old, dt, self.npi_work.?),
+                .hst => hstCouplings(T, row_sigma, row_u_new, row_u_old, dt),
+                .nacv => nacvCouplings(T, row_sigma, grad_V_row, p, m),
+                .npi => try npiCouplings(T, row_sigma, row_u_new, row_u_old, dt, self.npi_work.?),
             }
         }
 
@@ -156,47 +156,47 @@ pub fn ElectronicPropagator(comptime T: type) type {
         }
 
         /// Evaluates time-derivative nonadiabatic couplings for all trajectories.
-        pub fn calcCouplings(self: *@This(), ensemble: *Ensemble(T), grad_V: Matrix(T), dt: T) !void {
+        pub fn computeCouplings(self: *@This(), ensemble: *Ensemble(T), grad_V: Matrix(T), dt: T) !void {
             if (!self.hasHistory()) return;
 
             for (0..ensemble.s.length()) |i| {
-                try self.calcCoupling(i, grad_V.rowSlice(i), ensemble.p.rowSlice(i), ensemble.m, dt);
+                try self.computeCoupling(i, grad_V.rowSlice(i), ensemble.p.rowSlice(i), ensemble.m, dt);
             }
         }
 
         /// Integrates electronic coefficients for a single trajectory in the adiabatic basis.
-        pub fn stepTrajectoryAdia(self: *@This(), traj: usize, is_td: bool, dt: T) !void {
+        pub fn stepTrajectoryAdiabatic(self: *@This(), traj: usize, is_td: bool, dt: T) !void {
             const int_ctx = .{ .ham = self.ham.rowSlice(traj), .is_td = is_td, .sigma = self.sigmatdc.rowSlice(traj) };
 
-            self.itg.step(self.coefics.rowSlice(traj), dt, int_ctx, coefDerAdia);
+            self.itg.step(self.coefics.rowSlice(traj), dt, int_ctx, coefficientDerivativeAdiabatic);
 
             try checkNorm(T, self.coefics.rowSlice(traj), self.norm_toler);
         }
 
         /// Integrates electronic coefficients for a single trajectory in the diabatic basis.
-        pub fn stepTrajectoryDia(self: *@This(), traj: usize, dt: T) !void {
+        pub fn stepTrajectoryDiabatic(self: *@This(), traj: usize, dt: T) !void {
             const int_ctx = .{ .ham = self.ham.rowSlice(traj) };
 
-            self.itg.step(self.coefics.rowSlice(traj), dt, int_ctx, coefDerDia);
+            self.itg.step(self.coefics.rowSlice(traj), dt, int_ctx, coefficientDerivativeDiabatic);
 
             try checkNorm(T, self.coefics.rowSlice(traj), self.norm_toler);
         }
 
         /// Integrates electronic coefficients in the adiabatic basis using time-derivative couplings.
-        pub fn stepAdia(self: *@This(), ensemble: *Ensemble(T), grad_V: Matrix(T), is_td: bool, dt: T) !void {
+        pub fn stepAdiabatic(self: *@This(), ensemble: *Ensemble(T), grad_V: Matrix(T), is_td: bool, dt: T) !void {
             if (!self.hasHistory()) return;
 
-            try self.calcCouplings(ensemble, grad_V, dt);
+            try self.computeCouplings(ensemble, grad_V, dt);
 
             const subdt = dt / @as(T, @floatFromInt(self.nosteps));
 
             for (0..ensemble.s.length()) |i| for (0..self.nosteps) |_| {
-                try self.stepTrajectoryAdia(i, is_td, subdt);
+                try self.stepTrajectoryAdiabatic(i, is_td, subdt);
             };
         }
 
         /// Integrates electronic coefficients in the diabatic basis using the diabatic potential matrix.
-        pub fn stepDia(self: *@This(), V: Matrix(T), dt: T) !void {
+        pub fn stepDiabatic(self: *@This(), V: Matrix(T), dt: T) !void {
             for (0..V.nrow()) |i| for (0..V.ncol()) |j| {
                 self.ham.ptr(i, j).* = V.at(i, j);
             };
@@ -204,7 +204,7 @@ pub fn ElectronicPropagator(comptime T: type) type {
             const subdt = dt / @as(T, @floatFromInt(self.nosteps));
 
             for (0..self.coefics.nrow()) |i| for (0..self.nosteps) |_| {
-                try self.stepTrajectoryDia(i, subdt);
+                try self.stepTrajectoryDiabatic(i, subdt);
             };
         }
 
@@ -241,7 +241,7 @@ pub fn checkNorm(comptime T: type, coefs: []const Complex(T), tol: ?T) !void {
 }
 
 /// Evaluates adiabatic electronic coefficient time-derivatives including nonadiabatic couplings.
-pub fn coefDerAdia(ctx: anytype, y: anytype, dy: anytype) void {
+pub fn coefficientDerivativeAdiabatic(ctx: anytype, y: anytype, dy: anytype) void {
     const e_ref = if (ctx.is_td) 0 else ctx.ham[0];
 
     const T = @TypeOf(y[0].re);
@@ -260,7 +260,7 @@ pub fn coefDerAdia(ctx: anytype, y: anytype, dy: anytype) void {
 }
 
 /// Evaluates diabatic electronic coefficient time-derivatives from diabatic Hamiltonian matrix elements.
-pub fn coefDerDia(ctx: anytype, y: anytype, dy: anytype) void {
+pub fn coefficientDerivativeDiabatic(ctx: anytype, y: anytype, dy: anytype) void {
     const nstate = std.math.sqrt(ctx.ham.len);
 
     const T = @TypeOf(y[0].re);
@@ -279,7 +279,7 @@ pub fn coefDerDia(ctx: anytype, y: anytype, dy: anytype) void {
 }
 
 /// Computes time-derivative couplings via Hammes-Schiffer-Tully wave function overlap approximation.
-pub fn hammesSchifferTully(comptime T: type, sigma: []T, U_new: []const T, U_old: []const T, dt: T) void {
+pub fn hstCouplings(comptime T: type, sigma: []T, U_new: []const T, U_old: []const T, dt: T) void {
     const nstate = std.math.sqrt(sigma.len);
 
     for (0..nstate) |i| for (0..nstate) |j| {
@@ -302,7 +302,7 @@ pub fn hammesSchifferTully(comptime T: type, sigma: []T, U_new: []const T, U_old
 }
 
 /// Computes time-derivative nonadiabatic couplings from nonadiabatic coupling vectors and nuclear velocities.
-pub fn nacvCoupling(comptime T: type, sigma: []T, grad_V: []const T, p: []const T, m: []const T) void {
+pub fn nacvCouplings(comptime T: type, sigma: []T, grad_V: []const T, p: []const T, m: []const T) void {
     const nstate = std.math.sqrt(sigma.len);
 
     for (0..nstate) |i| for (0..nstate) |j| {
@@ -330,7 +330,7 @@ pub fn npiWorkspaceSize(nstate: usize) usize {
 }
 
 /// Computes time-derivative couplings via norm-preserving interpolation using the overlap matrix logarithm.
-pub fn normPreservingInterpolation(comptime T: type, sigma: []T, U_new: []const T, U_old: []const T, dt: T, work: []T) !void {
+pub fn npiCouplings(comptime T: type, sigma: []T, U_new: []const T, U_old: []const T, dt: T, work: []T) !void {
     const nstate = std.math.sqrt(sigma.len);
 
     if (nstate == 1) {

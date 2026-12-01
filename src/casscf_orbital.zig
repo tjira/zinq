@@ -9,9 +9,9 @@ const Tensor = @import("tensor.zig").Tensor;
 const FittingDeriv = @import("density_fitting.zig").FittingDeriv;
 const Vector = @import("tensor.zig").Vector;
 
-const ao2mo_1e = @import("integral_transform.zig").ao2mo_1e;
-const ao2mo_2e = @import("integral_transform.zig").ao2mo_2e;
-const ao2mo_3c = @import("integral_transform.zig").ao2mo_3c;
+const ao2mo1e = @import("integral_transform.zig").ao2mo1e;
+const ao2mo2e = @import("integral_transform.zig").ao2mo2e;
+const ao2mo3c = @import("integral_transform.zig").ao2mo3c;
 const copyBlock = @import("tensor.zig").copyBlock;
 const gemm = @import("linear_algebra.zig").gemm;
 const getrf = @import("linear_algebra.zig").getrf;
@@ -86,7 +86,7 @@ pub fn TwoElectron(comptime T: type) type {
                 var B_mo = try Tensor(T, 3).initZero(.{ nmo, nmo, B.shape[2] }, gpa);
                 errdefer B_mo.deinit(gpa);
 
-                try ao2mo_3c(T, &B_mo, B, C, gpa);
+                try ao2mo3c(T, &B_mo, B, C, gpa);
 
                 return .{ .ri = B_mo };
             }
@@ -94,7 +94,7 @@ pub fn TwoElectron(comptime T: type) type {
             var g_mo = try Tensor(T, 4).init(.{ nmo, nmo, nmo, nmo }, gpa);
             errdefer g_mo.deinit(gpa);
 
-            try ao2mo_2e(T, &g_mo, ints.g.?, C, gpa);
+            try ao2mo2e(T, &g_mo, ints.g.?, C, gpa);
 
             return .{ .full = g_mo };
         }
@@ -494,7 +494,7 @@ pub fn canonicalizeOrbitals(comptime T: type, C: *Matrix(T), ints: anytype, spac
     var h_mo = try Matrix(T).init(nmo, nmo, gpa);
     defer h_mo.deinit(gpa);
 
-    try ao2mo_1e(T, &h_mo, ints.H.?, C.*, gpa);
+    try ao2mo1e(T, &h_mo, ints.H.?, C.*, gpa);
 
     var F_core = try Matrix(T).init(nmo, nmo, gpa);
     defer F_core.deinit(gpa);

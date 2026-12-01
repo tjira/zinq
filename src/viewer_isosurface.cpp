@@ -17,7 +17,7 @@ struct ReciprocalBasis {
     bool left_handed = false;
 
     /// Constructs reciprocal basis vectors from the cube voxel step vectors.
-    static ReciprocalBasis FromCube(const CubeData& cube) {
+    static ReciprocalBasis fromCube(const CubeData& cube) {
         vec3 cyz = cross(cube.step_y, cube.step_z);
         vec3 czx = cross(cube.step_z, cube.step_x);
         vec3 cxy = cross(cube.step_x, cube.step_y);
@@ -438,7 +438,7 @@ void buildIsosurfaceMeshes(const CubeData& cube, int field_idx, float isovalue, 
 
     if (cube.empty() || field_idx < 0 || field_idx >= static_cast<int>(cube.fields.size()) || isovalue <= 0.0f) return;
 
-    IsosurfaceContext ctx = { cube, field_idx, ReciprocalBasis::FromCube(cube), isovalue };
+    IsosurfaceContext ctx = { cube, field_idx, ReciprocalBasis::fromCube(cube), isovalue };
 
     LobeBuilder pos_lobe(cube.ny, cube.nz), neg_lobe(cube.ny, cube.nz);
 

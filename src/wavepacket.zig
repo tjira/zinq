@@ -118,8 +118,8 @@ pub fn Hamiltonian(comptime T: type) type {
             if (self.K) |*K| K.deinit(gpa);
         }
 
-        /// Returns the kinetic energy expectation value at grid index i.
-        pub fn getK(self: @This(), grid: Grid(T), i: usize) T {
+        /// Returns the free-particle kinetic energy sum_j k_j^2 / 2 m_j at momentum grid point i, cached or evaluated on the fly.
+        pub fn kineticEnergyAt(self: @This(), grid: Grid(T), i: usize) T {
             if (self.K) |K| return K.at(i);
 
             return kineticAt(grid, self.mass, i);
@@ -148,7 +148,7 @@ pub fn Hamiltonian(comptime T: type) type {
 
             self.gridCoordinates(r_coords, grid, i);
 
-            try pot.eval(T, buffer, r_coords, t);
+            try pot.evaluate(T, buffer, r_coords, t);
 
             self.addEffectivePotential(buffer, grid, pot.nstate(), i);
 
@@ -162,7 +162,7 @@ pub fn Hamiltonian(comptime T: type) type {
             var U_prev = if (pot.isTd() and t > 0) try self.U.?.clone(gpa) else null;
             defer if (U_prev) |*u| u.deinit(gpa);
 
-            if (grid.r != null and !self.cylindric) try pot.evalBatch(T, &self.V.?, grid.r.?, t);
+            if (grid.r != null and !self.cylindric) try pot.evaluateBatch(T, &self.V.?, grid.r.?, t);
 
             if (grid.r == null or self.cylindric) {
                 const r_coords = try gpa.alloc(T, grid.ncol());
@@ -171,7 +171,7 @@ pub fn Hamiltonian(comptime T: type) type {
                 for (0..grid.nrow()) |i| {
                     self.gridCoordinates(r_coords, grid, i);
 
-                    try pot.eval(T, self.V.?.rowSlice(i), r_coords, t);
+                    try pot.evaluate(T, self.V.?.rowSlice(i), r_coords, t);
                 }
             }
 
@@ -304,7 +304,7 @@ pub fn Wavefunction(comptime T: type) type {
             var value: T = 0;
 
             for (0..self.W.nrow()) |i| for (0..self.W.rowSlice(i).len) |j| {
-                value += self.W.rowSlice(i)[j].squaredMagnitude() * ham.getK(grid, j);
+                value += self.W.rowSlice(i)[j].squaredMagnitude() * ham.kineticEnergyAt(grid, j);
             };
 
             return value * grid.dk - langer;
@@ -399,14 +399,14 @@ pub fn Wavefunction(comptime T: type) type {
         }
 
         /// Computes adiabatic populations of electronic states.
-        pub fn popAdia(self: @This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, gpa: Allocator) !Vector(T) {
+        pub fn popAdiabatic(self: @This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, gpa: Allocator) !Vector(T) {
             var value = try Vector(T).initZero(self.W.nrow(), gpa);
             errdefer value.deinit(gpa);
 
             for (0..self.W.ncol()) |j| {
                 _, const u, _ = try ham.getTriple(grid, pot, t, j);
 
-                self.accumAdiabaticDensity(u, j, 1, value.data);
+                self.accumulateAdiabaticDensity(u, j, 1, value.data);
             }
 
             value.muls(grid.dr);
@@ -415,7 +415,7 @@ pub fn Wavefunction(comptime T: type) type {
         }
 
         /// Adds weight * |sum_k U_ki psi_k(r_j)|^2, the adiabatic state densities at grid point j, to the accumulator out.
-        pub fn accumAdiabaticDensity(self: @This(), u: []const T, j: usize, weight: T, out: []T) void {
+        pub fn accumulateAdiabaticDensity(self: @This(), u: []const T, j: usize, weight: T, out: []T) void {
             const nstate = self.W.nrow();
 
             for (0..nstate) |i| {
@@ -473,17 +473,17 @@ pub fn Wavefunction(comptime T: type) type {
         }
 
         /// Transforms the wavepacket from diabatic to adiabatic representation.
-        pub fn toAdia(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, gpa: Allocator) !void {
+        pub fn toAdiabatic(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, gpa: Allocator) !void {
             try self.rotateStates(ham, grid, pot, t, true, null, gpa);
         }
 
         /// Transforms the wavepacket from adiabatic to diabatic representation.
-        pub fn toDia(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, gpa: Allocator) !void {
+        pub fn toDiabatic(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, gpa: Allocator) !void {
             try self.rotateStates(ham, grid, pot, t, false, null, gpa);
         }
 
         /// Transforms an adiabatic wavepacket to diabatic states with eigenvector signs matched to grid point ref, a smooth local gauge.
-        pub fn toDiaAligned(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, ref: usize, gpa: Allocator) !void {
+        pub fn toDiabaticAligned(self: *@This(), ham: Hamiltonian(T), grid: Grid(T), pot: Potential(T), t: T, ref: usize, gpa: Allocator) !void {
             try self.rotateStates(ham, grid, pot, t, false, ref, gpa);
         }
 

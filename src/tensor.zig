@@ -171,7 +171,7 @@ pub fn Matrix(comptime T: type) type {
         pub const fill = C.fill;
 
         /// Returns the maximum absolute value of the elements.
-        pub const max = C.max;
+        pub const maxAbs = C.maxAbs;
 
         /// Multiplies all elements by a scalar in-place.
         pub const muls = C.muls;
@@ -524,7 +524,7 @@ fn Common(comptime Self: type, comptime T: type) type {
         }
 
         /// Returns the maximum absolute value of the elements.
-        pub fn max(self: Self) T {
+        pub fn maxAbs(self: Self) T {
             var max_val: T = 0;
 
             for (self.data) |x| max_val = @max(max_val, @abs(x));

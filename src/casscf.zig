@@ -21,7 +21,7 @@ const Stopwatch = @import("read_write.zig").Stopwatch;
 const TwoElectron = @import("casscf_orbital.zig").TwoElectron;
 const Vector = @import("tensor.zig").Vector;
 
-const ao2mo_1e = @import("integral_transform.zig").ao2mo_1e;
+const ao2mo1e = @import("integral_transform.zig").ao2mo1e;
 const applyCayleyTransform = @import("casscf_orbital.zig").applyCayleyTransform;
 const buildCoreFock = @import("casscf_orbital.zig").buildCoreFock;
 const buildDiagonalFock = @import("casscf_orbital.zig").buildDiagonalFock;
@@ -31,7 +31,7 @@ const buildOrbitalRotationGenerator = @import("casscf_orbital.zig").buildOrbital
 const buildStateAveragedActRdm = @import("reduced_density_matrix.zig").buildStateAveragedActRdm;
 const calculateCasscfGradient = @import("casscf_gradient.zig").calculateCasscfGradient;
 const canonicalizeOrbitals = @import("casscf_orbital.zig").canonicalizeOrbitals;
-const computeCasCi = @import("configuration_interaction.zig").computeCasCi;
+const diagonalizeCasHamiltonian = @import("configuration_interaction.zig").diagonalizeCasHamiltonian;
 const computeOrbitalGradient = @import("casscf_orbital.zig").computeOrbitalGradient;
 const copyBlock = @import("tensor.zig").copyBlock;
 const ensureDerivativeIntegrals = @import("molecular_integrals.zig").ensureDerivativeIntegrals;
@@ -180,7 +180,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     const cas: CasState(T) = .{ .dets = dets.items, .weights = weights, .space = space };
 
-    var final_energies, var final_C_ci = try solveCasCi(T, hfres.ints, C, cas, opt, gpa);
+    var final_energies, var final_C_ci = try computeCasCiInOrbitals(T, hfres.ints, C, cas, opt, gpa);
 
     errdefer {
         final_energies.deinit(gpa);
@@ -254,7 +254,7 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
         var h_mo = try Matrix(T).init(nmo, nmo, gpa);
         defer h_mo.deinit(gpa);
 
-        try ao2mo_1e(T, &h_mo, ints.H.?, C.*, gpa);
+        try ao2mo1e(T, &h_mo, ints.H.?, C.*, gpa);
 
         var two_e = try TwoElectron(T).transform(ints, C.*, gpa);
         defer two_e.deinit(gpa);
@@ -262,7 +262,7 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
         const s2 = spinEigenvalue(opt.multiplicity);
 
         var all_E, var C_ci = switch (two_e) {
-            inline else => |t| try computeCasCi(T, dets, h_mo, t, nrep, opt.spin_penalty, s2, space.nocc(), gpa),
+            inline else => |t| try diagonalizeCasHamiltonian(T, dets, h_mo, t, nrep, opt.spin_penalty, s2, space.nocc(), gpa),
         };
 
         defer {
@@ -333,7 +333,7 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
 }
 
 /// Solves CAS-CI in the core and active orbitals of C using integrals transformed only to that subspace.
-fn solveCasCi(comptime T: type, ints: anytype, C: Matrix(T), cas: CasState(T), opt: Options, gpa: Allocator) !struct { Vector(T), Matrix(T) } {
+fn computeCasCiInOrbitals(comptime T: type, ints: anytype, C: Matrix(T), cas: CasState(T), opt: Options, gpa: Allocator) !struct { Vector(T), Matrix(T) } {
     const nocc = cas.space.nocc();
 
     var C_occ = try Matrix(T).init(C.nrow(), nocc, gpa);
@@ -344,7 +344,7 @@ fn solveCasCi(comptime T: type, ints: anytype, C: Matrix(T), cas: CasState(T), o
     var h_mo = try Matrix(T).init(nocc, nocc, gpa);
     defer h_mo.deinit(gpa);
 
-    try ao2mo_1e(T, &h_mo, ints.H.?, C_occ, gpa);
+    try ao2mo1e(T, &h_mo, ints.H.?, C_occ, gpa);
 
     var two_e = try TwoElectron(T).transform(ints, C_occ, gpa);
     defer two_e.deinit(gpa);
@@ -352,7 +352,7 @@ fn solveCasCi(comptime T: type, ints: anytype, C: Matrix(T), cas: CasState(T), o
     const VN, const s2 = .{ ints.sys.nrep(), spinEigenvalue(opt.multiplicity) };
 
     return switch (two_e) {
-        inline else => |t| try computeCasCi(T, cas.dets, h_mo, t, VN, opt.spin_penalty, s2, nocc, gpa),
+        inline else => |t| try diagonalizeCasHamiltonian(T, cas.dets, h_mo, t, VN, opt.spin_penalty, s2, nocc, gpa),
     };
 }
 

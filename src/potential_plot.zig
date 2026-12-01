@@ -77,7 +77,7 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
 
     try sw.lap("\nMATRIX ALLOCATION: ");
 
-    try pot.evalBatch(T, &U, grid.r.?, opt.time);
+    try pot.evaluateBatch(T, &U, grid.r.?, opt.time);
 
     try sw.lap("COMPUTE POTENTIAL: ");
 

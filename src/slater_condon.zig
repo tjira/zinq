@@ -9,7 +9,7 @@ const ScalarDual = @import("dual.zig").ScalarDual;
 const Tensor = @import("tensor.zig").Tensor;
 const Value = @import("value.zig").Value;
 
-const calculateDeterminantSpin = @import("determinant.zig").calculateDeterminantSpin;
+const determinantSpinSquared = @import("determinant.zig").determinantSpinSquared;
 const findDeterminantDifferences = @import("determinant.zig").findDeterminantDifferences;
 const isDualMatrix = @import("value.zig").isDualMatrix;
 const primType = @import("value.zig").primType;
@@ -21,7 +21,7 @@ pub fn applySpinPenalty(comptime T: type, H: *Matrix(T), dets: []const []const u
     const val_lambda = Value(T).fromFloat(lambda);
 
     for (0..dets.len) |i| {
-        const shift_diag = val_lambda.mul(Value(T).fromFloat(calculateDeterminantSpin(dets[i]) - s2_target));
+        const shift_diag = val_lambda.mul(Value(T).fromFloat(determinantSpinSquared(dets[i]) - s2_target));
 
         H.ptr(i, i).* = Value(T).init(H.at(i, i)).add(shift_diag).val;
 

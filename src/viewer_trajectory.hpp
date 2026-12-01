@@ -61,7 +61,7 @@ public:
     Geometry() = default;
 
     /// Parses natoms XYZ atom lines from a stream, returning an empty geometry if any line is missing or malformed.
-    static Geometry Load(std::istream& is, int natoms);
+    static Geometry load(std::istream& is, int natoms);
 
     /// Returns a constant reference to the collection of atoms in the geometry.
     const std::vector<Atom>& getAtoms() const { return atoms; }
@@ -147,10 +147,10 @@ public:
     Trajectory() = default;
 
     /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
-    static Trajectory Load(const std::string& filename, float tolerance = kDefaultBondTolerance, float bond_size = kDefaultBondRadius, BondStyle bond_style = kDefaultBondStyle);
+    static Trajectory load(const std::string& filename, float tolerance = kDefaultBondTolerance, float bond_size = kDefaultBondRadius, BondStyle bond_style = kDefaultBondStyle);
 
     /// Centers a single molecular geometry and wraps it into a single-frame trajectory with connectivity.
-    static Trajectory FromGeometry(Geometry geom, float tolerance, float bond_size, BondStyle bond_style);
+    static Trajectory fromGeometry(Geometry geom, float tolerance, float bond_size, BondStyle bond_style);
 
     /// Returns the world-space centering translation applied when the trajectory was loaded.
     const vec3& getCenterOffset() const { return center_offset; }

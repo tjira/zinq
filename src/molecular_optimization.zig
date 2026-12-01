@@ -231,7 +231,7 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
 
             const time_str = formatElapsed(&time_buf, timer.untilNow(io, .real));
 
-            try printf(io, "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9}\n", .{ i + 1, energy, rms_grad, grad.max(), time_str });
+            try printf(io, "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9}\n", .{ i + 1, energy, rms_grad, grad.maxAbs(), time_str });
         }
 
         if (stepper.reject(sys.coors, energy)) {

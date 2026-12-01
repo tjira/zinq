@@ -86,7 +86,7 @@ pub fn GradientBuffer(comptime T: type) type {
         }
 
         /// Sets accelerations from mean-field or single-state forces F = -sum_kl Re(c_k* c_l) <k|grad H|l>.
-        pub fn apply(self: *@This(), ensemble: *Ensemble(T), pot: Potential(T), coefs: ?*const Matrix(Complex(T))) void {
+        pub fn setAccelerations(self: *@This(), ensemble: *Ensemble(T), pot: Potential(T), coefs: ?*const Matrix(Complex(T))) void {
             const n = pot.nstate();
 
             for (0..ensemble.r.nrow()) |i| for (0..ensemble.r.ncol()) |j| {
@@ -128,7 +128,7 @@ pub fn GradientBuffer(comptime T: type) type {
                 },
 
                 inline else => {
-                    try pot.evalBatch(T, &self.V, r, time);
+                    try pot.evaluateBatch(T, &self.V, r, time);
 
                     if (self.adia) {
                         try syevdBatch(T, &self.W, &self.U, self.V);
@@ -136,13 +136,13 @@ pub fn GradientBuffer(comptime T: type) type {
                         alignEigenvectorPhases(T, &self.U, &self.U_prev, pot.nstate());
                     }
 
-                    try self.evalDualGradients(r, pot.*, time);
+                    try self.evaluateDualGradients(r, pot.*, time);
                 },
             }
         }
 
         /// Evaluates potential gradients across all coordinates using automatic differentiation.
-        fn evalDualGradients(self: *@This(), r: Matrix(T), pot: Potential(T), time: T) !void {
+        fn evaluateDualGradients(self: *@This(), r: Matrix(T), pot: Potential(T), time: T) !void {
             const nstate = pot.nstate();
 
             for (0..r.nrow()) |i| for (0..r.ncol()) |j| {
@@ -152,7 +152,7 @@ pub fn GradientBuffer(comptime T: type) type {
 
                 const v_row, const r_row = .{ self.V_dual.rowSlice(i), self.r_dual.rowSlice(i) };
 
-                try pot.eval(ScalarDual(T), v_row, r_row, ScalarDual(T).init(time, 0));
+                try pot.evaluate(ScalarDual(T), v_row, r_row, ScalarDual(T).init(time, 0));
 
                 if (self.adia) {
                     transformAdiabaticGradients(T, self, i, j, nstate);

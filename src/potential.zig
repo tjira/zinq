@@ -171,23 +171,23 @@ pub fn Potential(comptime T: type) type {
         }
 
         /// Evaluates the potential energy matrix elements at coordinates r and time t.
-        pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, t: U) !void {
+        pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, t: U) !void {
             std.debug.assert(V.len == self.nstate() * self.nstate());
 
             std.debug.assert(r.len == self.ndim());
 
             switch (self) {
-                inline else => |field| try field.eval(U, V, r, t),
+                inline else => |field| try field.evaluate(U, V, r, t),
             }
         }
 
         /// Evaluates the potential energy matrix elements for a batch of coordinate coordinates.
-        pub fn evalBatch(self: @This(), comptime U: type, V: *Matrix(U), r: Matrix(U), t: T) !void {
+        pub fn evaluateBatch(self: @This(), comptime U: type, V: *Matrix(U), r: Matrix(U), t: T) !void {
             const t_val = Value(U).fromFloat(t);
 
             switch (self) {
                 inline else => |field| {
-                    for (0..r.nrow()) |i| try field.eval(U, V.rowSlice(i), r.rowSlice(i), t_val.val);
+                    for (0..r.nrow()) |i| try field.evaluate(U, V.rowSlice(i), r.rowSlice(i), t_val.val);
                 },
             }
         }
@@ -264,24 +264,24 @@ fn AbInitio(comptime T: type) type {
         }
 
         /// Throws an error as direct potential evaluation without trajectory gradients is unsupported.
-        pub fn eval(_: @This(), comptime _: type, _: anytype, _: anytype, _: anytype) !void {
+        pub fn evaluate(_: @This(), comptime _: type, _: anytype, _: anytype, _: anytype) !void {
             std.log.err("DIRECT EVALUATION IS NOT SUPPORTED FOR AB INITIO POTENTIAL", .{});
 
             return error.InvalidInput;
         }
 
         /// Evaluates the electronic energy and Cartesian nuclear gradients at coordinates r.
-        pub fn evalGrad(self: *@This(), V: []T, grad_V: []T, r: []const T, active_state: ?usize, traj: usize, eval_nacv: bool) !void {
+        pub fn evaluateGradient(self: *@This(), V: []T, grad_V: []T, r: []const T, active_state: ?usize, traj: usize, eval_nacv: bool) !void {
             @memcpy(self.msys.coors, r);
 
             self.msys.updateCoords();
 
             switch (self.options) {
                 inline .casscf, .configuration_interaction => |opt| {
-                    try self.evalGradMulti(V, grad_V, opt, active_state, traj, eval_nacv);
+                    try self.evaluateGradientMulti(V, grad_V, opt, active_state, traj, eval_nacv);
                 },
 
-                inline .hartree_fock, .moller_plesset => |opt| try self.evalGradSingle(V, grad_V, opt, traj),
+                inline .hartree_fock, .moller_plesset => |opt| try self.evaluateGradientSingle(V, grad_V, opt, traj),
             }
         }
 
@@ -310,17 +310,17 @@ fn AbInitio(comptime T: type) type {
             for (0..r.nrow()) |i| {
                 const s = if (states) |st| st[i] else null;
 
-                try self.evalGrad(V.rowSlice(i), grad_V.rowSlice(i), r.rowSlice(i), s, i, true);
+                try self.evaluateGradient(V.rowSlice(i), grad_V.rowSlice(i), r.rowSlice(i), s, i, true);
             }
         }
 
         /// Updates potential value and gradient for a specific trajectory row and active electronic state.
         pub fn updateTrajectoryGradient(self: *@This(), V: *Matrix(T), grad_V: *Matrix(T), r: Matrix(T), i: usize, active_state: usize) !void {
-            try self.evalGrad(V.rowSlice(i), grad_V.rowSlice(i), r.rowSlice(i), active_state, i, false);
+            try self.evaluateGradient(V.rowSlice(i), grad_V.rowSlice(i), r.rowSlice(i), active_state, i, false);
         }
 
         /// Evaluates multi-state electronic energies, state nuclear gradients, and nonadiabatic couplings.
-        fn evalGradMulti(self: *@This(), V: []T, grad_V: []T, opt: anytype, active_state: ?usize, traj: usize, eval_nacv: bool) !void {
+        fn evaluateGradientMulti(self: *@This(), V: []T, grad_V: []T, opt: anytype, active_state: ?usize, traj: usize, eval_nacv: bool) !void {
             var run_opt = opt;
 
             if (!eval_nacv) {
@@ -329,7 +329,7 @@ fn AbInitio(comptime T: type) type {
 
             const n = self.nstate();
 
-            const grad_states = try self.getGradStates(active_state);
+            const grad_states = try self.selectGradientStates(active_state);
             defer self.gpa.free(grad_states);
 
             if (run_opt.gradient) |*g| switch (g.*) {
@@ -414,7 +414,7 @@ fn AbInitio(comptime T: type) type {
         }
 
         /// Evaluates electronic energy and nuclear gradients for single-reference electronic structure methods.
-        fn evalGradSingle(self: *@This(), V: []T, grad_V: []T, opt: anytype, traj: usize) !void {
+        fn evaluateGradientSingle(self: *@This(), V: []T, grad_V: []T, opt: anytype, traj: usize) !void {
             const msys, const prev_Pg = .{ &self.msys, cachedMatrix(self.Pg, traj) };
 
             var res = try electronic_structure.runFromSystem(T, self.inpout, opt, msys, prev_Pg, null, false, self.gpa);
@@ -428,7 +428,7 @@ fn AbInitio(comptime T: type) type {
         }
 
         /// Allocates state indices targeted for nuclear gradient evaluation.
-        fn getGradStates(self: @This(), active_state: ?usize) ![]u32 {
+        fn selectGradientStates(self: @This(), active_state: ?usize) ![]u32 {
             if (active_state) |s| {
                 const states = try self.gpa.alloc(u32, 1);
 
@@ -508,9 +508,9 @@ fn Custom(comptime T: type) type {
         }
 
         /// Evaluates custom ExprTk potentials, propagating dual parts through numerical (not exact) ExprTk derivatives.
-        pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, t: U) !void {
+        pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, t: U) !void {
             if (comptime U == T) for (0..self.nstate()) |i| for (0..self.nstate()) |j| {
-                V[i * self.nstate() + j] = self.expressions[i * self.nstate() + j].evaluate_d0(r, t);
+                V[i * self.nstate() + j] = self.expressions[i * self.nstate() + j].evaluateValue(r, t);
             };
 
             if (comptime isDual(U)) {
@@ -522,14 +522,14 @@ fn Custom(comptime T: type) type {
                     const expr, var der: T = .{ self.expressions[i * self.nstate() + j], 0 };
 
                     for (0..r.len) |k| if (r[k].der != 0) {
-                        der += expr.evaluate_d1(self.r_vals, t.val, k) * r[k].der;
+                        der += expr.evaluateDerivative(self.r_vals, t.val, k) * r[k].der;
                     };
 
                     if (t.der != 0) {
-                        der += expr.evaluate_d1(self.r_vals, t.val, r.len) * t.der;
+                        der += expr.evaluateDerivative(self.r_vals, t.val, r.len) * t.der;
                     }
 
-                    V[i * self.nstate() + j] = U.init(expr.evaluate_d0(self.r_vals, t.val), der);
+                    V[i * self.nstate() + j] = U.init(expr.evaluateValue(self.r_vals, t.val), der);
                 };
             }
 
@@ -594,7 +594,7 @@ fn File(comptime T: type) type {
         }
 
         /// Evaluates the potential via multilinear interpolation of grid values.
-        pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
+        pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
             if (r.len != self.ndim()) {
                 std.log.err("COORDINATE DIMENSION '{d}' DOES NOT MATCH POTENTIAL FILE DIMENSION '{d}'", .{ r.len, self.ndim() });
 
@@ -636,7 +636,7 @@ fn Harmonic(comptime T: type) type {
         }
 
         /// Evaluates the harmonic potential energy: V = 0.5 * sum( k_i * r_i^2 ).
-        pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
+        pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
             var sum = Value(U).fromFloat(0);
 
             for (0..r.len) |i| {
@@ -675,7 +675,7 @@ fn HenonHeiles(comptime T: type) type {
         }
 
         /// Evaluates the Henon-Heiles potential energy: V = 0.5 * k * (x^2 + y^2) + l * (x^2 * y - y^3 / 3).
-        pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
+        pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
             std.debug.assert(r.len == 2);
 
             const x = Value(U).init(r[0]);
@@ -719,7 +719,7 @@ fn JahnTeller(comptime T: type) type {
         }
 
         /// Evaluates the Jahn-Teller potential energy matrix: V = 0.5 * k * (x^2 + y^2) * I + g * [[x, y], [y, -x]].
-        pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
+        pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
             std.debug.assert(r.len == 2);
 
             const x = Value(U).init(r[0]);
@@ -786,7 +786,7 @@ fn Lvc(comptime T: type) type {
         }
 
         /// Evaluates the vibronic coupling potential matrix in Hartree at dimensionless normal coordinates r.
-        pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
+        pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
             std.debug.assert(V.len == self.nstate() * self.nstate());
 
             var v0 = Value(U).fromFloat(0);
@@ -854,7 +854,7 @@ fn Morse(comptime T: type) type {
         }
 
         /// Evaluates the Morse potential energy: V = D * (1 - exp(-a * (r - r0)))^2.
-        pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
+        pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
             const r0 = Value(U).init(r[0]);
 
             const D = Value(U).fromFloat(self.D);
@@ -896,7 +896,7 @@ fn TimeLinear(comptime T: type) type {
         }
 
         /// Evaluates the two-state matrix with diagonal +-a (t - a), crossing at t = a with slope a, and constant coupling g.
-        pub fn eval(self: @This(), comptime U: type, V: []U, _: []const U, t: U) !void {
+        pub fn evaluate(self: @This(), comptime U: type, V: []U, _: []const U, t: U) !void {
             const a = Value(U).fromFloat(self.a);
             const g = Value(U).fromFloat(self.g);
 
@@ -941,7 +941,7 @@ fn Tully1(comptime T: type) type {
         }
 
         /// Evaluates the Tully simple avoided crossing two-state potential matrix.
-        pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
+        pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
             const r0 = Value(U).init(r[0]);
 
             const A = Value(U).fromFloat(self.A);
@@ -991,7 +991,7 @@ fn Tully2(comptime T: type) type {
         }
 
         /// Evaluates the Tully dual avoided crossing two-state potential matrix.
-        pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
+        pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
             const r0 = Value(U).init(r[0]);
 
             const A = Value(U).fromFloat(self.A);
@@ -1041,7 +1041,7 @@ fn Tully3(comptime T: type) type {
         }
 
         /// Evaluates the Tully extended coupling two-state potential matrix.
-        pub fn eval(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
+        pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
             const r0 = Value(U).init(r[0]);
 
             const A = Value(U).fromFloat(self.A);

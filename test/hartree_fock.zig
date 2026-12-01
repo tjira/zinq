@@ -171,7 +171,7 @@ test "Generalized Hartree-Fock on Water with Analytical Gradient (STO-3G)" {
     var wib = try zinq.population_analysis.wiberg(f64, res.ints.sys, res.P_ao, res.ints.S.?, std.testing.allocator);
     defer wib.deinit(std.testing.allocator);
 
-    const s2 = try zinq.spin_analysis.calculateTotalSpin(f64, res.P_ao, res.ints.S.?, std.testing.allocator);
+    const s2 = try zinq.spin_analysis.spinSquaredFromDensity(f64, res.P_ao, res.ints.S.?, std.testing.allocator);
 
     // zig fmt: off
     try std.testing.expectApproxEqAbs(-0.3305298846562366, mul.at(0), TEST_TOLERANCE);
@@ -242,7 +242,7 @@ test "Generalized Hartree-Fock on Water with Integral-Direct Analytical Gradient
     var wib = try zinq.population_analysis.wiberg(f64, res.ints.sys, res.P_ao, res.ints.S.?, std.testing.allocator);
     defer wib.deinit(std.testing.allocator);
 
-    const s2 = try zinq.spin_analysis.calculateTotalSpin(f64, res.P_ao, res.ints.S.?, std.testing.allocator);
+    const s2 = try zinq.spin_analysis.spinSquaredFromDensity(f64, res.P_ao, res.ints.S.?, std.testing.allocator);
 
     // zig fmt: off
     try std.testing.expectApproxEqAbs(-0.3305298846562312, mul.at(0), TEST_TOLERANCE);
@@ -379,7 +379,7 @@ test "Generalized Hartree-Fock on Water with RI Analytical Gradient (cc-pVDZ)" {
     var wib = try zinq.population_analysis.wiberg(f64, res.ints.sys, res.P_ao, res.ints.S.?, std.testing.allocator);
     defer wib.deinit(std.testing.allocator);
 
-    const s2 = try zinq.spin_analysis.calculateTotalSpin(f64, res.P_ao, res.ints.S.?, std.testing.allocator);
+    const s2 = try zinq.spin_analysis.spinSquaredFromDensity(f64, res.P_ao, res.ints.S.?, std.testing.allocator);
 
     // zig fmt: off
     try std.testing.expectApproxEqAbs(-0.3326962762135395, mul.at(0), TEST_TOLERANCE);

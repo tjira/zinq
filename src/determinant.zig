@@ -7,8 +7,8 @@ const Allocator = std.mem.Allocator;
 const Matrix = @import("tensor.zig").Matrix;
 
 const alignColumnSign = @import("linear_algebra.zig").alignColumnSign;
-const calculateTotalSpin = @import("spin_analysis.zig").calculateTotalSpin;
-const mo2ms_coef = @import("integral_transform.zig").mo2ms_coef;
+const spinSquaredFromDensity = @import("spin_analysis.zig").spinSquaredFromDensity;
+const mo2msCoef = @import("integral_transform.zig").mo2msCoef;
 const printf = @import("read_write.zig").printf;
 
 /// Options configuring leading determinant printing and active space partitioning.
@@ -52,7 +52,7 @@ pub fn alignPhases(comptime T: type, C_mo: *Matrix(T), C_ci: *Matrix(T), mo_prev
 }
 
 /// Evaluates the total spin squared expectation value <S^2> of a Slater determinant with orthonormal spatial orbitals.
-pub fn calculateDeterminantSpin(det: []const usize) f64 {
+pub fn determinantSpinSquared(det: []const usize) f64 {
     var n_a: usize = 0;
     var n_b: usize = 0;
 
@@ -83,7 +83,7 @@ pub fn calculateDeterminantSpin(det: []const usize) f64 {
 }
 
 /// Evaluates the total spin squared expectation value <S^2> of a single Slater determinant from its density matrix.
-pub fn calculateDeterminantTotalSpin(comptime T: type, det: []const usize, C_ms: Matrix(T), S_ao: Matrix(T), gpa: Allocator) !T {
+pub fn determinantSpinSquaredFromOrbitals(comptime T: type, det: []const usize, C_ms: Matrix(T), S_ao: Matrix(T), gpa: Allocator) !T {
     const nsp = C_ms.shape[0];
 
     var P = try Matrix(T).initZero(nsp, nsp, gpa);
@@ -99,11 +99,11 @@ pub fn calculateDeterminantTotalSpin(comptime T: type, det: []const usize, C_ms:
         }
     };
 
-    return try calculateTotalSpin(T, P, S_ao, gpa);
+    return try spinSquaredFromDensity(T, P, S_ao, gpa);
 }
 
 /// Evaluates the total spin squared expectation value <S^2> of a CI electronic state from determinant coefficients.
-pub fn calculateStateSpin(comptime T: type, C_ci: Matrix(T), state: usize, dets: []const []const usize) f64 {
+pub fn stateSpinSquared(comptime T: type, C_ci: Matrix(T), state: usize, dets: []const []const usize) f64 {
     var s2: f64 = 0;
 
     for (0..dets.len) |i| {
@@ -111,7 +111,7 @@ pub fn calculateStateSpin(comptime T: type, C_ci: Matrix(T), state: usize, dets:
 
         if (@abs(c_i) < 1e-15) continue;
 
-        s2 += c_i * c_i * calculateDeterminantSpin(dets[i]);
+        s2 += c_i * c_i * determinantSpinSquared(dets[i]);
 
         for (i + 1..dets.len) |j| {
             const c_j = @as(f64, @floatCast(C_ci.at(j, state)));
@@ -359,7 +359,7 @@ pub fn printDeterminants(comptime T: type, io: std.Io, C_ci: Matrix(T), C_mo: Ma
     defer if (!gen) C_ms.deinit(gpa);
 
     if (!gen) {
-        mo2ms_coef(T, &C_ms, C_mo);
+        mo2msCoef(T, &C_ms, C_mo);
     }
 
     for (0..nstates) |s| {
@@ -415,7 +415,7 @@ pub fn printDeterminants(comptime T: type, io: std.Io, C_ci: Matrix(T), C_mo: Ma
 
             const wght = item.weight * 100.0;
 
-            const s_val = try calculateDeterminantTotalSpin(T, dets[item.d_idx], C_ms, S_ao, gpa);
+            const s_val = try determinantSpinSquaredFromOrbitals(T, dets[item.d_idx], C_ms, S_ao, gpa);
 
             const row_fmt = "{[0]d:6} {[1]s:[2]} {[3]d:14.6} {[4]d:12.2} % {[5]d:8.2}\n";
 

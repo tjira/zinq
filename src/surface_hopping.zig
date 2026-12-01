@@ -138,7 +138,7 @@ pub fn SurfaceHopping(comptime T: type) type {
             self.update(if (self.adia_alg) W else V, U);
 
             if (self.adia_alg) {
-                try self.calcCouplings(ensemble, grad_V, dt);
+                try self.computeCouplings(ensemble, grad_V, dt);
             }
 
             const subdt = dt / @as(T, @floatFromInt(self.nosteps));
@@ -148,9 +148,9 @@ pub fn SurfaceHopping(comptime T: type) type {
             }
 
             for (0..self.nosteps) |_| {
-                try self.calcProbs(ensemble, is_td, subdt);
+                try self.computeProbabilities(ensemble, is_td, subdt);
 
-                self.calcTargetStates(ensemble);
+                self.sampleTargetStates(ensemble);
             }
 
             const any_hop = self.applyTargets(ensemble, V, W, grad_V, is_td);
@@ -170,9 +170,9 @@ pub fn SurfaceHopping(comptime T: type) type {
         }
 
         /// Evaluates nonadiabatic couplings before electronic substepping if supported by the method.
-        fn calcCouplings(self: *@This(), ensemble: *Ensemble(T), grad_V: Matrix(T), dt: T) !void {
+        fn computeCouplings(self: *@This(), ensemble: *Ensemble(T), grad_V: Matrix(T), dt: T) !void {
             switch (self.method) {
-                .fewest_switches => |*fs| try fs.prop.calcCouplings(ensemble, grad_V, dt),
+                .fewest_switches => |*fs| try fs.prop.computeCouplings(ensemble, grad_V, dt),
                 inline else => {},
             }
         }
@@ -223,34 +223,34 @@ pub fn SurfaceHopping(comptime T: type) type {
         }
 
         /// Computes state transition probabilities at the current dynamics step.
-        fn calcProbs(self: *@This(), ensemble: *Ensemble(T), is_td: bool, dt: T) !void {
+        fn computeProbabilities(self: *@This(), ensemble: *Ensemble(T), is_td: bool, dt: T) !void {
             self.probs.zero();
 
             if (self.adia_alg) {
-                try self.calcProbsAdia(ensemble, is_td, dt);
+                try self.computeProbabilitiesAdiabatic(ensemble, is_td, dt);
             }
 
             if (!self.adia_alg) {
-                try self.calcProbsDia(ensemble, dt);
+                try self.computeProbabilitiesDiabatic(ensemble, dt);
             }
         }
 
         /// Computes adiabatic representation state transition probabilities.
-        fn calcProbsAdia(self: *@This(), ensemble: *Ensemble(T), is_td: bool, dt: T) !void {
+        fn computeProbabilitiesAdiabatic(self: *@This(), ensemble: *Ensemble(T), is_td: bool, dt: T) !void {
             switch (self.method) {
-                inline else => |*field| try field.calcProbsAdia(&self.probs, ensemble, is_td, dt),
+                inline else => |*field| try field.computeProbabilitiesAdiabatic(&self.probs, ensemble, is_td, dt),
             }
         }
 
         /// Computes diabatic representation state transition probabilities.
-        fn calcProbsDia(self: *@This(), ensemble: *Ensemble(T), dt: T) !void {
+        fn computeProbabilitiesDiabatic(self: *@This(), ensemble: *Ensemble(T), dt: T) !void {
             switch (self.method) {
-                inline else => |*field| try field.calcProbsDia(&self.probs, ensemble, dt),
+                inline else => |*field| try field.computeProbabilitiesDiabatic(&self.probs, ensemble, dt),
             }
         }
 
         /// Performs stochastic sampling to select potential target electronic states.
-        fn calcTargetStates(self: *@This(), ensemble: *Ensemble(T)) void {
+        fn sampleTargetStates(self: *@This(), ensemble: *Ensemble(T)) void {
             for (0..ensemble.s.length()) |i| {
                 if (self.targets[i] != ensemble.s.at(i)) continue;
 
@@ -298,13 +298,13 @@ fn FewestSwitches(comptime T: type) type {
         }
 
         /// Computes adiabatic transition probabilities using time-derivative couplings.
-        pub fn calcProbsAdia(self: *@This(), probs: *Matrix(T), ensemble: *Ensemble(T), is_td: bool, dt: T) !void {
+        pub fn computeProbabilitiesAdiabatic(self: *@This(), probs: *Matrix(T), ensemble: *Ensemble(T), is_td: bool, dt: T) !void {
             if (!self.prop.hasHistory()) return;
 
             for (0..ensemble.s.length()) |i| {
                 const c = ensemble.s.at(i);
 
-                try self.prop.stepTrajectoryAdia(i, is_td, dt);
+                try self.prop.stepTrajectoryAdiabatic(i, is_td, dt);
 
                 const coef_c = self.prop.coefics.at(i, c);
 
@@ -323,11 +323,11 @@ fn FewestSwitches(comptime T: type) type {
         }
 
         /// Computes diabatic transition probabilities using diabatic coupling elements.
-        pub fn calcProbsDia(self: *@This(), probs: *Matrix(T), ensemble: *Ensemble(T), dt: T) !void {
+        pub fn computeProbabilitiesDiabatic(self: *@This(), probs: *Matrix(T), ensemble: *Ensemble(T), dt: T) !void {
             for (0..ensemble.s.length()) |i| {
                 const c = ensemble.s.at(i);
 
-                try self.prop.stepTrajectoryDia(i, dt);
+                try self.prop.stepTrajectoryDiabatic(i, dt);
 
                 const coef_c = self.prop.coefics.at(i, c);
 
@@ -389,7 +389,7 @@ fn LandauZener(comptime T: type) type {
         }
 
         /// Computes transition probabilities from adiabatic energy level curvatures.
-        pub fn calcProbsAdia(self: *@This(), probs: *Matrix(T), ensemble: *Ensemble(T), _: bool, dt: T) !void {
+        pub fn computeProbabilitiesAdiabatic(self: *@This(), probs: *Matrix(T), ensemble: *Ensemble(T), _: bool, dt: T) !void {
             if (std.math.isNan(self.history[0].at(0, 0))) return;
 
             for (0..self.history[0].nrow()) |i| {
@@ -456,7 +456,7 @@ fn LandauZener(comptime T: type) type {
         }
 
         /// Computes transition probabilities from diabatic energy level crossings.
-        pub fn calcProbsDia(self: *@This(), probs: *Matrix(T), ensemble: *Ensemble(T), dt: T) !void {
+        pub fn computeProbabilitiesDiabatic(self: *@This(), probs: *Matrix(T), ensemble: *Ensemble(T), dt: T) !void {
             if (std.math.isNan(self.history[1].at(0, 0))) return;
 
             for (0..self.history[0].nrow()) |i| {

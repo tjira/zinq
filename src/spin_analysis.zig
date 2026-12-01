@@ -55,7 +55,7 @@ pub fn SpinBlocks(comptime T: type) type {
 }
 
 /// Evaluates the total spin squared expectation value <S^2> from the generalized density matrix.
-pub fn calculateTotalSpin(comptime T: type, P: Matrix(T), S: Matrix(T), gpa: Allocator) !T {
+pub fn spinSquaredFromDensity(comptime T: type, P: Matrix(T), S: Matrix(T), gpa: Allocator) !T {
     const nbf = if (S.shape[0] == P.shape[0]) S.shape[0] / 2 else S.shape[0];
 
     std.debug.assert(P.shape[0] == 2 * nbf);

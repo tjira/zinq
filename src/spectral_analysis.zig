@@ -10,7 +10,7 @@ const Vector = @import("tensor.zig").Vector;
 const fft = @import("fourier_transform.zig").fft;
 
 /// Calculates the spectrum by Fourier transforming a windowed and zero-padded autocorrelation function.
-pub fn calcSpectrum(comptime T: type, acf: Vector(Complex(T)), dt: T, padding: usize, thresh: T, gpa: Allocator) !struct { Vector(Complex(T)), Vector(T) } {
+pub fn computeSpectrum(comptime T: type, acf: Vector(Complex(T)), dt: T, padding: usize, thresh: T, gpa: Allocator) !struct { Vector(Complex(T)), Vector(T) } {
     const decay = -@log(thresh);
 
     const n = try std.math.ceilPowerOfTwo(usize, @max((acf.length() + padding) * 2, 4) - 2);

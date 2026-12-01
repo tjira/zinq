@@ -102,7 +102,7 @@ pub fn Becke(comptime T: type) type {
         n_leb: usize,
 
         /// Generates Becke partitioned grid points and weights for multicenter molecular integration.
-        pub fn get(self: @This(), sys: MolecularSystem(T), gpa: Allocator) !struct { Matrix(T), Vector(T) } {
+        pub fn buildGrid(self: @This(), sys: MolecularSystem(T), gpa: Allocator) !struct { Matrix(T), Vector(T) } {
             const lebedev_points = try getLebedevGrid(self.n_leb);
 
             const nat, const xyz, const Z = .{ sys.atoms.len, sys.coors, sys.atoms };

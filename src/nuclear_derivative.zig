@@ -10,14 +10,14 @@ const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 
 const alignPhases = @import("determinant.zig").alignPhases;
-const calculateStateSpin = @import("determinant.zig").calculateStateSpin;
+const stateSpinSquared = @import("determinant.zig").stateSpinSquared;
 const det = @import("linear_algebra.zig").det;
 const freeDeterminants = @import("determinant.zig").freeDeterminants;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
 const getSymbol = @import("constants.zig").getSymbol;
 const initMatrices = @import("tensor.zig").initMatrices;
-const mo2ms_coef = @import("integral_transform.zig").mo2ms_coef;
+const mo2msCoef = @import("integral_transform.zig").mo2msCoef;
 const printf = @import("read_write.zig").printf;
 
 /// Quoted Cartesian axis names used in derivative log messages.
@@ -85,8 +85,8 @@ pub fn calculateNumericalGradient(comptime T: type, ctx: DerivativeContext(T), r
     defer Pg.deinit(ctx.gpa);
 
     for (0..ctx.sys.atoms.len) |i| for (0..3) |j| {
-        try getEnergies(T, ctx, runFn, opt, .{ i * 3 + j, 0 + h }, Pg, ep);
-        try getEnergies(T, ctx, runFn, opt, .{ i * 3 + j, 0 - h }, Pg, em);
+        try computeDisplacedEnergies(T, ctx, runFn, opt, .{ i * 3 + j, 0 + h }, Pg, ep);
+        try computeDisplacedEnergies(T, ctx, runFn, opt, .{ i * 3 + j, 0 - h }, Pg, em);
 
         for (states, 0..) |s, s_idx| {
             grad[s_idx].ptr(i, j).* = (ep[s] - em[s]) / (2 * h);
@@ -130,8 +130,8 @@ pub fn calculateNumericalHessian(comptime T: type, ctx: DerivativeContext(T), ru
     @memcpy(er, res_ref.energy[0..er.len]);
 
     for (0..3 * ctx.sys.atoms.len) |a| {
-        try getEnergies(T, ctx, runFn, opt, .{ a, 0 + h }, Pg, ep);
-        try getEnergies(T, ctx, runFn, opt, .{ a, 0 - h }, Pg, em);
+        try computeDisplacedEnergies(T, ctx, runFn, opt, .{ a, 0 + h }, Pg, ep);
+        try computeDisplacedEnergies(T, ctx, runFn, opt, .{ a, 0 - h }, Pg, em);
 
         for (states, 0..) |s, s_idx| {
             hess[s_idx].ptr(a, a).* = (ep[s] - 2 * er[s] + em[s]) / (h * h);
@@ -142,12 +142,12 @@ pub fn calculateNumericalHessian(comptime T: type, ctx: DerivativeContext(T), ru
         }
 
         for (a + 1..3 * ctx.sys.atoms.len) |b| {
-            try getEnergies(T, ctx, runFn, opt, .{ a, h, b, h }, Pg, epp);
+            try computeDisplacedEnergies(T, ctx, runFn, opt, .{ a, h, b, h }, Pg, epp);
 
-            try getEnergies(T, ctx, runFn, opt, .{ a, h, b, -h }, Pg, epm);
-            try getEnergies(T, ctx, runFn, opt, .{ a, -h, b, h }, Pg, emp);
+            try computeDisplacedEnergies(T, ctx, runFn, opt, .{ a, h, b, -h }, Pg, epm);
+            try computeDisplacedEnergies(T, ctx, runFn, opt, .{ a, -h, b, h }, Pg, emp);
 
-            try getEnergies(T, ctx, runFn, opt, .{ a, -h, b, -h }, Pg, emm);
+            try computeDisplacedEnergies(T, ctx, runFn, opt, .{ a, -h, b, -h }, Pg, emm);
 
             for (states, 0..) |s, s_idx| {
                 const val = (epp[s] - epm[s] - emp[s] + emm[s]) / (4 * h * h);
@@ -214,8 +214,8 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
     defer freeDeterminants(&dets, ctx.gpa);
 
     for (pairs) |pair| {
-        const s2_0 = calculateStateSpin(T, C_ci_ref, pair[0], dets.items);
-        const s2_1 = calculateStateSpin(T, C_ci_ref, pair[1], dets.items);
+        const s2_0 = stateSpinSquared(T, C_ci_ref, pair[0], dets.items);
+        const s2_1 = stateSpinSquared(T, C_ci_ref, pair[1], dets.items);
 
         if (@abs(s2_0 - s2_1) > 0.5) {
             const params = .{ s2_0, s2_1 };
@@ -241,7 +241,7 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
     var C_ref_ms = if (generalized) C_ref else try Matrix(T).initZero(nsp, nsp, ctx.gpa);
     defer if (!generalized) C_ref_ms.deinit(ctx.gpa);
 
-    if (!generalized) mo2ms_coef(T, &C_ref_ms, C_ref);
+    if (!generalized) mo2msCoef(T, &C_ref_ms, C_ref);
 
     var S_ms = try Matrix(T).init(nsp, nsp, ctx.gpa);
     defer S_ms.deinit(ctx.gpa);
@@ -295,11 +295,11 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
 
         var C_m_ms = if (generalized) C_m else C_m_buf;
 
-        if (!generalized) mo2ms_coef(T, &C_m_ms, C_m);
+        if (!generalized) mo2msCoef(T, &C_m_ms, C_m);
 
         var C_p_ms = if (generalized) C_p else C_p_buf;
 
-        if (!generalized) mo2ms_coef(T, &C_p_ms, C_p);
+        if (!generalized) mo2msCoef(T, &C_p_ms, C_p);
 
         alignPhases(T, &C_m_ms, &res_m.C_ci, C_ref_ms, C_ci_ref, dets.items, true, null);
         alignPhases(T, &C_p_ms, &res_p.C_ci, C_ref_ms, C_ci_ref, dets.items, true, null);
@@ -388,7 +388,7 @@ fn accumulateNacv(comptime T: type, couplings: []T, S_MS: Matrix(T), C_ci: [2]Ma
 }
 
 /// Evaluates electronic state energies for a perturbed molecular geometry.
-fn getEnergies(comptime T: type, ctx: DerivativeContext(T), runFn: anytype, opt: anytype, perts: anytype, Pg: ?Matrix(T), out: []T) !void {
+fn computeDisplacedEnergies(comptime T: type, ctx: DerivativeContext(T), runFn: anytype, opt: anytype, perts: anytype, Pg: ?Matrix(T), out: []T) !void {
     std.debug.assert(@typeInfo(@TypeOf(perts)).@"struct".field_names.len % 2 == 0);
 
     const modified_opt, const sys = .{ electronic_structure.stripSecondaryOptions(opt, .{}), ctx.sys };

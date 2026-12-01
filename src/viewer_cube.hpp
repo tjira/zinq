@@ -43,7 +43,7 @@ struct CubeData {
     std::vector<CubeField> fields;
 
     /// Parses a single- or multi-MO Gaussian cube file from disk, converting Bohr coordinates to Angstroms.
-    static CubeData Load(const std::string& filepath);
+    static CubeData load(const std::string& filepath);
 
     /// Checks whether the cube grid or volumetric field list is uninitialized.
     bool empty() const { return nx < 2 || ny < 2 || nz < 2 || fields.empty(); }

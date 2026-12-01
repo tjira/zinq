@@ -8,6 +8,7 @@ const cblas = cimport.cblas;
 
 const Allocator = std.mem.Allocator;
 
+pub const analytic_gradient = @import("analytic_gradient.zig");
 pub const casscf = @import("casscf.zig");
 pub const casscf_orbital = @import("casscf_orbital.zig");
 pub const cimport = @import("cimport.zig");

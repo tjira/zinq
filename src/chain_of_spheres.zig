@@ -33,7 +33,7 @@ pub fn ChainOfSpheres(comptime T: type) type {
 
         /// Initializes the COSX integration grid, evaluates atomic basis functions, and constructs the Coulomb kernel.
         pub fn init(sys: MolecularSystem(T), opt: Options, gpa: Allocator) !@This() {
-            var grid = try (Becke(T){ .n_rad = opt.grid.radial, .n_leb = opt.grid.angular }).get(sys, gpa);
+            var grid = try (Becke(T){ .n_rad = opt.grid.radial, .n_leb = opt.grid.angular }).buildGrid(sys, gpa);
             defer grid[0].deinit(gpa);
 
             errdefer grid[1].deinit(gpa);

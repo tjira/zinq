@@ -198,7 +198,7 @@ const StreamWriter = struct {
                 if (!q.isCartesian() or atoms.len == 0) {
                     const vals = sim.scratch.data[0..q.width(ndim, nstate)];
 
-                    trajValues(T, sim, q, k, vals);
+                    trajectoryValues(T, sim, q, k, vals);
 
                     try writer.interface.print("{d:20.14}", .{time});
 
@@ -247,7 +247,7 @@ fn History(comptime T: type) type {
         }
 
         /// Writes the accumulated history of dynamics observables to output files.
-        pub fn exportWrite(self: *@This(), io: std.Io, atoms: []const i32, dt: f64, write: Write) !void {
+        pub fn writeFiles(self: *@This(), io: std.Io, atoms: []const i32, dt: f64, write: Write) !void {
             const end = dt * @as(T, @floatFromInt(self.index - 1));
 
             inline for (comptime std.enums.values(Quantity)) |q| if (@field(write, @tagName(q))) |path| {
@@ -404,7 +404,7 @@ fn Propagator(comptime T: type) type {
 
             const coefics = self.ehrenfestCoefs();
 
-            gb.apply(ens, pot.*, if (coefics) |*c| c else null);
+            gb.setAccelerations(ens, pot.*, if (coefics) |*c| c else null);
 
             for (0..ens.r.nrow()) |i| for (0..ens.r.ncol()) |j| {
                 ens.p.ptr(i, j).* += 0.5 * ens.m[j] * ens.a.at(i, j) * self.dt;
@@ -430,7 +430,7 @@ fn Propagator(comptime T: type) type {
                         }
                     };
 
-                    gb.apply(ens, pot.*, null);
+                    gb.setAccelerations(ens, pot.*, null);
                 }
             };
         }
@@ -478,7 +478,7 @@ pub fn run(comptime T: type, io: std.Io, input: Options, log: bool, gpa: Allocat
     errdefer obs.deinit(gpa);
 
     if (log) {
-        try printFinalPop(T, io, obs, opt);
+        try printFinalPopulations(T, io, obs, opt);
     }
 
     return .{ .observables = obs };
@@ -572,7 +572,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
     }
 
     if (!is_ab_initio_wigner) {
-        ensemble.setGaussian(opt.initial_conditions, default_pos);
+        ensemble.sampleGaussian(opt.initial_conditions, default_pos);
     }
 
     if (pot == .ab_initio) {
@@ -604,7 +604,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
 
     const coefs = if (prop.nonadia_dynamic) |*n| (if (n.* == .ehrenfest) &n.ehrenfest.prop.coefics else null) else null;
 
-    gb.apply(&ensemble, pot, coefs);
+    gb.setAccelerations(&ensemble, pot, coefs);
 
     const scratch = try Vector(T).init(@max(pot.ndim(), pot.nstate()), gpa);
 
@@ -612,7 +612,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
 }
 
 /// Prints the final population fractions of electronic states to stdout.
-fn printFinalPop(comptime T: type, io: std.Io, obs: Observables(T), opt: Options) !void {
+fn printFinalPopulations(comptime T: type, io: std.Io, obs: Observables(T), opt: Options) !void {
     if (opt.nonadiabatic == null) return;
 
     if (obs.pop) |pop| {
@@ -736,7 +736,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Ob
         }
     }
 
-    try hist.exportWrite(io, atoms, ctx.opt.time_step, ctx.opt.write);
+    try hist.writeFiles(io, atoms, ctx.opt.time_step, ctx.opt.write);
 
     return try Observables(T).init(ctx.sim.*, ctx.opt.write, true, has_thermo, gpa);
 }
@@ -748,14 +748,14 @@ fn ensembleMean(comptime T: type, sim: SimulationState(T), q: Quantity, out: []T
     @memset(out, 0);
 
     for (0..ntraj) |k| {
-        trajValues(T, sim, q, k, vals);
+        trajectoryValues(T, sim, q, k, vals);
 
         for (out, vals) |*o, v| o.* += v / @as(T, @floatFromInt(ntraj));
     }
 }
 
 /// Evaluates the values of an observable for a single trajectory k, using Ehrenfest coefficients when they are active.
-fn trajValues(comptime T: type, sim: SimulationState(T), q: Quantity, k: usize, out: []T) void {
+fn trajectoryValues(comptime T: type, sim: SimulationState(T), q: Quantity, k: usize, out: []T) void {
     const ens, const gb, const n = .{ sim.ensemble, sim.gb, sim.elpoten.nstate() };
 
     const coefs, const s = .{ sim.propag.ehrenfestCoefs(), ens.s.at(k) };

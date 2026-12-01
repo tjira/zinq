@@ -201,7 +201,7 @@ pub fn getrs(comptime T: type, X: *Matrix(T), LU: Matrix(T), ipiv: []const i32, 
 }
 
 /// Assembles the symmetric matrix function F = U diag(f(w_k, c)) U^T from an eigendecomposition A = U diag(w) U^T.
-pub fn spectralMatrix(comptime T: type, F: *Matrix(T), U: Matrix(T), W: Vector(T), comptime f: fn (T, T) T, c: T, gpa: Allocator) !void {
+pub fn assembleMatrixFunction(comptime T: type, F: *Matrix(T), U: Matrix(T), W: Vector(T), comptime f: fn (T, T) T, c: T, gpa: Allocator) !void {
     const n = U.nrow();
 
     var U_scaled = try Matrix(T).init(n, n, gpa);
@@ -268,7 +268,7 @@ pub fn symmetricMatrixFunction(comptime T: type, A: Matrix(T), comptime f: fn (T
     var F = try Matrix(T).init(n, n, gpa);
     errdefer F.deinit(gpa);
 
-    try spectralMatrix(T, &F, U, W, f, c, gpa);
+    try assembleMatrixFunction(T, &F, U, W, f, c, gpa);
 
     return F;
 }

@@ -82,7 +82,7 @@ pub fn DftPotential(comptime T: type) type {
                 if (field[0] != 'c') self.a_x = @floatCast(libxc.xc_hyb_exx_coef(func));
             };
 
-            var grid = try (Becke(T){ .n_rad = n_rad, .n_leb = n_leb }).get(sys, gpa);
+            var grid = try (Becke(T){ .n_rad = n_rad, .n_leb = n_leb }).buildGrid(sys, gpa);
 
             defer grid[0].deinit(gpa);
 

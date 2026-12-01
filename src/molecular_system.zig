@@ -227,7 +227,7 @@ pub fn MolecularSystem(comptime T: type) type {
         pub fn oneElectron(self: @This(), comptime kind: OneElectron, spin: bool, nthreads: usize, gpa: Allocator) !Matrix(T) {
             var I = try Tensor(T, 2).initZero(.{ self.nbf, self.nbf }, gpa);
 
-            kind.integral()(I.data.ptr, self.ptr, nthreads);
+            kind.integralRoutine()(I.data.ptr, self.ptr, nthreads);
 
             return (if (spin) try spinBlock(2, &I, 2, gpa) else I).asMatrix();
         }
@@ -236,7 +236,7 @@ pub fn MolecularSystem(comptime T: type) type {
         pub fn oneElectronD1(self: @This(), comptime kind: OneElectron, spin: bool, nthreads: usize, gpa: Allocator) !Tensor(T, 3) {
             var I = try Tensor(T, 3).initZero(.{ 3 * self.atoms.len, self.nbf, self.nbf }, gpa);
 
-            kind.derivative()(I.data.ptr, self.ptr, nthreads);
+            kind.derivativeRoutine()(I.data.ptr, self.ptr, nthreads);
 
             return if (spin) try spinBlock(3, &I, 2, gpa) else I;
         }
@@ -340,7 +340,7 @@ pub const OneElectron = enum {
     overlap,
 
     /// Returns the libint routine evaluating the one-electron integral matrix.
-    fn integral(comptime self: @This()) @TypeOf(libint.libint_kinetic) {
+    fn integralRoutine(comptime self: @This()) @TypeOf(libint.libint_kinetic) {
         return switch (self) {
             .kinetic => libint.libint_kinetic,
             .nuclear => libint.libint_nuclear,
@@ -349,7 +349,7 @@ pub const OneElectron = enum {
     }
 
     /// Returns the libint routine evaluating nuclear first derivatives of the one-electron integrals.
-    fn derivative(comptime self: @This()) @TypeOf(libint.libint_kinetic) {
+    fn derivativeRoutine(comptime self: @This()) @TypeOf(libint.libint_kinetic) {
         return switch (self) {
             .kinetic => libint.libint_kinetic_deriv,
             .nuclear => libint.libint_nuclear_deriv,

@@ -107,7 +107,7 @@ pub fn FluxAnalysis(comptime T: type) type {
             var V = try Matrix(T).init(pot.nstate(), pot.nstate(), gpa);
             defer V.deinit(gpa);
 
-            try pot.eval(T, V.data, opt.initial_conditions.position, 0);
+            try pot.evaluate(T, V.data, opt.initial_conditions.position, 0);
 
             var Vreact: T = 0;
 
@@ -149,7 +149,7 @@ pub fn FluxAnalysis(comptime T: type) type {
             const dx = try gpa.alloc(T, grid.ncol());
             defer gpa.free(dx);
 
-            try self.gridBounds(grid, bounds, dx);
+            try self.computeGridBounds(grid, bounds, dx);
 
             var ws = try FluxWorkspace(T).init(grid, nstate, gpa);
             defer ws.deinit(gpa);
@@ -169,7 +169,7 @@ pub fn FluxAnalysis(comptime T: type) type {
                 ws.loadEnergy(flux_acc, ei, self.npoint, rotation);
 
                 for (0..grid.ncol()) |d| {
-                    ws.derivative(grid, d, rotation);
+                    ws.differentiate(grid, d, rotation);
 
                     const factor = grid.dr * k_inc * self.dt * self.dt * self.weight / (self.mass[0] * self.mass[d] * dx[d] * ak);
 
@@ -183,7 +183,7 @@ pub fn FluxAnalysis(comptime T: type) type {
         }
 
         /// Converts the flux dividing-surface coordinates into grid plane indices and spacings per dimension, rejecting out-of-grid bounds.
-        fn gridBounds(self: @This(), grid: Grid(T), bounds: [][2]usize, dx: []T) !void {
+        fn computeGridBounds(self: @This(), grid: Grid(T), bounds: [][2]usize, dx: []T) !void {
             for (0..grid.ncol()) |d| {
                 dx[d] = grid.getR(std.math.pow(usize, grid.npoint, grid.ncol() - 1 - d), d) - grid.getR(0, d);
 
@@ -299,7 +299,7 @@ fn FluxWorkspace(comptime T: type) type {
         }
 
         /// Differentiates the smooth diabatic amplitudes spectrally along axis d and rotates the result to adiabatic states if requested.
-        fn derivative(self: *@This(), grid: Grid(T), d: usize, rotation: ?Matrix(T)) void {
+        fn differentiate(self: *@This(), grid: Grid(T), d: usize, rotation: ?Matrix(T)) void {
             for (0..self.dphi.nrow()) |f| {
                 for (0..grid.nrow()) |m| self.dphi.ptr(f, m).* = self.phi_k.at(f, m).mul(Complex(T).init(0, grid.getK(m, d)));
 

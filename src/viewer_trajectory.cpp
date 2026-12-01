@@ -336,7 +336,7 @@ static void appendBondSegment(std::vector<Geometry::Bond>& bonds, const vec3& p0
 }
 
 /// Parses natoms XYZ atom lines from a stream, returning an empty geometry if any line is missing or malformed.
-Geometry Geometry::Load(std::istream& is, int natoms) {
+Geometry Geometry::load(std::istream& is, int natoms) {
     Geometry geom; geom.atoms.reserve(natoms);
 
     std::string line; bool valid = true;
@@ -629,7 +629,7 @@ bool Geometry::save(const std::string& filename, const vec3& shift) const {
 }
 
 /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
-Trajectory Trajectory::Load(const std::string& filename, float tolerance, float bond_size, BondStyle bond_style) {
+Trajectory Trajectory::load(const std::string& filename, float tolerance, float bond_size, BondStyle bond_style) {
     Trajectory traj;
 
     std::ifstream file(filename);
@@ -649,7 +649,7 @@ Trajectory Trajectory::Load(const std::string& filename, float tolerance, float 
 
         if (!std::getline(file, comment)) break;
 
-        Geometry geom = Geometry::Load(file, natoms);
+        Geometry geom = Geometry::load(file, natoms);
 
         if (static_cast<int>(geom.getAtoms().size()) != natoms) {
             std::cerr << "SKIPPING MALFORMED FRAME '" << traj.geoms.size() + 1 << "' IN '" << filename << "' STRUCTURE FILE" << std::endl;
@@ -681,7 +681,7 @@ Trajectory Trajectory::Load(const std::string& filename, float tolerance, float 
 }
 
 /// Centers a single molecular geometry and wraps it into a single-frame trajectory with connectivity.
-Trajectory Trajectory::FromGeometry(Geometry geom, float tolerance, float bond_size, BondStyle bond_style) {
+Trajectory Trajectory::fromGeometry(Geometry geom, float tolerance, float bond_size, BondStyle bond_style) {
     Trajectory traj;
 
     traj.center_offset = -geom.getCenter();

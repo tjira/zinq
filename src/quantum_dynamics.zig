@@ -20,7 +20,7 @@ const Vector = @import("tensor.zig").Vector;
 const Wavefunction = @import("wavepacket.zig").Wavefunction;
 const validation = @import("validation.zig");
 
-const calcSpectrum = @import("spectral_analysis.zig").calcSpectrum;
+const computeSpectrum = @import("spectral_analysis.zig").computeSpectrum;
 const geru = @import("linear_algebra.zig").geru;
 const printf = @import("read_write.zig").printf;
 const writeMatrixHjoin = @import("read_write.zig").writeMatrixHjoin;
@@ -298,7 +298,7 @@ fn History(comptime T: type) type {
         }
 
         /// Writes the accumulated history and calculated spectra to output files.
-        pub fn exportWrite(self: *@This(), io: std.Io, grid: Grid(T), opt: Options, ham: Hamiltonian(T), pot: Potential(T), gpa: Allocator) !?Matrix(T) {
+        pub fn writeFiles(self: *@This(), io: std.Io, grid: Grid(T), opt: Options, ham: Hamiltonian(T), pot: Potential(T), gpa: Allocator) !?Matrix(T) {
             const dt, const end = .{ opt.time_step, opt.time_step * @as(T, @floatFromInt(self.index - 1)) };
 
             if (opt.write.acf) |path| {
@@ -333,7 +333,7 @@ fn History(comptime T: type) type {
             if (opt.spectrum) |spec| {
                 const rows = self.acf.?.takeRows(self.index);
 
-                var acfpd, var sigma = try calcSpectrum(T, rows, dt, spec.padding, spec.threshold, gpa);
+                var acfpd, var sigma = try computeSpectrum(T, rows, dt, spec.padding, spec.threshold, gpa);
 
                 defer {
                     acfpd.deinit(gpa);
@@ -464,7 +464,7 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
         try result.observables.append(gpa, obs);
 
         if (log) {
-            try printFinalPop(T, io, obs);
+            try printFinalPopulations(T, io, obs);
         }
     }
 
@@ -569,7 +569,7 @@ fn printFinalEnergies(comptime T: type, io: std.Io, obs: std.ArrayList(Observabl
 }
 
 /// Prints the final electronic state populations to stdout.
-fn printFinalPop(comptime T: type, io: std.Io, obs: Observables(T)) !void {
+fn printFinalPopulations(comptime T: type, io: std.Io, obs: Observables(T)) !void {
     if (obs.pop) |pop| {
         try printf(io, "\n", .{});
 
@@ -756,7 +756,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
     if (opt.initial_conditions.adiabatic) {
         const ref = nearestGridPoint(T, ctx.sim.wfn_kpgrids, opt.initial_conditions.position);
 
-        try ctx.sim.wfn.toDiaAligned(ctx.sim.hams, ctx.sim.wfn_kpgrids, ctx.sim.epoten, 0, ref, gpa);
+        try ctx.sim.wfn.toDiabaticAligned(ctx.sim.hams, ctx.sim.wfn_kpgrids, ctx.sim.epoten, 0, ref, gpa);
     }
 
     const track_cap_pop = if (opt.absorbing_potential) |ap| ap.track_population else false;
@@ -805,13 +805,13 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
         const need_a_wfn = opt.write.wavefunction != null and opt.adiabatic;
 
         if (need_a_wfn) {
-            try ctx.sim.wfn.toAdia(ctx.sim.hams, ctx.sim.wfn_kpgrids, ctx.sim.epoten, obst, gpa);
+            try ctx.sim.wfn.toAdiabatic(ctx.sim.hams, ctx.sim.wfn_kpgrids, ctx.sim.epoten, obst, gpa);
         }
 
         hist.append(ctx.sim.wfn, obs);
 
         if (need_a_wfn) {
-            try ctx.sim.wfn.toDia(ctx.sim.hams, ctx.sim.wfn_kpgrids, ctx.sim.epoten, obst, gpa);
+            try ctx.sim.wfn.toDiabatic(ctx.sim.hams, ctx.sim.wfn_kpgrids, ctx.sim.epoten, obst, gpa);
         }
 
         if (is_log_step) {
@@ -834,7 +834,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
         };
     }
 
-    const maybe_sigma = try hist.exportWrite(io, ctx.sim.wfn_kpgrids, opt, ctx.sim.hams, ctx.sim.epoten, gpa);
+    const maybe_sigma = try hist.writeFiles(io, ctx.sim.wfn_kpgrids, opt, ctx.sim.hams, ctx.sim.epoten, gpa);
 
     var result: Result(T) = .{ .observables = .empty, .cross_section = maybe_sigma };
     errdefer result.deinit(gpa);

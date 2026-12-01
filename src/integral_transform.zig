@@ -29,31 +29,31 @@ fn PairMatrixView(comptime M: type) type {
 }
 
 /// Transforms a one-electron operator matrix from atomic orbital to molecular orbital basis using BLAS.
-pub fn ao2mo_1e(comptime T: type, A_mo: anytype, A_ao: anytype, C: anytype, gpa: Allocator) !void {
+pub fn ao2mo1e(comptime T: type, A_mo: anytype, A_ao: anytype, C: anytype, gpa: Allocator) !void {
     var W = try @TypeOf(A_ao).init(A_ao.nrow(), C.ncol(), gpa);
     defer W.deinit(gpa);
 
-    ao2mo_1e_scratch(T, A_mo, A_ao, C, &W);
+    ao2mo1eScratch(T, A_mo, A_ao, C, &W);
 }
 
 /// Transforms a one-electron operator to the molecular orbital basis, A_mo = C^T A_ao C, using a caller-provided half-transform buffer.
-pub fn ao2mo_1e_scratch(comptime T: type, A_mo: anytype, A_ao: anytype, C: anytype, W: anytype) void {
+pub fn ao2mo1eScratch(comptime T: type, A_mo: anytype, A_ao: anytype, C: anytype, W: anytype) void {
     gemm(T, W, A_ao, C, 1, 0, false, false);
 
     gemm(T, A_mo, C, W.*, 1, 0, true, false);
 }
 
 /// Transforms two-electron repulsion integrals from the atomic orbital basis to a (possibly truncated) molecular orbital basis.
-pub fn ao2mo_2e(comptime T: type, g_mo: anytype, g_ao: anytype, C: anytype, gpa: Allocator) !void {
+pub fn ao2mo2e(comptime T: type, g_mo: anytype, g_ao: anytype, C: anytype, gpa: Allocator) !void {
     const N = C.shape[0];
 
     std.debug.assert(g_ao.shape[1] == N and g_ao.shape[2] == N and g_ao.shape[3] == N);
 
-    try transformQuarters(T, g_mo, g_ao, .{ C, C, C, C }, gpa);
+    try transformFourIndex(T, g_mo, g_ao, .{ C, C, C, C }, gpa);
 }
 
 /// Transforms atomic orbital integrals to a restricted molecular orbital subset of occupied and virtual orbitals.
-pub fn ao2mo_oovv(comptime T: type, g_oovv: anytype, g_ao: anytype, C: anytype, nocc: usize, gpa: Allocator) !void {
+pub fn ao2moOovv(comptime T: type, g_oovv: anytype, g_ao: anytype, C: anytype, nocc: usize, gpa: Allocator) !void {
     const N = g_ao.shape[0];
 
     std.debug.assert(g_ao.shape[1] == N);
@@ -82,11 +82,11 @@ pub fn ao2mo_oovv(comptime T: type, g_oovv: anytype, g_ao: anytype, C: anytype, 
 
     copyBlock(&C_vir, C, 0, nocc);
 
-    try transformQuarters(T, g_oovv, g_ao, .{ C_occ, C_occ, C_vir, C_vir }, gpa);
+    try transformFourIndex(T, g_oovv, g_ao, .{ C_occ, C_occ, C_vir, C_vir }, gpa);
 }
 
 /// Transforms three-center density fitting tensors from the atomic orbital basis to occupied-virtual molecular orbitals.
-pub fn ao2mo_ov_3c(comptime T: type, B_mo: anytype, B_ao: anytype, C: anytype, gpa: Allocator) !void {
+pub fn ao2moOv3c(comptime T: type, B_mo: anytype, B_ao: anytype, C: anytype, gpa: Allocator) !void {
     const nbf, const naux = .{ B_ao.shape[0], B_ao.shape[2] };
 
     const nblocks: usize = if (C.shape[0] != nbf) 2 else 1;
@@ -124,7 +124,7 @@ pub fn ao2mo_ov_3c(comptime T: type, B_mo: anytype, B_ao: anytype, C: anytype, g
 }
 
 /// Transforms three-center density fitting tensors from the atomic orbital basis to the molecular orbital basis using BLAS.
-pub fn ao2mo_3c(comptime T: type, B_mo: anytype, B_ao: anytype, C: anytype, gpa: Allocator) !void {
+pub fn ao2mo3c(comptime T: type, B_mo: anytype, B_ao: anytype, C: anytype, gpa: Allocator) !void {
     const nbf, const naux, const nmo = .{ B_ao.shape[0], B_ao.shape[2], C.shape[1] };
 
     var B1 = try @TypeOf(B_ao).initZero(.{ nmo, nbf, naux }, gpa);
@@ -169,8 +169,8 @@ pub fn b2ms(comptime T: type, g_ms: anytype, B_mo: anytype, gpa: Allocator) !voi
     scatterSpatialToSpin(g_ms, PairMatrixView(@TypeOf(G)){ .G = G, .n = n }, n);
 }
 
-/// Computes atomic orbital response matrix from molecular orbital rotations and coefficients using BLAS.
-pub fn mo2ao_1e(comptime T: type, A_ao: *Matrix(T), A_mo: Matrix(T), C: Matrix(T)) !void {
+/// Computes the rotated AO coefficients C U of the molecular orbital rotation or derivative matrix U using BLAS.
+pub fn rotateCoefficients(comptime T: type, A_ao: *Matrix(T), A_mo: Matrix(T), C: Matrix(T)) !void {
     const N = C.shape[0];
 
     std.debug.assert(A_mo.nrow() == N);
@@ -182,7 +182,7 @@ pub fn mo2ao_1e(comptime T: type, A_ao: *Matrix(T), A_mo: Matrix(T), C: Matrix(T
 }
 
 /// Expands spatial molecular orbital expansion coefficients into a molecular spin-orbital block matrix.
-pub fn mo2ms_coef(comptime T: type, C_ms: *Matrix(T), C_mo: Matrix(T)) void {
+pub fn mo2msCoef(comptime T: type, C_ms: *Matrix(T), C_mo: Matrix(T)) void {
     const nbf = C_mo.shape[0];
 
     std.debug.assert(C_ms.shape[0] == 2 * nbf);
@@ -239,7 +239,7 @@ pub fn transformInts(comptime T: type, mo: anytype, H: anytype, g: anytype, gpa:
         var h_mo = try MatType.init(nmo, nmo, gpa);
         defer h_mo.deinit(gpa);
 
-        try ao2mo_1e(T, &h_mo, H, C, gpa);
+        try ao2mo1e(T, &h_mo, H, C, gpa);
 
         var h_ms = try MatType.initZero(nsp, nsp, gpa);
         errdefer h_ms.deinit(gpa);
@@ -249,7 +249,7 @@ pub fn transformInts(comptime T: type, mo: anytype, H: anytype, g: anytype, gpa:
         var g_mo = try TenType.init(.{ nmo, nmo, nmo, nmo }, gpa);
         defer g_mo.deinit(gpa);
 
-        try ao2mo_2e(T, &g_mo, g, C, gpa);
+        try ao2mo2e(T, &g_mo, g, C, gpa);
 
         var g_ms = try TenType.initZero(.{ nsp, nsp, nsp, nsp }, gpa);
         errdefer g_ms.deinit(gpa);
@@ -264,12 +264,12 @@ pub fn transformInts(comptime T: type, mo: anytype, H: anytype, g: anytype, gpa:
     var h_ms = try MatType.init(nsp, nsp, gpa);
     errdefer h_ms.deinit(gpa);
 
-    try ao2mo_1e(T, &h_ms, H, C, gpa);
+    try ao2mo1e(T, &h_ms, H, C, gpa);
 
     var g_ms = try TenType.init(.{ nsp, nsp, nsp, nsp }, gpa);
     errdefer g_ms.deinit(gpa);
 
-    try ao2mo_2e(T, &g_ms, g, C, gpa);
+    try ao2mo2e(T, &g_ms, g, C, gpa);
 
     return .{ h_ms, g_ms };
 }
@@ -290,7 +290,7 @@ pub fn transformIntsRi(comptime T: type, mo: anytype, H: anytype, B: anytype, gp
         var h_mo = try MatType.init(nmo, nmo, gpa);
         defer h_mo.deinit(gpa);
 
-        try ao2mo_1e(T, &h_mo, H, C, gpa);
+        try ao2mo1e(T, &h_mo, H, C, gpa);
 
         var h_ms = try MatType.initZero(nsp, nsp, gpa);
         errdefer h_ms.deinit(gpa);
@@ -300,7 +300,7 @@ pub fn transformIntsRi(comptime T: type, mo: anytype, H: anytype, B: anytype, gp
         var B_mo = try Ten3Type.initZero(.{ nmo, nmo, naux }, gpa);
         defer B_mo.deinit(gpa);
 
-        try ao2mo_3c(T, &B_mo, B, C, gpa);
+        try ao2mo3c(T, &B_mo, B, C, gpa);
 
         var g_ms = try Ten4Type.initZero(.{ nsp, nsp, nsp, nsp }, gpa);
         errdefer g_ms.deinit(gpa);
@@ -315,7 +315,7 @@ pub fn transformIntsRi(comptime T: type, mo: anytype, H: anytype, B: anytype, gp
     var h_ms = try MatType.init(nsp, nsp, gpa);
     errdefer h_ms.deinit(gpa);
 
-    try ao2mo_1e(T, &h_ms, H, C, gpa);
+    try ao2mo1e(T, &h_ms, H, C, gpa);
 
     var C_a = try MatType.init(nbf, nsp, gpa);
     defer C_a.deinit(gpa);
@@ -332,12 +332,12 @@ pub fn transformIntsRi(comptime T: type, mo: anytype, H: anytype, B: anytype, gp
     var B_a = try Ten3Type.initZero(.{ nsp, nsp, naux }, gpa);
     defer B_a.deinit(gpa);
 
-    try ao2mo_3c(T, &B_a, B, C_a, gpa);
+    try ao2mo3c(T, &B_a, B, C_a, gpa);
 
     var B_b = try Ten3Type.initZero(.{ nsp, nsp, naux }, gpa);
     defer B_b.deinit(gpa);
 
-    try ao2mo_3c(T, &B_b, B, C_b, gpa);
+    try ao2mo3c(T, &B_b, B, C_b, gpa);
 
     var g_ms = try Ten4Type.initZero(.{ nsp, nsp, nsp, nsp }, gpa);
     errdefer g_ms.deinit(gpa);
@@ -394,7 +394,7 @@ fn copyOrbitalBlock(dst: anytype, src: anytype, n: usize, stride: usize, naux: u
 }
 
 /// Transforms (mn|ls) to (ij|ab) by four quarter transformations: flat GEMMs over the outer indices and per-slice GEMMs inside.
-fn quarterTransform(comptime T: type, g_out: anytype, g_ao: Tensor(T, 4), C: [4]Matrix(T), gpa: Allocator) !void {
+fn quarterTransformReal(comptime T: type, g_out: anytype, g_ao: Tensor(T, 4), C: [4]Matrix(T), gpa: Allocator) !void {
     const N, const m0, const m1, const m2 = .{ g_ao.shape[0], C[0].ncol(), C[1].ncol(), C[2].ncol() };
 
     var g_1 = try Tensor(T, 4).init(.{ m0, N, N, N }, gpa);
@@ -428,8 +428,8 @@ fn quarterTransform(comptime T: type, g_out: anytype, g_ao: Tensor(T, 4), C: [4]
 }
 
 /// Transforms (mn|ls) by the four coefficient matrices, using flat GEMMs for real tensors and Einstein contractions for dual tensors.
-fn transformQuarters(comptime T: type, g_out: anytype, g_ao: anytype, C: anytype, gpa: Allocator) !void {
-    if (comptime !isDualTensor(@TypeOf(g_ao))) return quarterTransform(T, g_out, g_ao, C, gpa);
+fn transformFourIndex(comptime T: type, g_out: anytype, g_ao: anytype, C: anytype, gpa: Allocator) !void {
+    if (comptime !isDualTensor(@TypeOf(g_ao))) return quarterTransformReal(T, g_out, g_ao, C, gpa);
 
     const N, const m0, const m1, const m2 = .{ g_ao.shape[0], C[0].shape[1], C[1].shape[1], C[2].shape[1] };
 

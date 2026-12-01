@@ -43,7 +43,7 @@ pub fn SplitOperator(comptime T: type) type {
             errdefer cap_weight.deinit(gpa);
 
             for (0..grid.nrow()) |i| {
-                K.data[i] = std.math.complex.exp(Complex(T).init(0, -ham.getK(grid, i)).mul(dt));
+                K.data[i] = std.math.complex.exp(Complex(T).init(0, -ham.kineticEnergyAt(grid, i)).mul(dt));
             }
 
             var prop: @This() = .{ .R = R, .K = K, .cap_weight = cap_weight, .r_buf = null, .dt = dt };
@@ -64,7 +64,7 @@ pub fn SplitOperator(comptime T: type) type {
         }
 
         /// Retrieves the fraction of population absorbed per half step by the boundary potential at a grid point.
-        pub fn getCap(self: @This(), grid: Grid(T), capopt: anytype, i: usize) T {
+        pub fn absorbedFractionAt(self: @This(), grid: Grid(T), capopt: anytype, i: usize) T {
             if (self.cap_weight) |cw| return cw.data[i];
 
             const decay = self.capDecay(grid, capopt, i);
@@ -73,14 +73,14 @@ pub fn SplitOperator(comptime T: type) type {
         }
 
         /// Retrieves the kinetic propagator phase factor representing momentum-dependent grid transitions.
-        pub fn getK(self: @This(), grid: Grid(T), ham: Hamiltonian(T), i: usize) Complex(T) {
+        pub fn kineticPropagatorAt(self: @This(), grid: Grid(T), ham: Hamiltonian(T), i: usize) Complex(T) {
             if (self.K) |K| return K.at(i);
 
-            return std.math.complex.exp(Complex(T).init(0, -ham.getK(grid, i)).mul(self.dt));
+            return std.math.complex.exp(Complex(T).init(0, -ham.kineticEnergyAt(grid, i)).mul(self.dt));
         }
 
         /// Retrieves the diabatic half-step propagator row U exp(-i W dt/2) U^T, damped by the absorbing boundary, at a grid point.
-        pub fn getR(self: @This(), grid: Grid(T), ham: Hamiltonian(T), pot: Potential(T), t: T, capopt: anytype, i: usize) ![]Complex(T) {
+        pub fn potentialPropagatorRow(self: @This(), grid: Grid(T), ham: Hamiltonian(T), pot: Potential(T), t: T, capopt: anytype, i: usize) ![]Complex(T) {
             if (self.R) |R| return R.rowSlice(i);
 
             try self.buildR(self.r_buf.?, grid, ham, pot, t, self.capDecay(grid, capopt, i), i);
@@ -90,13 +90,13 @@ pub fn SplitOperator(comptime T: type) type {
 
         /// Propagates the wavepacket by one time step using potential and kinetic operator splits.
         pub fn step(self: @This(), sim: anytype, capopt: anytype, adia: bool, track_pop: bool, t: T, gpa: Allocator) !void {
-            if (track_pop) try self.accumAbsorbed(sim, capopt, adia, t, gpa);
+            if (track_pop) try self.accumulateAbsorbed(sim, capopt, adia, t, gpa);
 
             try self.applyR(sim, capopt, t, gpa);
 
             try self.applyK(sim);
 
-            if (track_pop) try self.accumAbsorbed(sim, capopt, adia, t, gpa);
+            if (track_pop) try self.accumulateAbsorbed(sim, capopt, adia, t, gpa);
 
             try self.applyR(sim, capopt, t, gpa);
         }
@@ -149,7 +149,7 @@ pub fn SplitOperator(comptime T: type) type {
         }
 
         /// Computes and accumulates the population absorbed by the boundary potential.
-        fn accumAbsorbed(self: @This(), sim: anytype, capopt: anytype, adia: bool, t: T, gpa: Allocator) !void {
+        fn accumulateAbsorbed(self: @This(), sim: anytype, capopt: anytype, adia: bool, t: T, gpa: Allocator) !void {
             const nstate = sim.wfn.W.nrow();
 
             const sums = try gpa.alloc(T, nstate);
@@ -158,16 +158,16 @@ pub fn SplitOperator(comptime T: type) type {
             @memset(sums, 0);
 
             for (0..sim.wfn.W.ncol()) |j| {
-                const w = self.getCap(sim.wfn_kpgrids, capopt, j);
+                const w = self.absorbedFractionAt(sim.wfn_kpgrids, capopt, j);
 
                 if (w == 0) continue;
 
                 if (adia) {
-                    try accumAbsorbedAdia(T, sim, sums, w, t, j);
+                    try accumulateAbsorbedAdiabatic(T, sim, sums, w, t, j);
                 }
 
                 if (!adia) {
-                    accumAbsorbedDia(T, sim, sums, w, j);
+                    accumulateAbsorbedDiabatic(T, sim, sums, w, j);
                 }
             }
 
@@ -177,14 +177,14 @@ pub fn SplitOperator(comptime T: type) type {
         }
 
         /// Computes adiabatic absorbed boundary population contributions for a grid point.
-        fn accumAbsorbedAdia(comptime U: type, sim: anytype, sums: []U, w: U, t: U, j: usize) !void {
+        fn accumulateAbsorbedAdiabatic(comptime U: type, sim: anytype, sums: []U, w: U, t: U, j: usize) !void {
             _, const u, _ = try sim.hams.getTriple(sim.wfn_kpgrids, sim.epoten, t, j);
 
-            sim.wfn.accumAdiabaticDensity(u, j, w, sums);
+            sim.wfn.accumulateAdiabaticDensity(u, j, w, sums);
         }
 
         /// Computes diabatic absorbed boundary population contributions for a grid point.
-        fn accumAbsorbedDia(comptime U: type, sim: anytype, sums: []U, w: U, j: usize) void {
+        fn accumulateAbsorbedDiabatic(comptime U: type, sim: anytype, sums: []U, w: U, j: usize) void {
             const nstate = sim.wfn.W.nrow();
 
             for (0..nstate) |i| {
@@ -201,7 +201,7 @@ pub fn SplitOperator(comptime T: type) type {
             }
 
             for (0..sim.wfn.W.nrow()) |i| for (0..sim.wfn.W.ncol()) |j| {
-                sim.wfn.W.ptr(i, j).* = self.getK(sim.wfn_kpgrids, sim.hams, j).mul(sim.wfn.W.at(i, j));
+                sim.wfn.W.ptr(i, j).* = self.kineticPropagatorAt(sim.wfn_kpgrids, sim.hams, j).mul(sim.wfn.W.at(i, j));
             };
         }
 
@@ -231,7 +231,7 @@ pub fn SplitOperator(comptime T: type) type {
             const ncol = sim.wfn.W.ncol();
 
             for (0..ncol) |j| {
-                const R_j = try self.getR(sim.wfn_kpgrids, sim.hams, sim.epoten, t, capopt, j);
+                const R_j = try self.potentialPropagatorRow(sim.wfn_kpgrids, sim.hams, sim.epoten, t, capopt, j);
 
                 inline for (0..N) |k| {
                     w_col[k] = rows[k][j];
@@ -261,7 +261,7 @@ pub fn SplitOperator(comptime T: type) type {
             defer gpa.free(w_col);
 
             for (0..sim.wfn.W.ncol()) |j| {
-                const R_j = try self.getR(sim.wfn_kpgrids, sim.hams, sim.epoten, t, capopt, j);
+                const R_j = try self.potentialPropagatorRow(sim.wfn_kpgrids, sim.hams, sim.epoten, t, capopt, j);
 
                 for (0..nstate) |k| {
                     w_col[k] = sim.wfn.W.at(k, j);

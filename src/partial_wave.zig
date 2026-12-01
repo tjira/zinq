@@ -227,7 +227,7 @@ pub fn estimateMaxJ(comptime T: type, io: std.Io, opt: anytype, gpa: Allocator) 
 
         const r_t: T = @floatCast(r);
 
-        try pot.eval(T, v_buf, &.{r_t}, 0);
+        try pot.evaluate(T, v_buf, &.{r_t}, 0);
 
         const v: f64 = @floatCast(v_buf[s_idx]);
 
@@ -235,7 +235,7 @@ pub fn estimateMaxJ(comptime T: type, io: std.Io, opt: anytype, gpa: Allocator) 
     }
 
     if (v_peak == -std.math.inf(f64)) {
-        try pot.eval(T, v_buf, &.{@as(T, @floatCast(r_0))}, 0);
+        try pot.evaluate(T, v_buf, &.{@as(T, @floatCast(r_0))}, 0);
 
         v_peak, r_peak = .{ @floatCast(v_buf[s_idx]), @max(@abs(r_0), dr) };
     }

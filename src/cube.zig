@@ -156,7 +156,7 @@ fn exportOrbitalCubes(comptime T: type, io: std.Io, orb: CubeOrbitalsOptions, bo
         var C = try foldSpinOrbitals(T, C_mo, sys.nbf, ids, gpa);
         defer C.deinit(gpa);
 
-        const paths = if (orb.split) try splitPaths(orb.path, ids, arena.allocator()) else &single;
+        const paths = if (orb.split) try buildOrbitalPaths(orb.path, ids, arena.allocator()) else &single;
 
         try writeCubeBatch(T, io, paths, box, sys, .{ .coef = C, .ids = ids }, nthreads, gpa);
     }
@@ -172,7 +172,7 @@ fn allOrbitalIndices(nmo: usize, gpa: Allocator) ![]u32 {
 }
 
 /// Builds per-orbital output paths by inserting the 1-based MO index, matching the cube header numbering, before the file extension.
-fn splitPaths(path: []const u8, ids: []const u32, gpa: Allocator) ![]const []const u8 {
+fn buildOrbitalPaths(path: []const u8, ids: []const u32, gpa: Allocator) ![]const []const u8 {
     const paths = try gpa.alloc([]const u8, ids.len);
 
     for (ids, paths) |id, *p| p.* = try suffixPath(gpa, path, "{d}", .{id + 1});

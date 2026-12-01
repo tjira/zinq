@@ -26,7 +26,7 @@ const RiWorkspace = @import("density_fitting.zig").RiWorkspace;
 const Tensor = @import("tensor.zig").Tensor;
 const Vector = @import("tensor.zig").Vector;
 
-const calculateTotalSpin = @import("spin_analysis.zig").calculateTotalSpin;
+const spinSquaredFromDensity = @import("spin_analysis.zig").spinSquaredFromDensity;
 const contractFock = @import("two_electron_contraction.zig").contractFock;
 const contractGradient = @import("two_electron_contraction.zig").contractGradient;
 const dot = @import("linear_algebra.zig").dot;
@@ -91,7 +91,7 @@ const DftOptions = struct {
 };
 
 /// Convergence and iterative accelerator settings for coupled-perturbed HF response.
-const ResponseOptions = struct {
+pub const ResponseOptions = struct {
     diis: ?u32 = 8,
     iterations: u32 = 100,
     threshold: f64 = 1e-8,
@@ -185,7 +185,7 @@ pub fn calculateNuclearGradient(comptime T: type, ints: Integrals(T), ws: ScfWor
     var G = try ints.sys.nuclearRepulsionGradient(gpa);
     errdefer G.deinit(gpa);
 
-    const exch_factor = exchangeFactor(T, generalized, dft);
+    const exch_factor = fockExchangeFactor(T, generalized, dft);
 
     var W = try Matrix(T).init(ws.P.shape[0], ws.P.shape[0], gpa);
     defer W.deinit(gpa);
@@ -336,7 +336,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         }
     }
 
-    const exch_factor = exchangeFactor(T, opt.generalized, if (dft) |*d| d else null);
+    const exch_factor = fockExchangeFactor(T, opt.generalized, if (dft) |*d| d else null);
 
     var cosx_ws: ?ChainOfSpheres(T) = null;
 
@@ -464,7 +464,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
 
     @memcpy(ws.F.data, ints.H.?.data);
 
-    const exch_factor = exchangeFactor(T, opt.generalized, dft);
+    const exch_factor = fockExchangeFactor(T, opt.generalized, dft);
 
     if (ints.B) |B| {
         if (ws.cosx != null) {
@@ -617,7 +617,7 @@ fn computeElectronicProperties(comptime T: type, io: std.Io, opt: Options, sys: 
     const method_str = if (dft) |_| "DFT" else "HARTREE-FOCK";
 
     if (opt.generalized) {
-        const s2 = try calculateTotalSpin(T, P, S, gpa);
+        const s2 = try spinSquaredFromDensity(T, P, S, gpa);
 
         try printTotalSpin(T, io, s2, opt.multiplicity, method_str);
     }
@@ -652,7 +652,7 @@ fn computeElectronicProperties(comptime T: type, io: std.Io, opt: Options, sys: 
 }
 
 /// Evaluates the DIIS orbital gradient error matrix representing the commutator [F, P] in the non-orthogonal AO basis.
-fn computeOrbitalGradient(comptime T: type, err: *Matrix(T), FP: *Matrix(T), F: Matrix(T), P: Matrix(T), S: Matrix(T)) void {
+fn computeDiisError(comptime T: type, err: *Matrix(T), FP: *Matrix(T), F: Matrix(T), P: Matrix(T), S: Matrix(T)) void {
     const nbf = F.shape[0];
 
     std.debug.assert(F.shape[1] == nbf);
@@ -691,7 +691,7 @@ fn exportMatrices(comptime T: type, io: std.Io, write: Write, C: Matrix(T), P: M
 }
 
 /// Returns the exact-exchange scaling of the Fock build: 1/2 for restricted densities and the hybrid fraction for DFT.
-fn exchangeFactor(comptime T: type, generalized: bool, dft: anytype) T {
+fn fockExchangeFactor(comptime T: type, generalized: bool, dft: anytype) T {
     const base = hfExchangeFactor(T, generalized);
 
     return if (dft) |pot| base * pot.a_x else base;
@@ -755,7 +755,7 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws: ScfWo
         e_new = calculateElectronicEnergy(T, ints, ws.F.*, ws.P.*, dft) + VN;
 
         if (diis_acc) |*d| if (i > 0) {
-            computeOrbitalGradient(T, &e_diis, &FP, ws.F.*, ws.P.*, ints.S.?);
+            computeDiisError(T, &e_diis, &FP, ws.F.*, ws.P.*, ints.S.?);
 
             try d.update(ws.F, e_diis, true, gpa);
         };

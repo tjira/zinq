@@ -147,7 +147,7 @@ pub fn printTensor(comptime T: type, comptime N: usize, io: std.Io, A: Tensor(T,
 
     var writer = std.Io.File.stdout().writerStreaming(io, &buffer);
 
-    try writeTensorWriter(T, N, &writer.interface, A);
+    try writeTensorTo(T, N, &writer.interface, A);
 }
 
 /// Reads a real or complex matrix from a text file, parsing dimensions and elements.
@@ -289,7 +289,7 @@ pub fn writeTensor(comptime T: type, comptime N: usize, io: std.Io, fname: []con
     try out.open(io, fname);
     defer out.close();
 
-    try writeTensorWriter(T, N, &out.writer.interface, A);
+    try writeTensorTo(T, N, &out.writer.interface, A);
 }
 
 /// Writes atomic symbols and 3D nuclear coordinates to a file in standard XYZ format.
@@ -352,7 +352,7 @@ fn writeRow(comptime T: type, writer: *std.Io.Writer, row: []const T) !void {
 }
 
 /// Writes tensor dimensions and elements as a matrix with the leading half of the axes as rows.
-fn writeTensorWriter(comptime T: type, comptime N: usize, writer: *std.Io.Writer, A: Tensor(T, N)) !void {
+fn writeTensorTo(comptime T: type, comptime N: usize, writer: *std.Io.Writer, A: Tensor(T, N)) !void {
     inline for (0..N) |d| {
         try writer.print("{d}{s}", .{ A.shape[d], if (d == N - 1) "\n" else " " });
     }
