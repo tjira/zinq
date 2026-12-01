@@ -200,18 +200,34 @@ where $\frac{\partial V_{\text{nuc}}}{\partial x}$ is the nuclear repulsion grad
 
 ### 11. State-Averaged Excited State Gradients and Coupled-Perturbed MCSCF
 
-For state-averaged CASSCF with multiple target electronic states, the molecular orbitals are optimized for the weighted ensemble average energy $\bar{E}=\sum_I w_I E_I$, meaning that the orbital gradient $\mathbf{g}^{(s)}$ of an individual electronic state $s$ does not vanish. To incorporate the resulting orbital relaxation without explicitly evaluating derivative orbital coefficients, the coupled-perturbed MCSCF Z-vector response equation is solved as
+For state-averaged CASSCF with multiple target electronic states, the molecular orbitals and CI vectors are optimized for the weighted ensemble average energy $\bar{E}=\sum_I w_I E_I$, so the energy $E_s$ of an individual state is not stationary with respect to orbital rotations and its orbital gradient $\mathbf{g}^{(s)}$ does not vanish. Because the CI vectors respond to the orbital relaxation, the Lagrangian of state $s$ must contain multipliers for both orbital rotations $\boldsymbol{\kappa}$ and CI rotations $\theta_{IJ}$, which mix the CI eigenvector $\mathbf{c}_I$ of an averaged state with any other eigenvector $\mathbf{c}_J$ of the active-space Hamiltonian as $\mathbf{c}_I\leftarrow\cos\theta_{IJ}\mathbf{c}_I+\sin\theta_{IJ}\mathbf{c}_J$ and $\mathbf{c}_J\leftarrow\cos\theta_{IJ}\mathbf{c}_J-\sin\theta_{IJ}\mathbf{c}_I$.
+
+The state-averaged energy depends on such a rotation through $\partial\bar{E}/\partial\theta_{IJ}=2(w_I-w_J)H_{IJ}$ with $w_J=0$ for eigenvectors outside the ensemble, so pairs of equal weight are redundant and are excluded. In the basis of converged CI eigenvectors the CI–CI block of the state-averaged Hessian is diagonal with elements
 
 $$
-\mathbf{A}_{\text{SA}}\mathbf{Z}^{(s)}=-\mathbf{g}^{(s)}
+\frac{\partial^2\bar{E}}{\partial\theta_{IJ}^2}=2(w_I-w_J)(E_J-E_I)
 $$
 
-where $\mathbf{A}_{\text{SA}}$ represents the orbital Hessian of the state-averaged energy and $\mathbf{Z}^{(s)}$ is the orbital response Lagrange multiplier vector.
+while the orbital–CI coupling is $2(w_I-w_J)\partial H_{IJ}/\partial\kappa_k$. The derivative of the transition Hamiltonian element is the orbital gradient $\mathbf{g}^{(IJ)}$ of the generalized Fock matrix built from the symmetrized transition density matrices $D_{uv}^{(IJ)}=\frac{1}{2}\langle\Psi_I|\hat{E}_{uv}+\hat{E}_{vu}|\Psi_J\rangle$ and $d_{uvwx}^{(IJ)}$, from which the inactive contribution independent of the density matrices is removed since $\langle\Psi_I|\Psi_J\rangle=0$.
 
-The total analytical gradient for target state $s$ is obtained by appending the orbital relaxation contraction to the dual Hellmann–Feynman derivative as
+Since the CI vector of state $s$ is an eigenvector, the CI part of the right-hand side vanishes, and the diagonal CI block is eliminated exactly by a Schur complement. The orbital multipliers $\mathbf{Z}^{(s)}$ then follow from the coupled-perturbed MCSCF Z-vector equation
 
 $$
-\frac{\partial E_s}{\partial x}=\left[\frac{\partial E_s}{\partial x}\right]_{\text{HF}}-\sum_k Z_k^{(s)}B_k^{[x]}
+\left(\mathbf{A}_{\text{SA}}+\sum_{IJ}\frac{2(w_I-w_J)}{E_J-E_I}\mathbf{g}^{(IJ)}\mathbf{g}^{(IJ)T}\right)\mathbf{Z}^{(s)}=-\mathbf{g}^{(s)}
 $$
 
-where $B_k^{[x]}=2(dF_{pq}-dF_{qp})$ is the derivative generalized Fock response assembled from the dual core Hamiltonian derivative $d\mathbf{h}_{\text{mo}}$ and derivative density fitting two-electron integrals $dg_{pqrs}=\sum_P\left(dB_{pr}^P B_{qs}^P+B_{pr}^P dB_{qs}^P\right)$.
+where $\mathbf{A}_{\text{SA}}$ is the orbital Hessian of the state-averaged energy, and the CI multipliers are recovered as $z_{IJ}^{(s)}=\mathbf{g}^{(IJ)T}\mathbf{Z}^{(s)}/(E_J-E_I)$.
+
+The CI multipliers are folded into a symmetric response density in the determinant basis
+
+$$
+\mathbf{X}^{(s)}=\mathbf{c}_s\mathbf{c}_s^T+\sum_{IJ}z_{IJ}^{(s)}(w_I-w_J)\left(\mathbf{c}_I\mathbf{c}_J^T+\mathbf{c}_J\mathbf{c}_I^T\right)
+$$
+
+which replaces the product of the CI coefficients in the dual Hellmann–Feynman contraction of Section 10. The total analytical gradient for target state $s$ is obtained as
+
+$$
+\frac{\partial E_s}{\partial x}=\frac{\partial V_{\text{nuc}}}{\partial x}+\sum_{m,n}X_{mn}^{(s)}\left[\frac{\partial\langle\Phi_m|\hat{H}|\Phi_n\rangle}{\partial x}\right]_{\epsilon}-\sum_k Z_k^{(s)}B_k^{[x]}
+$$
+
+where $B_k^{[x]}=2(dF_{pq}-dF_{qp})$ is the derivative generalized Fock response assembled from the dual core Hamiltonian derivative $d\mathbf{h}_{\text{mo}}$ and derivative two-electron integrals, which for density fitting read $dg_{pqrs}=\sum_P\left(dB_{pr}^P B_{qs}^P+B_{pr}^P dB_{qs}^P\right)$. The negative sign of the orbital term reflects the rotation convention of the orbital Hessian, in which the orbital gradient $g_{pq}=2(F_{pq}-F_{qp})$ equals the negative energy derivative with respect to the generator that mixes $\phi_q$ into $\phi_p$.

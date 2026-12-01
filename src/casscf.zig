@@ -226,7 +226,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
             try ensureDerivativeIntegrals(T, &hfres.ints, opt.nthreads, gpa);
 
-            grad = try calculateCasscfGradient(T, hfres, C, final_C_ci, cas_st, states, gpa);
+            grad = try calculateCasscfGradient(T, hfres, C, .{ final_energies, final_C_ci }, cas_st, states, gpa);
         },
         .numeric => {},
     };

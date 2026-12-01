@@ -10,8 +10,10 @@ const Tensor = @import("tensor.zig").Tensor;
 const findDeterminantDifferences = @import("determinant.zig").findDeterminantDifferences;
 const signOfExcitations = @import("determinant.zig").signOfExcitations;
 
-/// Builds active-space 1-particle and 2-particle reduced density matrices from CAS-CI coefficients.
-pub fn buildActRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), state: usize, ncore: usize, nact: usize, gpa: Allocator) !struct { Matrix(T), Tensor(T, 4) } {
+/// Builds symmetrized active transition 1- and 2-RDMs (<I|E|J> + <J|E|I>) / 2 of CAS-CI states I and J, giving state RDMs for I = J.
+pub fn buildActRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), states: [2]usize, ncore: usize, nact: usize, gpa: Allocator) !struct { Matrix(T), Tensor(T, 4) } {
+    const I, const J = states;
+
     var D_act = try Matrix(T).initZero(nact, nact, gpa);
     errdefer D_act.deinit(gpa);
 
@@ -19,7 +21,7 @@ pub fn buildActRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), state: usiz
     errdefer d_act.deinit(gpa);
 
     for (0..dets.len) |i| for (0..dets.len) |j| {
-        const c_prod = C_ci.at(i, state) * C_ci.at(j, state);
+        const c_prod = 0.5 * (C_ci.at(i, I) * C_ci.at(j, J) + C_ci.at(i, J) * C_ci.at(j, I));
 
         if (@abs(c_prod) < 1e-15) continue;
 
@@ -52,7 +54,7 @@ pub fn buildStateAveragedActRdm(comptime T: type, dets: anytype, C_ci: Matrix(T)
     for (w, 0..) |w_I, I| {
         if (w_I == 0) continue;
 
-        var D_I, var d_I = try buildActRdm(T, dets, C_ci, I, ncore, nact, gpa);
+        var D_I, var d_I = try buildActRdm(T, dets, C_ci, .{ I, I }, ncore, nact, gpa);
 
         defer {
             D_I.deinit(gpa);

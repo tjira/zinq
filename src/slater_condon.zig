@@ -76,6 +76,17 @@ pub fn accumulateCiGradient(comptime T: type, grads: []Matrix(T), coord: usize, 
     };
 }
 
+/// Adds sum_mn X_mn dH_mn of each symmetric determinant-space density X to component coord of its gradient matrix.
+pub fn accumulateDensityGradient(comptime T: type, grads: []Matrix(T), coord: usize, X: []const Matrix(T), dets: anytype, dh: Matrix(T), dg: Tensor(T, 4)) void {
+    for (0..dets.len) |m| for (m..dets.len) |n| {
+        const factor: T = if (m == n) 1 else 2;
+
+        const der = slater(T, dets[m], dets[n], dh, dg);
+
+        for (X, grads) |x, *g| g.ptr(coord / 3, coord % 3).* += factor * x.at(m, n) * der;
+    };
+}
+
 /// Computes the Hamiltonian matrix element between two Slater determinants using the Slater-Condon rules.
 pub fn slater(comptime T: type, A: []const usize, B: []const usize, h_ms: Matrix(T), g_ms: Tensor(T, 4)) T {
     const diff = findDeterminantDifferences(A, B) orelse return Value(T).fromFloat(0).val;
