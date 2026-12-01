@@ -693,7 +693,7 @@ struct ViewerState {
     void resetGeometry() {
         Geometry* geom = trajectory.currentGeometry();
 
-        if (!geom) return;
+        if (!geom || !geom->canReset()) return;
 
         pushUndoState();
 

@@ -90,6 +90,9 @@ public:
     /// Restores atom positions to their recorded baseline coordinates.
     void resetPositions();
 
+    /// Checks whether a loaded baseline exists and the current atoms differ from it in count, element, or position.
+    bool canReset() const;
+
     /// Computes covalent bond connectivity models based on pairwise covalent radii, tolerance, and active bond style.
     void rebind(float tolerance, float bond_size = kDefaultBondRadius, BondStyle bond_style = kDefaultBondStyle);
 

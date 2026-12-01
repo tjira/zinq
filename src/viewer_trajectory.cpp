@@ -452,6 +452,19 @@ void Geometry::resetPositions() {
     markDirty();
 }
 
+/// Checks whether a loaded baseline exists and the current atoms differ from it in count, element, or position.
+bool Geometry::canReset() const {
+    if (initial_atoms.empty()) return false;
+
+    if (atoms.size() != initial_atoms.size()) return true;
+
+    for (size_t i = 0; i < atoms.size(); ++i) {
+        if (atoms[i].symbol != initial_atoms[i].symbol || atoms[i].position != initial_atoms[i].position) return true;
+    }
+
+    return false;
+}
+
 /// Computes covalent bond connectivity models based on pairwise covalent radii, tolerance, and active bond style.
 void Geometry::rebind(float tolerance, float bond_size, BondStyle bond_style) {
     bonds.clear();

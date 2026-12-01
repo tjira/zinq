@@ -209,7 +209,7 @@ void ViewerGui::renderControls(ViewerState& state) {
 
         const Geometry* cur_geom = state.trajectory.currentGeometry();
 
-        bool has_traj = !state.trajectory.empty(), has_atoms = cur_geom && !cur_geom->getAtoms().empty();
+        bool has_atoms = cur_geom && !cur_geom->getAtoms().empty();
 
         if (!has_atoms) ImGui::BeginDisabled();
 
@@ -227,13 +227,15 @@ void ViewerGui::renderControls(ViewerState& state) {
 
         if (!has_atoms) ImGui::EndDisabled();
 
-        if (!has_traj) ImGui::BeginDisabled();
+        bool disable_reset = !cur_geom || !cur_geom->canReset();
+
+        if (disable_reset) ImGui::BeginDisabled();
 
         if (ImGui::Button("Reset Geometry", ImVec2(-1.0f, 0.0f))) {
             state.resetGeometry();
         }
 
-        if (!has_traj) ImGui::EndDisabled();
+        if (disable_reset) ImGui::EndDisabled();
 
         bool disable_undo = !state.canUndo();
 
