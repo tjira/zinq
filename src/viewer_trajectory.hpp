@@ -8,26 +8,25 @@
 #include <string>
 #include <vector>
 
-inline constexpr float kDefaultBondTolerance = 0.400f;
-inline constexpr float kMinBondDistance      = 0.400f;
-inline constexpr float kDefaultBondRadius    = 0.090f;
-
-inline constexpr vec3  kDefaultBondColor     = vec3(0.65f, 0.65f, 0.65f);
-
-inline constexpr int   kMinTrajectoryFps =   1;
-inline constexpr int   kMaxTrajectoryFps = 120;
-
-inline constexpr float kMinFrameWaitMs = 1000.0f / static_cast<float>(kMaxTrajectoryFps);
-inline constexpr float kMaxFrameWaitMs = 1000.0f / static_cast<float>(kMinTrajectoryFps);
-
 /// Specifies the geometric topology used to render covalent molecular bonds.
 enum class BondStyle {
     Single   = 0,
     Multiple = 1,
-    Dashed   = 2
+    Dashed   = 2,
+    Count
 };
 
-inline constexpr BondStyle kDefaultBondStyle = BondStyle::Multiple;
+/// Covalent bond perception tolerance (A beyond the covalent radius sum), cylinder radius, topology, and coloring.
+struct BondSettings {
+    float tolerance = 0.40f;
+    float radius    = 0.09f;
+    float blend     = 0.52f;
+    bool  gradient  =  true;
+
+    BondStyle style = BondStyle::Multiple;
+
+    vec3 color = vec3(0.65f);
+};
 
 /// Encapsulates atom scaling, bond visibility, and bond coloring parameters for geometry rendering.
 struct RenderParams {
@@ -36,7 +35,7 @@ struct RenderParams {
     bool  show_bonds        = true;
     bool  gradient_bonds    = true;
 
-    vec3  bond_color = kDefaultBondColor;
+    vec3  bond_color;
 };
 
 /// Represents a single molecular geometry frame with spatial atom centers and covalent bonds.
@@ -97,7 +96,7 @@ public:
     bool canReset() const;
 
     /// Computes covalent bond connectivity models based on pairwise covalent radii, tolerance, and active bond style.
-    void rebind(float tolerance, float bond_size = kDefaultBondRadius, BondStyle bond_style = kDefaultBondStyle);
+    void rebind(const BondSettings& settings);
 
     /// Returns atom indices reachable from seeds in the covalent bond graph without traversing blocked atoms.
     std::vector<int> getConnectedSubtree(const std::vector<int>& seeds, const std::vector<int>& blocked, float tolerance) const;
@@ -149,14 +148,17 @@ enum class LoopMode {
 /// Encapsulates a multi-frame molecular trajectory with frame timing, centering, and render dispatch.
 class Trajectory {
 public:
+    static constexpr int kMinFps =   1;
+    static constexpr int kMaxFps = 120;
+
     /// Constructs a default empty molecular trajectory instance.
     Trajectory() = default;
 
     /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
-    static Trajectory load(const std::string& filename, float tolerance = kDefaultBondTolerance, float bond_size = kDefaultBondRadius, BondStyle bond_style = kDefaultBondStyle);
+    static Trajectory load(const std::string& filename, const BondSettings& settings);
 
     /// Centers a single molecular geometry and wraps it into a single-frame trajectory with connectivity.
-    static Trajectory fromGeometry(Geometry geom, float tolerance, float bond_size, BondStyle bond_style);
+    static Trajectory fromGeometry(Geometry geom, const BondSettings& settings);
 
     /// Returns the world-space centering translation applied when the trajectory was loaded.
     const vec3& getCenterOffset() const { return center_offset; }
@@ -201,7 +203,7 @@ public:
     float getMaxRadius() const;
 
     /// Recomputes covalent bond connectivity models across all trajectory frames using given bonding parameters.
-    void rebind(float tolerance, float bond_size = kDefaultBondRadius, BondStyle bond_style = kDefaultBondStyle);
+    void rebind(const BondSettings& settings);
 
     /// Returns a mutable pointer to the active geometry frame or nullptr if empty.
     Geometry* currentGeometry() { return geoms.empty() ? nullptr : &geoms.at(frame); }

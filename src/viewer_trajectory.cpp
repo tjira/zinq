@@ -10,6 +10,7 @@
 #include <utility>
 
 static constexpr float kAtomSizeFactor     = 0.007f;
+static constexpr float kMinBondDistance    = 0.400f;
 static constexpr float kPlanarAngleSumMin  = 6.070f;
 static constexpr float kLinearAngleMin     = 2.700f;
 static constexpr float kDoubleBondMaxRatio = 0.965f;
@@ -529,7 +530,9 @@ std::vector<int> Geometry::getConnectedSubtree(const std::vector<int>& seeds, co
 }
 
 /// Computes covalent bond connectivity models based on pairwise covalent radii, tolerance, and active bond style.
-void Geometry::rebind(float tolerance, float bond_size, BondStyle bond_style) {
+void Geometry::rebind(const BondSettings& settings) {
+    const float tolerance = settings.tolerance, bond_size = settings.radius; const BondStyle bond_style = settings.style;
+
     bonds.clear();
 
     markDirty();
@@ -676,7 +679,7 @@ bool Geometry::save(const std::string& filename, const vec3& shift) const {
 }
 
 /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
-Trajectory Trajectory::load(const std::string& filename, float tolerance, float bond_size, BondStyle bond_style) {
+Trajectory Trajectory::load(const std::string& filename, const BondSettings& settings) {
     Trajectory traj;
 
     std::ifstream file(filename);
@@ -719,7 +722,7 @@ Trajectory Trajectory::load(const std::string& filename, float tolerance, float 
             g.saveInitialPositions();
         }
 
-        traj.rebind(tolerance, bond_size, bond_style);
+        traj.rebind(settings);
 
         traj.resetClock();
     }
@@ -728,14 +731,14 @@ Trajectory Trajectory::load(const std::string& filename, float tolerance, float 
 }
 
 /// Centers a single molecular geometry and wraps it into a single-frame trajectory with connectivity.
-Trajectory Trajectory::fromGeometry(Geometry geom, float tolerance, float bond_size, BondStyle bond_style) {
+Trajectory Trajectory::fromGeometry(Geometry geom, const BondSettings& settings) {
     Trajectory traj;
 
     traj.center_offset = -geom.getCenter();
 
     geom.moveBy(traj.center_offset); geom.saveInitialPositions();
 
-    geom.rebind(tolerance, bond_size, bond_style);
+    geom.rebind(settings);
 
     traj.geoms.push_back(std::move(geom));
 
@@ -777,7 +780,7 @@ void Trajectory::setFrame(int f) {
 
 /// Multiplies playback frame delay by a scaling factor.
 void Trajectory::adjustSpeed(float factor) {
-    wait_ms = std::clamp(wait_ms * factor, kMinFrameWaitMs, kMaxFrameWaitMs);
+    wait_ms = std::clamp(wait_ms * factor, 1000.0f / static_cast<float>(kMaxFps), 1000.0f / static_cast<float>(kMinFps));
 }
 
 /// Calculates the maximum radial distance from origin across all atoms in all frames.
@@ -796,9 +799,9 @@ float Trajectory::getMaxRadius() const {
 }
 
 /// Recomputes covalent bond connectivity models across all trajectory frames using given bonding parameters.
-void Trajectory::rebind(float tolerance, float bond_size, BondStyle bond_style) {
+void Trajectory::rebind(const BondSettings& settings) {
     for (auto& g : geoms) {
-        g.rebind(tolerance, bond_size, bond_style);
+        g.rebind(settings);
     }
 }
 

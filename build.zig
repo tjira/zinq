@@ -121,6 +121,7 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
             "src/viewer_isosurface.cpp",
             "src/viewer_ptable.cpp",
             "src/viewer_shader.cpp",
+            "src/viewer_shortcuts.cpp",
             "src/viewer_mesh.cpp",
             "src/viewer_trajectory.cpp",
         };

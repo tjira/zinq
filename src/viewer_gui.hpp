@@ -74,6 +74,9 @@ public:
     void notify(const std::string& message);
 
 private:
+    static constexpr float  kFontSize     = 15.0f;
+    static constexpr double kToastSeconds =   3.0;
+
     bool initialized = false; std::vector<int> last_selection; std::string toast_text; double toast_time = -1.0e9;
 
     /// Returns whether a confirmation toast is still within its display lifetime.

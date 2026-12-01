@@ -4,10 +4,14 @@
 #include <cmath>
 #include <optional>
 
-inline constexpr float kPi = 3.1415926535897932f;
-inline constexpr float kRad2Deg = 180.0f / kPi;
+inline constexpr float kPi   = 3.1415926535897932f;
 inline constexpr float kBohr2Ang = 0.529177210544f;
-inline constexpr float kAng2Bohr = 1.0f / kBohr2Ang;
+
+/// Converts a plane angle from degrees to radians.
+constexpr float radians(float deg) { return deg * (kPi / 180.0f); }
+
+/// Converts a plane angle from radians to degrees.
+constexpr float degrees(float rad) { return rad * (180.0f / kPi); }
 
 /// 3D Cartesian floating-point vector for spatial coordinates, normals, and colors.
 struct vec3 {

@@ -2,6 +2,7 @@
 #include "viewer_math.hpp"
 #include "viewer_mesh.hpp"
 #include "viewer_shader.hpp"
+#include "viewer_shortcuts.hpp"
 #include "viewer_state.hpp"
 #include "viewer_trajectory.hpp"
 
@@ -14,6 +15,8 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 
 #include <stb_image_write.h>
+
+#include <imgui.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -156,9 +159,6 @@ void main() {
     o_color = vec4(u_outline_color, 1.0);
 }
 )";
-
-static constexpr float kDragThresholdSq     = 25.0f;
-static constexpr double kDoubleClickSeconds =  0.35;
 
 /// Manages GLFW window and context lifecycle with automated resource reclamation.
 struct WindowContext {
@@ -305,13 +305,22 @@ private:
     }
 };
 
+/// Checks whether the cursor travelled beyond the ImGui drag threshold between two screen positions.
+static bool exceedsDragThreshold(float dx, float dy) {
+    const float threshold = ImGui::GetIO().MouseDragThreshold;
+
+    return dx * dx + dy * dy >= threshold * threshold;
+}
+
 /// Applies a completed left click: double-click focusing, Shift multi-selection, atom placement in edit mode, or single selection.
 static void handleViewportClick(ViewerState* state, float x, float y, int mods) {
-    int picked = state->pickAtom(x, y); bool shift = (mods & GLFW_MOD_SHIFT) != 0;
+    int picked = state->pickAtom(x, y); bool shift = (mods & GLFW_MOD_SHIFT) != 0; const ImGuiIO& io = ImGui::GetIO();
 
     float cdx = x - state->mouse.last_click_x, cdy = y - state->mouse.last_click_y;
 
-    bool repeat = glfwGetTime() - state->mouse.last_click_time < kDoubleClickSeconds && cdx * cdx + cdy * cdy < kDragThresholdSq;
+    bool near = cdx * cdx + cdy * cdy < io.MouseDoubleClickMaxDist * io.MouseDoubleClickMaxDist;
+
+    bool repeat = glfwGetTime() - state->mouse.last_click_time < io.MouseDoubleClickTime && near;
 
     bool double_click = repeat && !shift && (!state->add_mode || state->isAtomSelected(picked));
 
@@ -373,7 +382,7 @@ static void mouseButtonCallback(GLFWwindow* window, int button, int action, int 
 
             float dx = fx - state->mouse.press_x, dy = fy - state->mouse.press_y;
 
-            bool moved = dx * dx + dy * dy >= kDragThresholdSq;
+            bool moved = exceedsDragThreshold(dx, dy);
 
             if (boxing && moved) {
                 state->boxSelect(state->mouse.press_x, state->mouse.press_y, fx, fy, (mods & GLFW_MOD_SHIFT) != 0);
@@ -433,7 +442,7 @@ static void mouseButtonCallback(GLFWwindow* window, int button, int action, int 
 
         state->mouse.orbit_pivot = state->getOrbitPivot();
 
-        state->mouse.dragging_left = true;
+        state->mouse.dragging_left = true; state->mouse.drag_pan = (mods & GLFW_MOD_SHIFT) != 0;
     }
 
     else if (button == GLFW_MOUSE_BUTTON_RIGHT || button == GLFW_MOUSE_BUTTON_MIDDLE) {
@@ -471,7 +480,7 @@ static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
             float pdx = fx - state->mouse.press_x;
             float pdy = fy - state->mouse.press_y;
 
-            if (pdx * pdx + pdy * pdy < kDragThresholdSq) return;
+            if (!exceedsDragThreshold(pdx, pdy)) return;
         }
 
         vec3 hit_cur;
@@ -491,16 +500,18 @@ static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
         return;
     }
 
-    if (state->mouse.dragging_right || state->mouse.dragging_middle) {
-        if (state->mouse.drag_roll) state->camera.roll(dx);
+    float view_h = static_cast<float>(state->win_height);
 
-        else {
-            state->camera.pan(dx, dy);
-        }
+    bool panning = state->mouse.dragging_right || state->mouse.dragging_middle || (state->mouse.dragging_left && state->mouse.drag_pan);
+
+    if (panning && state->mouse.drag_roll && !state->mouse.dragging_left) state->camera.roll(dx, view_h);
+
+    else if (panning) {
+        state->camera.pan(dx, dy, view_h);
     }
 
     else if (state->mouse.dragging_left) {
-        state->camera.orbit(dx, dy, state->mouse.orbit_pivot);
+        state->camera.orbit(dx, dy, state->mouse.orbit_pivot, view_h);
     }
 }
 
@@ -574,182 +585,29 @@ static void dropCallback(GLFWwindow* window, int path_count, const char* paths[]
     }
 }
 
-/// Handles keyboard input events for trajectory playback and rendering mode.
+/// Routes key presses through the shortcut table by ImGui focus scope, typing element symbols in edit mode before viewport keys.
 static void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) {
     auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window));
 
     if (!state || (action != GLFW_PRESS && action != GLFW_REPEAT)) return;
 
-    bool ctrl  = (mods & GLFW_MOD_CONTROL) != 0;
-    bool shift = (mods & GLFW_MOD_SHIFT)   != 0;
-    bool alt   = (mods & GLFW_MOD_ALT)     != 0;
+    bool repeat = action == GLFW_REPEAT;
 
-    bool czcy = ctrl && (key == GLFW_KEY_Z || key == GLFW_KEY_Y);
+    if (dispatchShortcut(*state, key, mods, repeat, KeyScope::Global) || state->gui.wantsTextInput(state)) return;
 
-    bool allow_repeat = key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT || key == GLFW_KEY_UP || key == GLFW_KEY_DOWN || czcy;
+    bool letter = key >= GLFW_KEY_A && key <= GLFW_KEY_Z, plain = (mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT)) == 0;
 
-    if (action == GLFW_REPEAT && !allow_repeat) return;
-
-    if (key == GLFW_KEY_F1) {
-        state->gui.show_controls = !state->gui.show_controls; return;
-    }
-
-    if (key == GLFW_KEY_F2) {
-        state->gui.show_ptable = !state->gui.show_ptable; return;
-    }
-
-    if (key == GLFW_KEY_F3) {
-        state->gui.show_fps = !state->gui.show_fps; return;
-    }
-
-    if (key == GLFW_KEY_F4) {
-        state->gui.show_help = !state->gui.show_help; return;
-    }
-
-    if (key == GLFW_KEY_F11) {
-        state->toggleFullscreen(); return;
-    }
-
-    if (key == GLFW_KEY_ESCAPE) {
-        if (state->gui.isAnyDialogOpen()) {
-            state->gui.closeDialog(); return;
-        }
-
-        if (state->gui.show_ptable) {
-            state->gui.show_ptable = false; return;
-        }
-
-        if (state->gui.show_help) {
-            state->gui.show_help = false; return;
-        }
-
-        if (state->element_prefix != 0) {
-            state->element_prefix = 0; return;
-        }
-
-        if (state->add_mode) {
-            state->add_mode = false; return;
-        }
-
-        state->clearSelection(); return;
-    }
-
-    if (state->gui.wantsTextInput(state)) return;
-
-    bool letter = key >= GLFW_KEY_A && key <= GLFW_KEY_Z;
-
-    if (state->add_mode && letter && !ctrl && !alt && !state->gui.wantsCaptureKeyboard(state)) {
+    if (state->add_mode && letter && plain && !repeat && !state->gui.wantsCaptureKeyboard(state)) {
         const char* name = glfwGetKeyName(key, scancode);
 
         bool ascii = name && name[0] != '\0' && name[1] == '\0' && std::isalpha(static_cast<unsigned char>(name[0]));
 
-        if (state->typeElementKey(ascii ? name[0] : static_cast<char>('a' + (key - GLFW_KEY_A)), shift)) return;
+        if (state->typeElementKey(ascii ? name[0] : static_cast<char>('a' + (key - GLFW_KEY_A)), (mods & GLFW_MOD_SHIFT) != 0)) return;
     }
 
-    if (key == GLFW_KEY_O && ctrl && !shift && !alt) {
-        state->gui.toggleDialog(FileDialogKind::OpenGeometry); return;
-    }
+    if (dispatchShortcut(*state, key, mods, repeat, KeyScope::Command) || state->gui.wantsCaptureKeyboard(state)) return;
 
-    if (key == GLFW_KEY_Z && ctrl && !alt) {
-        if (shift) {
-            state->redo();
-        }
-
-        else {
-            state->undo();
-        }
-
-        return;
-    }
-
-    if (key == GLFW_KEY_Y && ctrl && !shift && !alt) {
-        state->redo(); return;
-    }
-
-    if (key == GLFW_KEY_A && ctrl && !shift && !alt) {
-        state->selectAllAtoms(); return;
-    }
-
-    if (key == GLFW_KEY_S && ctrl && !alt) {
-        state->gui.toggleDialog(shift ? FileDialogKind::SaveTrajectory : FileDialogKind::SaveGeometry); return;
-    }
-
-    if (key == GLFW_KEY_S && !ctrl && shift && !alt) {
-        state->gui.toggleDialog(FileDialogKind::Screenshot); return;
-    }
-
-    if (key == GLFW_KEY_Q && ctrl && !shift && !alt) {
-        glfwSetWindowShouldClose(window, GLFW_TRUE); return;
-    }
-
-    if (key == GLFW_KEY_F12) {
-        state->triggerQuickScreenshot(); return;
-    }
-
-    if (state->gui.wantsCaptureKeyboard(state) || ctrl || alt) return;
-
-    switch (key) {
-        case GLFW_KEY_SPACE:
-            state->trajectory.togglePause(); break;
-        case GLFW_KEY_LEFT:
-            state->trajectory.stepFrame(-1); state->trajectory.setPaused(true); break;
-        case GLFW_KEY_RIGHT:
-            state->trajectory.stepFrame(1); state->trajectory.setPaused(true); break;
-        case GLFW_KEY_HOME:
-            state->trajectory.setFrame(0); state->trajectory.setPaused(true); break;
-        case GLFW_KEY_END:
-            state->trajectory.setFrame(state->trajectory.frameCount() - 1); state->trajectory.setPaused(true); break;
-        case GLFW_KEY_UP:
-            state->trajectory.adjustSpeed(0.8f); break;
-        case GLFW_KEY_DOWN:
-            state->trajectory.adjustSpeed(1.25f); break;
-        case GLFW_KEY_R:
-            state->resetCamera(); break;
-        case GLFW_KEY_PERIOD:
-            state->focusSelection(); break;
-        case GLFW_KEY_F:
-            state->fitCamera(); break;
-        case GLFW_KEY_1:
-            state->camera.setViewPreset(0); break;
-        case GLFW_KEY_2:
-            state->camera.setViewPreset(1); break;
-        case GLFW_KEY_3:
-            state->camera.setViewPreset(2); break;
-        case GLFW_KEY_P:
-            state->camera.toggleProjection(); break;
-        case GLFW_KEY_B:
-            state->toggleBackground(); break;
-        case GLFW_KEY_E:
-            state->add_mode = !state->add_mode; break;
-        case GLFW_KEY_H:
-            state->gui.show_hud = !state->gui.show_hud; break;
-        case GLFW_KEY_G:
-            state->gradient_bonds = !state->gradient_bonds; break;
-        case GLFW_KEY_L:
-            state->show_atom_labels = !state->show_atom_labels; break;
-        case GLFW_KEY_M:
-            state->show_measurements_3d = !state->show_measurements_3d; break;
-        case GLFW_KEY_O:
-            state->show_orbital = !state->show_orbital; break;
-        case GLFW_KEY_LEFT_BRACKET:
-            state->stepCubeField(-1); break;
-        case GLFW_KEY_RIGHT_BRACKET:
-            state->stepCubeField(1); break;
-        case GLFW_KEY_TAB:
-            state->style = static_cast<ViewStyle>((static_cast<int>(state->style) + (shift ? 3 : 1)) % 4);
-
-            state->refreshAutomaticOrbitalIsovalue(); break;
-        case GLFW_KEY_K:
-            state->bond_style = static_cast<BondStyle>((static_cast<int>(state->bond_style) + 1) % 3);
-
-            state->trajectory.rebind(state->bond_tolerance, state->bond_radius, state->bond_style); break;
-        case GLFW_KEY_DELETE:
-            if (state->add_mode) state->deleteSelectedAtoms();
-
-            break;
-        default:
-            break;
-    }
+    dispatchShortcut(*state, key, mods, repeat, KeyScope::Viewport);
 }
 
 /// Captures active OpenGL framebuffer raster pixels and encodes uncompressed RGBA image data to a PNG file.
@@ -797,17 +655,17 @@ static void setUniforms(const Shader& shader, const ViewerState& state, int view
     vec3 r =   state.camera.getRight();
     vec3 u =      state.camera.getUp();
 
-    vec3 light_dir = normalize(-f + state.light_offset.x * r + state.light_offset.y * u + state.light_offset.z * (-f));
+    vec3 light_dir = normalize(-f + state.lighting.offset.x * r + state.lighting.offset.y * u + state.lighting.offset.z * (-f));
 
     shader.set("u_light_dir",      light_dir               );
     shader.set("u_cam_up",         u                       );
-    shader.set("u_ambient",        state.ambient_intensity );
-    shader.set("u_diffuse",        state.diffuse_intensity );
-    shader.set("u_specular",       state.specular_intensity);
-    shader.set("u_shininess",      state.shininess         );
-    shader.set("u_hemi_intensity", state.hemi_intensity    );
-    shader.set("u_rim_intensity",  state.rim_intensity     );
-    shader.set("u_bond_blend",     state.bond_blend        );
+    shader.set("u_ambient",        state.lighting.ambient  );
+    shader.set("u_diffuse",        state.lighting.diffuse  );
+    shader.set("u_specular",       state.lighting.specular );
+    shader.set("u_shininess",      state.lighting.shininess);
+    shader.set("u_hemi_intensity", state.lighting.hemi     );
+    shader.set("u_rim_intensity",  state.lighting.rim      );
+    shader.set("u_bond_blend",     state.bonds.blend       );
 
     float fog_start = state.camera.distance * 0.8f;
     float fog_end   = state.camera.distance * 1.4f;
@@ -833,11 +691,11 @@ static void setUniforms(const Shader& shader, const ViewerState& state, int view
         }
     }
 
-    shader.set("u_fog_start",    fog_start         );
-    shader.set("u_fog_end",      fog_end           );
-    shader.set("u_fog_strength", state.depth_cueing);
-    shader.set("u_bg_color",     state.bg_color    );
-    shader.set("u_alpha",        1.0f              );
+    shader.set("u_fog_start",    fog_start                  );
+    shader.set("u_fog_end",      fog_end                    );
+    shader.set("u_fog_strength", state.lighting.depth_cueing);
+    shader.set("u_bg_color",     state.background.color     );
+    shader.set("u_alpha",        1.0f                       );
 }
 
 /// Renders highlighted outline halos around selected atoms using depth-tested and back-to-front ordered stencil passes.
@@ -866,8 +724,9 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
 
             float depth = dot(a.position - eye, f);
 
-            InstanceData mask    = { scale(m, vec3(r)),         vec3(1.0f),          vec3(1.0f)          };
-            InstanceData outline = { scale(m, vec3(outline_r)), state.outline_color, state.outline_color };
+            InstanceData mask = { scale(m, vec3(r)), vec3(1.0f), vec3(1.0f) };
+
+            InstanceData outline = { scale(m, vec3(outline_r)), state.background.outline, state.background.outline };
 
             items.push_back({ depth, mask, outline });
         }
@@ -887,7 +746,7 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
 
     outline_shader.set("u_view",        state.camera.getViewMatrix());
     outline_shader.set("u_proj", state.getProjMatrix(view_w, view_h));
-    outline_shader.set("u_outline_color",        state.outline_color);
+    outline_shader.set("u_outline_color",   state.background.outline);
 
     for (const auto& item : items) {
         glStencilMask(0xFF);
@@ -921,12 +780,12 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
 static void renderOrbitalSurfaces(const RenderPipeline& pipe, const ViewerState& state) {
     if (!state.show_orbital || state.cube.empty()) return;
 
-    bool blend = state.orbital_opacity < 0.999f;
+    bool blend = state.orbital_style.opacity < 0.999f;
 
-    InstanceData pos_inst = { mat4(1.0f), state.pos_lobe_color, state.pos_lobe_color };
-    InstanceData neg_inst = { mat4(1.0f), state.neg_lobe_color, state.neg_lobe_color };
+    InstanceData pos_inst = { mat4(1.0f), state.orbital_style.pos_color, state.orbital_style.pos_color };
+    InstanceData neg_inst = { mat4(1.0f), state.orbital_style.neg_color, state.orbital_style.neg_color };
 
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); pipe.shader.use(); pipe.shader.set("u_alpha", state.orbital_opacity);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); pipe.shader.use(); pipe.shader.set("u_alpha", state.orbital_style.opacity);
 
     if (blend) {
         glEnable(GL_BLEND); glDepthMask(GL_FALSE);
@@ -949,7 +808,7 @@ static void renderOrbitalSurfaces(const RenderPipeline& pipe, const ViewerState&
 
 /// Executes the 3D molecular geometry, bond, and selection-outline render pass for a target viewport.
 static void renderMolecularScene(const RenderPipeline& pipe, const ViewerState& state, int view_w, int view_h) {
-    vec3 bg = state.bg_color; float alpha = state.transparent_bg ? 0.0f : 1.0f;
+    vec3 bg = state.background.color; float alpha = state.background.transparent ? 0.0f : 1.0f;
 
     glClearColor(bg.x, bg.y, bg.z, alpha);
 
@@ -1000,7 +859,7 @@ static void computeScreenshotSize(int fb_w, int fb_h, float scale_factor, int& o
 static bool captureScaledScreenshot(const RenderPipeline& pipe, const ViewerState& state, int fb_w, int fb_h) {
     int target_w = 0, target_h = 0;
 
-    computeScreenshotSize(fb_w, fb_h, state.screenshot_scale, target_w, target_h);
+    computeScreenshotSize(fb_w, fb_h, state.background.screenshot_scale, target_w, target_h);
 
     OffscreenFramebuffer fbo;
 
@@ -1020,7 +879,7 @@ static bool captureScaledScreenshot(const RenderPipeline& pipe, const ViewerStat
 
     fbo.resolveToReadTarget();
 
-    bool ok = saveScreenshot(state.pending_screenshot_path, target_w, target_h, state.transparent_bg);
+    bool ok = saveScreenshot(state.pending_screenshot_path, target_w, target_h, state.background.transparent);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, fb_w, fb_h);
 

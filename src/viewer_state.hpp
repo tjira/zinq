@@ -23,7 +23,8 @@ enum class ViewStyle {
     BallAndStick = 0,
     SpaceFilling = 1,
     Wireframe    = 2,
-    Licorice     = 3
+    Licorice     = 3,
+    Count
 };
 
 /// Specifies the geometric projection mapping for 3D viewport rendering.
@@ -31,6 +32,13 @@ enum class ProjectionMode {
     Perspective  = 0,
     Orthographic = 1
 };
+
+/// Advances a contiguous enumeration with a trailing Count enumerator by a signed step, wrapping cyclically.
+template <typename E> E cycleEnum(E value, int step) {
+    const int n = static_cast<int>(E::Count);
+
+    return static_cast<E>(((static_cast<int>(value) + step) % n + n) % n);
+}
 
 /// Computes spherical coordinate camera orbits, target pans, and projection matrix transformations.
 struct OrbitCamera {
@@ -48,17 +56,21 @@ struct OrbitCamera {
     float z_near  =    0.05f;
     float z_far   = 2000.00f;
 
+    bool turntable = false;
+
+    static constexpr float kOrbitRadiansPerHeight = 5.76f;
+
     /// Evaluates the perspective or orthographic projection matrix for the given viewport aspect ratio.
     mat4 getProjMatrix(float aspect) const {
         if (projection == ProjectionMode::Orthographic) {
-            float half_h = distance * std::tan(fov_deg * kPi / 360.0f);
+            float half_h = distance * std::tan(radians(fov_deg) * 0.5f);
 
             float half_w = half_h * aspect;
 
             return ortho(-half_w, half_w, -half_h, half_h, z_near, z_far);
         }
 
-        return perspective(fov_deg * kPi / 180.0f, aspect, z_near, z_far);
+        return perspective(radians(fov_deg), aspect, z_near, z_far);
     }
 
     /// Restores camera distance, target centroid, and spatial orientation to initial defaults.
@@ -116,37 +128,37 @@ struct OrbitCamera {
         return lookAt(getEye(), target, getUp());
     }
 
-    static constexpr float kOrbitSensitivity = 0.008f;
+    /// Orbits a fixed world-space point by cursor deltas scaled to the viewport height (trackball, or turntable about world +Y).
+    void orbit(float dx, float dy, const vec3& pivot, float viewport_h) {
+        const float rad_per_px = kOrbitRadiansPerHeight / std::max(1.0f, viewport_h);
 
-    /// Orbits a fixed world-space point along screen-aligned axes while preserving its position in the view.
-    void orbit(float dx, float dy, const vec3& pivot) {
-        quat rot_y = quat::fromAxisAngle(vec3(0.0f, 1.0f, 0.0f), -dx * kOrbitSensitivity);
-        quat rot_x = quat::fromAxisAngle(vec3(1.0f, 0.0f, 0.0f), -dy * kOrbitSensitivity);
+        const quat yaw   = quat::fromAxisAngle(vec3(0.0f, 1.0f, 0.0f), -dx * rad_per_px);
+        const quat pitch = quat::fromAxisAngle(vec3(1.0f, 0.0f, 0.0f), -dy * rad_per_px);
 
         const quat inverse_orientation(orientation.w, -orientation.x, -orientation.y, -orientation.z);
 
         const vec3 offset = inverse_orientation.rotate(target - pivot);
 
-        orientation = normalize(orientation * (rot_x * rot_y));
+        orientation = normalize(turntable ? yaw * orientation * pitch : orientation * (pitch * yaw));
 
         target = pivot + orientation.rotate(offset);
     }
 
-    /// Rotates the camera orientation around the line-of-sight view axis.
-    void roll(float d) {
-        quat rot_z = quat::fromAxisAngle(vec3(0.0f, 0.0f, 1.0f), -d * kOrbitSensitivity);
+    /// Rotates the camera orientation around the line-of-sight view axis by a cursor delta scaled to the viewport height.
+    void roll(float d, float viewport_h) {
+        const float angle = -d * kOrbitRadiansPerHeight / std::max(1.0f, viewport_h);
 
-        orientation = normalize(orientation * rot_z);
+        orientation = normalize(orientation * quat::fromAxisAngle(vec3(0.0f, 0.0f, 1.0f), angle));
     }
 
-    /// Displaces the focal target along screen-aligned camera plane basis vectors.
-    void pan(float dx, float dy) {
-        vec3 r = getRight();
-        vec3 u =    getUp();
+    /// Returns the world-space length spanned by one screen pixel on the focal target plane.
+    float worldPerPixel(float viewport_h) const {
+        return 2.0f * distance * std::tan(radians(fov_deg) * 0.5f) / std::max(1.0f, viewport_h);
+    }
 
-        float factor = distance * 0.0015f;
-
-        target += (-dx * r + dy * u) * factor;
+    /// Displaces the focal target so the scene point on the target plane under the cursor follows the cursor exactly.
+    void pan(float dx, float dy, float viewport_h) {
+        target += (-dx * getRight() + dy * getUp()) * worldPerPixel(viewport_h);
     }
 
     /// Multiplies the radial orbit distance by an exponential zoom attenuation factor.
@@ -174,6 +186,7 @@ struct MouseState {
     bool press_valid     = false;
     bool drag_fragment   = false;
     bool drag_roll       = false;
+    bool drag_pan        = false;
     bool box_selecting   = false;
 
     double last_click_time = -1.0;
@@ -197,25 +210,39 @@ struct HistorySnapshot {
     int frame_index = -1; std::vector<Geometry::Atom> atoms; std::vector<int> selected_atoms;
 };
 
+/// Phong, hemisphere, and rim illumination coefficients with depth-cueing fog and a camera-relative key-light offset.
+struct LightingSettings {
+    float ambient      = 0.12f;
+    float diffuse      = 0.72f;
+    float specular     = 0.24f;
+    float shininess    = 64.0f;
+    float hemi         = 0.55f;
+    float rim          = 0.14f;
+    float depth_cueing = 0.40f;
+
+    vec3 offset = vec3(0.45f, 0.75f, 0.15f);
+};
+
+/// Viewport clear color, selection outline color, and PNG export transparency and supersampling factor.
+struct BackgroundSettings {
+    vec3 color   = vec3(0.075f, 0.085f, 0.110f);
+    vec3 outline = vec3(1.0f);
+
+    bool  transparent      = true;
+    float screenshot_scale = 2.0f;
+};
+
+/// Opacity and signed-lobe colors of the rendered orbital or density isosurfaces.
+struct OrbitalStyle {
+    float opacity = 0.55f;
+
+    vec3 pos_color = vec3(0.23f, 0.53f, 1.00f);
+    vec3 neg_color = vec3(1.00f, 0.30f, 0.43f);
+};
+
 /// Maintains dynamic state for camera projection, molecular trajectory playback, and GUI overlay.
 struct ViewerState {
     static constexpr size_t kMaxHistory = 100;
-
-    static constexpr float kDefaultAmbient         = 0.12f;
-    static constexpr float kDefaultDiffuse         = 0.72f;
-    static constexpr float kDefaultSpecular        = 0.24f;
-    static constexpr float kDefaultShininess       = 64.0f;
-    static constexpr float kDefaultHemiIntensity   = 0.55f;
-    static constexpr float kDefaultRimIntensity    = 0.14f;
-    static constexpr float kDefaultDepthCueing     = 0.40f;
-    static constexpr float kDefaultBondBlend       = 0.52f;
-    static constexpr float kDefaultScreenshotScale = 2.00f;
-    static constexpr float kDefaultOrbitalOpacity  = 0.55f;
-
-    static constexpr vec3 kDefaultBgColor      = vec3(0.075f, 0.085f, 0.110f);
-    static constexpr vec3 kDefaultLightOffset  = vec3(0.450f, 0.750f, 0.150f);
-    static constexpr vec3 kDefaultPosLobeColor = vec3(0.230f, 0.530f, 1.000f);
-    static constexpr vec3 kDefaultNegLobeColor = vec3(1.000f, 0.300f, 0.430f);
 
     GLFWwindow* window = nullptr;
 
@@ -237,32 +264,12 @@ struct ViewerState {
     OrbitCamera camera;
     MouseState   mouse;
 
-    ViewStyle style      = ViewStyle::BallAndStick;
-    BondStyle bond_style =       kDefaultBondStyle;
+    ViewStyle style = ViewStyle::BallAndStick;
 
-    bool gradient_bonds = true;
-
-    float bond_blend = kDefaultBondBlend;
-
-    vec3 bg_color = kDefaultBgColor;
-
-    bool transparent_bg = true;
-
-    float screenshot_scale = kDefaultScreenshotScale;
-
-    vec3 bond_color = kDefaultBondColor;
-
-    vec3 outline_color = vec3(1.0f);
-
-    float ambient_intensity  =       kDefaultAmbient;
-    float diffuse_intensity  =       kDefaultDiffuse;
-    float specular_intensity =      kDefaultSpecular;
-    float shininess          =     kDefaultShininess;
-    float hemi_intensity     = kDefaultHemiIntensity;
-    float rim_intensity      =  kDefaultRimIntensity;
-    float depth_cueing       =   kDefaultDepthCueing;
-
-    vec3 light_offset = kDefaultLightOffset;
+    BondSettings               bonds;
+    LightingSettings        lighting;
+    BackgroundSettings    background;
+    OrbitalStyle       orbital_style;
 
     int sphere_subdivisions =  3;
     int cylinder_sectors    = 24;
@@ -273,9 +280,7 @@ struct ViewerState {
     bool show_atom_labels     = false;
     bool show_measurements_3d =  true;
 
-    float bond_tolerance = kDefaultBondTolerance;
-    float bond_radius    =    kDefaultBondRadius;
-    float atom_scale     =                1.000f;
+    float atom_scale = 1.0f;
 
     Trajectory trajectory;
 
@@ -293,11 +298,6 @@ struct ViewerState {
 
     float automatic_orbital_isovalue = 0.00f;
     float manual_orbital_isovalue    = 0.00f;
-
-    float orbital_opacity = kDefaultOrbitalOpacity;
-
-    vec3 pos_lobe_color = kDefaultPosLobeColor;
-    vec3 neg_lobe_color = kDefaultNegLobeColor;
 
     ViewerGui gui;
 
@@ -347,7 +347,7 @@ struct ViewerState {
 
     /// Evaluates the fixed atom sphere radius when rendering in licorice mode, or zero otherwise.
     float getFixedAtomRadius() const {
-        return (style == ViewStyle::Licorice) ? bond_radius : 0.0f;
+        return (style == ViewStyle::Licorice) ? bonds.radius : 0.0f;
     }
 
     /// Evaluates the effective rendered radius of an atom under the active molecular display style.
@@ -359,7 +359,7 @@ struct ViewerState {
 
     /// Constructs consolidated geometry and bond rendering parameters from current viewer state.
     RenderParams getRenderParams() const {
-        return { getEffectiveAtomScale(), getFixedAtomRadius(), style != ViewStyle::SpaceFilling, gradient_bonds, bond_color };
+        return { getEffectiveAtomScale(), getFixedAtomRadius(), style != ViewStyle::SpaceFilling, bonds.gradient, bonds.color };
     }
 
     /// Extracts the file name component of a path, accepting both forward and backward slash separators.
@@ -390,7 +390,7 @@ struct ViewerState {
         if (loaded.empty()) return false;
 
         if (trajectory.empty()) {
-            trajectory = Trajectory::fromGeometry(std::move(loaded.geometry), bond_tolerance, bond_radius, bond_style);
+            trajectory = Trajectory::fromGeometry(std::move(loaded.geometry), bonds);
 
             resetViewportForTrajectory(cube_path);
         }
@@ -461,7 +461,7 @@ struct ViewerState {
 
     /// Loads a new molecular trajectory from disk, recenters the viewport, and clears previous orbital grids.
     bool loadTrajectory(const std::string& new_path) {
-        Trajectory new_traj = Trajectory::load(new_path, bond_tolerance, bond_radius, bond_style);
+        Trajectory new_traj = Trajectory::load(new_path, bonds);
 
         if (new_traj.empty()) {
             std::cerr << "NO MOLECULAR COORDINATES FOUND IN '" << new_path << "' STRUCTURE FILE" << std::endl;
@@ -511,11 +511,11 @@ struct ViewerState {
 
     /// Toggles the viewport background color between white and dark slate presets and adjusts outline color.
     void toggleBackground() {
-        bool was_dark = (bg_color.x + bg_color.y + bg_color.z) < 1.5f;
+        bool was_dark = (background.color.x + background.color.y + background.color.z) < 1.5f;
 
-        bg_color = was_dark ? vec3(1.0f) : kDefaultBgColor;
+        background.color = was_dark ? vec3(1.0f) : BackgroundSettings{}.color;
 
-        outline_color = was_dark ? vec3(0.1f) : vec3(1.0f);
+        background.outline = was_dark ? vec3(0.1f) : BackgroundSettings{}.outline;
     }
 
     /// Projects a 3D Cartesian position to 2D screen viewport coordinates.
@@ -609,7 +609,7 @@ struct ViewerState {
 
         geom->moveAtoms(group, offset);
 
-        geom->rebind(bond_tolerance, bond_radius, bond_style);
+        geom->rebind(bonds);
     }
 
     /// Records undo history and resolves the dragged atom group (selection, or its whole bonded fragment) once a drag starts.
@@ -622,7 +622,7 @@ struct ViewerState {
 
         if (!isAtomSelected(mouse.drag_pick)) selected_atoms = { mouse.drag_pick };
 
-        mouse.drag_group = mouse.drag_fragment ? geom->getConnectedSubtree(selected_atoms, {}, bond_tolerance) : selected_atoms;
+        mouse.drag_group = mouse.drag_fragment ? geom->getConnectedSubtree(selected_atoms, {}, bonds.tolerance) : selected_atoms;
     }
 
     /// Sets the element used for atom placement and moves it to the front of the recently used element list.
@@ -670,7 +670,7 @@ struct ViewerState {
 
         atoms[index].position = position;
 
-        geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
+        geom->setAtoms(std::move(atoms)); geom->rebind(bonds);
     }
 
     /// Rotates a group of atoms in place around a pivot point using the supplied rotation matrix.
@@ -696,7 +696,7 @@ struct ViewerState {
 
         vec3 shift = (cur[idx_a].position + (delta / len) * target_dist) - cur[idx_b].position;
 
-        std::vector<int> group = move_connected ? geom->getConnectedSubtree({ idx_b }, { idx_a }, bond_tolerance) : std::vector<int>{ idx_b };
+        std::vector<int> group = move_connected ? geom->getConnectedSubtree({ idx_b }, { idx_a }, bonds.tolerance) : std::vector<int>{ idx_b };
 
         pushUndoState();
 
@@ -704,7 +704,7 @@ struct ViewerState {
 
         for (int idx : group) atoms[idx].position += shift;
 
-        geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
+        geom->setAtoms(std::move(atoms)); geom->rebind(bonds);
     }
 
     /// Adjusts the bond angle (1-2-3) in degrees by rotating the third atom (and optionally its subtree) about the vertex normal.
@@ -728,11 +728,11 @@ struct ViewerState {
 
         float current_rad = computeAngle(cur[idx_a].position, cur[idx_b].position, cur[idx_c].position);
 
-        float delta_rad = std::clamp(target_deg, 1.0f, 179.0f) * (kPi / 180.0f) - current_rad;
+        float delta_rad = radians(std::clamp(target_deg, 1.0f, 179.0f)) - current_rad;
 
         mat4 rot = rotate(mat4(1.0f), delta_rad, normalize(cr));
 
-        std::vector<int> group = move_connected ? geom->getConnectedSubtree({ idx_c }, { idx_a, idx_b }, bond_tolerance) : std::vector<int>{ idx_c };
+        std::vector<int> group = move_connected ? geom->getConnectedSubtree({ idx_c }, { idx_a, idx_b }, bonds.tolerance) : std::vector<int>{ idx_c };
 
         pushUndoState();
 
@@ -740,7 +740,7 @@ struct ViewerState {
 
         rotateAtomGroup(atoms, group, cur[idx_b].position, rot);
 
-        geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
+        geom->setAtoms(std::move(atoms)); geom->rebind(bonds);
     }
 
     /// Adjusts the dihedral angle (1-2-3-4) in degrees by rotating the fourth atom (and optionally the 3-side moiety) about the 2-3 bond axis.
@@ -759,11 +759,11 @@ struct ViewerState {
 
         if (!torsion) return;
 
-        float delta_rad = target_deg * (kPi / 180.0f) - torsion->angle;
+        float delta_rad = radians(target_deg) - torsion->angle;
 
         mat4 rot = rotate(mat4(1.0f), delta_rad, torsion->axis);
 
-        std::vector<int> group = move_connected ? geom->getConnectedSubtree({ idx_c, idx_d }, { idx_a, idx_b }, bond_tolerance) : std::vector<int>{ idx_d };
+        std::vector<int> group = move_connected ? geom->getConnectedSubtree({ idx_c, idx_d }, { idx_a, idx_b }, bonds.tolerance) : std::vector<int>{ idx_d };
 
         pushUndoState();
 
@@ -771,7 +771,7 @@ struct ViewerState {
 
         rotateAtomGroup(atoms, group, cur[idx_c].position, rot);
 
-        geom->setAtoms(std::move(atoms)); geom->rebind(bond_tolerance, bond_radius, bond_style);
+        geom->setAtoms(std::move(atoms)); geom->rebind(bonds);
     }
 
     /// Adjusts the selected bond distance, angle, or dihedral by a scroll step, returning false if no 2-4 atom selection is active.
@@ -797,7 +797,7 @@ struct ViewerState {
         if (count == 3) {
             float th = computeAngle(atoms[selected_atoms[0]].position, atoms[selected_atoms[1]].position, atoms[selected_atoms[2]].position);
 
-            setBondAngle(selected_atoms[0], selected_atoms[1], selected_atoms[2], th * kRad2Deg + delta * 2.0f);
+            setBondAngle(selected_atoms[0], selected_atoms[1], selected_atoms[2], degrees(th) + delta * 2.0f);
 
             return true;
         }
@@ -807,9 +807,28 @@ struct ViewerState {
 
         if (!torsion) return false;
 
-        setDihedralAngle(selected_atoms[0], selected_atoms[1], selected_atoms[2], selected_atoms[3], torsion->angle * kRad2Deg + delta * 5.0f);
+        setDihedralAngle(selected_atoms[0], selected_atoms[1], selected_atoms[2], selected_atoms[3], degrees(torsion->angle) + delta * 5.0f);
 
         return true;
+    }
+
+    /// Translates the selected atoms by a 0.05 A step along screen-aligned axes, recording undo only on the first key press.
+    void nudgeSelection(float right, float up, bool repeat) {
+        if (selected_atoms.empty() || !trajectory.currentGeometry()) return;
+
+        if (!repeat) pushUndoState();
+
+        moveAtomGroup(selected_atoms, (camera.getRight() * right + camera.getUp() * up) * 0.05f);
+    }
+
+    /// Steps the molecular drawing style cyclically and refreshes the automatic isovalue that depends on atom sizes.
+    void cycleViewStyle(int step) {
+        style = cycleEnum(style, step); refreshAutomaticOrbitalIsovalue();
+    }
+
+    /// Steps the covalent bond topology cyclically and rebuilds the bond cylinders of all frames.
+    void cycleBondStyle() {
+        bonds.style = cycleEnum(bonds.style, 1); trajectory.rebind(bonds);
     }
 
     /// Checks whether any reversible geometry edits exist on the undo stack.
@@ -909,7 +928,7 @@ struct ViewerState {
 
         int new_idx = geom->addAtom(active_element, new_pos);
 
-        geom->rebind(bond_tolerance, bond_radius, bond_style);
+        geom->rebind(bonds);
 
         selected_atoms = { new_idx };
 
@@ -937,7 +956,7 @@ struct ViewerState {
 
         geom->removeAtoms(selected_atoms);
 
-        geom->rebind(bond_tolerance, bond_radius, bond_style);
+        geom->rebind(bonds);
 
         clearSelection(); focus_atoms.clear();
     }
@@ -952,7 +971,7 @@ struct ViewerState {
 
         geom->resetPositions();
 
-        geom->rebind(bond_tolerance, bond_radius, bond_style);
+        geom->rebind(bonds);
 
         clearSelection();
     }
@@ -980,15 +999,7 @@ struct ViewerState {
 
     /// Restores illumination intensities, shading parameters, and light direction offset to default presets.
     void resetLighting() {
-        ambient_intensity  =       kDefaultAmbient;
-        diffuse_intensity  =       kDefaultDiffuse;
-        specular_intensity =      kDefaultSpecular;
-        shininess          =     kDefaultShininess;
-        hemi_intensity     = kDefaultHemiIntensity;
-        rim_intensity      =  kDefaultRimIntensity;
-        depth_cueing       =   kDefaultDepthCueing;
-
-        light_offset = kDefaultLightOffset;
+        lighting = {};
 
         if (!smooth_shading) {
             smooth_shading = true; mesh_dirty = true;
@@ -1001,9 +1012,7 @@ struct ViewerState {
 
         atom_scale = 1.0f;
 
-        bg_color = kDefaultBgColor; outline_color = vec3(1.0f);
-
-        transparent_bg = true; screenshot_scale = kDefaultScreenshotScale;
+        background = {};
 
         if (sphere_subdivisions != 3 || cylinder_sectors != 24) {
             sphere_subdivisions = 3; cylinder_sectors = 24; mesh_dirty = true;
@@ -1016,10 +1025,7 @@ struct ViewerState {
     void resetOrbitalStyle() {
         auto_orbital_isovalue = true;
 
-        orbital_opacity = kDefaultOrbitalOpacity;
-
-        pos_lobe_color = kDefaultPosLobeColor;
-        neg_lobe_color = kDefaultNegLobeColor;
+        orbital_style = {};
 
         refreshAutomaticOrbitalIsovalue();
 
@@ -1142,17 +1148,9 @@ struct ViewerState {
 
     /// Restores covalent bonding parameters, bond style, and bond color to default presets and rebinds trajectories.
     void resetBonds() {
-        bond_tolerance = kDefaultBondTolerance;
-        bond_radius    =    kDefaultBondRadius;
+        bonds = {};
 
-        bond_style     = kDefaultBondStyle;
-        bond_blend     = kDefaultBondBlend;
-
-        gradient_bonds = true;
-
-        bond_color = kDefaultBondColor;
-
-        trajectory.rebind(bond_tolerance, bond_radius, bond_style);
+        trajectory.rebind(bonds);
 
         if (style == ViewStyle::Licorice) refreshAutomaticOrbitalIsovalue();
     }
@@ -1257,7 +1255,7 @@ private:
 
         if (!geom || geom->getAtoms().empty()) return 6.0f;
 
-        float tan_y = std::tan(camera.fov_deg * kPi / 360.0f);
+        float tan_y = std::tan(radians(camera.fov_deg) * 0.5f);
 
         float aspect = (height > 0) ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
 
@@ -1341,7 +1339,7 @@ private:
 
             geom->setAtoms(snap.atoms);
 
-            geom->rebind(bond_tolerance, bond_radius, bond_style);
+            geom->rebind(bonds);
         }
 
         selected_atoms = snap.selected_atoms;
