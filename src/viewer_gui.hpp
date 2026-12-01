@@ -2,6 +2,9 @@
 
 #include <GLFW/glfw3.h>
 
+#include <string>
+#include <vector>
+
 struct ViewerState; class Geometry;
 
 /// Identifies the active modal file browser dialog mode for opening or exporting files.
@@ -67,20 +70,59 @@ public:
     /// Queries whether an ImGui text input field is actively capturing keyboard characters.
     bool wantsTextInput(const ViewerState* state) const;
 
+    /// Shows a short-lived confirmation toast at the top of the viewport, e.g. after a file was saved.
+    void notify(const std::string& message);
+
 private:
-    bool initialized = false;
+    bool initialized = false; std::vector<int> last_selection; std::string toast_text; double toast_time = -1.0e9;
+
+    /// Returns whether a confirmation toast is still within its display lifetime.
+    bool isToastActive() const;
+
+    /// Renders the fading top-center confirmation toast.
+    void renderToast();
+
+    /// Renders a centered getting-started hint when no molecule is loaded.
+    void renderEmptyHint(const ViewerState& state);
+
+    /// Draws the translucent rubber-band rectangle of an in-progress Ctrl+Drag box selection.
+    void renderSelectionBox(const ViewerState& state);
+
+    /// Outlines the viewport with the edit accent color while edit mode is active.
+    void renderEditFrame(const ViewerState& state);
 
     /// Constructs parameter tuning and camera optics control panels.
     void renderControls(ViewerState& state);
 
-    /// Constructs the Style & Display tab inside the controls panel.
-    void renderStyleTab(ViewerState& state);
+    /// Constructs the File / Edit / View / Help menu bar of the controls panel, listing each action's keyboard shortcut.
+    void renderMenuBar(ViewerState& state);
+
+    /// Constructs the View tab grouping molecular style, viewport overlays, and camera framing controls.
+    void renderViewTab(ViewerState& state);
+
+    /// Constructs the Render tab grouping lighting, tessellation quality, background, and image export controls.
+    void renderRenderTab(ViewerState& state);
+
+    /// Constructs the collapsible molecular drawing style and covalent bond appearance section.
+    void renderMoleculeSection(ViewerState& state);
+
+    /// Constructs the collapsible sphere and cylinder tessellation quality section.
+    void renderMeshSection(ViewerState& state);
+
+    /// Constructs the collapsible viewport overlay, HUD, and window display section.
+    void renderOverlaySection(ViewerState& state);
+
+    /// Constructs the collapsible background color and scaled screenshot export section.
+    void renderBackgroundSection(ViewerState& state);
+
+    /// Constructs the collapsible Phong, hemisphere, rim, and depth-cueing lighting section.
+    void renderLightingSection(ViewerState& state);
+
+    /// Constructs the collapsible camera framing, axis-aligned view presets, and projection optics section.
+    void renderCameraSection(ViewerState& state);
 
     /// Constructs the Trajectory Playback tab inside the controls panel.
     void renderTrajectoryTab(ViewerState& state);
-
-    /// Constructs the Lighting & Camera tab inside the controls panel.
-    void renderLightingTab(ViewerState& state);
 
     /// Manages structure loading and export file browser modals.
     void renderFileDialogs(ViewerState& state);
@@ -97,11 +139,14 @@ private:
     /// Renders a compact bottom-center trajectory playback bar when a multi-frame trajectory is loaded.
     void renderTrajectoryBar(ViewerState& state);
 
-    /// Renders the compact top-right status indicator when add-atom placement mode is active.
+    /// Renders the compact bottom-right status panel when edit mode is active.
     void renderAddModeBanner(ViewerState& state);
 
     /// Constructs the collapsible selection inspector and detailed measurement section inside the controls panel.
     void renderSelectionInspector(ViewerState& state);
+
+    /// Renders the selected atoms as a scrolling table that only builds visible rows, with editable Cartesian positions in edit mode.
+    void renderSelectionTable(ViewerState& state, const Geometry& geom);
 
     /// Constructs the collapsible orbital and volumetric cube isosurface controls section.
     void renderOrbitalControls(ViewerState& state);

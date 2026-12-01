@@ -16,9 +16,24 @@
 #include <map>
 #include <string>
 
+static constexpr float  kUiFontSize   = 15.00f;
+static constexpr float  kOverlayPad   = 12.00f;
+static constexpr float  kOverlayAlpha =  0.80f;
+static constexpr double kToastSeconds =  3.00 ;
+
+static constexpr ImVec4 kEditAccent = ImVec4(1.00f, 0.75f, 0.30f, 1.00f);
+
 /// Defines configuration parameters for each modal file browser dialog.
 struct FileDialogSpec {
     const char* key; const char* title; const char* filter; const char* default_name; ImGuiFileDialogFlags flags;
+};
+
+static constexpr FileDialogSpec kDialogs[] = {
+    { "xyz",             "Open Molecule / Trajectory",         ".xyz,.cube,.*", nullptr,          ImGuiFileDialogFlags_None             },
+    { "cube",            "Open Cube",                          ".cube,.xyz,.*", nullptr,          ImGuiFileDialogFlags_None             },
+    { "screenshot",      "Save Molecular View Screenshot",     ".png",          "screenshot.png", ImGuiFileDialogFlags_ConfirmOverwrite },
+    { "save_geometry",   "Save Molecular Geometry",            ".xyz",          "geometry.xyz",   ImGuiFileDialogFlags_ConfirmOverwrite },
+    { "save_trajectory", "Save Molecular Trajectory",          ".xyz",          "trajectory.xyz", ImGuiFileDialogFlags_ConfirmOverwrite },
 };
 
 /// Resets the visible file type when opening a viewer dialog, even after another dialog changed the filter.
@@ -42,18 +57,64 @@ public:
     }
 };
 
-static constexpr FileDialogSpec kDialogs[] = {
-    { "xyz",             "Open Molecule / Trajectory",         ".xyz,.cube,.*", nullptr,          ImGuiFileDialogFlags_None             },
-    { "cube",            "Open Cube",                          ".cube,.xyz,.*", nullptr,          ImGuiFileDialogFlags_None             },
-    { "screenshot",      "Save Molecular View Screenshot",     ".png",          "screenshot.png", ImGuiFileDialogFlags_ConfirmOverwrite },
-    { "save_geometry",   "Save Molecular Geometry",            ".xyz",          "geometry.xyz",   ImGuiFileDialogFlags_ConfirmOverwrite },
-    { "save_trajectory", "Save Molecular Trajectory",          ".xyz",          "trajectory.xyz", ImGuiFileDialogFlags_ConfirmOverwrite },
-};
-
 /// Provides the file browser shared by the molecular viewer's open and save actions.
 static ViewerFileDialog& fileDialog() {
     static ViewerFileDialog dialog;
     return dialog;
+}
+
+/// Converts a layout length in unscaled pixels to physical pixels using the monitor DPI scale.
+static float px(float length) {
+    return length * ImGui::GetStyle().FontScaleDpi;
+}
+
+/// Attaches a tooltip naming the keyboard shortcut of the preceding widget.
+static void shortcutHint(const char* keys) {
+    ImGui::SetItemTooltip("Shortcut: %s", keys);
+}
+
+/// Opens a fixed, undecorated translucent overlay anchored to the viewport by a normalized pivot (0,0 top-left to 1,1 bottom-right).
+static bool beginOverlay(const char* id, const ImVec2& pivot, ImGuiWindowFlags extra_flags = ImGuiWindowFlags_None) {
+    ImVec2 disp = ImGui::GetIO().DisplaySize; float pad = px(kOverlayPad);
+
+    ImGui::SetNextWindowPos(ImVec2(pad + pivot.x * (disp.x - 2.0f * pad), pad + pivot.y * (disp.y - 2.0f * pad)), ImGuiCond_Always, pivot);
+
+    ImGui::SetNextWindowBgAlpha(kOverlayAlpha);
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing;
+
+    flags |= ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | extra_flags;
+
+    return ImGui::Begin(id, nullptr, flags);
+}
+
+/// Loads a proportional system UI font when one is installed, falling back to ImGui's embedded scalable vector font.
+static void loadUiFont() {
+    static constexpr const char* kCandidates[] = {
+        "C:/Windows/Fonts/segoeui.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    };
+
+    ImGuiIO& io = ImGui::GetIO();
+
+    for (const char* path : kCandidates) {
+        std::FILE* file = std::fopen(path, "rb");
+
+        if (!file) continue;
+
+        std::fclose(file);
+
+        if (io.Fonts->AddFontFromFileTTF(path, kUiFontSize)) return;
+    }
+
+    ImFontConfig config; config.SizePixels = kUiFontSize;
+
+    io.Fonts->AddFontDefaultVector(&config);
 }
 
 /// Releases ImGui backend and context resources.
@@ -129,9 +190,11 @@ bool ViewerGui::init(GLFWwindow* window) {
 
     float ui_scale = std::max(1.0f, std::max(xscale, yscale));
 
-    io.FontGlobalScale = ui_scale;
+    loadUiFont();
 
     applyViewerTheme(ui_scale);
+
+    ImGui::GetStyle().FontSizeBase = kUiFontSize; ImGui::GetStyle().FontScaleDpi = ui_scale;
 
     if (!ImGui_ImplGlfw_InitForOpenGL(window, true) ) return false;
     if (!ImGui_ImplOpenGL3_Init("#version 330 core")) return false;
@@ -190,7 +253,25 @@ bool ViewerGui::isVisible(const ViewerState* state) const {
     bool add_active    = state &&         state->add_mode;
     bool labels_active = state && state->show_atom_labels;
 
-    return show_controls || show_ptable || show_fps || show_help || show_hud || has_sel || add_active || labels_active || isAnyDialogOpen();
+    const Geometry* geom = state ? state->trajectory.currentGeometry() : nullptr;
+
+    bool empty_scene = state && (!geom || geom->getAtoms().empty());
+
+    bool transient = state && (!state->last_error.empty() || state->mouse.box_selecting);
+
+    bool overlays = transient || has_sel || add_active || labels_active || empty_scene || isToastActive() || isAnyDialogOpen();
+
+    return show_controls || show_ptable || show_fps || show_help || show_hud || overlays;
+}
+
+/// Shows a short-lived confirmation toast at the top of the viewport, e.g. after a file was saved.
+void ViewerGui::notify(const std::string& message) {
+    toast_text = message; toast_time = glfwGetTime();
+}
+
+/// Returns whether a confirmation toast is still within its display lifetime.
+bool ViewerGui::isToastActive() const {
+    return !toast_text.empty() && glfwGetTime() - toast_time < kToastSeconds;
 }
 
 /// Constructs interactive control widgets, trajectory timelines, and rendering configuration panels.
@@ -225,7 +306,63 @@ void ViewerGui::render(ViewerState& state, float fps) {
 
     renderCornerHint(state); renderTrajectoryBar(state); renderAddModeBanner(state);
 
+    renderEditFrame(state); renderSelectionBox(state); renderEmptyHint(state); renderToast();
+
     if (show_fps) renderFpsOverlay(fps);
+}
+
+/// Renders the fading top-center confirmation toast.
+void ViewerGui::renderToast() {
+    if (!isToastActive()) return;
+
+    float remaining = static_cast<float>(kToastSeconds - (glfwGetTime() - toast_time));
+
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::clamp(remaining / 0.5f, 0.0f, 1.0f));
+
+    if (beginOverlay("##Toast", ImVec2(0.5f, 0.0f), ImGuiWindowFlags_NoInputs)) ImGui::TextUnformatted(toast_text.c_str());
+
+    ImGui::End(); ImGui::PopStyleVar();
+}
+
+/// Renders a centered getting-started hint when no molecule is loaded.
+void ViewerGui::renderEmptyHint(const ViewerState& state) {
+    const Geometry* geom = state.trajectory.currentGeometry();
+
+    if ((geom && !geom->getAtoms().empty()) || isAnyDialogOpen()) return;
+
+    if (beginOverlay("##EmptyHint", ImVec2(0.5f, 0.5f), ImGuiWindowFlags_NoInputs)) {
+        ImGui::TextUnformatted("No molecule loaded");
+
+        ImGui::TextDisabled("Drop an .xyz or .cube file here, or press Ctrl+O to open one.");
+
+        ImGui::TextDisabled(state.add_mode ? "Click anywhere to place the first atom." : "Press E to build a molecule from scratch.");
+    }
+
+    ImGui::End();
+}
+
+/// Draws the translucent rubber-band rectangle of an in-progress Ctrl+Drag box selection.
+void ViewerGui::renderSelectionBox(const ViewerState& state) {
+    if (!state.mouse.box_selecting) return;
+
+    ImVec2 a(state.mouse.press_x, state.mouse.press_y), b = ImGui::GetIO().MousePos;
+
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+
+    dl->AddRectFilled(a, b, IM_COL32(110, 170, 255, 40));
+
+    dl->AddRect(a, b, IM_COL32(110, 170, 255, 200), 0.0f, 0, px(1.0f));
+}
+
+/// Outlines the viewport with the edit accent color while edit mode is active.
+void ViewerGui::renderEditFrame(const ViewerState& state) {
+    if (!state.add_mode) return;
+
+    ImVec2 disp = ImGui::GetIO().DisplaySize; float half = px(1.5f);
+
+    ImU32 color = ImGui::GetColorU32(kEditAccent);
+
+    ImGui::GetBackgroundDrawList()->AddRect(ImVec2(half, half), ImVec2(disp.x - half, disp.y - half), color, 0.0f, 0, 2.0f * half);
 }
 
 /// Dispatches generated ImGui geometry draw commands to the active OpenGL rasterizer.
@@ -235,19 +372,7 @@ void ViewerGui::draw() {
 
 /// Renders a compact bottom-left FPS counter overlay using an exponentially smoothed frame rate.
 void ViewerGui::renderFpsOverlay(float fps) {
-    constexpr float kPad = 12.0f;
-
-    ImVec2 disp = ImGui::GetIO().DisplaySize;
-
-    ImGui::SetNextWindowPos(ImVec2(kPad, disp.y - kPad), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
-
-    ImGui::SetNextWindowBgAlpha(0.72f);
-
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing;
-
-    flags |= ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
-
-    if (ImGui::Begin("##FpsOverlay", nullptr, flags)) {
+    if (beginOverlay("##FpsOverlay", ImVec2(0.0f, 1.0f), ImGuiWindowFlags_NoInputs)) {
         ImGui::Text("%3.0f FPS | %5.2f ms", fps, fps > 0.0f ? 1000.0f / fps : 0.0f);
     }
 
@@ -286,7 +411,7 @@ static void scrollActiveTabBar() {
     }
 
     if (ImGui::GetIO().MouseWheel != 0.0f) {
-        bar->ScrollingTarget = std::clamp(bar->ScrollingTarget - ImGui::GetIO().MouseWheel * 36.0f, 0.0f, max_scroll);
+        bar->ScrollingTarget = std::clamp(bar->ScrollingTarget - ImGui::GetIO().MouseWheel * px(36.0f), 0.0f, max_scroll);
     }
 }
 
@@ -294,92 +419,38 @@ static void scrollActiveTabBar() {
 void ViewerGui::renderControls(ViewerState& state) {
     if (!show_controls) return;
 
-    ImGui::SetNextWindowSize(ImVec2(390, 540), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(px(400.0f), px(520.0f)), ImGuiCond_FirstUseEver);
 
-    if (ImGui::Begin("Molecular Viewer Controls", &show_controls)) {
-        const Geometry* cur_geom = state.trajectory.currentGeometry();
-
-        bool has_atoms = cur_geom && !cur_geom->getAtoms().empty();
-
-        float sp = ImGui::GetStyle().ItemSpacing.x;
-
-        float w3 = (ImGui::GetContentRegionAvail().x - 2.0f * sp) / 3.0f, w2 = (ImGui::GetContentRegionAvail().x - sp) * 0.5f;
-
-        if (ImGui::Button("Open (Ctrl+O)", ImVec2(w3, 0.0f))) openDialog(FileDialogKind::OpenGeometry);
-
-        ImGui::SameLine();
-
-        ImGui::BeginDisabled(!has_atoms);
-
-        if (ImGui::Button("Save (Ctrl+S)", ImVec2(w3, 0.0f))) openDialog(FileDialogKind::SaveGeometry);
-
-        ImGui::SameLine();
-
-        if (ImGui::Button("Save Traj", ImVec2(w3, 0.0f))) openDialog(FileDialogKind::SaveTrajectory);
-
-        ImGui::EndDisabled();
-
-        ImGui::BeginDisabled(!state.canUndo());
-
-        if (ImGui::Button("Undo (Ctrl+Z)", ImVec2(w3, 0.0f))) state.undo();
-
-        ImGui::EndDisabled();
-
-        ImGui::SameLine();
-
-        ImGui::BeginDisabled(!state.canRedo());
-
-        if (ImGui::Button("Redo (Ctrl+Y)", ImVec2(w3, 0.0f))) state.redo();
-
-        ImGui::EndDisabled();
-
-        ImGui::SameLine();
-
-        ImGui::BeginDisabled(!cur_geom || !cur_geom->canReset());
-
-        if (ImGui::Button("Reset Geom", ImVec2(w3, 0.0f))) state.resetGeometry();
-
-        ImGui::EndDisabled();
-
-        std::string add_label = state.add_mode ? ("Mode: Edit (" + state.active_element + ") (E/Esc)") : "Mode: Select / Move (E)";
-
-        if (ImGui::Button(add_label.c_str(), ImVec2(w2, 0.0f))) state.add_mode = !state.add_mode;
-
-        ImGui::SameLine();
-
-        if (ImGui::Button("Periodic Table (F2)", ImVec2(w2, 0.0f))) show_ptable = !show_ptable;
-
-        if (ImGui::Button("Help / Keys (F4)", ImVec2(w2, 0.0f))) show_help = !show_help;
-
-        ImGui::SameLine();
-
-        if (ImGui::Button("Hide Controls (F1)", ImVec2(w2, 0.0f))) show_controls = false;
-
-        ImGui::Separator();
+    if (ImGui::Begin("Molecular Viewer Controls", &show_controls, ImGuiWindowFlags_MenuBar)) {
+        renderMenuBar(state);
 
         ImGuiTabBarFlags tab_flags = ImGuiTabBarFlags_TabListPopupButton | ImGuiTabBarFlags_FittingPolicyScroll;
+
+        bool focus_inspector = state.add_mode && !state.selected_atoms.empty() && state.selected_atoms != last_selection;
+
+        last_selection = state.selected_atoms;
 
         if (ImGui::BeginTabBar("ControlsTabs", tab_flags)) {
             scrollActiveTabBar();
 
-            if (ImGui::BeginTabItem("Style")) {
-                renderStyleTab(state); ImGui::EndTabItem();
+            if (ImGui::BeginTabItem("View")) {
+                renderViewTab(state); ImGui::EndTabItem();
             }
 
-            if (ImGui::BeginTabItem("Trajectory")) {
+            if (ImGui::BeginTabItem("Selection", nullptr, focus_inspector ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None)) {
+                renderSelectionInspector(state); ImGui::EndTabItem();
+            }
+
+            if (state.trajectory.frameCount() > 1 && ImGui::BeginTabItem("Trajectory")) {
                 renderTrajectoryTab(state); ImGui::EndTabItem();
             }
 
-            if (ImGui::BeginTabItem("Light & Cam")) {
-                renderLightingTab(state); ImGui::EndTabItem();
-            }
-
-            if (ImGui::BeginTabItem("Orbitals")) {
+            if (!state.cube.empty() && ImGui::BeginTabItem("Orbitals")) {
                 renderOrbitalControls(state); ImGui::EndTabItem();
             }
 
-            if (ImGui::BeginTabItem("Inspector")) {
-                renderSelectionInspector(state); ImGui::EndTabItem();
+            if (ImGui::BeginTabItem("Render")) {
+                renderRenderTab(state); ImGui::EndTabItem();
             }
 
             ImGui::EndTabBar();
@@ -389,8 +460,121 @@ void ViewerGui::renderControls(ViewerState& state) {
     ImGui::End();
 }
 
-/// Constructs the Style & Display tab inside the controls panel.
-void ViewerGui::renderStyleTab(ViewerState& state) {
+/// Constructs the File / Edit / View / Help menu bar of the controls panel, listing each action's keyboard shortcut.
+void ViewerGui::renderMenuBar(ViewerState& state) {
+    if (!ImGui::BeginMenuBar()) return;
+
+    const Geometry* geom = state.trajectory.currentGeometry();
+
+    bool has_atoms = geom && !geom->getAtoms().empty(), has_sel = !state.selected_atoms.empty();
+
+    if (ImGui::BeginMenu("File")) {
+        if (ImGui::MenuItem("Open...", "Ctrl+O")) openDialog(FileDialogKind::OpenGeometry);
+        if (ImGui::MenuItem("Open Cube..."))      openDialog(FileDialogKind::OpenCube    );
+
+        ImGui::Separator();
+
+        if (ImGui::MenuItem("Save Geometry...",   "Ctrl+S",       false, has_atoms)) openDialog(FileDialogKind::SaveGeometry  );
+        if (ImGui::MenuItem("Save Trajectory...", "Ctrl+Shift+S", false, has_atoms)) openDialog(FileDialogKind::SaveTrajectory);
+
+        ImGui::Separator();
+
+        if (ImGui::MenuItem("Save Screenshot...", "Shift+S")) openDialog(FileDialogKind::Screenshot);
+        if (ImGui::MenuItem("Quick PNG",          "F12"    ))         state.triggerQuickScreenshot();
+
+        ImGui::Separator();
+
+        if (ImGui::MenuItem("Quit", "Ctrl+Q")) glfwSetWindowShouldClose(state.window, GLFW_TRUE);
+
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("Edit")) {
+        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, state.canUndo())) state.undo();
+        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, state.canRedo())) state.redo();
+
+        ImGui::Separator();
+
+        if (ImGui::MenuItem("Edit Mode",         "E",  state.add_mode)) state.add_mode = !state.add_mode;
+        if (ImGui::MenuItem("Periodic Table...", "F2", show_ptable))    show_ptable    =    !show_ptable;
+
+        ImGui::Separator();
+
+        if (ImGui::MenuItem("Select All",      "Ctrl+A", false, has_atoms                ))      state.selectAllAtoms();
+        if (ImGui::MenuItem("Clear Selection", "Esc",    false, has_sel                  ))      state.clearSelection();
+        if (ImGui::MenuItem("Delete Selected", "Del",    false, has_sel && state.add_mode)) state.deleteSelectedAtoms();
+
+        if (ImGui::MenuItem("Reset Geometry", nullptr, false, state.add_mode && geom && geom->canReset())) state.resetGeometry();
+
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("View")) {
+        if (ImGui::MenuItem("Reset Camera",    "R"))                    state.resetCamera();
+        if (ImGui::MenuItem("Fit Molecule",    "F"))                      state.fitCamera();
+        if (ImGui::MenuItem("Focus Selection", ".", false, has_sel)) state.focusSelection();
+
+        if (ImGui::MenuItem("Orthographic", "P", state.camera.projection == ProjectionMode::Orthographic)) state.camera.toggleProjection();
+
+        ImGui::Separator();
+
+        ImGui::MenuItem("Atom Labels",     "L", &state.show_atom_labels                 );
+        ImGui::MenuItem("3D Measurements", "M", &state.show_measurements_3d             );
+        ImGui::MenuItem("Gradient Bonds",  "G", &state.gradient_bonds                   );
+        ImGui::MenuItem("Orbital",         "O", &state.show_orbital, !state.cube.empty());
+
+        ImGui::Separator();
+
+        if (ImGui::MenuItem("Dark / Light Background", "B"))                     state.toggleBackground();
+        if (ImGui::MenuItem("Fullscreen",              "F11", state.fullscreen)) state.toggleFullscreen();
+
+        ImGui::Separator();
+
+        ImGui::MenuItem("Viewport HUD", "H",  &show_hud);
+        ImGui::MenuItem("FPS Counter",  "F3", &show_fps);
+
+        if (ImGui::MenuItem("Hide Controls", "F1")) show_controls = false;
+
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("Help")) {
+        ImGui::MenuItem("Keyboard & Mouse Shortcuts", "F4", &show_help);
+
+        ImGui::EndMenu();
+    }
+
+    std::string mode = state.add_mode ? "EDIT (" + state.active_element + ")" : "SELECT";
+
+    float mode_w = ImGui::CalcTextSize(mode.c_str()).x + 2.0f * ImGui::GetStyle().ItemSpacing.x;
+
+    float right_x = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - mode_w;
+
+    if (right_x > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(right_x);
+
+    ImGui::PushStyleColor(ImGuiCol_Text, state.add_mode ? kEditAccent : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+
+    if (ImGui::MenuItem(mode.c_str())) state.add_mode = !state.add_mode;
+
+    ImGui::PopStyleColor();
+
+    ImGui::SetItemTooltip("Toggle Edit mode (E)");
+
+    ImGui::EndMenuBar();
+}
+
+/// Constructs the View tab grouping molecular style, viewport overlays, and camera framing controls.
+void ViewerGui::renderViewTab(ViewerState& state) {
+    renderMoleculeSection(state); renderOverlaySection(state); renderCameraSection(state);
+}
+
+/// Constructs the Render tab grouping lighting, tessellation quality, background, and image export controls.
+void ViewerGui::renderRenderTab(ViewerState& state) {
+    renderLightingSection(state); renderMeshSection(state); renderBackgroundSection(state);
+}
+
+/// Constructs the collapsible molecular drawing style and covalent bond appearance section.
+void ViewerGui::renderMoleculeSection(ViewerState& state) {
     float sp = ImGui::GetStyle().ItemSpacing.x, w2 = (ImGui::GetContentRegionAvail().x - sp) * 0.5f;
 
     if (ImGui::CollapsingHeader("Molecule & Bonds", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -398,11 +582,13 @@ void ViewerGui::renderStyleTab(ViewerState& state) {
 
         int style_idx = static_cast<int>(state.style);
 
-        if (ImGui::Combo("Style (Tab)", &style_idx, styles, 4)) {
+        if (ImGui::Combo("Style", &style_idx, styles, 4)) {
             state.style = static_cast<ViewStyle>(style_idx);
 
             state.refreshAutomaticOrbitalIsovalue();
         }
+
+        shortcutHint("Tab / Shift+Tab");
 
         bool is_licorice = (state.style == ViewStyle::Licorice);
 
@@ -416,13 +602,17 @@ void ViewerGui::renderStyleTab(ViewerState& state) {
 
         int bstyle_idx = static_cast<int>(state.bond_style);
 
-        if (ImGui::Combo("Bond Style (Shift+Tab)", &bstyle_idx, bond_styles, 3)) {
+        if (ImGui::Combo("Bond Style", &bstyle_idx, bond_styles, 3)) {
             state.bond_style = static_cast<BondStyle>(bstyle_idx);
 
             state.trajectory.rebind(state.bond_tolerance, state.bond_radius, state.bond_style);
         }
 
-        ImGui::Checkbox("Gradient Split-Color (G)", &state.gradient_bonds);
+        shortcutHint("K");
+
+        ImGui::Checkbox("Gradient Split-Color", &state.gradient_bonds);
+
+        shortcutHint("G");
 
         if (!state.gradient_bonds) ImGui::BeginDisabled();
 
@@ -452,31 +642,54 @@ void ViewerGui::renderStyleTab(ViewerState& state) {
 
         if (ImGui::Button("Reset Style", ImVec2(w2, 0.0f))) state.resetStyle();
     }
+}
 
+/// Constructs the collapsible sphere and cylinder tessellation quality section.
+void ViewerGui::renderMeshSection(ViewerState& state) {
     if (ImGui::CollapsingHeader("Mesh & Quality")) {
         if (ImGui::SliderInt("Sphere Subdiv", &state.sphere_subdivisions, 0, 4)) state.mesh_dirty = true;
 
         if (ImGui::SliderInt("Cylinder Sectors", &state.cylinder_sectors, 4, 48)) state.mesh_dirty = true;
     }
+}
 
+/// Constructs the collapsible viewport overlay, HUD, and window display section.
+void ViewerGui::renderOverlaySection(ViewerState& state) {
     if (ImGui::CollapsingHeader("Overlays & HUD")) {
-        ImGui::Checkbox("Global Atom Labels (L)", &state.show_atom_labels);
+        ImGui::Checkbox("Global Atom Labels", &state.show_atom_labels);
 
-        ImGui::Checkbox("3D Measurement Overlays (M)", &state.show_measurements_3d);
+        shortcutHint("L");
 
-        ImGui::Checkbox("Show FPS Counter (F3)", &show_fps);
+        ImGui::Checkbox("3D Measurement Overlays", &state.show_measurements_3d);
 
-        ImGui::Checkbox("Show Viewport HUD (H)", &show_hud);
+        shortcutHint("M");
+
+        ImGui::Checkbox("Show FPS Counter", &show_fps);
+
+        shortcutHint("F3");
+
+        ImGui::Checkbox("Show Viewport HUD", &show_hud);
+
+        shortcutHint("H");
 
         bool fs = state.fullscreen;
 
-        if (ImGui::Checkbox("Fullscreen (F11)", &fs)) state.toggleFullscreen();
+        if (ImGui::Checkbox("Fullscreen", &fs)) state.toggleFullscreen();
+
+        shortcutHint("F11");
     }
+}
+
+/// Constructs the collapsible background color and scaled screenshot export section.
+void ViewerGui::renderBackgroundSection(ViewerState& state) {
+    float sp = ImGui::GetStyle().ItemSpacing.x, w2 = (ImGui::GetContentRegionAvail().x - sp) * 0.5f;
 
     if (ImGui::CollapsingHeader("Background & Export", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::ColorEdit3("Background Color", &state.bg_color.x);
 
-        if (ImGui::Button("Toggle Dark / Light Preset (B)", ImVec2(-1.0f, 0.0f))) state.toggleBackground();
+        if (ImGui::Button("Toggle Dark / Light Preset", ImVec2(-1.0f, 0.0f))) state.toggleBackground();
+
+        shortcutHint("B");
 
         ImGui::ColorEdit3("Outline Color", &state.outline_color.x);
 
@@ -493,11 +706,15 @@ void ViewerGui::renderStyleTab(ViewerState& state) {
 
         ImGui::TextDisabled("Screenshot Output: %d x %d px", shot_w, shot_h);
 
-        if (ImGui::Button("Save Screenshot (Shift+S)", ImVec2(w2, 0.0f))) openDialog(FileDialogKind::Screenshot);
+        if (ImGui::Button("Save Screenshot...", ImVec2(w2, 0.0f))) openDialog(FileDialogKind::Screenshot);
+
+        shortcutHint("Shift+S");
 
         ImGui::SameLine();
 
-        if (ImGui::Button("Quick PNG (F12)", ImVec2(w2, 0.0f))) state.triggerQuickScreenshot();
+        if (ImGui::Button("Quick PNG", ImVec2(w2, 0.0f))) state.triggerQuickScreenshot();
+
+        shortcutHint("F12");
     }
 }
 
@@ -566,12 +783,8 @@ void ViewerGui::renderTrajectoryTab(ViewerState& state) {
     }
 }
 
-/// Constructs the Lighting & Camera tab inside the controls panel.
-void ViewerGui::renderLightingTab(ViewerState& state) {
-    float sp = ImGui::GetStyle().ItemSpacing.x;
-
-    float w2 = (ImGui::GetContentRegionAvail().x - sp) * 0.5f, w3 = (ImGui::GetContentRegionAvail().x - 2.0f * sp) / 3.0f;
-
+/// Constructs the collapsible Phong, hemisphere, rim, and depth-cueing lighting section.
+void ViewerGui::renderLightingSection(ViewerState& state) {
     if (ImGui::CollapsingHeader("Lighting & Shading", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (ImGui::Checkbox("Smooth Shading", &state.smooth_shading)) state.mesh_dirty = true;
 
@@ -583,19 +796,30 @@ void ViewerGui::renderLightingTab(ViewerState& state) {
         ImGui::SliderFloat("Rim Light",       &state.rim_intensity,      0.0f,   1.0f, "%.2f");
         ImGui::SliderFloat("Depth Cueing",    &state.depth_cueing,       0.0f,   1.0f, "%.2f");
 
-        ImGui::SliderFloat("Light Offset X", &state.light_offset.x, -2.0f, 2.0f, "%.2f");
-        ImGui::SliderFloat("Light Offset Y", &state.light_offset.y, -2.0f, 2.0f, "%.2f");
-        ImGui::SliderFloat("Light Offset Z", &state.light_offset.z, -2.0f, 2.0f, "%.2f");
+        ImGui::DragFloat3("Light Offset", &state.light_offset.x, 0.01f, -2.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+
+        ImGui::SetItemTooltip("Drag to adjust, or double-click a component to type an exact value.");
 
         if (ImGui::Button("Reset Lighting", ImVec2(-1.0f, 0.0f))) state.resetLighting();
     }
+}
 
-    if (ImGui::CollapsingHeader("Camera & Optics", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::Button("Reset Camera (R)", ImVec2(w2, 0.0f))) state.camera.reset();
+/// Constructs the collapsible camera framing, axis-aligned view presets, and projection optics section.
+void ViewerGui::renderCameraSection(ViewerState& state) {
+    float sp = ImGui::GetStyle().ItemSpacing.x;
+
+    float w2 = (ImGui::GetContentRegionAvail().x - sp) * 0.5f, w3 = (ImGui::GetContentRegionAvail().x - 2.0f * sp) / 3.0f;
+
+    if (ImGui::CollapsingHeader("Camera & Optics")) {
+        if (ImGui::Button("Reset Camera", ImVec2(w2, 0.0f))) state.resetCamera();
+
+        shortcutHint("R");
 
         ImGui::SameLine();
 
-        if (ImGui::Button("Fit Molecule (F)", ImVec2(w2, 0.0f))) state.fitCamera();
+        if (ImGui::Button("Fit Molecule", ImVec2(w2, 0.0f))) state.fitCamera();
+
+        shortcutHint("F");
 
         if (ImGui::Button("XY (+Z)", ImVec2(w3, 0.0f))) state.camera.setViewPreset(0);
 
@@ -617,9 +841,11 @@ void ViewerGui::renderLightingTab(ViewerState& state) {
 
         int proj_idx = static_cast<int>(state.camera.projection);
 
-        if (ImGui::Combo("Projection (P)", &proj_idx, proj_modes, 2)) {
+        if (ImGui::Combo("Projection", &proj_idx, proj_modes, 2)) {
             state.camera.projection = static_cast<ProjectionMode>(proj_idx);
         }
+
+        shortcutHint("P");
 
         ImGui::SliderFloat("Field of View", &state.camera.fov_deg, 10.0f,   120.0f, "%.1f deg");
         ImGui::SliderFloat("Near Plane",    &state.camera.z_near,   0.01f,   10.0f, "%.2f"    );
@@ -653,7 +879,9 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
         return;
     }
 
-    ImGui::Checkbox("Show Orbital (O)", &state.show_orbital);
+    ImGui::Checkbox("Show Orbital", &state.show_orbital);
+
+    shortcutHint("O");
 
     int nfields = static_cast<int>(state.cube.fields.size());
 
@@ -685,7 +913,7 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
         });
 
         if (has_mo_ids && state.cube.total_electrons > 0) {
-            ImGui::SetNextItemWidth(110.0f);
+            ImGui::SetNextItemWidth(px(110.0f));
 
             if (ImGui::InputInt("Charge", &state.cube_charge)) {
                 state.cube_charge = std::clamp(state.cube_charge, -state.cube.total_electrons, state.cube.total_electrons);
@@ -781,12 +1009,28 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
 
                 const std::string path = dialog.GetFilePathName(mode);
 
+                const std::string name = ViewerState::baseName(path);
+
                 switch (kind) {
                     case FileDialogKind::OpenGeometry:
-                    case FileDialogKind::OpenCube:       state.loadFile(path);                 break;
-                    case FileDialogKind::Screenshot:     state.pending_screenshot_path = path; break;
-                    case FileDialogKind::SaveGeometry:   state.saveGeometry(path);             break;
-                    case FileDialogKind::SaveTrajectory: state.saveTrajectory(path);           break;
+                    case FileDialogKind::OpenCube:
+                        if (state.loadFile(path)) notify("Opened " + name);
+
+                        break;
+                    case FileDialogKind::Screenshot:
+                        state.pending_screenshot_path = path; break;
+                    case FileDialogKind::SaveGeometry:
+                        if (state.saveGeometry(path)) notify("Saved geometry to " + name);
+
+                        else state.last_error = "COULD NOT WRITE GEOMETRY FILE '" + path + "' TO DISK";
+
+                        break;
+                    case FileDialogKind::SaveTrajectory:
+                        if (state.saveTrajectory(path)) notify("Saved trajectory to " + name);
+
+                        else state.last_error = "COULD NOT WRITE TRAJECTORY FILE '" + path + "' TO DISK";
+
+                        break;
                 }
             }
 
@@ -845,7 +1089,7 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
 
         ImGui::Separator();
 
-        ImGui::TextDisabled("Click an atom to inspect, or Shift+Click 2-4 atoms to measure.");
+        ImGui::TextDisabled("Click an atom to inspect, Shift+Click 2-4 atoms to measure, or Ctrl+Drag to box select.");
 
         return;
     }
@@ -857,6 +1101,8 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
     for (size_t k = 0; k < count && valid; ++k) {
         if (state.selected_atoms[k] < 0 || state.selected_atoms[k] >= static_cast<int>(atoms.size())) valid = false;
     }
+
+    ImGui::BeginDisabled(!state.add_mode);
 
     if (valid) {
         const vec3& p1 = atoms[state.selected_atoms[0]].position;
@@ -906,49 +1152,90 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
         ImGui::Separator();
     }
 
-    ImGui::TextDisabled("Selected Atoms (%zu) - Enter to commit:", count);
+    ImGui::EndDisabled();
 
-    for (size_t s = 0; s < count; ++s) {
-        int idx = state.selected_atoms[s];
+    ImGui::TextDisabled("Selected Atoms (%zu)%s", count, state.add_mode ? " - Enter to commit" : "");
 
-        if (idx < 0 || idx >= static_cast<int>(atoms.size())) continue;
-
-        const auto& a = atoms[idx];
-
-        ImGui::PushID(idx);
-
-        ImGui::Text("[%zu] Atom #%d (%s) | r_cov: %.1f pm", s + 1, idx + 1, a.symbol.c_str(), a.covalent);
-
-        float coords[3] = { a.position.x, a.position.y, a.position.z };
-
-        if (ImGui::InputFloat3("XYZ (A)", coords, "%.3f", ImGuiInputTextFlags_EnterReturnsTrue)) {
-            state.setAtomPosition(idx, vec3(coords[0], coords[1], coords[2]));
-        }
-
-        ImGui::PopID();
-    }
+    renderSelectionTable(state, *geom);
 
     float sp = ImGui::GetStyle().ItemSpacing.x; float w3 = (ImGui::GetContentRegionAvail().x - 2.0f * sp) / 3.0f;
 
-    if (ImGui::Button("Center", ImVec2(w3, 0.0f))) {
-        vec3 centroid(0.0f); int nvalid = 0;
+    if (ImGui::Button("Focus", ImVec2(w3, 0.0f))) state.focusSelection();
 
-        for (int idx : state.selected_atoms) {
-            if (idx >= 0 && idx < static_cast<int>(atoms.size())) {
-                centroid += atoms[idx].position; ++nvalid;
-            }
+    ImGui::SetItemTooltip("Center the camera and orbit pivot on the selection (. or double-click an atom)");
+
+    ImGui::SameLine();
+
+    if (ImGui::Button("Clear", ImVec2(w3, 0.0f))) state.clearSelection();
+
+    shortcutHint("Esc");
+
+    ImGui::SameLine();
+
+    ImGui::BeginDisabled(!state.add_mode);
+
+    if (ImGui::Button("Delete", ImVec2(w3, 0.0f))) state.deleteSelectedAtoms();
+
+    shortcutHint("Del");
+
+    ImGui::EndDisabled();
+}
+
+/// Renders the selected atoms as a scrolling table that only builds visible rows, with editable Cartesian positions in edit mode.
+void ViewerGui::renderSelectionTable(ViewerState& state, const Geometry& geom) {
+    constexpr int kMaxVisibleRows = 8;
+
+    const auto& atoms = geom.getAtoms();
+
+    int count = static_cast<int>(state.selected_atoms.size());
+
+    float row_h = ImGui::GetFrameHeight() + 2.0f * ImGui::GetStyle().CellPadding.y;
+
+    ImVec2 size(0.0f, row_h * static_cast<float>(std::min(count, kMaxVisibleRows) + 1));
+
+    ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH;
+
+    if (!ImGui::BeginTable("SelectionTable", 3, flags, size)) return;
+
+    ImGui::TableSetupScrollFreeze(0, 1);
+
+    ImGui::TableSetupColumn("#",            ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("[00]").x  );
+    ImGui::TableSetupColumn("Atom",         ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Xx0000").x);
+    ImGui::TableSetupColumn("Position (A)", ImGuiTableColumnFlags_WidthStretch                               );
+
+    ImGui::TableHeadersRow();
+
+    ImGuiListClipper clipper; clipper.Begin(count, row_h);
+
+    while (clipper.Step()) {
+        for (int s = clipper.DisplayStart; s < clipper.DisplayEnd; ++s) {
+            int idx = state.selected_atoms[s];
+
+            if (idx < 0 || idx >= static_cast<int>(atoms.size())) continue;
+
+            const auto& a = atoms[idx];
+
+            ImGui::TableNextRow(ImGuiTableRowFlags_None, row_h); ImGui::PushID(idx);
+
+            ImGui::TableSetColumnIndex(0); ImGui::AlignTextToFramePadding(); ImGui::Text("[%d]", s + 1);
+
+            ImGui::TableSetColumnIndex(1); ImGui::Text("%s%d", a.symbol.c_str(), idx + 1);
+
+            ImGui::SetItemTooltip("Atom #%d (%s) | r_cov: %.1f pm", idx + 1, a.symbol.c_str(), a.covalent);
+
+            ImGui::TableSetColumnIndex(2); ImGui::SetNextItemWidth(-FLT_MIN);
+
+            float coords[3] = { a.position.x, a.position.y, a.position.z };
+
+            ImGuiInputTextFlags input_flags = ImGuiInputTextFlags_EnterReturnsTrue | (state.add_mode ? 0 : ImGuiInputTextFlags_ReadOnly);
+
+            if (ImGui::InputFloat3("##xyz", coords, "%.3f", input_flags)) state.setAtomPosition(idx, vec3(coords[0], coords[1], coords[2]));
+
+            ImGui::PopID();
         }
-
-        if (nvalid > 0) state.camera.target = centroid / static_cast<float>(nvalid);
     }
 
-    ImGui::SameLine();
-
-    if (ImGui::Button("Clear (C)", ImVec2(w3, 0.0f))) state.clearSelection();
-
-    ImGui::SameLine();
-
-    if (ImGui::Button("Delete (Del)", ImVec2(w3, 0.0f))) state.deleteSelectedAtoms();
+    ImGui::EndTable();
 }
 
 /// Renders the periodic table element picker window for choosing atoms to add.
@@ -965,8 +1252,8 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
 
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 
-    if (ImGui::Begin("Select Element to Add (F2)", &show_ptable, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
-        const float cell_sz = 34.0f, spacing = 4.0f;
+    if (ImGui::Begin("Select Element to Add", &show_ptable, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
+        const float cell_sz = px(34.0f), spacing = px(4.0f);
 
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, spacing));
 
@@ -1018,7 +1305,7 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, is_active ? 2.5f : 1.0f);
 
                 if (ImGui::Button(info->symbol, ImVec2(cell_sz, cell_sz))) {
-                    state.active_element = info->symbol; state.add_mode = true; show_ptable = false;
+                    state.setActiveElement(info->symbol); state.add_mode = true; show_ptable = false;
                 }
 
                 ImGui::PopStyleVar(); ImGui::PopStyleColor(4);
@@ -1034,9 +1321,11 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
         if (state.add_mode) {
             ImGui::Spacing();
 
-            if (ImGui::Button("Exit Edit Mode (Esc)")) {
+            if (ImGui::Button("Exit Edit Mode")) {
                 state.add_mode = false; show_ptable = false;
             }
+
+            shortcutHint("Esc / E");
         }
     }
 
@@ -1053,34 +1342,57 @@ void ViewerGui::renderHelpOverlay() {
 
     ImGui::SetNextWindowSize(ImVec2(520.0f, 0.0f), ImGuiCond_Appearing);
 
-    if (ImGui::Begin("Viewer Shortcuts (F4)", &show_help, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
+    if (ImGui::Begin("Keyboard & Mouse Shortcuts", &show_help, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
         struct ShortcutRow { const char* key; const char* action; };
 
         static constexpr ShortcutRow kRows[] = {
-            { "F1 / F2 / F3 / F4", "Toggle Controls / Periodic Table / FPS / Help" },
-            { "Left Drag / Right Drag", "Orbit camera / Pan camera" },
-            { "Middle Drag / Wheel", "Roll camera / Zoom (or edit in Edit mode)" },
-            { "Click / Shift+Click", "Select atom / Multi-select (2-4 for measure)" },
-            { "R / F / P / 1-3", "Reset / Fit camera / Perspective-Ortho / XY-XZ-YZ" },
-            { "B / H / E", "Toggle bg / Toggle HUD / Toggle Edit mode" },
-            { "Tab / Shift+Tab", "Cycle view style / Cycle bond style" },
-            { "G / L / M / O", "Gradient bonds / Atom labels / 3D measures / Orbital" },
+            { "Camera", nullptr },
+            { "Left Drag", "Orbit camera (around the focused atoms, if any)" },
+            { "Right or Middle Drag", "Pan camera (Shift: roll)" },
+            { "Wheel", "Zoom toward the cursor" },
+            { "Double-Click / .", "Focus camera on atom / on selection (empty space: fit)" },
+            { "R / F / P / 1-3", "Reset / Fit camera / Perspective-Ortho / XY-XZ-YZ view" },
+            { "Selection & Editing", nullptr },
+            { "E / Esc", "Toggle Edit mode / Exit Edit mode, then clear selection" },
+            { "Click", "Select atom (Edit: place atom, bonded when clicked on one)" },
+            { "Shift+Click", "Multi-select (2-4 atoms to measure or edit)" },
+            { "Ctrl+Drag", "Box select (Ctrl+Shift+Drag: add to selection)" },
+            { "Ctrl+A", "Select all atoms" },
+            { "Drag Atom / Alt+Drag", "Move atom or selection / whole fragment (Edit)" },
+            { "Ctrl+Wheel", "Adjust selected distance, angle or dihedral (Edit)" },
+            { "Del", "Delete selected atoms (Edit)" },
+            { "Letter / Shift+Letter, Letter", "Set element, e.g. N or Shift+C, L for Cl (Edit)" },
+            { "Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z", "Undo / Redo geometry edit" },
+            { "Display", nullptr },
+            { "Tab / Shift+Tab", "Next / Previous view style" },
+            { "K / G", "Cycle bond style / Gradient bonds" },
+            { "B / H", "Toggle dark-light background / HUD" },
+            { "L / M / O", "Atom labels / 3D measures / Orbital" },
             { "[ / ]", "Previous / Next volumetric cube field" },
-            { "Space / Left / Right", "Play-Pause / Step trajectory frame" },
-            { "Home / End / Up / Down", "First-Last frame / Trajectory speed" },
-            { "Ctrl+Z / Ctrl+Y / Shift+Z", "Undo / Redo geometry edit" },
-            { "Ctrl+A / Del / C", "Select all / Delete selected / Clear selection" },
-            { "Ctrl+O / Ctrl+S", "Open file / Save geometry (Shift: trajectory)" },
-            { "Shift+S / F12 / F11", "Save screenshot / Quick PNG / Fullscreen" },
+            { "F1 / F2 / F3 / F4", "Controls / Periodic Table / FPS / Help" },
+            { "Trajectory", nullptr },
+            { "Space / Left / Right", "Play-Pause / Step frame" },
+            { "Home / End", "First / Last frame" },
+            { "Up / Down", "Faster / Slower playback" },
+            { "Files & Window", nullptr },
+            { "Ctrl+O / Ctrl+S", "Open file / Save geometry (Ctrl+Shift+S: trajectory)" },
+            { "Shift+S / F12", "Screenshot dialog / Quick PNG" },
+            { "F11 / Ctrl+Q", "Fullscreen / Quit" },
         };
 
+        ImGui::TextDisabled("In Edit mode, element letters (B C F H I K N O P S U V W Y) set the element instead.");
+
         if (ImGui::BeginTable("ShortcutsTable", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg)) {
-            ImGui::TableSetupColumn("Input",  ImGuiTableColumnFlags_WidthFixed, 175.0f);
+            ImGui::TableSetupColumn("Input",  ImGuiTableColumnFlags_WidthFixed, px(220.0f));
 
             ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
 
             for (const auto& row : kRows) {
                 ImGui::TableNextRow();
+
+                if (!row.action) {
+                    ImGui::TableSetColumnIndex(0); ImGui::SeparatorText(row.key); continue;
+                }
 
                 ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(row.key);
 
@@ -1098,36 +1410,50 @@ void ViewerGui::renderHelpOverlay() {
 void ViewerGui::renderCornerHint(ViewerState& state) {
     if (!show_hud || show_controls) return;
 
-    constexpr float kPad = 12.0f;
+    if (beginOverlay("##HudHint", ImVec2(0.0f, 0.0f))) {
+        if (ImGui::SmallButton("Controls")) show_controls = true;
 
-    ImGui::SetNextWindowPos(ImVec2(kPad, kPad), ImGuiCond_Always, ImVec2(0.0f, 0.0f)); ImGui::SetNextWindowBgAlpha(0.76f);
-
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing;
-
-    flags |= ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
-
-    if (ImGui::Begin("##HudHint", nullptr, flags)) {
-        if (ImGui::SmallButton("Controls (F1)")) show_controls = true;
+        shortcutHint("F1");
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("Elements (F2)")) show_ptable = !show_ptable;
+        if (ImGui::SmallButton("Elements")) show_ptable = !show_ptable;
+
+        shortcutHint("F2");
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("FPS (F3)")) show_fps = !show_fps;
+        if (ImGui::SmallButton("FPS")) show_fps = !show_fps;
+
+        shortcutHint("F3");
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("Help (F4)")) show_help = !show_help;
+        if (ImGui::SmallButton("Help")) show_help = !show_help;
+
+        shortcutHint("F4");
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("Screenshot (F12)")) state.triggerQuickScreenshot();
+        if (ImGui::SmallButton("Screenshot")) state.triggerQuickScreenshot();
+
+        shortcutHint("F12");
 
         ImGui::SameLine();
 
         if (ImGui::SmallButton("x")) show_hud = false;
+
+        ImGui::SetItemTooltip("Hide this bar (H)");
+
+        ImGui::SameLine();
+
+        if (state.add_mode) {
+            ImGui::TextColored(kEditAccent, "| EDIT (%s)", state.active_element.c_str());
+        }
+
+        else {
+            ImGui::TextDisabled("| SELECT");
+        }
 
         if (!state.selected_atoms.empty()) {
             ImGui::SameLine(); ImGui::TextDisabled("| %zu sel", state.selected_atoms.size());
@@ -1143,22 +1469,12 @@ void ViewerGui::renderTrajectoryBar(ViewerState& state) {
 
     if (!show_hud || show_controls || total <= 1) return;
 
-    constexpr float kPad = 12.0f;
-
-    ImVec2 disp = ImGui::GetIO().DisplaySize;
-
-    ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y - kPad), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
-
-    ImGui::SetNextWindowBgAlpha(0.80f);
-
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing;
-
-    flags |= ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
-
-    if (ImGui::Begin("##TrajectoryBar", nullptr, flags)) {
+    if (beginOverlay("##TrajectoryBar", ImVec2(0.5f, 1.0f))) {
         if (ImGui::SmallButton("|<")) {
             state.trajectory.setFrame(0); state.trajectory.setPaused(true);
         }
+
+        shortcutHint("Home");
 
         ImGui::SameLine();
 
@@ -1166,9 +1482,13 @@ void ViewerGui::renderTrajectoryBar(ViewerState& state) {
             state.trajectory.stepFrame(-1); state.trajectory.setPaused(true);
         }
 
+        shortcutHint("Left");
+
         ImGui::SameLine();
 
         if (ImGui::SmallButton(state.trajectory.isPaused() ? "Play" : "Pause")) state.trajectory.togglePause();
+
+        shortcutHint("Space");
 
         ImGui::SameLine();
 
@@ -1176,11 +1496,13 @@ void ViewerGui::renderTrajectoryBar(ViewerState& state) {
             state.trajectory.stepFrame(1); state.trajectory.setPaused(true);
         }
 
+        shortcutHint("Right");
+
         ImGui::SameLine();
 
         int slider_frame = state.trajectory.currentFrame() + 1;
 
-        ImGui::SetNextItemWidth(180.0f);
+        ImGui::SetNextItemWidth(px(180.0f));
 
         if (ImGui::SliderInt("##TrajScrub", &slider_frame, 1, total, "%d")) {
             state.trajectory.setFrame(slider_frame - 1); state.trajectory.setPaused(true);
@@ -1194,32 +1516,46 @@ void ViewerGui::renderTrajectoryBar(ViewerState& state) {
     ImGui::End();
 }
 
-/// Renders the compact top-right status indicator when add-atom placement mode is active.
+/// Renders the compact bottom-right status panel when edit mode is active.
 void ViewerGui::renderAddModeBanner(ViewerState& state) {
     if (!state.add_mode) return;
 
-    ImVec2 disp = ImGui::GetIO().DisplaySize;
+    if (beginOverlay("##AddAtomBanner", ImVec2(1.0f, 1.0f))) {
+        ImGui::TextColored(kEditAccent, "Edit Mode: %s", state.active_element.c_str());
 
-    ImGui::SetNextWindowPos(ImVec2(disp.x - 16.0f, 16.0f), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+        if (state.element_prefix != 0) {
+            ImGui::SameLine(); ImGui::TextColored(kEditAccent, "(typing: %c_)", state.element_prefix);
+        }
 
-    ImGui::SetNextWindowBgAlpha(0.85f);
+        ImGui::TextDisabled("Click: place atom | Shift+Click: select");
 
-    ImGuiWindowFlags flags1 =                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize;
-    ImGuiWindowFlags flags2 = ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
+        ImGui::TextDisabled("Drag: move (Alt: fragment) | Ctrl+Wheel: adjust");
 
-    ImGuiWindowFlags flags = flags1 | flags2;
-                             
+        ImGui::TextDisabled("Type symbol: set element | Del: delete");
 
-    if (ImGui::Begin("##AddAtomBanner", nullptr, flags)) {
-        ImGui::Text("Edit Mode: %s (Click to place | Wheel adjusts selection)", state.active_element.c_str());
+        for (size_t i = 0; i < state.recent_elements.size(); ++i) {
+            if (i > 0) ImGui::SameLine();
+
+            std::string symbol = state.recent_elements[i];
+
+            ImGui::BeginDisabled(symbol == state.active_element);
+
+            if (ImGui::SmallButton(symbol.c_str())) state.setActiveElement(symbol);
+
+            ImGui::EndDisabled();
+        }
+
+        if (ImGui::SmallButton("Periodic Table")) show_ptable = true;
+
+        shortcutHint("F2");
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("Element (F2)")) show_ptable = true;
+        if (ImGui::SmallButton("Done")) {
+            state.add_mode = false; state.element_prefix = 0;
+        }
 
-        ImGui::SameLine();
-
-        if (ImGui::SmallButton("Done (Esc)")) state.add_mode = false;
+        shortcutHint("Esc / E");
     }
 
     ImGui::End();
@@ -1227,15 +1563,15 @@ void ViewerGui::renderAddModeBanner(ViewerState& state) {
 
 /// Renders a centered rounded text pill badge at the given screen coordinates.
 static void drawPillLabel(ImDrawList* dl, const ImVec2& center, const std::string& text, ImU32 border_col, ImU32 text_col) {
-    ImVec2 sz = ImGui::CalcTextSize(text.c_str());
+    ImVec2 sz = ImGui::CalcTextSize(text.c_str()), pad(px(5.0f), px(2.0f));
 
-    ImVec2 p_min(center.x - sz.x * 0.5f - 5.0f, center.y - sz.y * 0.5f - 2.0f);
-    ImVec2 p_max(center.x + sz.x * 0.5f + 5.0f, center.y + sz.y * 0.5f + 2.0f);
+    ImVec2 p_min(center.x - sz.x * 0.5f - pad.x, center.y - sz.y * 0.5f - pad.y);
+    ImVec2 p_max(center.x + sz.x * 0.5f + pad.x, center.y + sz.y * 0.5f + pad.y);
 
-    dl->AddRectFilled(p_min, p_max, IM_COL32(18, 20, 26, 225), 4.0f);
-    dl->AddRect      (p_min, p_max, border_col,                4.0f);
+    dl->AddRectFilled(p_min, p_max, IM_COL32(18, 20, 26, 225), px(4.0f));
+    dl->AddRect      (p_min, p_max, border_col,                px(4.0f));
 
-    dl->AddText(ImVec2(p_min.x + 5.0f, p_min.y + 2.0f), text_col, text.c_str());
+    dl->AddText(ImVec2(p_min.x + pad.x, p_min.y + pad.y), text_col, text.c_str());
 }
 
 /// Projects and draws a 3D dashed line segment onto the background ImGui draw list.
@@ -1249,7 +1585,7 @@ static void drawDashedLine3D(ImDrawList* dl, const ViewerState& state, const vec
         float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
 
         if (state.projectToScreen(a + (b - a) * t0, x0, y0) && state.projectToScreen(a + (b - a) * t1, x1, y1)) {
-            dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, thickness);
+            dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, px(thickness));
         }
     }
 }
@@ -1270,7 +1606,7 @@ static vec3 drawArc3D(ImDrawList* dl, const ViewerState& state, const vec3& cent
         float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
 
         if (state.projectToScreen(prev, x0, y0) && state.projectToScreen(cur, x1, y1)) {
-            dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, 2.0f);
+            dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col, px(2.0f));
         }
 
         prev = cur;
@@ -1421,7 +1757,7 @@ void ViewerGui::renderFloatingLabels(const ViewerState& state, const Geometry& g
 
         for (const auto& it : items) {
             bool crowded = std::any_of(placed.begin(), placed.end(), [&](const ImVec2& p) {
-                return std::abs(p.x - it.sx) < 38.0f && std::abs(p.y - it.sy) < 18.0f;
+                return std::abs(p.x - it.sx) < px(38.0f) && std::abs(p.y - it.sy) < px(18.0f);
             });
 
             if (crowded) continue;
@@ -1451,17 +1787,17 @@ void ViewerGui::renderFloatingLabels(const ViewerState& state, const Geometry& g
 
                 ImVec2 text_sz = ImGui::CalcTextSize(tag.c_str());
 
-                ImVec2 p_min(center.x + 8.0f, center.y - text_sz.y * 0.5f - 2.0f);
+                ImVec2 p_min(center.x + px(8.0f), center.y - text_sz.y * 0.5f - px(2.0f));
 
-                ImVec2 p_max(p_min.x + text_sz.x + 8.0f, p_min.y + text_sz.y + 4.0f);
+                ImVec2 p_max(p_min.x + text_sz.x + px(8.0f), p_min.y + text_sz.y + px(4.0f));
 
-                draw_list->AddCircleFilled(center, 3.5f, IM_COL32(255, 255, 255, 255));
+                draw_list->AddCircleFilled(center, px(3.5f), IM_COL32(255, 255, 255, 255));
 
-                draw_list->AddRectFilled(p_min, p_max, IM_COL32(20, 20, 20, 220), 3.0f);
+                draw_list->AddRectFilled(p_min, p_max, IM_COL32(20, 20, 20, 220), px(3.0f));
 
-                draw_list->AddRect(p_min, p_max, IM_COL32(255, 255, 255, 190), 3.0f);
+                draw_list->AddRect(p_min, p_max, IM_COL32(255, 255, 255, 190), px(3.0f));
 
-                draw_list->AddText(ImVec2(p_min.x + 4.0f, p_min.y + 2.0f), IM_COL32(255, 255, 255, 255), tag.c_str());
+                draw_list->AddText(ImVec2(p_min.x + px(4.0f), p_min.y + px(2.0f)), IM_COL32(255, 255, 255, 255), tag.c_str());
             }
         }
     }

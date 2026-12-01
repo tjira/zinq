@@ -172,6 +172,18 @@ struct MouseState {
     bool dragging_atoms  = false;
     bool drag_moved      = false;
     bool press_valid     = false;
+    bool drag_fragment   = false;
+    bool drag_roll       = false;
+    bool box_selecting   = false;
+
+    double last_click_time = -1.0;
+
+    float last_click_x = 0.0f;
+    float last_click_y = 0.0f;
+
+    int drag_pick = -1;
+
+    std::vector<int> drag_group;
 
     vec3 orbit_pivot       = vec3(0.0f);
     vec3 drag_plane_point  = vec3(0.0f);
@@ -295,6 +307,7 @@ struct ViewerState {
     bool last_reported_pause = false;
 
     std::vector<int> selected_atoms;
+    std::vector<int>    focus_atoms;
 
     std::vector<HistorySnapshot> undo_stack;
     std::vector<HistorySnapshot> redo_stack;
@@ -303,6 +316,10 @@ struct ViewerState {
     bool move_connected =  true;
 
     std::string active_element = "C";
+
+    std::vector<std::string> recent_elements = { "C", "H", "N", "O" };
+
+    char element_prefix = 0;
 
     /// Evaluates the perspective projection matrix using camera settings and specified viewport dimensions.
     mat4 getProjMatrix(int view_w, int view_h) const {
@@ -343,6 +360,11 @@ struct ViewerState {
     /// Constructs consolidated geometry and bond rendering parameters from current viewer state.
     RenderParams getRenderParams() const {
         return { getEffectiveAtomScale(), getFixedAtomRadius(), style != ViewStyle::SpaceFilling, gradient_bonds, bond_color };
+    }
+
+    /// Extracts the file name component of a path, accepting both forward and backward slash separators.
+    static std::string baseName(const std::string& path) {
+        return path.substr(path.find_last_of("/\\") + 1);
     }
 
     /// Checks whether a file path ends with the given extension case-insensitively.
@@ -579,17 +601,61 @@ struct ViewerState {
         }
     }
 
-    /// Translates all selected atoms in the active frame and updates covalent bonds.
-    void moveSelectedAtoms(const vec3& offset) {
-        if (selected_atoms.empty()) return;
-
+    /// Translates a group of atoms in the active frame by a rigid Cartesian offset and updates covalent bonds.
+    void moveAtomGroup(const std::vector<int>& group, const vec3& offset) {
         Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom || group.empty()) return;
+
+        geom->moveAtoms(group, offset);
+
+        geom->rebind(bond_tolerance, bond_radius, bond_style);
+    }
+
+    /// Records undo history and resolves the dragged atom group (selection, or its whole bonded fragment) once a drag starts.
+    void beginAtomDrag() {
+        const Geometry* geom = trajectory.currentGeometry();
 
         if (!geom) return;
 
-        geom->moveAtoms(selected_atoms, offset);
+        pushUndoState();
 
-        geom->rebind(bond_tolerance, bond_radius, bond_style);
+        if (!isAtomSelected(mouse.drag_pick)) selected_atoms = { mouse.drag_pick };
+
+        mouse.drag_group = mouse.drag_fragment ? geom->getConnectedSubtree(selected_atoms, {}, bond_tolerance) : selected_atoms;
+    }
+
+    /// Sets the element used for atom placement and moves it to the front of the recently used element list.
+    void setActiveElement(const std::string& symbol) {
+        active_element = symbol; element_prefix = 0;
+
+        recent_elements.erase(std::remove(recent_elements.begin(), recent_elements.end(), symbol), recent_elements.end());
+
+        recent_elements.insert(recent_elements.begin(), symbol);
+
+        if (recent_elements.size() > 6) recent_elements.resize(6);
+    }
+
+    /// Interprets a typed letter as an element symbol (Shift starts a two-letter symbol), returning whether the key was consumed.
+    bool typeElementKey(char letter, bool shift) {
+        char upper = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+        char lower = static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
+
+        if (shift) {
+            element_prefix = upper; return true;
+        }
+
+        bool had_prefix = element_prefix != 0;
+
+        std::string symbol = had_prefix ? std::string{ element_prefix, lower } : std::string(1, upper);
+
+        element_prefix = 0;
+
+        if (get_atom_info(symbol).z <= 0) return had_prefix;
+
+        setActiveElement(symbol);
+
+        return true;
     }
 
     /// Sets the Cartesian coordinates of a single atom in the active frame and updates covalent bonds.
@@ -873,7 +939,7 @@ struct ViewerState {
 
         geom->rebind(bond_tolerance, bond_radius, bond_style);
 
-        clearSelection();
+        clearSelection(); focus_atoms.clear();
     }
 
     /// Restores the active geometry frame to its loaded atom positions and updates covalent bonds.
@@ -965,12 +1031,90 @@ struct ViewerState {
         const Geometry* geom = trajectory.currentGeometry();
 
         if (!geom || geom->getAtoms().empty()) {
-            camera.reset(); return;
+            resetCamera(); return;
         }
 
-        camera.target = geom->getCenter();
+        camera.target = geom->getCenter(); focus_atoms.clear();
 
         camera.distance = std::clamp(computeFitCameraDistance(camera.target), 0.5f, camera.z_far);
+    }
+
+    /// Restores the default camera framing and releases any atom-centered orbit focus.
+    void resetCamera() {
+        camera.reset(); focus_atoms.clear();
+    }
+
+    /// Computes the geometric centroid of an atom index group in the active frame, returning false if any index is invalid.
+    bool computeGroupCentroid(const std::vector<int>& group, vec3& centroid) const {
+        const Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom || group.empty()) return false;
+
+        const auto& atoms = geom->getAtoms(); centroid = vec3(0.0f);
+
+        for (int idx : group) {
+            if (idx < 0 || idx >= static_cast<int>(atoms.size())) return false;
+
+            centroid += atoms[idx].position;
+        }
+
+        centroid = centroid / static_cast<float>(group.size());
+
+        return true;
+    }
+
+    /// Returns the camera orbit pivot: the focused atoms' centroid when set, otherwise the molecular centroid or the view target.
+    vec3 getOrbitPivot() const {
+        vec3 pivot;
+
+        if (computeGroupCentroid(focus_atoms, pivot)) return pivot;
+
+        const Geometry* geom = trajectory.currentGeometry();
+
+        return geom && !geom->getAtoms().empty() ? geom->getCenter() : camera.target;
+    }
+
+    /// Centers the camera target on the selected atoms and makes their centroid the persistent orbit pivot.
+    void focusSelection() {
+        vec3 centroid;
+
+        if (!computeGroupCentroid(selected_atoms, centroid)) return;
+
+        focus_atoms = selected_atoms; camera.target = centroid;
+    }
+
+    /// Zooms by an exponential wheel step while keeping the scene point under the cursor fixed on screen (exact on the target plane).
+    void zoomAtCursor(float delta, float mouse_x, float mouse_y) {
+        vec3 anchor;
+
+        bool hit = castRay(mouse_x, mouse_y).intersectPlane(camera.target, camera.getForward(), anchor);
+
+        float old_distance = camera.distance;
+
+        camera.zoom(delta);
+
+        if (hit && old_distance > 0.0f) camera.target += (anchor - camera.target) * (1.0f - camera.distance / old_distance);
+    }
+
+    /// Selects every atom whose projected screen position lies inside a cursor rectangle, replacing or extending the selection.
+    void boxSelect(float x0, float y0, float x1, float y1, bool additive) {
+        const Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom) return;
+
+        if (!additive) selected_atoms.clear();
+
+        float min_x = std::min(x0, x1), max_x = std::max(x0, x1), min_y = std::min(y0, y1), max_y = std::max(y0, y1);
+
+        const auto& atoms = geom->getAtoms();
+
+        for (size_t i = 0; i < atoms.size(); ++i) {
+            float sx = 0.0f, sy = 0.0f; int idx = static_cast<int>(i);
+
+            if (!projectToScreen(atoms[i].position, sx, sy) || sx < min_x || sx > max_x || sy < min_y || sy > max_y) continue;
+
+            if (!isAtomSelected(idx)) selected_atoms.push_back(idx);
+        }
     }
 
     /// Toggles the GLFW window between windowed and primary-monitor fullscreen display modes.
@@ -1154,7 +1298,7 @@ private:
     void resetViewportForTrajectory(const std::string& new_path) {
         filename = new_path;
 
-        camera.reset();
+        resetCamera();
 
         float camera_dist = computeInitialCameraDistance();
 
