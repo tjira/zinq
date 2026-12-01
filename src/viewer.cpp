@@ -16,8 +16,9 @@
 #include <stb_image_write.h>
 
 #include <algorithm>
-#include <exception>
+#include <cstdlib>
 #include <ctime>
+#include <exception>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -162,12 +163,17 @@ struct WindowContext {
     bool glfw_ready    =   false;
 
     /// Releases GLFW window resources and shuts down the GLFW subsystem.
-    ~WindowContext() {
+    ~WindowContext() { reset(); }
+
+    /// Destroys any active GLFW window and terminates the GLFW subsystem.
+    void reset() {
         if (window) {
-            glfwSetWindowUserPointer(window, nullptr); glfwDestroyWindow(window);
+            glfwSetWindowUserPointer(window, nullptr); glfwDestroyWindow(window); window = nullptr;
         }
 
-        if (glfw_ready) glfwTerminate();
+        if (glfw_ready) {
+            glfwTerminate(); glfw_ready = false;
+        }
     }
 };
 
@@ -967,25 +973,32 @@ static bool captureScaledScreenshot(const RenderPipeline& pipe, const ViewerStat
     return ok;
 }
 
-/// Opens the GLFW window, runs the render loop, and returns false on any initialization failure.
-static bool runViewer(const char *filename) {
-    WindowContext ctx;
-    ViewerState state;
+/// Variable for GLFW error string.
+static std::string g_glfw_error;
 
-    if (filename && filename[0] != '\0' && !state.loadFile(filename)) {
-        return false;
-    }
+/// Captures GLFW backend errors so context initialization failures can be diagnosed clearly.
+static void glfwErrorCallback(int, const char* description) {
+    if (description) g_glfw_error = description;
+}
 
-    if (!glfwInit()) return false;
+/// Attempts to create a GLFW window with an OpenGL 3.3 core context and load OpenGL function pointers.
+static bool tryOpenContext(WindowContext& ctx, const ViewerState& state, int api, bool msaa) {
+    const int bits = msaa ? 8 : GLFW_DONT_CARE;
 
-    ctx.glfw_ready = true;
+    glfwDefaultWindowHints();
 
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-    glfwWindowHint(GLFW_SAMPLES, 4); glfwWindowHint(GLFW_ALPHA_BITS, 8); glfwWindowHint(GLFW_STENCIL_BITS, 8);
+    glfwWindowHint(GLFW_CONTEXT_CREATION_API, api);
+
+    glfwWindowHint(GLFW_SAMPLES, msaa ? 4 : 0);
+
+    glfwWindowHint(GLFW_ALPHA_BITS, bits);
+
+    glfwWindowHint(GLFW_STENCIL_BITS, bits);
 
 #ifdef __APPLE__
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
@@ -997,7 +1010,69 @@ static bool runViewer(const char *filename) {
 
     glfwMakeContextCurrent(ctx.window);
 
-    if (!gladLoadGL(reinterpret_cast<GLADloadfunc>(glfwGetProcAddress))) return false;
+    if (gladLoadGL(reinterpret_cast<GLADloadfunc>(glfwGetProcAddress))) return true;
+
+    glfwDestroyWindow(ctx.window); ctx.window = nullptr;
+
+    return false;
+}
+
+/// Opens an OpenGL 3.3 core window, falling back across relaxed MSAA, EGL, and software X11 configurations.
+static bool openContextWithFallbacks(WindowContext& ctx, const ViewerState& state) {
+    if (tryOpenContext(ctx, state, GLFW_NATIVE_CONTEXT_API, true))  return true;
+    if (tryOpenContext(ctx, state, GLFW_NATIVE_CONTEXT_API, false)) return true;
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+    if (tryOpenContext(ctx, state, GLFW_EGL_CONTEXT_API, false)) return true;
+
+    const char* display = std::getenv("DISPLAY");
+
+    if (!display || display[0] == '\0') return false;
+
+    ctx.reset();
+
+    unsetenv("LIBGL_ALWAYS_INDIRECT");
+
+    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1); setenv("LIBGL_DRI3_DISABLE", "1", 1); setenv("__GLX_VENDOR_LIBRARY_NAME", "mesa", 1);
+
+    if (!glfwInit()) return false;
+
+    ctx.glfw_ready = true;
+
+    return tryOpenContext(ctx, state, GLFW_NATIVE_CONTEXT_API, false) || tryOpenContext(ctx, state, GLFW_EGL_CONTEXT_API, false);
+#endif
+
+#if defined(_WIN32) || defined(__APPLE__)
+    return false;
+#endif
+}
+
+/// Opens the GLFW window, runs the render loop, and returns false on any initialization failure.
+static bool runViewer(const char *filename) {
+    WindowContext ctx;
+    ViewerState state;
+
+    if (filename && filename[0] != '\0' && !state.loadFile(filename)) {
+        std::cerr << "\nFAILED TO LOAD INPUT FILE '" << filename << "' FOR VIEWER" << std::endl;
+
+        return false;
+    }
+
+    g_glfw_error.clear(); glfwSetErrorCallback(glfwErrorCallback);
+
+    if (!glfwInit()) {
+        std::cerr << "\nGLFW INITIALIZATION FAILED WITH '" << g_glfw_error << "' ERROR" << std::endl;
+
+        return false;
+    }
+
+    ctx.glfw_ready = true;
+
+    if (!openContextWithFallbacks(ctx, state)) {
+        std::cerr << "\nOPENGL CONTEXT CREATION FAILED WITH '" << g_glfw_error << "' ERROR" << std::endl;
+
+        return false;
+    }
 
     glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); glfwSwapInterval(1);
 
@@ -1023,7 +1098,11 @@ static bool runViewer(const char *filename) {
 
     glfwSetKeyCallback(ctx.window, keyCallback);
 
-    if (!state.gui.init(ctx.window)) return false;
+    if (!state.gui.init(ctx.window)) {
+        std::cerr << "\nIMGUI INITIALIZATION FAILED FOR VIEWER" << std::endl;
+
+        return false;
+    }
 
     Shader shader(vertex_shader_src, fragment_shader_src);
 
