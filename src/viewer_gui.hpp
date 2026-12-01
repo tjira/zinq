@@ -73,11 +73,11 @@ private:
     /// Constructs parameter tuning and camera optics control panels.
     void renderControls(ViewerState& state);
 
-    /// Constructs the Style & View tab inside the controls panel.
+    /// Constructs the Style & Display tab inside the controls panel.
     void renderStyleTab(ViewerState& state);
 
-    /// Constructs the Bonds & Trajectory tab inside the controls panel.
-    void renderBondsTab(ViewerState& state);
+    /// Constructs the Trajectory Playback tab inside the controls panel.
+    void renderTrajectoryTab(ViewerState& state);
 
     /// Constructs the Lighting & Camera tab inside the controls panel.
     void renderLightingTab(ViewerState& state);

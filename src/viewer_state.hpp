@@ -66,6 +66,21 @@ struct OrbitCamera {
         target = vec3(0.0f); distance = initial_distance; orientation = quat();
     }
 
+    /// Aligns the camera orientation to a canonical Cartesian viewing plane (0: XY, 1: XZ, 2: YZ).
+    void setViewPreset(int axis) {
+        if (axis == 1) {
+            orientation = quat::fromAxisAngle(vec3(1.0f, 0.0f, 0.0f), -kPi * 0.5f);
+        }
+
+        else if (axis == 2) {
+            orientation = quat::fromAxisAngle(vec3(0.0f, 1.0f, 0.0f), kPi * 0.5f);
+        }
+
+        else {
+            orientation = quat();
+        }
+    }
+
     /// Toggles between perspective and orthographic camera projection modes.
     void toggleProjection() {
         projection = (projection == ProjectionMode::Perspective) ? ProjectionMode::Orthographic : ProjectionMode::Perspective;
@@ -183,9 +198,14 @@ struct ViewerState {
     static constexpr float kDefaultDepthCueing     = 0.40f;
     static constexpr float kDefaultBondBlend       = 0.52f;
     static constexpr float kDefaultScreenshotScale = 2.00f;
+    static constexpr float kDefaultOrbitalOpacity  = 0.55f;
 
-    static constexpr vec3 kDefaultBgColor     = vec3(0.075f, 0.085f, 0.110f);
-    static constexpr vec3 kDefaultLightOffset = vec3(0.450f, 0.750f, 0.150f);
+    static constexpr vec3 kDefaultBgColor      = vec3(0.075f, 0.085f, 0.110f);
+    static constexpr vec3 kDefaultLightOffset  = vec3(0.450f, 0.750f, 0.150f);
+    static constexpr vec3 kDefaultPosLobeColor = vec3(0.230f, 0.530f, 1.000f);
+    static constexpr vec3 kDefaultNegLobeColor = vec3(1.000f, 0.300f, 0.430f);
+
+    GLFWwindow* window = nullptr;
 
     int width = 1280;
     int height = 720;
@@ -259,12 +279,13 @@ struct ViewerState {
     int active_cube_field = 0;
     int cube_charge       = 0;
 
-    float automatic_orbital_isovalue = 0.0f;
-    float manual_orbital_isovalue = 0.00f;
-    float orbital_opacity         = 0.55f;
+    float automatic_orbital_isovalue = 0.00f;
+    float manual_orbital_isovalue    = 0.00f;
 
-    vec3 pos_lobe_color = vec3(0.23f, 0.53f, 1.00f);
-    vec3 neg_lobe_color = vec3(1.00f, 0.30f, 0.43f);
+    float orbital_opacity = kDefaultOrbitalOpacity;
+
+    vec3 pos_lobe_color = kDefaultPosLobeColor;
+    vec3 neg_lobe_color = kDefaultNegLobeColor;
 
     ViewerGui gui;
 
@@ -878,6 +899,19 @@ struct ViewerState {
         mouse.drag_moved     = false;
     }
 
+    /// Selects every atom in the active geometry frame.
+    void selectAllAtoms() {
+        const Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom) return;
+
+        const size_t n = geom->getAtoms().size();
+
+        selected_atoms.resize(n);
+
+        for (size_t i = 0; i < n; ++i) selected_atoms[i] = static_cast<int>(i);
+    }
+
     /// Restores illumination intensities, shading parameters, and light direction offset to default presets.
     void resetLighting() {
         ambient_intensity  =       kDefaultAmbient;
@@ -889,6 +923,77 @@ struct ViewerState {
         depth_cueing       =   kDefaultDepthCueing;
 
         light_offset = kDefaultLightOffset;
+
+        if (!smooth_shading) {
+            smooth_shading = true; mesh_dirty = true;
+        }
+    }
+
+    /// Restores representation style, atom scale, mesh tessellation, background, and screenshot defaults.
+    void resetStyle() {
+        style = ViewStyle::BallAndStick;
+
+        atom_scale = 1.0f;
+
+        bg_color = kDefaultBgColor; outline_color = vec3(1.0f);
+
+        transparent_bg = true; screenshot_scale = kDefaultScreenshotScale;
+
+        if (sphere_subdivisions != 3 || cylinder_sectors != 24) {
+            sphere_subdivisions = 3; cylinder_sectors = 24; mesh_dirty = true;
+        }
+
+        refreshAutomaticOrbitalIsovalue();
+    }
+
+    /// Restores orbital opacity, lobe colors, and automatic isovalue calculation to default presets.
+    void resetOrbitalStyle() {
+        auto_orbital_isovalue = true;
+
+        orbital_opacity = kDefaultOrbitalOpacity;
+
+        pos_lobe_color = kDefaultPosLobeColor;
+        neg_lobe_color = kDefaultNegLobeColor;
+
+        refreshAutomaticOrbitalIsovalue();
+
+        orbital_mesh_dirty = true;
+    }
+
+    /// Centers the camera on the active molecular centroid and adjusts orbit distance to fill the viewport.
+    void fitCamera() {
+        const Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom || geom->getAtoms().empty()) {
+            camera.reset(); return;
+        }
+
+        camera.target = geom->getCenter();
+
+        camera.distance = std::clamp(computeFitCameraDistance(camera.target), 0.5f, camera.z_far);
+    }
+
+    /// Toggles the GLFW window between windowed and primary-monitor fullscreen display modes.
+    void toggleFullscreen() {
+        if (!window) return;
+
+        if (fullscreen) {
+            glfwSetWindowMonitor(window, nullptr, windowed_x, windowed_y, windowed_w, windowed_h, 0);
+        }
+
+        else {
+            glfwGetWindowPos(window, &windowed_x, &windowed_y);
+
+            glfwGetWindowSize(window, &windowed_w, &windowed_h);
+
+            GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+
+            const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+
+            if (monitor && mode) glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+        }
+
+        fullscreen = !fullscreen;
     }
 
     /// Restores covalent bonding parameters, bond style, and bond color to default presets and rebinds trajectories.
@@ -1002,8 +1107,8 @@ private:
         return true;
     }
 
-    /// Computes the camera distance so the active molecular geometry fills most of the viewport without clipping.
-    float computeInitialCameraDistance() const {
+    /// Computes the camera distance from a target point so the active molecular geometry fills most of the viewport.
+    float computeFitCameraDistance(const vec3& target) const {
         const Geometry* geom = trajectory.currentGeometry();
 
         if (!geom || geom->getAtoms().empty()) return 6.0f;
@@ -1014,19 +1119,25 @@ private:
 
         float tan_x = tan_y * std::max(0.25f, aspect);
 
+        const vec3 right = camera.getRight(), up = camera.getUp(), back = camera.getBack();
+
         constexpr float kFillFraction = 0.85f;
 
         float dist = 0.0f;
 
         for (const auto& atom : geom->getAtoms()) {
+            vec3 rel = atom.position - target;
+
+            float x = std::abs(dot(rel, right)), y = std::abs(dot(rel, up)), z = dot(rel, back);
+
             float r = getAtomRenderRadius(atom);
 
-            float z_off = (camera.projection == ProjectionMode::Perspective) ? atom.position.z : 0.0f;
+            float z_off = (camera.projection == ProjectionMode::Perspective) ? z : 0.0f;
 
-            float req_x = z_off + (std::abs(atom.position.x) + r) / (kFillFraction * tan_x);
-            float req_y = z_off + (std::abs(atom.position.y) + r) / (kFillFraction * tan_y);
+            float req_x = z_off + (x + r) / (kFillFraction * tan_x);
+            float req_y = z_off + (y + r) / (kFillFraction * tan_y);
 
-            float req_z = atom.position.z + r + camera.z_near * 2.0f;
+            float req_z = z + r + camera.z_near * 2.0f;
 
             dist = std::max({ dist, req_x, req_y, req_z });
         }
@@ -1034,16 +1145,21 @@ private:
         return std::max(0.5f, dist);
     }
 
+    /// Computes the initial camera distance around the origin for the default orientation.
+    float computeInitialCameraDistance() const {
+        return computeFitCameraDistance(vec3(0.0f));
+    }
+
     /// Resets camera framing, filename, and editing history after loading a molecular structure or cube file.
     void resetViewportForTrajectory(const std::string& new_path) {
         filename = new_path;
+
+        camera.reset();
 
         float camera_dist = computeInitialCameraDistance();
 
         camera.distance         = camera_dist;
         camera.initial_distance = camera_dist;
-
-        camera.reset();
 
         last_reported_frame = -1;
 

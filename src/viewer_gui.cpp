@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <string>
 
 /// Defines configuration parameters for each modal file browser dialog.
@@ -340,7 +341,7 @@ void ViewerGui::renderControls(ViewerState& state) {
 
         ImGui::EndDisabled();
 
-        std::string add_label = state.add_mode ? ("Mode: Edit (" + state.active_element + ") (Esc)") : "Mode: Select / Move";
+        std::string add_label = state.add_mode ? ("Mode: Edit (" + state.active_element + ") (E/Esc)") : "Mode: Select / Move (E)";
 
         if (ImGui::Button(add_label.c_str(), ImVec2(w2, 0.0f))) state.add_mode = !state.add_mode;
 
@@ -365,8 +366,8 @@ void ViewerGui::renderControls(ViewerState& state) {
                 renderStyleTab(state); ImGui::EndTabItem();
             }
 
-            if (ImGui::BeginTabItem("Bonds & Traj")) {
-                renderBondsTab(state); ImGui::EndTabItem();
+            if (ImGui::BeginTabItem("Trajectory")) {
+                renderTrajectoryTab(state); ImGui::EndTabItem();
             }
 
             if (ImGui::BeginTabItem("Light & Cam")) {
@@ -388,107 +389,29 @@ void ViewerGui::renderControls(ViewerState& state) {
     ImGui::End();
 }
 
-/// Constructs the Style & View tab inside the controls panel.
+/// Constructs the Style & Display tab inside the controls panel.
 void ViewerGui::renderStyleTab(ViewerState& state) {
-    const char* styles[] = { "Ball and Stick", "Space Filling", "Wireframe", "Licorice" };
+    float sp = ImGui::GetStyle().ItemSpacing.x, w2 = (ImGui::GetContentRegionAvail().x - sp) * 0.5f;
 
-    int style_idx = static_cast<int>(state.style);
+    if (ImGui::CollapsingHeader("Molecule & Bonds", ImGuiTreeNodeFlags_DefaultOpen)) {
+        const char* styles[] = { "Ball and Stick", "Space Filling", "Wireframe", "Licorice" };
 
-    if (ImGui::Combo("Style (Tab)", &style_idx, styles, 4)) {
-        state.style = static_cast<ViewStyle>(style_idx);
+        int style_idx = static_cast<int>(state.style);
 
-        state.refreshAutomaticOrbitalIsovalue();
-    }
+        if (ImGui::Combo("Style (Tab)", &style_idx, styles, 4)) {
+            state.style = static_cast<ViewStyle>(style_idx);
 
-    ImGui::ColorEdit3("Background Color", &state.bg_color.x);
-
-    ImGui::Checkbox("Transparent Background", &state.transparent_bg);
-
-    bool is_licorice = (state.style == ViewStyle::Licorice);
-
-    if (is_licorice) ImGui::BeginDisabled();
-
-    if (ImGui::SliderFloat("Atom Scale", &state.atom_scale, 0.2f, 3.0f, "%.2f")) state.refreshAutomaticOrbitalIsovalue();
-
-    if (is_licorice) ImGui::EndDisabled();
-
-    if (ImGui::Checkbox("Smooth Shading", &state.smooth_shading)) state.mesh_dirty = true;
-
-    if (ImGui::SliderInt("Sphere Subdiv", &state.sphere_subdivisions, 0, 4)) state.mesh_dirty = true;
-
-    if (ImGui::SliderInt("Cylinder Sectors", &state.cylinder_sectors, 4, 48)) state.mesh_dirty = true;
-
-    ImGui::Separator();
-
-    ImGui::Checkbox("Global Atom Labels (L)", &state.show_atom_labels);
-
-    ImGui::Checkbox("3D Measurement Overlays (M)", &state.show_measurements_3d);
-
-    ImGui::Checkbox("Show FPS Counter (F3)", &show_fps);
-
-    ImGui::Checkbox("Show Viewport HUD", &show_hud);
-
-    ImGui::Separator();
-
-    ImGui::SliderFloat("Screenshot Scale", &state.screenshot_scale, 1.0f, 8.0f, "%.2fx");
-
-    state.screenshot_scale = std::clamp(state.screenshot_scale, 0.25f, 16.0f);
-
-    int shot_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(state.width)  * state.screenshot_scale)));
-    int shot_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(state.height) * state.screenshot_scale)));
-
-    ImGui::TextDisabled("Screenshot Output: %d x %d px", shot_w, shot_h);
-
-    if (ImGui::Button("Save Screenshot (Shift+S)", ImVec2(-1.0f, 0.0f))) openDialog(FileDialogKind::Screenshot);
-}
-
-/// Constructs the Bonds & Trajectory tab inside the controls panel.
-void ViewerGui::renderBondsTab(ViewerState& state) {
-    int total = state.trajectory.frameCount(), cur = state.trajectory.currentFrame();
-
-    if (ImGui::CollapsingHeader("Trajectory Playback", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (total > 1) {
-            int slider_frame = cur + 1; float wait_ms = state.trajectory.getWaitMs();
-
-            if (ImGui::SliderInt("Frame", &slider_frame, 1, total)) {
-                state.trajectory.setFrame(slider_frame - 1); state.trajectory.setPaused(true);
-            }
-
-            if (ImGui::Button(state.trajectory.isPaused() ? "  Play  " : " Pause ")) state.trajectory.togglePause();
-
-            ImGui::SameLine();
-
-            if (ImGui::Button(" < Prev ")) {
-                state.trajectory.stepFrame(-1); state.trajectory.setPaused(true);
-            }
-
-            ImGui::SameLine();
-
-            if (ImGui::Button(" Next > ")) {
-                state.trajectory.stepFrame(1); state.trajectory.setPaused(true);
-            }
-
-            int fps = static_cast<int>(std::round(1000.0f / wait_ms));
-
-            if (ImGui::SliderInt("Speed (FPS)", &fps, kMinTrajectoryFps, kMaxTrajectoryFps)) {
-                state.trajectory.adjustSpeed((1000.0f / static_cast<float>(fps)) / wait_ms);
-            }
-
-            const char* loop_modes[] = { "Loop", "Ping-Pong", "Once" };
-
-            int mode_idx = static_cast<int>(state.trajectory.getLoopMode());
-
-            if (ImGui::Combo("Loop Mode", &mode_idx, loop_modes, 3)) {
-                state.trajectory.setLoopMode(static_cast<LoopMode>(mode_idx));
-            }
+            state.refreshAutomaticOrbitalIsovalue();
         }
 
-        else {
-            ImGui::TextDisabled("Static structure");
-        }
-    }
+        bool is_licorice = (state.style == ViewStyle::Licorice);
 
-    if (ImGui::CollapsingHeader("Bonding & Connectivity", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (is_licorice) ImGui::BeginDisabled();
+
+        if (ImGui::SliderFloat("Atom Scale", &state.atom_scale, 0.2f, 3.0f, "%.2f")) state.refreshAutomaticOrbitalIsovalue();
+
+        if (is_licorice) ImGui::EndDisabled();
+
         const char* bond_styles[] = { "Single", "Multiple (Inferred)", "Dashed" };
 
         int bstyle_idx = static_cast<int>(state.bond_style);
@@ -523,13 +446,135 @@ void ViewerGui::renderBondsTab(ViewerState& state) {
 
         if (state.gradient_bonds) ImGui::EndDisabled();
 
-        if (ImGui::Button("Reset Bonds")) state.resetBonds();
+        if (ImGui::Button("Reset Bonds", ImVec2(w2, 0.0f))) state.resetBonds();
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("Reset Style", ImVec2(w2, 0.0f))) state.resetStyle();
+    }
+
+    if (ImGui::CollapsingHeader("Mesh & Quality")) {
+        if (ImGui::SliderInt("Sphere Subdiv", &state.sphere_subdivisions, 0, 4)) state.mesh_dirty = true;
+
+        if (ImGui::SliderInt("Cylinder Sectors", &state.cylinder_sectors, 4, 48)) state.mesh_dirty = true;
+    }
+
+    if (ImGui::CollapsingHeader("Overlays & HUD")) {
+        ImGui::Checkbox("Global Atom Labels (L)", &state.show_atom_labels);
+
+        ImGui::Checkbox("3D Measurement Overlays (M)", &state.show_measurements_3d);
+
+        ImGui::Checkbox("Show FPS Counter (F3)", &show_fps);
+
+        ImGui::Checkbox("Show Viewport HUD (H)", &show_hud);
+
+        bool fs = state.fullscreen;
+
+        if (ImGui::Checkbox("Fullscreen (F11)", &fs)) state.toggleFullscreen();
+    }
+
+    if (ImGui::CollapsingHeader("Background & Export", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::ColorEdit3("Background Color", &state.bg_color.x);
+
+        if (ImGui::Button("Toggle Dark / Light Preset (B)", ImVec2(-1.0f, 0.0f))) state.toggleBackground();
+
+        ImGui::ColorEdit3("Outline Color", &state.outline_color.x);
+
+        ImGui::Separator();
+
+        ImGui::Checkbox("Transparent Background", &state.transparent_bg);
+
+        ImGui::SliderFloat("Screenshot Scale", &state.screenshot_scale, 1.0f, 8.0f, "%.2fx");
+
+        state.screenshot_scale = std::clamp(state.screenshot_scale, 0.25f, 16.0f);
+
+        int shot_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(state.width)  * state.screenshot_scale)));
+        int shot_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(state.height) * state.screenshot_scale)));
+
+        ImGui::TextDisabled("Screenshot Output: %d x %d px", shot_w, shot_h);
+
+        if (ImGui::Button("Save Screenshot (Shift+S)", ImVec2(w2, 0.0f))) openDialog(FileDialogKind::Screenshot);
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("Quick PNG (F12)", ImVec2(w2, 0.0f))) state.triggerQuickScreenshot();
+    }
+}
+
+/// Constructs the Trajectory Playback tab inside the controls panel.
+void ViewerGui::renderTrajectoryTab(ViewerState& state) {
+    int total = state.trajectory.frameCount(), cur = state.trajectory.currentFrame();
+
+    if (total <= 1) {
+        ImGui::TextDisabled("Static structure (1 frame)"); return;
+    }
+
+    int slider_frame = cur + 1; float wait_ms = state.trajectory.getWaitMs();
+
+    if (ImGui::SliderInt("Frame", &slider_frame, 1, total)) {
+        state.trajectory.setFrame(slider_frame - 1); state.trajectory.setPaused(true);
+    }
+
+    if (ImGui::Button(" |< ")) {
+        state.trajectory.setFrame(0); state.trajectory.setPaused(true);
+    }
+
+    ImGui::SetItemTooltip("First frame (Home)");
+
+    ImGui::SameLine();
+
+    if (ImGui::Button(" < ")) {
+        state.trajectory.stepFrame(-1); state.trajectory.setPaused(true);
+    }
+
+    ImGui::SetItemTooltip("Previous frame (Left)");
+
+    ImGui::SameLine();
+
+    if (ImGui::Button(state.trajectory.isPaused() ? " Play " : " Pause ")) state.trajectory.togglePause();
+
+    ImGui::SetItemTooltip("Play / Pause (Space)");
+
+    ImGui::SameLine();
+
+    if (ImGui::Button(" > ")) {
+        state.trajectory.stepFrame(1); state.trajectory.setPaused(true);
+    }
+
+    ImGui::SetItemTooltip("Next frame (Right)");
+
+    ImGui::SameLine();
+
+    if (ImGui::Button(" >| ")) {
+        state.trajectory.setFrame(total - 1); state.trajectory.setPaused(true);
+    }
+
+    ImGui::SetItemTooltip("Last frame (End)");
+
+    int fps = static_cast<int>(std::round(1000.0f / wait_ms));
+
+    if (ImGui::SliderInt("Speed (FPS)", &fps, kMinTrajectoryFps, kMaxTrajectoryFps)) {
+        state.trajectory.adjustSpeed((1000.0f / static_cast<float>(fps)) / wait_ms);
+    }
+
+    const char* loop_modes[] = { "Loop", "Ping-Pong", "Once" };
+
+    int mode_idx = static_cast<int>(state.trajectory.getLoopMode());
+
+    if (ImGui::Combo("Loop Mode", &mode_idx, loop_modes, 3)) {
+        state.trajectory.setLoopMode(static_cast<LoopMode>(mode_idx));
     }
 }
 
 /// Constructs the Lighting & Camera tab inside the controls panel.
 void ViewerGui::renderLightingTab(ViewerState& state) {
+    float sp = ImGui::GetStyle().ItemSpacing.x;
+
+    float w2 = (ImGui::GetContentRegionAvail().x - sp) * 0.5f, w3 = (ImGui::GetContentRegionAvail().x - 2.0f * sp) / 3.0f;
+
     if (ImGui::CollapsingHeader("Lighting & Shading", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::Checkbox("Smooth Shading", &state.smooth_shading)) state.mesh_dirty = true;
+
         ImGui::SliderFloat("Ambient",         &state.ambient_intensity,  0.0f,   1.0f, "%.2f");
         ImGui::SliderFloat("Diffuse",         &state.diffuse_intensity,  0.0f,   1.0f, "%.2f");
         ImGui::SliderFloat("Specular",        &state.specular_intensity, 0.0f,   1.0f, "%.2f");
@@ -540,12 +585,33 @@ void ViewerGui::renderLightingTab(ViewerState& state) {
 
         ImGui::SliderFloat("Light Offset X", &state.light_offset.x, -2.0f, 2.0f, "%.2f");
         ImGui::SliderFloat("Light Offset Y", &state.light_offset.y, -2.0f, 2.0f, "%.2f");
+        ImGui::SliderFloat("Light Offset Z", &state.light_offset.z, -2.0f, 2.0f, "%.2f");
 
-        if (ImGui::Button("Reset Lighting")) state.resetLighting();
+        if (ImGui::Button("Reset Lighting", ImVec2(-1.0f, 0.0f))) state.resetLighting();
     }
 
     if (ImGui::CollapsingHeader("Camera & Optics", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::Button("Reset Camera (R)")) state.camera.reset();
+        if (ImGui::Button("Reset Camera (R)", ImVec2(w2, 0.0f))) state.camera.reset();
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("Fit Molecule (F)", ImVec2(w2, 0.0f))) state.fitCamera();
+
+        if (ImGui::Button("XY (+Z)", ImVec2(w3, 0.0f))) state.camera.setViewPreset(0);
+
+        ImGui::SetItemTooltip("Align camera to XY plane (1)");
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("XZ (+Y)", ImVec2(w3, 0.0f))) state.camera.setViewPreset(1);
+
+        ImGui::SetItemTooltip("Align camera to XZ plane (2)");
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("YZ (+X)", ImVec2(w3, 0.0f))) state.camera.setViewPreset(2);
+
+        ImGui::SetItemTooltip("Align camera to YZ plane (3)");
 
         const char* proj_modes[] = { "Perspective", "Orthographic" };
 
@@ -559,9 +625,11 @@ void ViewerGui::renderLightingTab(ViewerState& state) {
         ImGui::SliderFloat("Near Plane",    &state.camera.z_near,   0.01f,   10.0f, "%.2f"    );
         ImGui::SliderFloat("Far Plane",     &state.camera.z_far,  100.00f, 5000.0f, "%.0f"    );
 
-        ImGui::Text("Distance: %.2f", state.camera.distance);
+        if (ImGui::DragFloat("Distance", &state.camera.distance, 0.05f, 0.2f, state.camera.z_far, "%.2f")) {
+            state.camera.distance = std::clamp(state.camera.distance, 0.2f, state.camera.z_far);
+        }
 
-        ImGui::Text("Target: (%.2f, %.2f, %.2f)", state.camera.target.x, state.camera.target.y, state.camera.target.z);
+        ImGui::DragFloat3("Target", &state.camera.target.x, 0.02f, -1000.0f, 1000.0f, "%.2f");
     }
 }
 
@@ -604,9 +672,13 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
     if (nfields > 1) {
         if (ImGui::Button(" < Prev Field ")) state.stepCubeField(-1);
 
+        ImGui::SetItemTooltip("Previous field ([)");
+
         ImGui::SameLine();
 
         if (ImGui::Button(" Next Field > ")) state.stepCubeField(1);
+
+        ImGui::SetItemTooltip("Next field (])");
 
         bool has_mo_ids = std::any_of(state.cube.fields.begin(), state.cube.fields.end(), [](const CubeField& f) {
             return f.mo_index > 0;
@@ -685,6 +757,8 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
 
     ImGui::ColorEdit3("Positive Lobe", &state.pos_lobe_color.x);
     ImGui::ColorEdit3("Negative Lobe", &state.neg_lobe_color.x);
+
+    if (ImGui::Button("Reset Orbital Style", ImVec2(-1.0f, 0.0f))) state.resetOrbitalStyle();
 }
 
 /// Manages structure loading and export file browser modals.
@@ -721,17 +795,62 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
     }
 }
 
+/// Formats a Hill-system chemical formula string from the atoms in a molecular geometry.
+static std::string formatMolecularFormula(const std::vector<Geometry::Atom>& atoms) {
+    std::map<std::string, int> counts;
+
+    for (const auto& a : atoms) counts[a.symbol]++;
+
+    std::string out;
+
+    auto append = [&](const std::string& sym, int n) {
+        out += sym; if (n > 1) out += std::to_string(n);
+    };
+
+    if (auto it = counts.find("C"); it != counts.end()) {
+        append(it->first, it->second); counts.erase(it);
+
+        if (auto h = counts.find("H"); h != counts.end()) {
+            append(h->first, h->second); counts.erase(h);
+        }
+    }
+
+    for (const auto& [sym, n] : counts) append(sym, n);
+
+    return out;
+}
+
 /// Constructs the selection inspector and interactive geometry measurement editor inside the controls panel.
 void ViewerGui::renderSelectionInspector(ViewerState& state) {
     const Geometry* geom = state.trajectory.currentGeometry();
 
-    if (!geom || state.selected_atoms.empty()) {
-        ImGui::TextDisabled("No atoms selected");
+    if (!geom || geom->getAtoms().empty()) {
+        ImGui::TextDisabled("No atoms loaded");
 
         return;
     }
 
-    const auto& atoms = geom->getAtoms(); size_t count = state.selected_atoms.size();
+    const auto& atoms = geom->getAtoms();
+
+    if (state.selected_atoms.empty()) {
+        const vec3 center = geom->getCenter();
+
+        const std::string formula = formatMolecularFormula(atoms);
+
+        ImGui::Text("Formula: %s", formula.c_str());
+
+        ImGui::Text("Atoms: %zu   Bonds: %zu", atoms.size(), geom->getBondCount());
+
+        ImGui::Text("Centroid: (%.3f, %.3f, %.3f) A", center.x, center.y, center.z);
+
+        ImGui::Separator();
+
+        ImGui::TextDisabled("Click an atom to inspect, or Shift+Click 2-4 atoms to measure.");
+
+        return;
+    }
+
+    size_t count = state.selected_atoms.size();
 
     bool valid = (count >= 2 && count <= 4);
 
@@ -939,17 +1058,18 @@ void ViewerGui::renderHelpOverlay() {
 
         static constexpr ShortcutRow kRows[] = {
             { "F1 / F2 / F3 / F4", "Toggle Controls / Periodic Table / FPS / Help" },
-            { "Left Drag / Middle", "Orbit camera / Pan camera" },
-            { "Right Drag / Wheel", "Zoom / Roll (Shift + Left Drag)" },
+            { "Left Drag / Right Drag", "Orbit camera / Pan camera" },
+            { "Middle Drag / Wheel", "Roll camera / Zoom (or edit in Edit mode)" },
             { "Click / Shift+Click", "Select atom / Multi-select (2-4 for measure)" },
-            { "R / P / B", "Reset camera / Perspective-Ortho / Toggle bg" },
+            { "R / F / P / 1-3", "Reset / Fit camera / Perspective-Ortho / XY-XZ-YZ" },
+            { "B / H / E", "Toggle bg / Toggle HUD / Toggle Edit mode" },
             { "Tab / Shift+Tab", "Cycle view style / Cycle bond style" },
             { "G / L / M / O", "Gradient bonds / Atom labels / 3D measures / Orbital" },
             { "[ / ]", "Previous / Next volumetric cube field" },
             { "Space / Left / Right", "Play-Pause / Step trajectory frame" },
             { "Home / End / Up / Down", "First-Last frame / Trajectory speed" },
-            { "Ctrl+Z / Ctrl+Y", "Undo / Redo geometry edit" },
-            { "Del / C", "Delete selected atoms / Clear selection" },
+            { "Ctrl+Z / Ctrl+Y / Shift+Z", "Undo / Redo geometry edit" },
+            { "Ctrl+A / Del / C", "Select all / Delete selected / Clear selection" },
             { "Ctrl+O / Ctrl+S", "Open file / Save geometry (Shift: trajectory)" },
             { "Shift+S / F12 / F11", "Save screenshot / Quick PNG / Fullscreen" },
         };

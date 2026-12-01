@@ -66,6 +66,9 @@ public:
     /// Returns a constant reference to the collection of atoms in the geometry.
     const std::vector<Atom>& getAtoms() const { return atoms; }
 
+    /// Returns the number of inferred or explicit covalent bonds in the geometry.
+    size_t getBondCount() const { return bonds.size(); }
+
     /// Replaces the atom collection in the geometry and marks cached GPU instance buffers dirty.
     void setAtoms(std::vector<Atom> new_atoms);
 

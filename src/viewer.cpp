@@ -541,7 +541,9 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
     bool shift = (mods & GLFW_MOD_SHIFT)   != 0;
     bool alt   = (mods & GLFW_MOD_ALT)     != 0;
 
-    bool allow_repeat = (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT || (ctrl && (key == GLFW_KEY_Z || key == GLFW_KEY_Y)));
+    bool czcy = ctrl && (key == GLFW_KEY_Z || key == GLFW_KEY_Y);
+
+    bool allow_repeat = key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT || key == GLFW_KEY_UP || key == GLFW_KEY_DOWN || czcy;
 
     if (action == GLFW_REPEAT && !allow_repeat) return;
 
@@ -562,25 +564,7 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
     }
 
     if (key == GLFW_KEY_F11) {
-        if (state->fullscreen) {
-            glfwSetWindowMonitor(window, nullptr, state->windowed_x, state->windowed_y, state->windowed_w, state->windowed_h, 0);
-        }
-
-        if (!state->fullscreen) {
-            glfwGetWindowPos(window, &state->windowed_x, &state->windowed_y);
-
-            glfwGetWindowSize(window, &state->windowed_w, &state->windowed_h);
-
-            GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-
-            const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
-
-            if (monitor && mode) glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
-        }
-
-        state->fullscreen = !state->fullscreen;
-
-        return;
+        state->toggleFullscreen(); return;
     }
 
     if (key == GLFW_KEY_ESCAPE) {
@@ -617,12 +601,24 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
         state->gui.toggleDialog(FileDialogKind::OpenGeometry); return;
     }
 
-    if (key == GLFW_KEY_Z && ctrl && !shift && !alt) {
-        state->undo(); return;
+    if (key == GLFW_KEY_Z && ctrl && !alt) {
+        if (shift) {
+            state->redo();
+        }
+
+        else {
+            state->undo();
+        }
+
+        return;
     }
 
     if (key == GLFW_KEY_Y && ctrl && !shift && !alt) {
         state->redo(); return;
+    }
+
+    if (key == GLFW_KEY_A && ctrl && !shift && !alt) {
+        state->selectAllAtoms(); return;
     }
 
     if (key == GLFW_KEY_S && ctrl && !alt) {
@@ -660,10 +656,22 @@ static void keyCallback(GLFWwindow* window, int key, int, int action, int mods) 
             state->trajectory.adjustSpeed(1.25f); break;
         case GLFW_KEY_R:
             state->camera.reset(); break;
+        case GLFW_KEY_F:
+            state->fitCamera(); break;
+        case GLFW_KEY_1:
+            state->camera.setViewPreset(0); break;
+        case GLFW_KEY_2:
+            state->camera.setViewPreset(1); break;
+        case GLFW_KEY_3:
+            state->camera.setViewPreset(2); break;
         case GLFW_KEY_P:
             state->camera.toggleProjection(); break;
         case GLFW_KEY_B:
             state->toggleBackground(); break;
+        case GLFW_KEY_E:
+            state->add_mode = !state->add_mode; break;
+        case GLFW_KEY_H:
+            state->gui.show_hud = !state->gui.show_hud; break;
         case GLFW_KEY_G:
             state->gradient_bonds = !state->gradient_bonds; break;
         case GLFW_KEY_L:
@@ -1073,6 +1081,8 @@ static bool runViewer(const char *filename) {
 
         return false;
     }
+
+    state.window = ctx.window;
 
     glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); glfwSwapInterval(1);
 
