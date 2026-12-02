@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <queue>
 #include <sstream>
@@ -646,13 +647,17 @@ void Geometry::render(const Mesh& sphere, const Mesh& cylinder, const RenderPara
     }
 }
 
-/// Exports the molecular geometry coordinates to an output stream in standard XYZ format.
-void Geometry::save(std::ostream& os, const vec3& shift) const {
-    os << atoms.size() << "\n" << comment << "\n";
+/// Exports the shifted Cartesian coordinates of the requested atoms to an XYZ stream.
+void Geometry::save(std::ostream& os, const vec3& shift, const std::vector<size_t>& atom_order) const {
+    const size_t count = atom_order.empty() ? atoms.size() : atom_order.size();
+
+    os << count << "\n" << comment << "\n";
 
     char buf[128];
 
-    for (const auto& atom : atoms) {
+    for (size_t i = 0; i < count; ++i) {
+        const auto& atom = atoms.at(atom_order.empty() ? i : atom_order[i]);
+
         vec3 p = atom.position + shift;
 
         double x = static_cast<double>(p.x), y = static_cast<double>(p.y), z = static_cast<double>(p.z);
@@ -663,8 +668,10 @@ void Geometry::save(std::ostream& os, const vec3& shift) const {
     }
 }
 
-/// Writes the molecular geometry coordinates to an XYZ file on disk with 20.14 precision.
-bool Geometry::save(const std::string& filename, const vec3& shift) const {
+/// Saves the requested shifted Cartesian coordinates as an XYZ file.
+bool Geometry::save(const std::string& filename, const vec3& shift, const std::vector<size_t>& atom_order) const {
+    if (!atom_order.empty() && *std::max_element(atom_order.begin(), atom_order.end()) >= atoms.size()) return false;
+
     std::ofstream file(filename);
 
     if (!file) {
@@ -673,9 +680,11 @@ bool Geometry::save(const std::string& filename, const vec3& shift) const {
         return false;
     }
 
-    save(file, shift);
+    save(file, shift, atom_order);
 
-    return true;
+    file.close();
+
+    return static_cast<bool>(file);
 }
 
 /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
@@ -879,15 +888,38 @@ void Trajectory::advancePlayback() {
     }
 }
 
-/// Exports all molecular trajectory frames to an output stream in standard XYZ format.
-void Trajectory::save(std::ostream& os) const {
+/// Checks whether every frame has the reference atom count and element at each index.
+bool Trajectory::hasSameAtomLayout(const Geometry& reference) const {
+    const auto& atoms = reference.getAtoms();
+
+    return std::all_of(geoms.begin(), geoms.end(), [&atoms](const Geometry& geom) {
+        const auto& frame_atoms = geom.getAtoms();
+
+        std::function<bool(const Geometry::Atom&, const Geometry::Atom&)> cmp = [](const Geometry::Atom& a, const Geometry::Atom& b) {
+            return a.symbol == b.symbol;
+        };
+
+        return std::equal(atoms.begin(), atoms.end(), frame_atoms.begin(), frame_atoms.end(), cmp);
+    });
+}
+
+/// Exports every trajectory frame using a common atom order.
+void Trajectory::save(std::ostream& os, const std::vector<size_t>& atom_order) const {
     for (const auto& geom : geoms) {
-        geom.save(os, -center_offset);
+        geom.save(os, -center_offset, atom_order);
     }
 }
 
-/// Writes all molecular trajectory frames to an XYZ file on disk with 20.14 precision.
-bool Trajectory::save(const std::string& filename) const {
+/// Saves every trajectory frame after checking that its atoms support the requested order.
+bool Trajectory::save(const std::string& filename, const std::vector<size_t>& atom_order) const {
+    if (geoms.empty()) return false;
+
+    if (!atom_order.empty()) {
+        if (*std::max_element(atom_order.begin(), atom_order.end()) >= geoms.front().getAtoms().size()) return false;
+
+        if (!hasSameAtomLayout(geoms.front())) return false;
+    }
+
     std::ofstream file(filename);
 
     if (!file) {
@@ -896,7 +928,7 @@ bool Trajectory::save(const std::string& filename) const {
         return false;
     }
 
-    save(file);
+    save(file, atom_order); file.close();
 
-    return true;
+    return static_cast<bool>(file);
 }

@@ -27,11 +27,11 @@ struct KeyChord {
     int key = 0; int mods = 0;
 };
 
-/// Describes one action: help group and text, focus scope, key-repeat policy, up to three chords, and its effect on the viewer.
+/// Describes a viewer shortcut's input scope, key chords, and help text.
 struct ShortcutSpec {
-    Action action; const char* group; const char* description; KeyScope scope; bool repeat; KeyChord chords[3];
+    Action action; const char* group; KeyScope scope; bool repeat; KeyChord chords[3];
 
-    void (*run)(ViewerState&, bool repeat); const char* label = nullptr;
+    const char* description; const char* label = nullptr;
 };
 
 /// Returns the ordered shortcut table shared by key dispatch and the help window.

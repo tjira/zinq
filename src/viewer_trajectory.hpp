@@ -104,11 +104,14 @@ public:
     /// Sets descriptive comment metadata for the geometry frame.
     void setComment(const std::string& c) { comment = c; }
 
-    /// Exports the molecular geometry coordinates shifted by an offset to an output stream in standard XYZ format.
-    void save(std::ostream& os, const vec3& shift = vec3(0.0f)) const;
+    /// Returns the XYZ comment describing this frame.
+    const std::string& getComment() const { return comment; }
 
-    /// Writes the molecular geometry coordinates shifted by an offset to an XYZ file on disk with 20.14 precision.
-    bool save(const std::string& filename, const vec3& shift = vec3(0.0f)) const;
+    /// Writes a shifted XYZ frame in the requested atom order, with an empty order writing every atom.
+    void save(std::ostream& os, const vec3& shift = vec3(0.0f), const std::vector<size_t>& atom_order = {}) const;
+
+    /// Saves a shifted XYZ frame in the requested atom order at 20.14 precision.
+    bool save(const std::string& filename, const vec3& shift = vec3(0.0f), const std::vector<size_t>& atom_order = {}) const;
 
     /// Renders atoms as spheres and covalent bonds as cylinders using instanced draw calls.
     void render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params) const;
@@ -217,11 +220,14 @@ public:
     /// Returns a pointer to the active geometry frame or nullptr if empty.
     const Geometry* currentGeometry() const { return geoms.empty() ? nullptr : &geoms.at(frame); }
 
-    /// Exports all molecular trajectory frames to an output stream in standard XYZ format.
-    void save(std::ostream& os) const;
+    /// Checks whether one positional atom mapping can be used across frames with the given reference element sequence.
+    bool hasSameAtomLayout(const Geometry& reference) const;
 
-    /// Writes all molecular trajectory frames to an XYZ file on disk with 20.14 precision.
-    bool save(const std::string& filename) const;
+    /// Exports all XYZ frames with the same atom order, with an empty order preserving each frame's own atoms.
+    void save(std::ostream& os, const std::vector<size_t>& atom_order = {}) const;
+
+    /// Saves all XYZ frames using the requested atom order at 20.14 precision.
+    bool save(const std::string& filename, const std::vector<size_t>& atom_order = {}) const;
 
     /// Advances frame timing to update the active trajectory frame index when unpaused.
     void advancePlayback();

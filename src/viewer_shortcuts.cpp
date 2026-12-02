@@ -4,6 +4,9 @@
 
 #include <string>
 
+/// Applies a matched shortcut to the viewer state.
+static void runShortcut(Action action, ViewerState& s, bool r);
+
 /// Steps the trajectory by one frame and pauses, or nudges the selected atoms horizontally while editing them.
 static void stepOrNudgeHorizontal(ViewerState& s, int delta, bool repeat) {
     if (s.add_mode && !s.selected_atoms.empty()) {
@@ -101,107 +104,68 @@ static std::string chordName(const KeyChord& chord) {
 
 /// Returns the ordered shortcut table shared by key dispatch and the help window.
 const std::vector<ShortcutSpec>& shortcuts() {
-    using S = ViewerState&;
-
     constexpr int C = GLFW_MOD_CONTROL, H = GLFW_MOD_SHIFT;
 
     constexpr KeyScope G = KeyScope::Global, M = KeyScope::Command, V = KeyScope::Viewport;
 
+    using A = Action;
+
+    constexpr const char* camera  =         "Camera";
+    constexpr const char* editing =        "Editing";
+    constexpr const char* display =        "Display";
+    constexpr const char* traj    =     "Trajectory";
+    constexpr const char* files   = "Files & Window";
+
     static const std::vector<ShortcutSpec> table = {
-        { Action::ResetCamera,      "Camera",         "Reset camera",                                 V, false,
-            { { GLFW_KEY_R } },                               [](S s, bool) { s.resetCamera(); } },
-        { Action::FitCamera,        "Camera",         "Fit molecule in view",                         V, false,
-            { { GLFW_KEY_F } },                               [](S s, bool) { s.fitCamera(); } },
-        { Action::FocusSelection,   "Camera",         "Focus camera on selection",                    V, false,
-            { { GLFW_KEY_PERIOD } },                          [](S s, bool) { s.focusSelection(); } },
-        { Action::ViewXY,           "Camera",         "View XY plane (along -Z)",                     V, false,
-            { { GLFW_KEY_1 } },                               [](S s, bool) { s.camera.setViewPreset(0); } },
-        { Action::ViewXZ,           "Camera",         "View XZ plane",                                V, false,
-            { { GLFW_KEY_2 } },                               [](S s, bool) { s.camera.setViewPreset(1); } },
-        { Action::ViewYZ,           "Camera",         "View YZ plane",                                V, false,
-            { { GLFW_KEY_3 } },                               [](S s, bool) { s.camera.setViewPreset(2); } },
-        { Action::ToggleProjection, "Camera",         "Perspective / Orthographic projection",        V, false,
-            { { GLFW_KEY_P } },                               [](S s, bool) { s.camera.toggleProjection(); } },
-        { Action::ToggleTurntable,  "Camera",         "Trackball / Turntable orbit",                  V, false,
-            { { GLFW_KEY_T } },                               [](S s, bool) { toggleTurntable(s); } },
-        { Action::ZoomIn,           "Camera",         "Zoom in",                                      V, true,
-            { { GLFW_KEY_EQUAL, H }, { GLFW_KEY_KP_ADD } },   [](S s, bool) { s.camera.zoom( 1.0f); }, "+ / Num +" },
-        { Action::ZoomOut,          "Camera",         "Zoom out",                                     V, true,
-            { { GLFW_KEY_MINUS }, { GLFW_KEY_KP_SUBTRACT } }, [](S s, bool) { s.camera.zoom(-1.0f); } },
+        { A::ResetCamera,      camera,  V, false, {{GLFW_KEY_R}},                                                      "Reset camera" },
+        { A::FitCamera,        camera,  V, false, {{GLFW_KEY_F}},                                              "Fit molecule in view" },
+        { A::FocusSelection,   camera,  V, false, {{GLFW_KEY_PERIOD}},                                    "Focus camera on selection" },
+        { A::ViewXY,           camera,  V, false, {{GLFW_KEY_1}},                                          "View XY plane (along -Z)" },
+        { A::ViewXZ,           camera,  V, false, {{GLFW_KEY_2}},                                                     "View XZ plane" },
+        { A::ViewYZ,           camera,  V, false, {{GLFW_KEY_3}},                                                     "View YZ plane" },
+        { A::ToggleProjection, camera,  V, false, {{GLFW_KEY_P}},                             "Perspective / Orthographic projection" },
+        { A::ToggleTurntable,  camera,  V, false, {{GLFW_KEY_T}},                                       "Trackball / Turntable orbit" },
+        { A::ZoomIn,           camera,  V, true,  {{GLFW_KEY_EQUAL, H}, {GLFW_KEY_KP_ADD}},                    "Zoom in", "+ / Num +" },
+        { A::ZoomOut,          camera,  V, true,  {{GLFW_KEY_MINUS}, {GLFW_KEY_KP_SUBTRACT}},                              "Zoom out" },
 
-        { Action::ToggleEdit,       "Editing",        "Toggle Edit mode",                             V, false,
-            { { GLFW_KEY_E } },                               [](S s, bool) { s.add_mode = !s.add_mode; } },
-        { Action::SelectAll,        "Editing",        "Select all atoms",                             M, false,
-            { { GLFW_KEY_A, C } },                            [](S s, bool) { s.selectAllAtoms(); } },
-        { Action::DeleteSelection,  "Editing",        "Delete selected atoms (Edit)",                 V, false,
-            { { GLFW_KEY_DELETE }, { GLFW_KEY_BACKSPACE } },  [](S s, bool) { deleteSelection(s); } },
-        { Action::Undo,             "Editing",        "Undo geometry edit",                           M, true,
-            { { GLFW_KEY_Z, C } },                            [](S s, bool) { s.undo(); } },
-        { Action::Redo,             "Editing",        "Redo geometry edit",                           M, true,
-            { { GLFW_KEY_Y, C }, { GLFW_KEY_Z, C | H } },     [](S s, bool) { s.redo(); } },
-        { Action::Escape,           "Editing",        "Close panel, leave Edit, clear selection",     G, false,
-            { { GLFW_KEY_ESCAPE } },                          [](S s, bool) { escape(s); } },
+        { A::ToggleEdit,       editing, V, false, {{GLFW_KEY_E}},                                                     "Toggle Edit mode" },
+        { A::SelectAll,        editing, M, false, {{GLFW_KEY_A, C}},                                                  "Select all atoms" },
+        { A::DeleteSelection,  editing, V, false, {{GLFW_KEY_DELETE}, {GLFW_KEY_BACKSPACE}},              "Delete selected atoms (Edit)" },
+        { A::Undo,             editing, M, true,  {{GLFW_KEY_Z, C}},                                                "Undo geometry edit" },
+        { A::Redo,             editing, M, true,  {{GLFW_KEY_Y, C}, {GLFW_KEY_Z, C | H}},                           "Redo geometry edit" },
+        { A::Escape,           editing, G, false, {{GLFW_KEY_ESCAPE}},                        "Close panel, leave Edit, clear selection" },
 
-        { Action::NextStyle,        "Display",        "Next view style",                              V, false,
-            { { GLFW_KEY_TAB } },                             [](S s, bool) { s.cycleViewStyle( 1); } },
-        { Action::PreviousStyle,    "Display",        "Previous view style",                          V, false,
-            { { GLFW_KEY_TAB, H } },                          [](S s, bool) { s.cycleViewStyle(-1); } },
-        { Action::CycleBondStyle,   "Display",        "Cycle bond style",                             V, false,
-            { { GLFW_KEY_K } },                               [](S s, bool) { s.cycleBondStyle(); } },
-        { Action::GradientBonds,    "Display",        "Gradient bonds",                               V, false,
-            { { GLFW_KEY_G } },                               [](S s, bool) { s.bonds.gradient = !s.bonds.gradient; } },
-        { Action::Background,       "Display",        "Dark / Light background",                      V, false,
-            { { GLFW_KEY_B } },                               [](S s, bool) { s.toggleBackground(); } },
-        { Action::Hud,              "Display",        "Viewport HUD",                                 V, false,
-            { { GLFW_KEY_H } },                               [](S s, bool) { s.gui.show_hud = !s.gui.show_hud; } },
-        { Action::Labels,           "Display",        "Atom labels",                                  V, false,
-            { { GLFW_KEY_L } },                               [](S s, bool) { s.show_atom_labels = !s.show_atom_labels; } },
-        { Action::Measurements,     "Display",        "3D measurements",                              V, false,
-            { { GLFW_KEY_M } },                               [](S s, bool) { s.show_measurements_3d = !s.show_measurements_3d; } },
-        { Action::Orbital,          "Display",        "Orbital isosurface",                           V, false,
-            { { GLFW_KEY_O } },                               [](S s, bool) { s.show_orbital = !s.show_orbital; } },
-        { Action::PreviousField,    "Display",        "Previous volumetric cube field",               V, false,
-            { { GLFW_KEY_LEFT_BRACKET } },                    [](S s, bool) { s.stepCubeField(-1); } },
-        { Action::NextField,        "Display",        "Next volumetric cube field",                   V, false,
-            { { GLFW_KEY_RIGHT_BRACKET } },                   [](S s, bool) { s.stepCubeField( 1); } },
-        { Action::Controls,         "Display",        "Controls panel",                               G, false,
-            { { GLFW_KEY_F1 } },                              [](S s, bool) { s.gui.show_controls = !s.gui.show_controls; } },
-        { Action::PeriodicTable,    "Display",        "Periodic table",                               G, false,
-            { { GLFW_KEY_F2 } },                              [](S s, bool) { s.gui.show_ptable = !s.gui.show_ptable; } },
-        { Action::Fps,              "Display",        "FPS counter",                                  G, false,
-            { { GLFW_KEY_F3 } },                              [](S s, bool) { s.gui.show_fps = !s.gui.show_fps; } },
-        { Action::Help,             "Display",        "Keyboard & mouse shortcuts",                   G, false,
-            { { GLFW_KEY_F4 } },                              [](S s, bool) { s.gui.show_help = !s.gui.show_help; } },
+        { A::NextStyle,        display, V, false, {{GLFW_KEY_TAB}},                          "Next view style" },
+        { A::PreviousStyle,    display, V, false, {{GLFW_KEY_TAB, H}},                   "Previous view style" },
+        { A::CycleBondStyle,   display, V, false, {{GLFW_KEY_K}},                           "Cycle bond style" },
+        { A::GradientBonds,    display, V, false, {{GLFW_KEY_G}},                             "Gradient bonds" },
+        { A::Background,       display, V, false, {{GLFW_KEY_B}},                    "Dark / Light background" },
+        { A::Hud,              display, V, false, {{GLFW_KEY_H}},                               "Viewport HUD" },
+        { A::Labels,           display, V, false, {{GLFW_KEY_L}},                                "Atom labels" },
+        { A::Measurements,     display, V, false, {{GLFW_KEY_M}},                            "3D measurements" },
+        { A::Orbital,          display, V, false, {{GLFW_KEY_O}},                         "Orbital isosurface" },
+        { A::PreviousField,    display, V, false, {{GLFW_KEY_LEFT_BRACKET}},  "Previous volumetric cube field" },
+        { A::NextField,        display, V, false, {{GLFW_KEY_RIGHT_BRACKET}},     "Next volumetric cube field" },
+        { A::Controls,         display, G, false, {{GLFW_KEY_F1}},                            "Controls panel" },
+        { A::PeriodicTable,    display, G, false, {{GLFW_KEY_F2}},                            "Periodic table" },
+        { A::Fps,              display, G, false, {{GLFW_KEY_F3}},                               "FPS counter" },
+        { A::Help,             display, G, false, {{GLFW_KEY_F4}},                "Keyboard & mouse shortcuts" },
 
-        { Action::PlayPause,        "Trajectory",     "Play / Pause",                                 V, false,
-            { { GLFW_KEY_SPACE } },                           [](S s, bool) { s.trajectory.togglePause(); } },
-        { Action::StepBackward,     "Trajectory",     "Previous frame (Edit: nudge selection left)",  V, true,
-            { { GLFW_KEY_LEFT } },                            [](S s, bool r) { stepOrNudgeHorizontal(s, -1, r); } },
-        { Action::StepForward,      "Trajectory",     "Next frame (Edit: nudge selection right)",     V, true,
-            { { GLFW_KEY_RIGHT } },                           [](S s, bool r) { stepOrNudgeHorizontal(s,  1, r); } },
-        { Action::Faster,           "Trajectory",     "Faster playback (Edit: nudge selection up)",   V, true,
-            { { GLFW_KEY_UP } },                              [](S s, bool r) { speedOrNudgeVertical(s, 0.80f,  1.0f, r); } },
-        { Action::Slower,           "Trajectory",     "Slower playback (Edit: nudge selection down)", V, true,
-            { { GLFW_KEY_DOWN } },                            [](S s, bool r) { speedOrNudgeVertical(s, 1.25f, -1.0f, r); } },
-        { Action::FirstFrame,       "Trajectory",     "First frame",                                  V, false,
-            { { GLFW_KEY_HOME } },                            [](S s, bool) { jumpToFrame(s, 0); } },
-        { Action::LastFrame,        "Trajectory",     "Last frame",                                   V, false,
-            { { GLFW_KEY_END } },                             [](S s, bool) { jumpToFrame(s, s.trajectory.frameCount() - 1); } },
+        { A::PlayPause,        traj,    V, false, {{GLFW_KEY_SPACE}},                                 "Play / Pause" },
+        { A::StepBackward,     traj,    V, true,  {{GLFW_KEY_LEFT}},   "Previous frame (Edit: nudge selection left)" },
+        { A::StepForward,      traj,    V, true,  {{GLFW_KEY_RIGHT}},     "Next frame (Edit: nudge selection right)" },
+        { A::Faster,           traj,    V, true,  {{GLFW_KEY_UP}},      "Faster playback (Edit: nudge selection up)" },
+        { A::Slower,           traj,    V, true,  {{GLFW_KEY_DOWN}},  "Slower playback (Edit: nudge selection down)" },
+        { A::FirstFrame,       traj,    V, false, {{GLFW_KEY_HOME}},                                   "First frame" },
+        { A::LastFrame,        traj,    V, false, {{GLFW_KEY_END}},                                     "Last frame" },
 
-        { Action::OpenFile,         "Files & Window", "Open file",                                    M, false,
-            { { GLFW_KEY_O, C } },                            [](S s, bool) { s.gui.toggleDialog(FileDialogKind::OpenGeometry); } },
-        { Action::SaveGeometry,     "Files & Window", "Save geometry",                                M, false,
-            { { GLFW_KEY_S, C } },                            [](S s, bool) { s.gui.toggleDialog(FileDialogKind::SaveGeometry); } },
-        { Action::SaveTrajectory,   "Files & Window", "Save trajectory",                              M, false,
-            { { GLFW_KEY_S, C | H } },                        [](S s, bool) { s.gui.toggleDialog(FileDialogKind::SaveTrajectory); } },
-        { Action::ScreenshotDialog, "Files & Window", "Screenshot dialog",                            M, false,
-            { { GLFW_KEY_S, H } },                            [](S s, bool) { s.gui.toggleDialog(FileDialogKind::Screenshot); } },
-        { Action::QuickScreenshot,  "Files & Window", "Quick PNG",                                    M, false,
-            { { GLFW_KEY_F12 } },                             [](S s, bool) { s.triggerQuickScreenshot(); } },
-        { Action::Fullscreen,       "Files & Window", "Fullscreen",                                   G, false,
-            { { GLFW_KEY_F11 } },                             [](S s, bool) { s.toggleFullscreen(); } },
-        { Action::Quit,             "Files & Window", "Quit",                                         M, false,
-            { { GLFW_KEY_Q, C } },                            [](S s, bool) { glfwSetWindowShouldClose(s.window, GLFW_TRUE); } },
+        { A::OpenFile,         files,   M, false, {{GLFW_KEY_O, C}},             "Open file" },
+        { A::SaveGeometry,     files,   M, false, {{GLFW_KEY_S, C}},         "Save geometry" },
+        { A::SaveTrajectory,   files,   M, false, {{GLFW_KEY_S, C | H}},   "Save trajectory" },
+        { A::ScreenshotDialog, files,   M, false, {{GLFW_KEY_S, H}},     "Screenshot dialog" },
+        { A::QuickScreenshot,  files,   M, false, {{GLFW_KEY_F12}},              "Quick PNG" },
+        { A::Fullscreen,       files,   G, false, {{GLFW_KEY_F11}},             "Fullscreen" },
+        { A::Quit,             files,   M, false, {{GLFW_KEY_Q, C}},                  "Quit" },
     };
 
     return table;
@@ -217,7 +181,7 @@ bool dispatchShortcut(ViewerState& state, int key, int mods, bool repeat, KeySco
         for (const KeyChord& chord : spec.chords) {
             if (chord.key == 0 || chord.key != key || chord.mods != held) continue;
 
-            spec.run(state, repeat); return true;
+            runShortcut(spec.action, state, repeat); return true;
         }
     }
 
@@ -243,4 +207,59 @@ const char* shortcutLabel(Action action) {
     }
 
     return labels[static_cast<size_t>(action)].c_str();
+}
+
+/// Applies a matched shortcut to the viewer state.
+static void runShortcut(Action action, ViewerState& s, bool r) {
+    switch (action) {
+        case Action::ResetCamera:       s.resetCamera();             return;
+        case Action::FitCamera:         s.fitCamera();               return;
+        case Action::FocusSelection:    s.focusSelection();          return;
+        case Action::ViewXY:            s.camera.setViewPreset(0);   return;
+        case Action::ViewXZ:            s.camera.setViewPreset(1);   return;
+        case Action::ViewYZ:            s.camera.setViewPreset(2);   return;
+        case Action::ToggleProjection:  s.camera.toggleProjection(); return;
+        case Action::ToggleTurntable:   toggleTurntable(s);          return;
+        case Action::ZoomIn:            s.camera.zoom( 1.0f);        return;
+        case Action::ZoomOut:           s.camera.zoom(-1.0f);        return;
+
+        case Action::ToggleEdit:        s.add_mode = !s.add_mode; return;
+        case Action::SelectAll:         s.selectAllAtoms();       return;
+        case Action::DeleteSelection:   deleteSelection(s);       return;
+        case Action::Undo:              s.undo();                 return;
+        case Action::Redo:              s.redo();                 return;
+        case Action::Escape:            escape(s);                return;
+
+        case Action::NextStyle:         s.cycleViewStyle( 1);                             return;
+        case Action::PreviousStyle:     s.cycleViewStyle(-1);                             return;
+        case Action::CycleBondStyle:    s.cycleBondStyle();                               return;
+        case Action::GradientBonds:     s.bonds.gradient = !s.bonds.gradient;             return;
+        case Action::Background:        s.toggleBackground();                             return;
+        case Action::Hud:               s.gui.show_hud = !s.gui.show_hud;                 return;
+        case Action::Labels:            s.show_atom_labels = !s.show_atom_labels;         return;
+        case Action::Measurements:      s.show_measurements_3d = !s.show_measurements_3d; return;
+        case Action::Orbital:           s.show_orbital = !s.show_orbital;                 return;
+        case Action::PreviousField:     s.stepCubeField(-1);                              return;
+        case Action::NextField:         s.stepCubeField( 1);                              return;
+        case Action::Controls:          s.gui.show_controls = !s.gui.show_controls;       return;
+        case Action::PeriodicTable:     s.gui.show_ptable = !s.gui.show_ptable;           return;
+        case Action::Fps:               s.gui.show_fps = !s.gui.show_fps;                 return;
+        case Action::Help:              s.gui.show_help = !s.gui.show_help;               return;
+
+        case Action::PlayPause:         s.trajectory.togglePause();                    return;
+        case Action::StepBackward:      stepOrNudgeHorizontal(s, -1, r);               return;
+        case Action::StepForward:       stepOrNudgeHorizontal(s,  1, r);               return;
+        case Action::Faster:            speedOrNudgeVertical(s, 0.80f,  1.0f, r);      return;
+        case Action::Slower:            speedOrNudgeVertical(s, 1.25f, -1.0f, r);      return;
+        case Action::FirstFrame:        jumpToFrame(s, 0);                             return;
+        case Action::LastFrame:         jumpToFrame(s, s.trajectory.frameCount() - 1); return;
+
+        case Action::OpenFile:          s.gui.toggleDialog(FileDialogKind::OpenGeometry, s);   return;
+        case Action::SaveGeometry:      s.gui.toggleDialog(FileDialogKind::SaveGeometry, s);   return;
+        case Action::SaveTrajectory:    s.gui.toggleDialog(FileDialogKind::SaveTrajectory, s); return;
+        case Action::ScreenshotDialog:  s.gui.toggleDialog(FileDialogKind::Screenshot, s);     return;
+        case Action::QuickScreenshot:   s.triggerQuickScreenshot();                            return;
+        case Action::Fullscreen:        s.toggleFullscreen();                                  return;
+        case Action::Quit:              glfwSetWindowShouldClose(s.window, GLFW_TRUE);         return;
+    }
 }

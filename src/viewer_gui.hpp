@@ -1,11 +1,14 @@
+/// Declares the molecular viewer controls, measurements, and XYZ export interface.
 #pragma once
+
+#include "viewer_trajectory.hpp"
 
 #include <GLFW/glfw3.h>
 
 #include <string>
 #include <vector>
 
-struct ViewerState; class Geometry;
+struct ViewerState;
 
 /// Identifies the active modal file browser dialog mode for opening or exporting files.
 enum class FileDialogKind {
@@ -44,10 +47,10 @@ public:
     void draw();
 
     /// Toggles a modal file selection dialog of the given kind.
-    void toggleDialog(FileDialogKind kind);
+    void toggleDialog(FileDialogKind kind, const ViewerState& state);
 
     /// Opens a modal file selection dialog of the given kind.
-    void openDialog(FileDialogKind kind);
+    void openDialog(FileDialogKind kind, const ViewerState& state);
 
     /// Closes any currently active modal file selection dialog.
     void closeDialog();
@@ -78,6 +81,8 @@ private:
     static constexpr double kToastSeconds =   3.0;
 
     bool initialized = false; std::vector<int> last_selection; std::string toast_text; double toast_time = -1.0e9;
+
+    Geometry export_geometry; std::vector<size_t> export_order; vec3 export_shift = vec3(0.0f);
 
     /// Returns whether a confirmation toast is still within its display lifetime.
     bool isToastActive() const;
@@ -129,6 +134,15 @@ private:
 
     /// Manages structure loading and export file browser modals.
     void renderFileDialogs(ViewerState& state);
+
+    /// Captures the active geometry and opens the XYZ export browser.
+    void openXyzExport(FileDialogKind kind, const Trajectory& trajectory);
+
+    /// Displays the XYZ output order and lets the user move or omit atoms.
+    void renderExportOrder();
+
+    /// Restores every source atom in file order.
+    void resetExportOrder();
 
     /// Renders the periodic table element picker window for choosing atoms to add.
     void renderPeriodicTable(ViewerState& state);

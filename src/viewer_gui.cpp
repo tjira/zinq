@@ -1,3 +1,4 @@
+/// Renders molecular editing controls, trajectory playback, and structure export dialogs.
 #include "viewer_gui.hpp"
 #include "viewer_ptable.hpp"
 #include "viewer_shortcuts.hpp"
@@ -16,7 +17,9 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <string>
+#include <utility>
 
 /// Defines configuration parameters for each modal file browser dialog.
 struct FileDialogSpec {
@@ -35,10 +38,16 @@ static constexpr FileDialogSpec kDialogs[] = {
 class ViewerFileDialog : public ImGuiFileDialog {
 public:
     /// Opens a workspace file browser with the first listed extension selected.
-    void open(const FileDialogSpec& spec) {
+    void open(const FileDialogSpec& spec, IGFD::PaneFun side_pane = {}) {
         IGFD::FileDialogConfig config;
 
         config.path = "."; config.countSelectionMax = 1; config.flags = spec.flags;
+
+        if (side_pane) {
+            config.sidePaneWidth = std::min(300.0f * ImGui::GetStyle().FontScaleDpi, ImGui::GetIO().DisplaySize.x * 0.4f);
+
+            config.sidePane = std::move(side_pane);
+        }
 
         if (spec.default_name) config.fileName = spec.default_name;
 
@@ -125,6 +134,8 @@ static void loadUiFont(float size) {
 /// Releases ImGui backend and context resources.
 ViewerGui::~ViewerGui() {
     if (!initialized) return;
+
+    closeDialog();
 
     ImGui_ImplOpenGL3_Shutdown(); ImGui_ImplGlfw_Shutdown(); ImGui::DestroyContext();
 
@@ -215,22 +226,32 @@ void ViewerGui::newFrame() {
 }
 
 /// Toggles a modal file selection dialog of the given kind.
-void ViewerGui::toggleDialog(FileDialogKind kind) {
+void ViewerGui::toggleDialog(FileDialogKind kind, const ViewerState& state) {
     if (isDialogOpen(kind)) closeDialog();
 
     else {
-        openDialog(kind);
+        openDialog(kind, state);
     }
 }
 
 /// Opens a modal file selection dialog of the given kind.
-void ViewerGui::openDialog(FileDialogKind kind) {
+void ViewerGui::openDialog(FileDialogKind kind, const ViewerState& state) {
+    if (isAnyDialogOpen()) return;
+
+    if (kind == FileDialogKind::SaveGeometry || kind == FileDialogKind::SaveTrajectory) {
+        openXyzExport(kind, state.trajectory); return;
+    }
+
     fileDialog().open(kDialogs[static_cast<int>(kind)]);
 }
 
 /// Closes any currently active modal file selection dialog.
 void ViewerGui::closeDialog() {
-    if (isAnyDialogOpen()) fileDialog().Close();
+    if (!isAnyDialogOpen()) return;
+
+    fileDialog().Close();
+    export_geometry = {};
+    export_order.clear();
 }
 
 /// Checks whether the specified modal file selection dialog is currently open.
@@ -242,13 +263,7 @@ bool ViewerGui::isDialogOpen(FileDialogKind kind) const {
 
 /// Checks whether any modal file selection dialog is currently open.
 bool ViewerGui::isAnyDialogOpen() const {
-    if (!initialized) return false;
-
-    for (const auto& spec : kDialogs) {
-        if (fileDialog().IsOpened(spec.key)) return true;
-    }
-
-    return false;
+    return initialized && fileDialog().IsOpened();
 }
 
 /// Returns whether any part of the graphical user interface overlay is currently displayed.
@@ -476,18 +491,23 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
     auto key = [](Action action) { return shortcutLabel(action); };
 
     if (ImGui::BeginMenu("File")) {
-        if (ImGui::MenuItem("Open...", key(Action::OpenFile))) openDialog(FileDialogKind::OpenGeometry);
-        if (ImGui::MenuItem("Open Cube..."))                  openDialog(FileDialogKind::OpenCube    );
+        if (ImGui::MenuItem("Open...", key(Action::OpenFile))) openDialog(FileDialogKind::OpenGeometry, state);
+        if (ImGui::MenuItem("Open Cube..."))                   openDialog(FileDialogKind::OpenCube,     state);
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem("Save Geometry...",   key(Action::SaveGeometry),   false, has_atoms)) openDialog(FileDialogKind::SaveGeometry  );
-        if (ImGui::MenuItem("Save Trajectory...", key(Action::SaveTrajectory), false, has_atoms)) openDialog(FileDialogKind::SaveTrajectory);
+        if (ImGui::MenuItem("Save Geometry...", key(Action::SaveGeometry), false, has_atoms)) {
+            openDialog(FileDialogKind::SaveGeometry, state);
+        }
+
+        if (ImGui::MenuItem("Save Trajectory...", key(Action::SaveTrajectory), false, !state.trajectory.empty())) {
+            openDialog(FileDialogKind::SaveTrajectory, state);
+        }
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem("Save Screenshot...", key(Action::ScreenshotDialog))) openDialog(FileDialogKind::Screenshot);
-        if (ImGui::MenuItem("Quick PNG",          key(Action::QuickScreenshot )))         state.triggerQuickScreenshot();
+        if (ImGui::MenuItem("Save Screenshot...", key(Action::ScreenshotDialog))) openDialog(FileDialogKind::Screenshot, state);
+        if (ImGui::MenuItem("Quick PNG",          key(Action::QuickScreenshot )))                state.triggerQuickScreenshot();
 
         ImGui::Separator();
 
@@ -716,7 +736,7 @@ void ViewerGui::renderBackgroundSection(ViewerState& state) {
 
         ImGui::TextDisabled("Screenshot Output: %d x %d px", shot_w, shot_h);
 
-        if (ImGui::Button("Save Screenshot...", ImVec2(w2, 0.0f))) openDialog(FileDialogKind::Screenshot);
+        if (ImGui::Button("Save Screenshot...", ImVec2(w2, 0.0f))) openDialog(FileDialogKind::Screenshot, state);
 
         shortcutHint(Action::ScreenshotDialog);
 
@@ -877,7 +897,7 @@ void ViewerGui::renderCameraSection(ViewerState& state) {
 void ViewerGui::renderOrbitalControls(ViewerState& state) {
     float btn_w = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
 
-    if (ImGui::Button("Load Cube (.cube)", ImVec2(btn_w, 0.0f))) openDialog(FileDialogKind::OpenCube);
+    if (ImGui::Button("Load Cube (.cube)", ImVec2(btn_w, 0.0f))) openDialog(FileDialogKind::OpenCube, state);
 
     ImGui::SameLine();
 
@@ -1005,7 +1025,6 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
 
 /// Manages structure loading and export file browser modals.
 void ViewerGui::renderFileDialogs(ViewerState& state) {
-    const ImVec2 min_size(500.0f, 350.0f), max_size(1000.0f, 700.0f);
     auto& dialog = fileDialog();
 
     for (size_t i = 0; i < std::size(kDialogs); ++i) {
@@ -1013,10 +1032,21 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
 
         if (!dialog.IsOpened(key)) continue;
 
+        const auto kind = static_cast<FileDialogKind>(i);
+
+        const bool xyz_export = kind == FileDialogKind::SaveGeometry || kind == FileDialogKind::SaveTrajectory;
+
+        const float width = std::max(1.0f, ImGui::GetIO().DisplaySize.x - px(16.0f));
+
+        const ImVec2 min_size(xyz_export ? std::min(px(760.0f),  width) :  500.0f, 350.0f);
+        const ImVec2 max_size(xyz_export ? std::min(px(1200.0f), width) : 1000.0f, 700.0f);
+
+        if (xyz_export) {
+            ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        }
+
         if (dialog.Display(key, ImGuiWindowFlags_NoCollapse, min_size, max_size)) {
             if (dialog.IsOk()) {
-                const auto kind = static_cast<FileDialogKind>(i);
-
                 const bool opening = kind == FileDialogKind::OpenGeometry || kind == FileDialogKind::OpenCube;
 
                 const auto mode = opening ? IGFD_ResultMode_KeepInputFile : IGFD_ResultMode_AddIfNoFileExt;
@@ -1034,23 +1064,185 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
                     case FileDialogKind::Screenshot:
                         state.pending_screenshot_path = path; break;
                     case FileDialogKind::SaveGeometry:
-                        if (state.saveGeometry(path)) notify("Saved geometry to " + name);
+                        if (export_geometry.save(path, export_shift, export_order)) notify("Saved geometry to " + name);
 
                         else state.last_error = "COULD NOT WRITE GEOMETRY FILE '" + path + "' TO DISK";
 
                         break;
-                    case FileDialogKind::SaveTrajectory:
-                        if (state.saveTrajectory(path)) notify("Saved trajectory to " + name);
+                    case FileDialogKind::SaveTrajectory: {
+                        bool is_sorted = std::is_sorted(export_order.begin(), export_order.end());
+
+                        const bool edited = export_order.size() != export_geometry.getAtoms().size() || !is_sorted;
+
+                        if (edited && !state.trajectory.hasSameAtomLayout(export_geometry)) {
+                            state.last_error = "ATOM LAYOUT CHANGED WHILE SAVING '" + path + "' AS A TRAJECTORY";
+                        }
+
+                        else if (edited ? state.trajectory.save(path, export_order) : state.trajectory.save(path)) {
+                            notify("Saved trajectory to " + name);
+                        }
 
                         else state.last_error = "COULD NOT WRITE TRAJECTORY FILE '" + path + "' TO DISK";
 
                         break;
+                    }
                 }
             }
 
-            dialog.Close();
+            closeDialog();
         }
     }
+}
+
+/// Captures the active geometry and opens the XYZ export browser.
+void ViewerGui::openXyzExport(FileDialogKind kind, const Trajectory& trajectory) {
+    const Geometry* geom = trajectory.currentGeometry();
+
+    const bool single_frame = kind == FileDialogKind::SaveGeometry;
+
+    if (!geom || (single_frame && geom->getAtoms().empty())) return;
+
+    const bool can_edit = single_frame || (!geom->getAtoms().empty() && trajectory.hasSameAtomLayout(*geom));
+
+    if (can_edit) {
+        export_geometry.setAtoms(geom->getAtoms()); export_geometry.setComment(geom->getComment());
+
+        export_shift = -trajectory.getCenterOffset();
+
+        resetExportOrder();
+    }
+
+    fileDialog().open(kDialogs[static_cast<int>(kind)], [this, can_edit, single_frame](const char*, IGFD::UserDatas, bool* can_save) {
+        if (!ViewerState::hasExtension(fileDialog().GetCurrentFileName(), ".xyz")) {
+            ImGui::TextWrapped("Use an .xyz filename.");
+
+            *can_save = false;
+        }
+
+        if (!can_edit) {
+            ImGui::TextWrapped("Atom editing requires the same atom count and element order in every frame.");
+
+            return;
+        }
+
+        ImGui::TextUnformatted(single_frame ? "Current frame at dialog open" : "Same atom order for every frame");
+
+        renderExportOrder();
+    });
+}
+
+/// Displays the XYZ output order and lets the user move or omit atoms.
+void ViewerGui::renderExportOrder() {
+    constexpr char kPayload[] = "XYZ_EXPORT_ATOM";
+
+    ImGui::Text("%zu atoms in XYZ", export_order.size());
+
+    ImGui::SameLine();
+
+    ImGui::BeginDisabled(ImGui::GetDragDropPayload() != nullptr);
+
+    if (ImGui::SmallButton("Reset")) resetExportOrder();
+
+    ImGui::EndDisabled();
+
+    if (export_order.size() > 1) ImGui::TextWrapped("Drag rows to reorder. Click X to remove.");
+
+    if (!ImGui::BeginChild("##XYZOrder", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
+        ImGui::EndChild();
+
+        return;
+    }
+
+    const auto& atoms = export_geometry.getAtoms(); const int count = static_cast<int>(export_order.size());
+
+    const float height = ImGui::GetFrameHeight(); int from = -1, to = -1, removed = -1;
+
+    ImGuiListClipper clipper;
+
+    clipper.Begin(count, ImGui::GetFrameHeightWithSpacing());
+
+    while (clipper.Step()) {
+        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+            const size_t index = export_order[row]; const char* symbol = atoms[index].symbol.c_str(); char label[48];
+
+            std::snprintf(label, sizeof(label), "%d    %s%zu###atom", row + 1, symbol, index + 1);
+
+            ImGui::PushID(static_cast<int>(index));
+
+            const float width = ImGui::GetContentRegionAvail().x - height - ImGui::GetStyle().ItemSpacing.x;
+
+            ImGui::Selectable(label, false, ImGuiSelectableFlags_None, ImVec2(std::max(1.0f, width), height));
+
+            if (count > 1 && ImGui::BeginDragDropSource()) {
+                ImGui::SetDragDropPayload(kPayload, &row, sizeof(row), ImGuiCond_Once);
+
+                ImGui::Text("%s%zu", symbol, index + 1);
+
+                ImGui::EndDragDropSource();
+            }
+
+            if (ImGui::BeginDragDropTarget()) {
+                if (const auto* payload = ImGui::AcceptDragDropPayload(kPayload)) {
+                    std::memcpy(&from, payload->Data, sizeof(from)); to = row;
+                }
+
+                ImGui::EndDragDropTarget();
+            }
+
+            ImGui::SameLine();
+
+            ImGui::BeginDisabled(count == 1 || ImGui::GetDragDropPayload());
+
+            if (ImGui::Button("X", ImVec2(height, height))) removed = row;
+
+            ImGui::SetItemTooltip("Remove %s%zu from export", symbol, index + 1);
+
+            ImGui::EndDisabled();
+
+            ImGui::PopID();
+        }
+    }
+
+    auto first = export_order.begin();
+
+    if (from >= 0 && from < count) {
+        if (from < to) {
+            std::rotate(first + from, first + from + 1, first + to + 1);
+        }
+
+        if (from > to) {
+            std::rotate(first + to, first + from, first + from + 1);
+        }
+    }
+
+    else if (removed >= 0) export_order.erase(first + removed);
+
+    const auto* payload = ImGui::GetDragDropPayload();
+
+    if (payload && payload->IsDataType(kPayload) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
+        const auto& bounds = ImGui::GetCurrentWindow()->InnerClipRect;
+
+        const float edge = std::min(height, bounds.GetHeight() * 0.25f);
+
+        const float y = ImGui::GetIO().MousePos.y, step = px(360.0f) * ImGui::GetIO().DeltaTime;
+
+        if (y < bounds.Min.y + edge) {
+            ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollY() - step));
+        }
+
+        if (y > bounds.Max.y - edge) {
+            ImGui::SetScrollY(ImGui::GetScrollY() + step);
+        }
+    }
+
+    ImGui::EndChild();
+}
+
+/// Restores every source atom in file order.
+void ViewerGui::resetExportOrder() {
+    export_order.resize(export_geometry.getAtoms().size());
+
+    std::iota(export_order.begin(), export_order.end(), size_t{0});
 }
 
 /// Formats a Hill-system chemical formula string from the atoms in a molecular geometry.

@@ -1155,18 +1155,6 @@ struct ViewerState {
         if (style == ViewStyle::Licorice) refreshAutomaticOrbitalIsovalue();
     }
 
-    /// Exports the current active molecular geometry frame to an XYZ file on disk.
-    bool saveGeometry(const std::string& filepath) const {
-        const Geometry* geom = trajectory.currentGeometry();
-
-        return geom && geom->save(ensureXyzExtension(filepath), -trajectory.getCenterOffset());
-    }
-
-    /// Exports all trajectory frames to an XYZ file on disk.
-    bool saveTrajectory(const std::string& filepath) const {
-        return !trajectory.empty() && trajectory.save(ensureXyzExtension(filepath));
-    }
-
     /// Queues an immediate timestamped PNG screenshot capture without opening a file dialog.
     void triggerQuickScreenshot() {
         std::time_t raw_time = std::time(nullptr);
@@ -1294,6 +1282,8 @@ private:
 
     /// Resets camera framing, filename, and editing history after loading a molecular structure or cube file.
     void resetViewportForTrajectory(const std::string& new_path) {
+        if (gui.isDialogOpen(FileDialogKind::SaveGeometry) || gui.isDialogOpen(FileDialogKind::SaveTrajectory)) gui.closeDialog();
+
         filename = new_path;
 
         resetCamera();
@@ -1346,12 +1336,5 @@ private:
 
         mouse.dragging_atoms = false;
         mouse.drag_moved     = false;
-    }
-
-    /// Appends the .xyz file extension if missing from the provided output path.
-    static std::string ensureXyzExtension(const std::string& filepath) {
-        if (hasExtension(filepath, ".xyz")) return filepath;
-
-        return filepath + ".xyz";
     }
 };
