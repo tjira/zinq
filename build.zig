@@ -119,6 +119,7 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
             "src/viewer_build.cpp",
             "src/viewer_calc.cpp",
             "src/viewer_cube.cpp",
+            "src/viewer_forcefield.cpp",
             "src/viewer_gui.cpp",
             "src/viewer_isosurface.cpp",
             "src/viewer_ptable.cpp",

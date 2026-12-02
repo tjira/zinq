@@ -2,6 +2,7 @@
 
 #include "viewer_build.hpp"
 #include "viewer_cube.hpp"
+#include "viewer_forcefield.hpp"
 #include "viewer_gui.hpp"
 #include "viewer_isosurface.hpp"
 #include "viewer_math.hpp"
@@ -1199,6 +1200,90 @@ struct ViewerState {
         if (added > 0) recordUndo(std::move(before));
 
         gui.notify(added > 0 ? "Added " + std::to_string(added) + " hydrogen(s)" : std::string("All valences are already saturated"));
+    }
+
+    /// Relaxes every atom with the building force field in one undo step, then reports and selects what the force field cannot fix.
+    void cleanUpGeometry() {
+        Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom || geom->getAtoms().empty()) return;
+
+        const Geometry::Valence& valence = geom->perceiveValence(bonds.tolerance); std::vector<int> flagged;
+
+        const std::string warnings = geometryWarnings(*geom, valence, flagged);
+
+        std::vector<Geometry::Atom> atoms = geom->getAtoms(); const int steps = relaxGeometry(atoms, valence);
+
+        if (steps > 0) {
+            pushUndoState(); geom->setAtoms(std::move(atoms)); geom->rebind(bonds);
+        }
+
+        const std::string done = "Geometry cleaned up in " + std::to_string(steps) + " steps";
+
+        const std::string result = steps > 0 ? done : "Already at the force field minimum";
+
+        if (warnings.empty()) {
+            gui.notify(result); return;
+        }
+
+        if (!flagged.empty()) selected_atoms = flagged;
+
+        gui.notify(result + ", but it could not fix:" + warnings + (flagged.empty() ? "" : "\nThe problem atoms are selected."), 10.0);
+    }
+
+    /// Describes what the force field cannot fix, separate fragments, unbonded and overbonded atoms, and open valences, flagging atoms.
+    std::string geometryWarnings(const Geometry& geom, const Geometry::Valence& valence, std::vector<int>& flagged) const {
+        const auto& atoms = geom.getAtoms(); const int n = static_cast<int>(atoms.size());
+
+        std::vector<int> fragment(n, -1); int fragments = 0, open = 0; std::string unbonded, overbonded;
+
+        for (int s = 0; s < n; ++s) {
+            if (fragment[s] >= 0 || valence.neighbors[s].empty()) continue;
+
+            std::vector<int> stack = { s }; fragment[s] = fragments++;
+
+            while (!stack.empty()) {
+                const int u = stack.back(); stack.pop_back();
+
+                for (int v : valence.neighbors[u]) {
+                    if (fragment[v] < 0) {
+                        fragment[v] = fragment[s]; stack.push_back(v);
+                    }
+                }
+            }
+        }
+
+        for (int i = 0; i < n; ++i) {
+            const int typical = get_atom_info(atoms[i].symbol).valence, bonded = valence.order_sum[i];
+
+            const std::string label = atoms[i].symbol + std::to_string(i + 1);
+
+            if (n > 1 && valence.neighbors[i].empty()) {
+                unbonded += (unbonded.empty() ? " " : ", ") + label; flagged.push_back(i);
+            }
+
+            else if (typical > 0 && bonded > typical) {
+                const std::string count = " (" + std::to_string(bonded) + " > " + std::to_string(typical) + ")";
+
+                overbonded += (overbonded.empty() ? " " : ", ") + label + count;
+
+                flagged.push_back(i);
+            }
+
+            open += std::max(0, typical - bonded);
+        }
+
+        std::string text;
+
+        if (fragments > 1) text += "\n- " + std::to_string(fragments) + " separate fragments, a bond may be too long to be detected";
+
+        if (!unbonded.empty()) text += "\n- atoms without bonds:" + unbonded;
+
+        if (!overbonded.empty()) text += "\n- too many bonds:" + overbonded;
+
+        if (open > 0) text += "\n- " + std::to_string(open) + " open valence(s), use Add H";
+
+        return text;
     }
 
     /// Sets the distance of two selected atoms to a typical single, double, or triple bond length so that the order is perceived.

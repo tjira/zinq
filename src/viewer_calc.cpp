@@ -767,37 +767,29 @@ void CalculationPanel::run(ViewerState& state) {
     launch(state, input_text, false);
 }
 
-/// Starts a quick Hartree-Fock/STO-3G geometry optimization whose result replaces the atom positions as one undo step.
-void CalculationPanel::cleanUp(ViewerState& state) {
-    CalcSettings quick; JsonWriter w; char err[1024] = {};
+/// Optimizes the geometry with the selected method and basis, then moves the atoms to the result as one undo step.
+void CalculationPanel::optimize(ViewerState& state) {
+    refresh(state); CalcSettings opt = settings; char err[1024] = {};
 
-    if (!state.host || !state.host->validate || job.isRunning() || !currentAtoms(state)) {
-        state.gui.notify("Clean-up needs a molecule and no running calculation"); return;
+    if (const std::string reason = blocker(state); !reason.empty()) {
+        state.gui.notify(reason); return;
     }
 
-    const int nel = std::abs(nuclearCharge(*currentAtoms(state)) - settings.charge);
+    opt.optimize = true; opt.export_orbitals = false; opt.export_density = false;
 
-    quick.charge = settings.charge; quick.multiplicity = (nel + settings.multiplicity) % 2 == 1 ? settings.multiplicity : 1 + nel % 2;
+    opt.numeric_derivatives = opt.numeric_derivatives || opt.cosx || (opt.method == CalcMethod::HartreeFock && opt.dft);
 
-    quick.generalized = quick.multiplicity > 1;
+    const std::string text = buildInput(opt);
 
-    quick.nthreads = settings.nthreads; quick.optimize = true; quick.opt_threshold_exp = 3; quick.export_orbitals = false;
-
-    w.open(); w.open("zinq", '['); w.open(); w.open("hartree_fock");
-
-    writeReference(w, quick, "builtin:sto-3g", ""); writeDerivatives(w, quick); writeOutputs(w, quick, {});
-
-    w.close(); w.close(); w.close(); w.close();
-
-    if (!state.host->validate(state.host->ctx, w.str().c_str(), err, sizeof(err))) {
-        state.gui.notify(err[0] ? err : "THE CLEAN-UP INPUT IS INVALID"); return;
+    if (!state.host->validate(state.host->ctx, text.c_str(), err, sizeof(err))) {
+        state.gui.notify(err[0] ? err : "THE GEOMETRY OPTIMIZATION INPUT IS INVALID"); return;
     }
 
-    launch(state, w.str(), true);
+    launch(state, text, true);
 }
 
-/// Writes the geometry and an input text into a fresh run directory and launches zinq, marking clean-up runs.
-void CalculationPanel::launch(ViewerState& state, const std::string& text, bool cleanup) {
+/// Writes the geometry and an input text into a fresh run directory and launches zinq, marking geometry optimization runs.
+void CalculationPanel::launch(ViewerState& state, const std::string& text, bool optimize) {
     if (!prepareRunDirectory(state)) return;
 
     const fs::path dir(run_dir); std::error_code ec;
@@ -818,9 +810,9 @@ void CalculationPanel::launch(ViewerState& state, const std::string& text, bool 
         state.last_error = "COULD NOT START THE CALCULATION IN '" + run_dir + "' DIRECTORY"; return;
     }
 
-    status = JobStatus::Running; start_time = glfwGetTime(); pending_load = settings.auto_load && !cleanup; stopping = false;
+    status = JobStatus::Running; start_time = glfwGetTime(); pending_load = settings.auto_load && !optimize; stopping = false;
 
-    cleanup_job = cleanup;
+    optimize_job = optimize;
 
     run_charge = settings.charge; run_generalized = settings.generalized; scroll_to_end = true;
 }
@@ -938,7 +930,7 @@ void CalculationPanel::refreshIndices(const ViewerState& state) {
 /// Regenerates the input from the form unless it is edited manually and revalidates any changed text.
 void CalculationPanel::refreshInput(const ViewerState& state) {
     if (!manual_input) {
-        std::string text = buildInput();
+        std::string text = buildInput(settings);
 
         if (text != input_text) input_text = std::move(text);
     }
@@ -954,9 +946,9 @@ void CalculationPanel::refreshInput(const ViewerState& state) {
     validated_text = input_text;
 }
 
-/// Builds the zinq JSON input of the current form state.
-std::string CalculationPanel::buildInput() const {
-    const CalcSettings& s = settings; JsonWriter w;
+/// Builds the zinq JSON input of a form state that shares the basis of the panel settings.
+std::string CalculationPanel::buildInput(const CalcSettings& s) const {
+    JsonWriter w;
 
     const std::string basis = basisSpec(), aux = "builtin:" + auxBasis();
 
@@ -1081,10 +1073,10 @@ void CalculationPanel::finish(ViewerState& state, int code) {
 
     const std::string energy = energy_line.empty() ? "" : " (" + energy_line + ")";
 
-    if (cleanup_job) {
+    if (optimize_job) {
         const bool applied = state.applyOptimizedGeometry(optimized.string());
 
-        state.gui.notify(applied ? "Geometry cleaned up with HF/STO-3G, undo to revert" : "Clean-up no longer matches the molecule");
+        state.gui.notify(applied ? "Geometry optimized" + energy + ", undo to revert" : "Optimized geometry does not match the molecule");
 
         return;
     }
@@ -1292,13 +1284,21 @@ void CalculationPanel::renderRunButton(ViewerState& state) {
     }
 
     else {
+        const ImVec2 half((ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f, size.y);
+
         ImGui::BeginDisabled(!canRun(state));
 
-        if (ImGui::Button(settings.export_orbitals ? "Compute Orbitals" : "Run Calculation", size)) run(state);
-
-        ImGui::EndDisabled();
+        if (ImGui::Button(settings.export_orbitals ? "Compute Orbitals" : "Run Calculation", half)) run(state);
 
         ImGui::SetItemTooltip("Shortcut: %s", shortcutLabel(Action::RunCalculation));
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("Optimize Geometry", half)) optimize(state);
+
+        ImGui::SetItemTooltip("Optimize the geometry with this method and basis, then update the molecule; undo reverts it.");
+
+        ImGui::EndDisabled();
     }
 
     ImGui::PopStyleColor(3);

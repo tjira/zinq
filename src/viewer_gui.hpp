@@ -79,8 +79,8 @@ public:
     /// Queries whether an ImGui text input field is actively capturing keyboard characters.
     bool wantsTextInput(const ViewerState* state) const;
 
-    /// Shows a short-lived confirmation toast at the top of the viewport, e.g. after a file was saved.
-    void notify(const std::string& message);
+    /// Shows a short-lived toast at the top of the viewport for the given seconds, e.g. after a file was saved.
+    void notify(const std::string& message, double seconds = kToastSeconds);
 
 private:
     static constexpr float  kFontSize     = 15.0f;
@@ -89,6 +89,8 @@ private:
     bool edit_collapsed = false;
 
     bool initialized = false; std::vector<int> last_selection; std::string toast_text; double toast_time = -1.0e9;
+
+    double toast_seconds = kToastSeconds;
 
     Geometry export_geometry; std::vector<size_t> export_order; vec3 export_shift = vec3(0.0f);
 

@@ -354,14 +354,14 @@ bool ViewerGui::isVisible(const ViewerState* state) const {
     return show_controls || show_ptable || show_fps || show_help || show_hud || calculation || overlays;
 }
 
-/// Shows a short-lived confirmation toast at the top of the viewport, e.g. after a file was saved.
-void ViewerGui::notify(const std::string& message) {
-    toast_text = message; toast_time = glfwGetTime();
+/// Shows a short-lived toast at the top of the viewport for the given seconds, e.g. after a file was saved.
+void ViewerGui::notify(const std::string& message, double seconds) {
+    toast_text = message; toast_time = glfwGetTime(); toast_seconds = seconds;
 }
 
 /// Returns whether a confirmation toast is still within its display lifetime.
 bool ViewerGui::isToastActive() const {
-    return !toast_text.empty() && glfwGetTime() - toast_time < kToastSeconds;
+    return !toast_text.empty() && glfwGetTime() - toast_time < toast_seconds;
 }
 
 /// Constructs interactive control widgets, trajectory timelines, and rendering configuration panels.
@@ -407,11 +407,13 @@ void ViewerGui::render(ViewerState& state, float fps) {
 void ViewerGui::renderToast() {
     if (!isToastActive()) return;
 
-    float remaining = static_cast<float>(kToastSeconds - (glfwGetTime() - toast_time));
+    float remaining = static_cast<float>(toast_seconds - (glfwGetTime() - toast_time));
 
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::clamp(remaining / 0.5f, 0.0f, 1.0f));
 
-    if (beginOverlay("##Toast", ImVec2(0.5f, 0.0f), ImGuiWindowFlags_NoInputs)) ImGui::TextUnformatted(toast_text.c_str());
+    if (beginOverlay("##Toast", ImVec2(0.5f, 0.0f), ImGuiWindowFlags_NoInputs)) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(560.0f)); ImGui::TextUnformatted(toast_text.c_str()); ImGui::PopTextWrapPos();
+    }
 
     ImGui::End(); ImGui::PopStyleVar();
 }
@@ -604,9 +606,9 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
         if (ImGui::MenuItem("Delete Selected", key(Action::DeleteSelection), false, has_sel && state.add_mode  )) state.deleteSelectedAtoms();
         if (ImGui::MenuItem("Add Hydrogens",   key(Action::AddHydrogens),    false, has_atoms && state.add_mode))        state.addHydrogens();
 
-        if (ImGui::MenuItem("Clean Up Geometry", nullptr, false, has_atoms && !calc.isRunning())) calc.cleanUp(state);
+        if (ImGui::MenuItem("Clean Up Geometry", nullptr, false, has_atoms)) state.cleanUpGeometry();
 
-        ImGui::SetItemTooltip("Relax bond lengths and angles with a quick HF/STO-3G optimization; undo reverts it.");
+        ImGui::SetItemTooltip("Relax bond lengths, angles, torsions, and clashes with a simple force field; undo reverts it.");
 
         if (ImGui::MenuItem("Reset Geometry", nullptr, false, state.add_mode && geom && geom->canReset())) state.resetGeometry();
 
@@ -2037,13 +2039,9 @@ void ViewerGui::renderEditActions(ViewerState& state) {
 
     ImGui::SameLine();
 
-    if (calc.isRunning()) calc.renderRunningChip();
+    if (ImGui::SmallButton("Clean Up")) state.cleanUpGeometry();
 
-    else {
-        if (ImGui::SmallButton("Clean Up")) calc.cleanUp(state);
-
-        ImGui::SetItemTooltip("Relax bond lengths and angles with a quick HF/STO-3G optimization; undo reverts it.");
-    }
+    ImGui::SetItemTooltip("Relax bond lengths, angles, torsions, and clashes with a simple force field; undo reverts it.");
 
     ImGui::SameLine(); ImGui::BeginDisabled(!state.canUndo());
 

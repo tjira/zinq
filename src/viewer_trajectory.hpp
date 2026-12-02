@@ -57,9 +57,14 @@ public:
         mat4 model; vec3 color_a; vec3 color_b;
     };
 
-    /// Bonded neighbor lists and summed perceived bond orders of every atom, used to complete valences while building.
+    /// Bonded neighbor lists, summed perceived bond orders, and bonded pairs with their orders, used for building and clean-up.
     struct Valence {
-        std::vector<std::vector<int>> neighbors; std::vector<int> order_sum;
+        /// Bonded atom pair with its perceived bond order.
+        struct Link {
+            int i; int j; int order;
+        };
+
+        std::vector<std::vector<int>> neighbors; std::vector<int> order_sum; std::vector<Link> links;
     };
 
     /// Constructs a default empty molecular geometry structure.

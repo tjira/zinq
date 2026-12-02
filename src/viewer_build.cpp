@@ -16,8 +16,8 @@ static vec3 perpendicular(const vec3& v, const vec3& axis) {
     return normalize(p);
 }
 
-/// Returns the ideal angle between two bonds of an atom with the given number of VSEPR electron domains.
-static float domainAngle(int domains) {
+/// Returns the ideal angle in radians between two bonds of an atom with the given number of VSEPR electron domains.
+float idealBondAngle(int domains) {
     if (domains >= 5) return kPi * 0.5f;
 
     if (domains == 4) return radians(109.47f);
@@ -41,7 +41,7 @@ vec3 bondDirection(const std::vector<vec3>& bonded, int domains, const vec3& hin
     if (bonded.empty()) return hint;
 
     if (bonded.size() == 1) {
-        const vec3& u = bonded[0]; const float theta = domainAngle(domains);
+        const vec3& u = bonded[0]; const float theta = idealBondAngle(domains);
 
         const bool planar = domains == 3 && length(plane_ref) > 1e-4f;
 

@@ -19,6 +19,9 @@ struct FragmentTemplate {
 /// Returns the functional group templates that edit mode can attach to an atom or put in place of a hydrogen.
 const std::vector<FragmentTemplate>& fragmentTemplates();
 
+/// Returns the ideal angle in radians between two bonds of an atom with the given number of VSEPR electron domains.
+float idealBondAngle(int domains);
+
 /// Counts the VSEPR electron domains of an atom gaining one bond, from its neighbor count, bonded order sum, and lone pairs.
 int electronDomains(const std::string& symbol, int nneighbors, int order_sum);
 

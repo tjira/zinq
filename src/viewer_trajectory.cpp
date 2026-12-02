@@ -560,6 +560,8 @@ const Geometry::Valence& Geometry::perceiveValence(float tolerance) const {
     for (const CovalentBond& bond : raw_bonds) {
         valence.neighbors[bond.i].push_back(static_cast<int>(bond.j)); valence.order_sum[bond.i] += bond.order;
         valence.neighbors[bond.j].push_back(static_cast<int>(bond.i)); valence.order_sum[bond.j] += bond.order;
+
+        valence.links.push_back({ static_cast<int>(bond.i), static_cast<int>(bond.j), bond.order });
     }
 
     return valence;
