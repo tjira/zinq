@@ -194,6 +194,19 @@ static void hint(const char* text) {
     ImGui::SetItemTooltip("%s", text);
 }
 
+/// Renders a fitting basis selector whose empty choice falls back to the automatic set shown in the preview.
+static void auxBasisCombo(const char* label, std::string& choice, const std::string& automatic, const std::vector<std::string>& names) {
+    const std::string preview = choice.empty() ? "Auto (" + automatic + ")" : choice;
+
+    if (!ImGui::BeginCombo(label, preview.c_str(), ImGuiComboFlags_HeightLarge)) return;
+
+    if (ImGui::Selectable("Auto", choice.empty())) choice.clear();
+
+    for (const std::string& name : names) if (ImGui::Selectable(name.c_str(), name == choice)) choice = name;
+
+    ImGui::EndCombo();
+}
+
 /// Clamps an integer form field to an inclusive range after it was edited.
 static void clampInt(int& value, int lo, int hi) {
     value = std::clamp(value, lo, hi);
@@ -975,7 +988,7 @@ void CalculationPanel::refreshInput(const ViewerState& state) {
 std::string CalculationPanel::buildInput(const CalcSettings& s) const {
     JsonWriter w;
 
-    const std::string basis = basisSpec(), aux = "builtin:" + auxBasis();
+    const std::string basis = basisSpec(), aux = "builtin:" + auxBasis(false), corr_aux = "builtin:" + auxBasis(true);
 
     w.open(); w.open("zinq", '['); w.open(); w.open(kMethodKeys[static_cast<int>(s.method)]);
 
@@ -984,7 +997,7 @@ std::string CalculationPanel::buildInput(const CalcSettings& s) const {
     else {
         w.open("hartree_fock"); writeReference(w, s, basis, aux); w.close();
 
-        writeCorrelation(w, s, aux);
+        writeCorrelation(w, s, corr_aux);
     }
 
     writeDerivatives(w, s); writeOutputs(w, s, indices);
@@ -1005,11 +1018,13 @@ std::string CalculationPanel::basisSpec() const {
     return ec ? settings.custom_basis : path.string();
 }
 
-/// Returns the auxiliary basis, by default the JK fitting set for SCF alone or the matching -rifit set shared with correlated methods.
-std::string CalculationPanel::auxBasis() const {
-    if (!settings.aux_basis.empty()) return settings.aux_basis;
+/// Returns the auxiliary basis of the reference (default JK fitting set) or of the correlation terms (default matching -rifit set).
+std::string CalculationPanel::auxBasis(bool correlated) const {
+    const std::string& chosen = correlated ? settings.corr_aux_basis : settings.aux_basis;
 
-    if (settings.method == CalcMethod::HartreeFock) return "def2-universal-jkfit";
+    if (!chosen.empty()) return chosen;
+
+    if (!correlated) return "def2-universal-jkfit";
 
     const std::string matching = settings.basis + "-rifit";
 
@@ -1370,7 +1385,7 @@ void CalculationPanel::renderAdvanced(ViewerState& state) {
     ImGui::EndChild();
 }
 
-/// Renders the method family selector, the generalized spin treatment, and the auxiliary basis choice.
+/// Renders the method family selector, the generalized spin treatment, and the reference and correlation auxiliary basis choices.
 void CalculationPanel::renderMethodSection() {
     if (!ImGui::CollapsingHeader("Method", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
@@ -1388,17 +1403,17 @@ void CalculationPanel::renderMethodSection() {
 
     if (!settings.density_fitting) return;
 
-    const std::string aux_preview = settings.aux_basis.empty() ? "Auto (" + auxBasis() + ")" : settings.aux_basis;
+    const bool correlated = settings.method != CalcMethod::HartreeFock;
 
-    if (ImGui::BeginCombo("Auxiliary Basis", aux_preview.c_str(), ImGuiComboFlags_HeightLarge)) {
-        if (ImGui::Selectable("Auto (by Method)", settings.aux_basis.empty())) settings.aux_basis.clear();
+    auxBasisCombo(correlated ? "Reference Auxiliary Basis" : "Auxiliary Basis", settings.aux_basis, auxBasis(false), aux_bases);
 
-        for (const std::string& name : aux_bases) {
-            if (ImGui::Selectable(name.c_str(), name == settings.aux_basis)) settings.aux_basis = name;
-        }
+    hint("The 'def2-universal-jkfit' set fits the Hartree-Fock Coulomb and exchange matrices unless another set is chosen.");
 
-        ImGui::EndCombo();
-    }
+    if (!correlated) return;
+
+    auxBasisCombo("Correlation Auxiliary Basis", settings.corr_aux_basis, auxBasis(true), aux_bases);
+
+    hint("The '-rifit' set matching the basis fits the occupied-virtual products of the correlated method unless another set is chosen.");
 }
 
 /// Renders the self-consistent field convergence, guess, and integral approximation controls.

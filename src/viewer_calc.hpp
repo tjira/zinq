@@ -40,7 +40,7 @@ enum class JobStatus {
 struct CalcSettings {
     CalcMethod method = CalcMethod::HartreeFock;
 
-    std::string basis = "cc-pvdz"; std::string aux_basis; std::string custom_basis;
+    std::string basis = "cc-pvdz"; std::string aux_basis; std::string corr_aux_basis; std::string custom_basis;
 
     int charge = 0; int multiplicity = 1; bool generalized = false;
 
@@ -204,8 +204,8 @@ private:
     /// Returns the basis set specification written to the input, either a builtin name or an absolute custom path.
     std::string basisSpec() const;
 
-    /// Returns the auxiliary basis, by default the JK fitting set for SCF alone or the matching -rifit set shared with correlated methods.
-    std::string auxBasis() const;
+    /// Returns the auxiliary basis of the reference (default JK fitting set) or of the correlation terms (default matching -rifit set).
+    std::string auxBasis(bool correlated) const;
 
     /// Returns the number of molecular orbitals, doubled for generalized spin orbitals, or -1 when the basis is unknown.
     int64_t orbitalCount() const;
@@ -249,7 +249,7 @@ private:
     /// Renders the advanced sections inside a scrolling child region.
     void renderAdvanced(ViewerState& state);
 
-    /// Renders the method family selector, the generalized spin treatment, and the auxiliary basis choice.
+    /// Renders the method family selector, the generalized spin treatment, and the reference and correlation auxiliary basis choices.
     void renderMethodSection();
 
     /// Renders the self-consistent field convergence, guess, and integral approximation controls.

@@ -145,7 +145,11 @@ pub fn calculateAnalyticGradient(comptime T: type, ints: Integrals(T), C: Matrix
         if (relax == .z_vector) {
             const zv = relax.z_vector;
 
-            try zv.solver.unrelaxedResidual(&R.?, coord, if (two_d == .ri) two_d.ri.der else null, gpa);
+            const ref_B = zv.solver.hfres.ints.B;
+
+            const shared_fit = two_d == .ri and ref_B != null and ref_B.?.data.ptr == ints.B.?.data.ptr;
+
+            try zv.solver.unrelaxedResidual(&R.?, coord, if (shared_fit) two_d.ri.der else null, gpa);
 
             for (zv.Z, grads) |z, *g| g.ptr(coord / 3, coord % 3).* += contractVirtualOccupied(T, z, R.?, zv.solver.nocc);
         }

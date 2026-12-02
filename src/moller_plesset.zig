@@ -110,7 +110,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     const analytic_grad = if (opt.gradient) |g| g == .analytic else false;
 
     if (opt.aux_basis) |aux| {
-        try buildFittingIntegrals(T, &hfres.ints, aux, opt.hartree_fock.aux_basis, analytic_grad, opt.nthreads, gpa);
+        var ref_fit = try buildFittingIntegrals(T, &hfres.ints, aux, opt.hartree_fock.aux_basis, analytic_grad, opt.nthreads, gpa);
+
+        ref_fit.deinit(gpa);
     }
 
     if (opt.gradient) |g| switch (g) {

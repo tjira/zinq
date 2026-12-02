@@ -394,25 +394,56 @@ pub fn RiWorkspace(comptime T: type) type {
     };
 }
 
-/// Evaluates the auxiliary Coulomb integrals of a correlated method, replacing those of a reference fitted in another auxiliary basis.
-pub fn buildFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const u8, ref_basis: ?[]const u8, needs_derivs: bool, nthreads: usize, gpa: Allocator) !void {
-    const req: FittingRequest = .{ .metric = true, .three_center = needs_derivs, .fitted = true, .metric_d1 = needs_derivs, .three_center_d1 = needs_derivs };
+/// Fitting integrals of a Hartree-Fock reference (JK basis) set aside while a correlated method fits its terms in another (RI-C) basis.
+pub fn ReferenceFitting(comptime T: type) type {
+    return struct {
+        J: ?Matrix(T) = null,
 
-    if (ref_basis != null and !std.mem.eql(u8, ref_basis.?, aux_basis)) {
-        if (needs_derivs) {
-            std.log.err("ANALYTIC GRADIENTS WITH DIFFERENT HARTREE-FOCK AND CORRELATED AUX_BASIS ARE NOT SUPPORTED", .{});
+        I: ?Tensor(T, 3) = null,
+        B: ?Tensor(T, 3) = null,
 
-            return error.InvalidInput;
+        dJ: ?Tensor(T, 3) = null,
+        dI: ?Tensor(T, 4) = null,
+        dB: ?Tensor(T, 4) = null,
+
+        J_inv_half: ?Matrix(T) = null,
+
+        /// Frees the set-aside reference fitting integrals.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            inline for (@typeInfo(@This()).@"struct".field_names) |field| if (@field(self, field)) |*integrals| integrals.deinit(gpa);
         }
 
-        inline for (.{ "J", "J_inv_half", "I", "B", "dJ", "dI", "dB" }) |field| if (@field(ints, field)) |*integrals| {
-            integrals.deinit(gpa);
+        /// Returns a non-owning copy of the integrals with the reference fitting tensors in place of the correlated ones, or ints if none.
+        pub fn view(self: @This(), ints: anytype) @TypeOf(ints) {
+            if (self.B == null) return ints;
+
+            var ref = ints;
+
+            inline for (@typeInfo(@This()).@"struct".field_names) |field| @field(ref, field) = @field(self, field);
+
+            return ref;
+        }
+    };
+}
+
+/// Evaluates the auxiliary Coulomb integrals of a correlated method, returning those of a reference fitted in another auxiliary basis.
+pub fn buildFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const u8, ref_basis: ?[]const u8, needs_derivs: bool, nthreads: usize, gpa: Allocator) !ReferenceFitting(T) {
+    const req: FittingRequest = .{ .metric = true, .three_center = needs_derivs, .fitted = true, .metric_d1 = needs_derivs, .three_center_d1 = needs_derivs };
+
+    var ref: ReferenceFitting(T) = .{};
+    errdefer ref.deinit(gpa);
+
+    if (ref_basis != null and !std.mem.eql(u8, ref_basis.?, aux_basis)) {
+        inline for (@typeInfo(ReferenceFitting(T)).@"struct".field_names) |field| {
+            @field(ref, field) = @field(ints, field);
 
             @field(ints, field) = null;
-        };
+        }
     }
 
     try ensureFittingIntegrals(T, ints, aux_basis, req, nthreads, gpa);
+
+    return ref;
 }
 
 /// Computes every requested auxiliary Coulomb integral class (P|Q), (pq|P), B = (pq|Q)J^{-1/2}, and their derivatives that is still missing.
