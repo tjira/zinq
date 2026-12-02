@@ -25,6 +25,7 @@ const exportCubes = @import("cube.zig").exportCubes;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 const generateCasDets = @import("determinant.zig").generateCasDets;
 const generateDets = @import("determinant.zig").generateDets;
+const keepSpinProjection = @import("determinant.zig").keepSpinProjection;
 const optimizeGeometry = @import("molecular_optimization.zig").optimizeGeometry;
 const printGeometry = @import("read_write.zig").printGeometry;
 const printHarmonicFrequencies = @import("frequency_analysis.zig").printHarmonicFrequencies;
@@ -65,7 +66,13 @@ pub fn generateDeterminants(nel: usize, nbf: usize, opt: anytype, gpa: Allocator
 
                 break :blk generateCasDets(ncore, c.active_orbitals, c.active_electrons, c.multiplicity, gpa);
             },
-            .excitations => |ex| generateDets(nel, 2 * nbf, ex, gpa),
+            .excitations => |ex| blk: {
+                var dets = try generateDets(nel, 2 * nbf, ex.levels, gpa);
+
+                if (ex.spin_penalty != null) keepSpinProjection(&dets, ex.multiplicity orelse opt.hartree_fock.multiplicity, gpa);
+
+                break :blk dets;
+            },
         };
     }
 
@@ -114,7 +121,7 @@ pub fn getStateMultiplicity(opt: anytype) u32 {
     if (comptime @TypeOf(opt) == configuration_interaction.Options) {
         return switch (opt.space) {
             .cas => |c| c.multiplicity,
-            .excitations => opt.hartree_fock.multiplicity,
+            .excitations => |ex| ex.multiplicity orelse opt.hartree_fock.multiplicity,
         };
     }
 

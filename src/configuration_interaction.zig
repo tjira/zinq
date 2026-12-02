@@ -58,7 +58,7 @@ pub const Options = struct {
     nstate: u32 = 1,
     nthreads: u32 = 1,
     optimize: ?OptimizeOptions = null,
-    space: SpaceOptions = .{ .excitations = &.{ 1, 2 } },
+    space: SpaceOptions = .{ .excitations = .{ .levels = &.{ 1, 2 } } },
     write: Write = .{},
 };
 
@@ -70,10 +70,17 @@ pub const CasSpaceOptions = struct {
     spin_penalty: ?f64 = null,
 };
 
+/// Excitation levels relative to the Hartree-Fock reference with an optional S^2 penalty toward a target multiplicity.
+pub const ExcitationSpaceOptions = struct {
+    levels: []const u32,
+    multiplicity: ?u32 = null,
+    spin_penalty: ?f64 = null,
+};
+
 /// Tagged union specifying determinant subspace selection via CAS or excitation levels.
 pub const SpaceOptions = union(enum) {
     cas: CasSpaceOptions,
-    excitations: []const u32,
+    excitations: ExcitationSpaceOptions,
 };
 
 /// Holds CI results: reference SCF results, state energies, wavefunctions, and optional nuclear derivatives.
@@ -245,8 +252,8 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
             .excitations => |ex| {
                 try printf(io, "\nCI EXCITATIONS CONSIDERED: [", .{});
 
-                for (0..ex.len) |i| {
-                    try printf(io, "{d}{s}", .{ ex[i], if (i == ex.len - 1) "]" else ", " });
+                for (ex.levels, 0..) |level, i| {
+                    try printf(io, "{d}{s}", .{ level, if (i == ex.levels.len - 1) "]" else ", " });
                 }
 
                 try printf(io, "\n\nSLATER DETERMINANT TIME:", .{});
@@ -272,7 +279,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     const penalty, const s2_target = switch (opt.space) {
         .cas => |c| .{ c.spin_penalty, spinEigenvalue(c.multiplicity) },
-        .excitations => .{ null, 0.0 },
+        .excitations => |ex| .{ ex.spin_penalty, spinEigenvalue(ex.multiplicity orelse opt.hartree_fock.multiplicity) },
     };
 
     const nrep = hfres.ints.sys.nrep();

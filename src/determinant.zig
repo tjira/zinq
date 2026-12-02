@@ -299,6 +299,27 @@ pub fn generateCombinations(n: usize, k: usize, offset: usize, gpa: Allocator) !
     }
 }
 
+/// Removes the determinants whose spin projection differs from M_S = (multiplicity - 1) / 2, counting even spin orbitals as alpha.
+pub fn keepSpinProjection(dets: *std.ArrayList([]const usize), multiplicity: u32, gpa: Allocator) void {
+    var kept: usize = 0;
+
+    for (dets.items) |det| {
+        var n_alpha: usize = 0;
+
+        for (det) |k| n_alpha += @intFromBool(k % 2 == 0);
+
+        if (2 * n_alpha == det.len + multiplicity - 1) {
+            dets.items[kept] = det; kept += 1;
+        }
+
+        if (2 * n_alpha != det.len + multiplicity - 1) {
+            gpa.free(det);
+        }
+    }
+
+    dets.shrinkRetainingCapacity(kept);
+}
+
 /// Generates excited Slater determinants up to specified excitation levels from a Hartree-Fock reference.
 pub fn generateDets(nel: usize, nsp: usize, excitations: []const u32, gpa: Allocator) !std.ArrayList([]const usize) {
     var dets = std.ArrayList([]const usize).empty;

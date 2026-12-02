@@ -75,7 +75,9 @@ EOF
                     "basis": "builtin:{{BASIS}}"
                 },
                 "space": {
-                    "excitations": [1, 2]
+                    "excitations": {
+                        "levels": [1, 2]
+                    }
                 },
                 "nstate": 1
             }

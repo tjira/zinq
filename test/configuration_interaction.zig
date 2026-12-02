@@ -11,7 +11,7 @@ test "Restricted CIS on Water with Analytical Gradient (STO-3G)" {
             .system = "example/molecule/water.xyz",
             .basis = "builtin:sto-3g",
         },
-        .space = .{ .excitations = &.{1} },
+        .space = .{ .excitations = .{ .levels = &.{1} } },
         .gradient = .{ .analytic = .{} },
     };
 
@@ -42,7 +42,7 @@ test "Generalized CIS on Water with Analytical Gradient (STO-3G)" {
             .basis = "builtin:sto-3g",
             .generalized = true,
         },
-        .space = .{ .excitations = &.{1} },
+        .space = .{ .excitations = .{ .levels = &.{1} } },
         .gradient = .{ .analytic = .{} },
     };
 
@@ -73,7 +73,7 @@ test "Restricted CISD on Water with Analytical Gradient (STO-3G)" {
             .basis = "builtin:sto-3g",
             .diis = null,
         },
-        .space = .{ .excitations = &.{ 1, 2 } },
+        .space = .{ .excitations = .{ .levels = &.{ 1, 2 } } },
         .gradient = .{ .analytic = .{} },
     };
 
@@ -105,7 +105,7 @@ test "Generalized CISD on Water with Analytical Gradient (STO-3G)" {
             .generalized = true,
             .diis = null,
         },
-        .space = .{ .excitations = &.{ 1, 2 } },
+        .space = .{ .excitations = .{ .levels = &.{ 1, 2 } } },
         .gradient = .{ .analytic = .{} },
     };
 
@@ -170,7 +170,7 @@ test "Restricted CIS on Water with RI Analytical Gradient (STO-3G)" {
             .aux_basis = "builtin:cc-pvdz-rifit",
         },
         .aux_basis = "builtin:cc-pvdz-rifit",
-        .space = .{ .excitations = &.{1} },
+        .space = .{ .excitations = .{ .levels = &.{1} } },
         .gradient = .{ .analytic = .{} },
     };
 
@@ -203,7 +203,7 @@ test "Generalized CIS on Water with RI Analytical Gradient (STO-3G)" {
             .generalized = true,
         },
         .aux_basis = "builtin:cc-pvdz-rifit",
-        .space = .{ .excitations = &.{1} },
+        .space = .{ .excitations = .{ .levels = &.{1} } },
         .gradient = .{ .analytic = .{} },
     };
 
@@ -236,7 +236,7 @@ test "Restricted CISD on Water with RI Analytical Gradient (STO-3G)" {
             .diis = null,
         },
         .aux_basis = "builtin:cc-pvdz-rifit",
-        .space = .{ .excitations = &.{ 1, 2 } },
+        .space = .{ .excitations = .{ .levels = &.{ 1, 2 } } },
         .gradient = .{ .analytic = .{} },
     };
 
@@ -270,7 +270,7 @@ test "Generalized CISD on Water with RI Analytical Gradient (STO-3G)" {
             .diis = null,
         },
         .aux_basis = "builtin:cc-pvdz-rifit",
-        .space = .{ .excitations = &.{ 1, 2 } },
+        .space = .{ .excitations = .{ .levels = &.{ 1, 2 } } },
         .gradient = .{ .analytic = .{} },
     };
 

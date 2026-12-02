@@ -341,13 +341,25 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
             try checkActiveSpace("CASCI", c);
         },
         .excitations => |ex| {
-            if (ex.len == 0) return fail("CI EXCITATIONS LIST MUST NOT BE EMPTY");
+            if (ex.levels.len == 0) return fail("CI EXCITATION LEVELS LIST MUST NOT BE EMPTY");
 
-            for (ex) |k| if (k == 0) return fail("CI EXCITATION LEVEL MUST BE GREATER THAN 0");
+            for (ex.levels) |k| if (k == 0) return fail("CI EXCITATION LEVEL MUST BE GREATER THAN 0");
 
-            for (ex, 0..) |k, i| if (std.mem.indexOfScalar(u32, ex[i + 1 ..], k) != null) {
+            for (ex.levels, 0..) |k, i| if (std.mem.indexOfScalar(u32, ex.levels[i + 1 ..], k) != null) {
                 return fail("CI EXCITATION LEVELS MUST NOT BE REPEATED");
             };
+
+            if (ex.multiplicity) |m| if (m == 0) return fail("CI TARGET MULTIPLICITY MUST BE GREATER THAN 0");
+
+            if (ex.multiplicity != null and ex.spin_penalty == null) return fail("CI TARGET MULTIPLICITY REQUIRES A SPIN PENALTY");
+
+            if (ex.spin_penalty) |pen| {
+                if (pen < 0 or std.math.isNan(pen)) return fail("CI SPIN PENALTY MUST BE NON-NEGATIVE");
+
+                const ghf = opt.hartree_fock.generalized;
+
+                if (ghf) return fail("CI SPIN PENALTY REQUIRES A RESTRICTED INSTEAD OF A GENERALIZED HARTREE-FOCK REFERENCE");
+            }
         },
     }
 

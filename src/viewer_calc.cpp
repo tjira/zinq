@@ -360,7 +360,11 @@ static void writeCorrelation(JsonWriter& w, const CalcSettings& s, const std::st
 
             for (int level = 1; level <= 4; ++level) if (s.ci_excitations & (1 << (level - 1))) levels.push_back(level);
 
-            w.list("excitations", levels);
+            w.open("excitations"); w.list("levels", levels);
+
+            if (s.use_spin_penalty) w.number("spin_penalty", s.spin_penalty);
+
+            w.close();
         }
 
         w.close();
@@ -570,6 +574,10 @@ static std::optional<InputFix> findFix(const CalcSettings& s) {
     }
 
     if (ks && s.generalized) return InputFix{ "Disable GHF for DFT", [](CalcSettings& c) { c.generalized = false; } };
+
+    if (s.method == CalcMethod::ConfigurationInteraction && !cas && s.use_spin_penalty && s.generalized) {
+        return InputFix{ "Disable the Spin Penalty for GHF", [](CalcSettings& c) { c.use_spin_penalty = false; } };
+    }
 
     if ((s.gradient || s.optimize) && !s.numeric_derivatives && (ks || s.cosx)) {
         return InputFix{ "Use Numerical Derivatives", [](CalcSettings& c) { c.numeric_derivatives = true; } };
@@ -1487,16 +1495,16 @@ void CalculationPanel::renderCorrelationSection() {
         if (ImGui::InputInt("Active Electrons",   &settings.active_electrons))   clampInt(settings.active_electrons,   1, 64);
         if (ImGui::InputInt("Active Orbitals",    &settings.active_orbitals))    clampInt(settings.active_orbitals,    1, 64);
         if (ImGui::InputInt("State Multiplicity", &settings.state_multiplicity)) clampInt(settings.state_multiplicity, 1, 20);
+    }
 
-        ImGui::Checkbox("Spin Penalty", &settings.use_spin_penalty);
+    ImGui::Checkbox("Spin Penalty", &settings.use_spin_penalty);
 
-        hint("Adds a shift times S^2 to the CI Hamiltonian to push states of the wrong spin up in energy.");
+    hint("Adds a shift times S^2 to the CI Hamiltonian to push states of the wrong spin up in energy, which needs a restricted reference.");
 
-        if (settings.use_spin_penalty) {
-            ImGui::SameLine(); ImGui::SetNextItemWidth(-px(90.0f));
+    if (settings.use_spin_penalty) {
+        ImGui::SameLine(); ImGui::SetNextItemWidth(-px(90.0f));
 
-            ImGui::SliderFloat("Shift", &settings.spin_penalty, 0.1f, 10.0f, "%.2f");
-        }
+        ImGui::SliderFloat("Shift", &settings.spin_penalty, 0.1f, 10.0f, "%.2f");
     }
 
     if (ImGui::InputInt("Electronic States", &settings.nstate)) clampInt(settings.nstate, 1, 64);

@@ -97,7 +97,7 @@
 - [x] Deduplicate CASSCF active-space contractions (v_core, v_act, W, Q_aux), spin-orbital integral scattering, CAS validation, PRNG seeding, and matrix powers into shared helpers.
 - [x] Factor the repeated option parsing in parser.zig into helpers and generate molint flags from the Calculate fields.
 - [x] Add a spin penalty to the `casscf.json` and `casci.json` examples so their NACV requests couple S0/S1.
-- [ ] Add a spin penalty to the `configuration-interaction.json` example so its NACV request couples S0/S1 once excitation-based CI supports it.
+- [x] Add a spin penalty to the `configuration-interaction.json` example so its NACV request couples S0/S1 once excitation-based CI supports it.
 - [ ] Implement non-collinear GHF-DFT (spin-density magnitude and direction from all four spin blocks) so generalized Kohn–Sham calculations no longer have to be rejected.
 - [ ] Remove the unreachable spin-polarized branches of DftPotential and the xc_functional polarized arguments (generalized DFT is rejected by validation), or reuse them when non-collinear GHF-DFT lands.
 - [x] The clean up button in molecular viewer edit mode should use some basic force field to relax the geometry instead of HF/STO-3G.
