@@ -335,6 +335,8 @@ struct ViewerState {
 
     char element_prefix = 0;
 
+    PlacementPreview preview;
+
     /// Evaluates the perspective projection matrix using camera settings and specified viewport dimensions.
     mat4 getProjMatrix(int view_w, int view_h) const {
         float aspect = view_h > 0 ? static_cast<float>(view_w) / static_cast<float>(view_h) : 1.0f;
@@ -1006,7 +1008,7 @@ struct ViewerState {
 
     /// Returns the unit direction of a new bond on an atom from its perceived neighbors, valence, and a hint direction.
     vec3 newBondDirection(const Geometry& geom, int base, const vec3& hint) const {
-        const auto& atoms = geom.getAtoms(); const Geometry::Valence valence = geom.perceiveValence(bonds.tolerance);
+        const auto& atoms = geom.getAtoms(); const Geometry::Valence& valence = geom.perceiveValence(bonds.tolerance);
 
         std::vector<vec3> bonded; vec3 plane_ref(0.0f);
 
@@ -1030,6 +1032,13 @@ struct ViewerState {
         }
 
         return -1;
+    }
+
+    /// Refreshes the placement preview under the cursor once per frame, cleared while dragging, box selecting, or over the GUI.
+    void updatePreview() {
+        const bool idle = isPlacing() && !mouse.dragging_atoms && !mouse.box_selecting && !gui.wantsCaptureMouse() && !gui.isAnyDialogOpen();
+
+        preview = idle ? previewPlacement(mouse.last_x, mouse.last_y) : PlacementPreview{};
     }
 
     /// Checks whether edit mode places atoms on click, which requires a chosen element.

@@ -2147,53 +2147,31 @@ static void drawDragDistances(ImDrawList* dl, const ViewerState& state, const Ge
     }
 }
 
-/// Draws the ghost atom and bond a click would place in edit mode, and live distances around the atoms being dragged.
+/// Labels a crowded placement preview and rings the atom it crowds, and shows live distances around the atoms being dragged.
 void ViewerGui::renderEditOverlay(const ViewerState& state) {
-    if (!state.add_mode || state.mouse.box_selecting || isAnyDialogOpen()) return;
+    const Geometry* geom = state.trajectory.currentGeometry(); ImDrawList* dl = ImGui::GetBackgroundDrawList();
 
-    ImDrawList* dl = ImGui::GetBackgroundDrawList(); const Geometry* geom = state.trajectory.currentGeometry();
+    if (!state.add_mode || !geom) return;
 
     if (state.mouse.dragging_atoms) {
-        if (geom && state.mouse.drag_moved) drawDragDistances(dl, state, *geom);
+        if (state.mouse.drag_moved) drawDragDistances(dl, state, *geom);
 
         return;
     }
 
-    if (ImGui::GetIO().WantCaptureMouse) return;
-
-    const PlacementPreview preview = state.previewPlacement(state.mouse.last_x, state.mouse.last_y);
+    const int clash = state.preview.clash; const ImU32 red = IM_COL32(255, 90, 90, 255);
 
     float cx = 0.0f, cy = 0.0f, ex = 0.0f, ey = 0.0f;
 
-    if (!preview.valid || !state.projectToScreen(preview.position, cx, cy)) return;
+    if (clash < 0 || clash >= static_cast<int>(geom->getAtoms().size()) || !state.projectToScreen(state.preview.position, cx, cy)) return;
 
-    const vec3 edge_point = preview.position + state.camera.getUp() * state.elementRenderRadius(state.active_element);
+    drawPillLabel(dl, ImVec2(cx, cy + px(24.0f)), "too close", red, red);
 
-    const float radius = state.projectToScreen(edge_point, ex, ey) ? std::hypot(ex - cx, ey - cy) : px(10.0f);
-
-    const vec3 c = get_atom_info(state.active_element).color; const ImVec4 accent = editAccent();
-
-    const ImU32 fill = IM_COL32(static_cast<int>(c.x * 255.0f), static_cast<int>(c.y * 255.0f), static_cast<int>(c.z * 255.0f), 110);
-
-    const ImU32 edge = preview.clash >= 0 ? IM_COL32(255, 90, 90, 255) : ImGui::ColorConvertFloat4ToU32(accent);
-
-    float bx = 0.0f, by = 0.0f;
-
-    if (geom && preview.base >= 0 && state.projectToScreen(geom->getAtoms()[preview.base].position, bx, by)) {
-        dl->AddLine(ImVec2(bx, by), ImVec2(cx, cy), edge, px(3.0f));
-    }
-
-    dl->AddCircleFilled(ImVec2(cx, cy), radius, fill); dl->AddCircle(ImVec2(cx, cy), radius, edge, 0, px(2.0f));
-
-    if (preview.clash < 0) return;
-
-    drawPillLabel(dl, ImVec2(cx, cy + radius + px(12.0f)), "too close", edge, edge);
-
-    const Geometry::Atom& crowded = geom->getAtoms()[preview.clash];
+    const Geometry::Atom& crowded = geom->getAtoms()[clash];
 
     const vec3 rim = crowded.position + state.camera.getUp() * state.getAtomRenderRadius(crowded);
 
     if (state.projectToScreen(crowded.position, cx, cy) && state.projectToScreen(rim, ex, ey)) {
-        dl->AddCircle(ImVec2(cx, cy), std::hypot(ex - cx, ey - cy), edge, 0, px(2.5f));
+        dl->AddCircle(ImVec2(cx, cy), std::hypot(ex - cx, ey - cy), red, 0, px(2.5f));
     }
 }

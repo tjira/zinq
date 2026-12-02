@@ -546,9 +546,13 @@ std::vector<int> Geometry::getConnectedSubtree(const std::vector<int>& seeds, co
     return result;
 }
 
-/// Perceives the covalent neighbors and bond orders of every atom from interatomic distances and coordination geometry.
-Geometry::Valence Geometry::perceiveValence(float tolerance) const {
-    Valence valence{ std::vector<std::vector<int>>(atoms.size()), std::vector<int>(atoms.size(), 0) };
+/// Perceives the covalent neighbors and bond orders of every atom, cached until the atoms or the bond tolerance change.
+const Geometry::Valence& Geometry::perceiveValence(float tolerance) const {
+    if (valence_revision == revision && valence_tolerance == tolerance) return cached_valence;
+
+    Valence& valence = cached_valence; valence_revision = revision; valence_tolerance = tolerance;
+
+    valence = { std::vector<std::vector<int>>(atoms.size()), std::vector<int>(atoms.size(), 0) };
 
     std::vector<CovalentBond> raw_bonds = computeRawCovalentBonds(atoms, tolerance);
 
@@ -573,6 +577,13 @@ void Geometry::freezeBonds(const BondSettings& settings) {
     for (const CovalentBond& bond : raw_bonds) frozen_bonds.push_back({ bond.i, bond.j, bond.order });
 
     bonds_frozen = true;
+}
+
+/// Returns the transform of a unit bond cylinder spanning two points with the given radius.
+mat4 bondModel(const vec3& p0, const vec3& p1, float radius) {
+    const vec3 v = p1 - p0; const float len = length(v);
+
+    return translate(mat4(1.0f), (p0 + p1) * 0.5f) * computeBondRotation(v / len) * scale(mat4(1.0f), vec3(radius, len * 0.5f, radius));
 }
 
 /// Computes covalent bond connectivity models based on pairwise covalent radii, tolerance, and active bond style.

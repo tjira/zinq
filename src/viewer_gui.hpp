@@ -177,7 +177,7 @@ private:
     /// Renders the molecular charge and spin orbital controls that locate the frontier orbitals, with HOMO and LUMO shortcuts.
     void renderFrontierButtons(ViewerState& state);
 
-    /// Draws the ghost atom and bond a click would place in edit mode, and live distances around the atoms being dragged.
+    /// Labels a crowded placement preview and rings the atom it crowds, and shows live distances around the atoms being dragged.
     void renderEditOverlay(const ViewerState& state);
 
     /// Renders 3D dashed guides, angle arcs, and metric pills in the viewport for 2 to 4 selected atoms.

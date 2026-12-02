@@ -816,8 +816,35 @@ static void renderOrbitalSurfaces(const RenderPipeline& pipe, const ViewerState&
     if (state.style == ViewStyle::Wireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 }
 
-/// Executes the 3D molecular geometry, bond, and selection-outline render pass for a target viewport.
-static void renderMolecularScene(const RenderPipeline& pipe, const ViewerState& state, int view_w, int view_h) {
+/// Draws the atom and bond a click would place as translucent shaded geometry hidden behind nearer atoms.
+static void renderPlacementPreview(const RenderPipeline& pipe, const ViewerState& state) {
+    const PlacementPreview& preview = state.preview; const Geometry* geom = state.trajectory.currentGeometry();
+
+    if (!preview.valid) return;
+
+    const vec3 color = preview.clash >= 0 ? vec3(1.0f, 0.35f, 0.35f) : get_atom_info(state.active_element).color;
+
+    const float radius = state.elementRenderRadius(state.active_element);
+
+    const InstanceData atom = { scale(translate(mat4(1.0f), preview.position), vec3(radius)), color, color };
+
+    glEnable(GL_BLEND); glDepthMask(GL_FALSE); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+    pipe.shader.set("u_alpha", 0.45f); pipe.sphere.renderInstanced(&atom, 1);
+
+    if (geom && preview.base >= 0 && state.getRenderParams().show_bonds) {
+        const Geometry::Atom& base = geom->getAtoms()[preview.base];
+
+        const InstanceData bond = { bondModel(base.position, preview.position, state.bonds.radius), base.color, color };
+
+        pipe.cylinder.renderInstanced(&bond, 1);
+    }
+
+    pipe.shader.set("u_alpha", 1.0f); glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+}
+
+/// Executes the 3D molecular geometry, bond, optional placement preview, and selection-outline render pass for a target viewport.
+static void renderMolecularScene(const RenderPipeline& pipe, const ViewerState& state, int view_w, int view_h, bool with_preview) {
     vec3 bg = state.background.color; float alpha = state.background.transparent ? 0.0f : 1.0f;
 
     glClearColor(bg.x, bg.y, bg.z, alpha);
@@ -835,6 +862,8 @@ static void renderMolecularScene(const RenderPipeline& pipe, const ViewerState& 
     if (const Geometry* geom = state.trajectory.currentGeometry()) {
         geom->render(pipe.sphere, pipe.cylinder, state.getRenderParams());
     }
+
+    if (with_preview) renderPlacementPreview(pipe, state);
 
     renderOrbitalSurfaces(pipe, state);
 
@@ -885,7 +914,7 @@ static bool captureScaledScreenshot(const RenderPipeline& pipe, const ViewerStat
 
     glViewport(0, 0, target_w, target_h);
 
-    renderMolecularScene(pipe, state, target_w, target_h);
+    renderMolecularScene(pipe, state, target_w, target_h, false);
 
     fbo.resolveToReadTarget();
 
@@ -1062,9 +1091,9 @@ static bool runViewer(const char *filename, const ViewerHost *host) {
 
         RenderPipeline pipe{ sphere_mesh, cylinder_mesh, shader, outline_shader };
 
-        state.trajectory.advancePlayback(); state.gui.calc.poll(state);
+        state.trajectory.advancePlayback(); state.gui.calc.poll(state); state.updatePreview();
 
-        renderMolecularScene(pipe, state, state.width, state.height);
+        renderMolecularScene(pipe, state, state.width, state.height, true);
 
         if (!state.pending_screenshot_path.empty()) {
             int fb_w = 0, fb_h = 0;

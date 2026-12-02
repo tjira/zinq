@@ -4,6 +4,7 @@
 #include "viewer_mesh.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <istream>
 #include <string>
 #include <vector>
@@ -109,8 +110,8 @@ public:
     /// Returns atom indices reachable from seeds in the covalent bond graph without traversing blocked atoms.
     std::vector<int> getConnectedSubtree(const std::vector<int>& seeds, const std::vector<int>& blocked, float tolerance) const;
 
-    /// Perceives the covalent neighbors and bond orders of every atom from interatomic distances and coordination geometry.
-    Valence perceiveValence(float tolerance) const;
+    /// Perceives the covalent neighbors and bond orders of every atom, cached until the atoms or the bond tolerance change.
+    const Valence& perceiveValence(float tolerance) const;
 
     /// Replaces the element of an atom, updating its color and radii from the periodic table.
     void setElement(int index, const std::string& symbol);
@@ -164,9 +165,16 @@ private:
     mutable bool atoms_dirty = true;
     mutable bool bonds_dirty = true;
 
-    /// Marks both cached atom and bond GPU instance buffers for rebuilding on the next render.
-    void markDirty() { atoms_dirty = true; bonds_dirty = true; }
+    uint64_t revision = 0;
+
+    mutable Valence cached_valence; mutable uint64_t valence_revision = UINT64_MAX; mutable float valence_tolerance = -1.0f;
+
+    /// Marks the cached GPU instance buffers and perceived valences stale after any change of the atoms.
+    void markDirty() { atoms_dirty = true; bonds_dirty = true; ++revision; }
 };
+
+/// Returns the transform of a unit bond cylinder spanning two points with the given radius.
+mat4 bondModel(const vec3& p0, const vec3& p1, float radius);
 
 /// Defines playback loop wrapping behavior for multi-frame molecular trajectory visualization.
 enum class LoopMode {
