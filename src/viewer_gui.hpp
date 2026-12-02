@@ -174,6 +174,9 @@ private:
     /// Constructs the collapsible orbital and volumetric cube isosurface controls section.
     void renderOrbitalControls(ViewerState& state);
 
+    /// Renders the molecular charge and spin orbital controls that locate the frontier orbitals, with HOMO and LUMO shortcuts.
+    void renderFrontierButtons(ViewerState& state);
+
     /// Renders 3D dashed guides, angle arcs, and metric pills in the viewport for 2 to 4 selected atoms.
     void renderMeasurementOverlays3D(const ViewerState& state, const Geometry& geom);
 

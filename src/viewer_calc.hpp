@@ -87,7 +87,7 @@ public:
     /// Launches zinq on an input file inside a working directory, returning false when a job is already running.
     bool start(const ViewerHost* host, const std::string& cwd, const std::string& input);
 
-    /// Requests termination of the running process, which then finishes with a negative exit code.
+    /// Requests termination of the running process, deferred until its handle is known when it has not started yet.
     void stop();
 
     /// Returns whether the child process has been launched and has not yet reported its exit code.
@@ -103,9 +103,9 @@ private:
 
     std::vector<std::string> pending; std::string partial; std::string cwd_path; std::string input_path;
 
-    uint64_t process = 0; bool has_process = false; bool finished = false; int exit_code = 0;
+    uint64_t process = 0; bool has_process = false; bool stop_requested = false; bool finished = false; int exit_code = 0;
 
-    /// Records the process handle of the started calculation so that it can be terminated.
+    /// Records the process handle of the started calculation and terminates it at once when a stop was requested before it started.
     static void onStart(void* ctx, uint64_t process);
 
     /// Splits a raw output chunk into complete lines stored for the render thread.
@@ -142,7 +142,7 @@ public:
     /// Sets the base working directory in which calculations are executed.
     void setWorkingDirectory(const std::string& path) { cwd = path; }
 
-    /// Writes the geometry and input into a fresh run directory and launches zinq on them.
+    /// Writes the geometry and input into a fresh run directory and launches zinq on them, notifying the reason when it cannot.
     void run(ViewerState& state);
 
     /// Requests termination of the running calculation and marks it as stopped by the user.
@@ -152,7 +152,10 @@ public:
     bool isRunning() const { return job.isRunning(); }
 
     /// Returns whether the current input passed validation and a calculation can be started.
-    bool canRun(const ViewerState& state) const;
+    bool canRun(const ViewerState& state) const { return blocker(state).empty(); }
+
+    /// Renders a compact running indicator with the elapsed time and a stop button for the HUD and menu bars.
+    void renderRunningChip();
 
 private:
     CalcSettings settings; CalculationJob job;
@@ -161,15 +164,24 @@ private:
 
     std::string input_text; std::string validated_text; std::string validation_error; bool manual_input = false;
 
-    std::string system_key; std::string system_error; int64_t nbf = -1; std::string orbital_error;
+    std::string system_key; std::string system_error; int64_t nbf = -1;
+
+    std::vector<int> indices; std::string orbital_error;
 
     std::vector<std::string> bases; std::vector<std::string> aux_bases;
 
     std::vector<std::string> log_lines; char log_filter[128] = {}; bool auto_scroll = true; bool scroll_to_end = false;
 
+    std::string energy_line;
+
     JobStatus status = JobStatus::Idle; int exit_code = 0; double start_time = 0.0; double end_time = 0.0;
 
-    bool pending_load = false; bool stopping = false;
+    bool pending_load = false; bool stopping = false; int run_charge = 0; bool run_generalized = false;
+
+    bool advanced = false; bool resize_window = false;
+
+    /// Refreshes the basis names, basis function count, exported orbital indices, and validated input of the displayed system.
+    void refresh(const ViewerState& state);
 
     /// Loads the builtin basis set names from the host, separating auxiliary fitting sets from orbital sets.
     void loadBasisNames(const ViewerState& state);
@@ -177,32 +189,62 @@ private:
     /// Refreshes the basis function count of the displayed system when its elements, basis, charge, or spin change.
     void refreshSystem(const ViewerState& state);
 
+    /// Recomputes the 1-based molecular orbital indices to export, left empty for all orbitals, and their error message.
+    void refreshIndices(const ViewerState& state);
+
     /// Regenerates the input from the form unless it is edited manually and revalidates any changed text.
     void refreshInput(const ViewerState& state);
 
     /// Builds the zinq JSON input of the current form state.
-    std::string buildInput(const ViewerState& state);
+    std::string buildInput() const;
 
-    /// Returns the 1-based molecular orbital indices to export, or an empty list for all orbitals.
-    std::vector<int> orbitalIndices(const ViewerState& state);
-
-    /// Returns the basis set specification written to the input, either a builtin name or a custom path.
+    /// Returns the basis set specification written to the input, either a builtin name or an absolute custom path.
     std::string basisSpec() const;
+
+    /// Returns the auxiliary fitting basis name, defaulting to the matching -rifit set or def2-svp-rifit.
+    std::string auxBasis() const;
+
+    /// Returns the number of molecular orbitals, doubled for generalized spin orbitals, or -1 when the basis is unknown.
+    int64_t orbitalCount() const;
+
+    /// Returns the first reason that prevents a calculation from starting, or an empty string when it can run.
+    std::string blocker(const ViewerState& state) const;
+
+    /// Counts the settings that differ from their defaults and are only editable among the advanced options.
+    int advancedChanges() const;
 
     /// Creates the directory of the next run, unique per launch when requested.
     bool prepareRunDirectory(ViewerState& state);
 
-    /// Handles a finished calculation by updating the status, notifying the user, and loading results.
+    /// Handles a finished calculation by updating the status, notifying the user with the final energy, and loading results.
     void finish(ViewerState& state, int code);
 
-    /// Renders the full settings window with method, system, and output sections above the run bar.
+    /// Renders the quick setup card above the optional advanced sections.
     void renderSettings(ViewerState& state);
 
-    /// Renders the method selector together with the basis set and auxiliary basis choices.
-    void renderMethodSection();
+    /// Renders the system summary, method preset, basis, charge, spin, orbital window, run button, and status line.
+    void renderQuickSection(ViewerState& state);
 
-    /// Renders the charge, multiplicity, and spin treatment controls with the derived electron count.
-    void renderSystemSection(const ViewerState& state);
+    /// Renders the method preset selector that combines the method family with a density functional.
+    void renderPresetCombo();
+
+    /// Renders the basis set selector listing recommended sets first, then all builtin sets and a custom file.
+    void renderBasisCombo();
+
+    /// Renders the frontier orbital window and the estimated cube size, or a summary of an advanced orbital selection.
+    void renderOrbitalSummary(const ViewerState& state);
+
+    /// Renders the blocking reason with a one-click fix when a single setting resolves it.
+    void renderBlocker(const ViewerState& state);
+
+    /// Renders the full width run or stop button followed by the status and latest output line.
+    void renderRunButton(ViewerState& state);
+
+    /// Renders the advanced sections inside a scrolling child region.
+    void renderAdvanced(ViewerState& state);
+
+    /// Renders the method family selector, the generalized spin treatment, and the auxiliary basis choice.
+    void renderMethodSection();
 
     /// Renders the self-consistent field convergence, guess, and integral approximation controls.
     void renderScfSection();
@@ -216,14 +258,14 @@ private:
     /// Renders the gradient, frequency, geometry optimization, and population analysis requests.
     void renderPropertiesSection();
 
-    /// Renders the orbital export, cube grid, and automatic loading controls.
-    void renderOrbitalSection(const ViewerState& state);
+    /// Renders the orbital selection, density export, cube grid, and automatic loading controls.
+    void renderOrbitalSection();
 
-    /// Renders the read-only or editable JSON preview of the calculation input.
-    void renderInputSection();
+    /// Renders the working directory, run subfolder, and thread count controls.
+    void renderRunSection(ViewerState& state);
 
-    /// Renders the working directory, validation status, and run, stop, copy, and save buttons.
-    void renderRunBar(ViewerState& state);
+    /// Renders the read-only or editable JSON preview of the calculation input with copy and save buttons.
+    void renderInputSection(ViewerState& state);
 
     /// Renders the streamed calculation output with status, filtering, and copy controls.
     void renderOutput(ViewerState& state);

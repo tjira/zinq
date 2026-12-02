@@ -9,11 +9,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -145,7 +147,7 @@ static constexpr FunctionalPreset kFunctionals[] = {
     { "Custom",     nullptr,             nullptr,       nullptr       },
 };
 
-static constexpr int kLebedevOrders[] = { 110, 146, 170, 194, 230, 266, 302, 350, 434, 590, 770, 974, 1202 };
+static constexpr int kLebedevOrders[] = { 50, 74, 110, 302, 590, 974 };
 
 static constexpr int kCustomFunctional = static_cast<int>(std::size(kFunctionals)) - 1;
 
@@ -483,6 +485,131 @@ static void renderLogLine(const std::string& line) {
     }
 }
 
+/// Method preset of the quick setup pairing a method family with an optional density functional from the functional table.
+struct MethodPreset {
+    const char* label; const char* note; CalcMethod method; int functional;
+};
+
+/// Recommended basis set listed first in the basis selector with a short note on its cost and accuracy.
+struct BasisHint {
+    const char* name; const char* note;
+};
+
+/// One-click repair of a setting combination rejected by the zinq input validation.
+struct InputFix {
+    const char* label; void (*apply)(CalcSettings&);
+};
+
+static constexpr MethodPreset kPresets[] = {
+    { "Hartree-Fock", "mean-field reference, fast",          CalcMethod::HartreeFock,   -1 },
+    { "B3LYP",        "hybrid DFT, good general choice",     CalcMethod::HartreeFock,    5 },
+    { "PBE0",         "hybrid DFT",                          CalcMethod::HartreeFock,    6 },
+    { "PBE",          "GGA DFT, fastest functional",         CalcMethod::HartreeFock,    2 },
+    { "MP2",          "correlated energy, Hartree-Fock MOs", CalcMethod::MollerPlesset, -1 },
+};
+
+static constexpr BasisHint kRecommendedBases[] = {
+    { "sto-3g",    "minimal, fastest"       },
+    { "3-21g",     "split valence, small"   },
+    { "6-31gs",    "6-31G*, polarized"      },
+    { "def2-svp",  "balanced default"       },
+    { "cc-pvdz",   "for correlated methods" },
+    { "def2-tzvp", "accurate, slower"       },
+};
+
+static const ImVec4 kRed  (1.00f, 0.42f, 0.42f, 1.0f);
+static const ImVec4 kAmber(1.00f, 0.75f, 0.30f, 1.0f);
+static const ImVec4 kGreen(0.45f, 0.85f, 0.55f, 1.0f);
+static const ImVec4 kBlue (0.45f, 0.78f, 1.00f, 1.0f);
+
+/// Returns the index of the quick setup preset matching the method, functional, and perturbation order, or -1 for a custom setup.
+static int presetIndex(const CalcSettings& s) {
+    for (int i = 0; i < static_cast<int>(std::size(kPresets)); ++i) {
+        const MethodPreset& p = kPresets[i];
+
+        const bool dft = s.method == CalcMethod::HartreeFock && s.dft;
+
+        if (s.method != p.method || dft != (p.functional >= 0) || (dft && s.functional != p.functional)) continue;
+
+        if (s.method != CalcMethod::MollerPlesset || s.mp_order == 2) return i;
+    }
+
+    return -1;
+}
+
+/// Finds the single setting change that resolves the first unsupported combination of the form, as enforced by the zinq validation.
+static std::optional<InputFix> findFix(const CalcSettings& s) {
+    const bool hf = s.method == CalcMethod::HartreeFock, ks = hf && s.dft;
+
+    const bool cas = s.method == CalcMethod::Casscf || (s.method == CalcMethod::ConfigurationInteraction && s.ci_cas);
+
+    if (cas && (s.multiplicity != 1 || s.generalized)) {
+        return InputFix{ "Use a Singlet Reference, Keep the Spin in the Active Space", [](CalcSettings& c) {
+            c.state_multiplicity = c.multiplicity; c.multiplicity = 1; c.generalized = false;
+        } };
+    }
+
+    if (s.multiplicity > 1 && !s.generalized) {
+        const char* label = ks ? "Use Open-Shell Hartree-Fock (GHF) Instead of DFT" : "Enable Generalized Spin Orbitals (GHF)";
+
+        return InputFix{ label, [](CalcSettings& c) { c.generalized = true; c.dft = false; } };
+    }
+
+    if (ks && s.generalized) return InputFix{ "Disable GHF for DFT", [](CalcSettings& c) { c.generalized = false; } };
+
+    if ((s.gradient || s.optimize) && !s.numeric_derivatives && (ks || s.cosx)) {
+        return InputFix{ "Use Numerical Derivatives", [](CalcSettings& c) { c.numeric_derivatives = true; } };
+    }
+
+    if (s.integral_direct && (!hf || s.density_fitting)) {
+        return InputFix{ "Disable Integral Direct", [](CalcSettings& c) { c.integral_direct = false; } };
+    }
+
+    if (!hf && s.export_density) return InputFix{ "Disable the Density Cube", [](CalcSettings& c) { c.export_density = false; } };
+
+    if (s.method == CalcMethod::ConfigurationInteraction && !s.ci_cas && s.ci_excitations == 0) {
+        return InputFix{ "Use Singles and Doubles", [](CalcSettings& c) { c.ci_excitations = 0b011; } };
+    }
+
+    return std::nullopt;
+}
+
+/// Picks a neutral, amber, or red color for a cost measure crossing its warning and critical thresholds.
+static ImVec4 costColor(double value, double warning, double critical) {
+    if (value >= critical) return kRed;
+
+    return value >= warning ? kAmber : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+}
+
+/// Counts the volumetric fields written to the cube files from the exported orbitals and the optional density.
+static size_t cubeFieldCount(const CalcSettings& s, size_t nindices, int64_t nmo) {
+    const size_t norb = s.selection == OrbitalSelection::All ? static_cast<size_t>(std::max<int64_t>(nmo, 0)) : nindices;
+
+    return (s.export_orbitals ? norb : 0) + (s.export_density ? 1 : 0);
+}
+
+/// Shortens a line to a maximum number of characters, marking the cut with an ellipsis.
+static std::string truncated(const std::string& line, size_t width) {
+    return line.size() <= width ? line : line.substr(0, width - 3) + "...";
+}
+
+/// Stores "LABEL: VALUE Eh" of a final or total energy line, skipping excited states so that the ground or averaged energy remains.
+static void parseEnergy(const std::string& line, std::string& energy) {
+    if (line.size() < 3 || line.compare(line.size() - 3, 3, " Eh") != 0) return;
+
+    if (line.find("FINAL") == std::string::npos && line.find("TOTAL ENERGY") == std::string::npos) return;
+
+    if (line.rfind("STATE ", 0) == 0 && line.rfind("STATE  0 ", 0) != 0) return;
+
+    const size_t colon = line.rfind(':'), first = line.find_first_not_of(' ');
+
+    if (colon == std::string::npos || first >= colon) return;
+
+    char buffer[48]; std::snprintf(buffer, sizeof(buffer), "%.8f Eh", std::strtod(line.c_str() + colon + 1, nullptr));
+
+    energy = line.substr(first, colon - first) + ": " + buffer;
+}
+
 /// Terminates a still running process and joins the worker thread.
 CalculationJob::~CalculationJob() {
     stop(); join();
@@ -499,7 +626,7 @@ bool CalculationJob::start(const ViewerHost* new_host, const std::string& cwd, c
     {
         std::lock_guard<std::mutex> lock(mutex);
 
-        pending.clear(); partial.clear(); has_process = false; finished = false; exit_code = 0;
+        pending.clear(); partial.clear(); has_process = false; stop_requested = false; finished = false; exit_code = 0;
     }
 
     sink = { this, onStart, onOutput, onEof, onExit };
@@ -511,11 +638,13 @@ bool CalculationJob::start(const ViewerHost* new_host, const std::string& cwd, c
     return true;
 }
 
-/// Requests termination of the running process, which then finishes with a negative exit code.
+/// Requests termination of the running process, deferred until its handle is known when it has not started yet.
 void CalculationJob::stop() {
     std::lock_guard<std::mutex> lock(mutex);
 
     if (has_process && host && host->kill) host->kill(host->ctx, process);
+
+    else if (running.load()) stop_requested = true;
 }
 
 /// Appends newly completed output lines and returns true exactly once when the process has exited, storing its exit code.
@@ -533,11 +662,13 @@ bool CalculationJob::drain(std::vector<std::string>& lines, int& code) {
     return true;
 }
 
-/// Records the process handle of the started calculation so that it can be terminated.
+/// Records the process handle of the started calculation and terminates it at once when a stop was requested before it started.
 void CalculationJob::onStart(void* ctx, uint64_t handle) {
     auto* job = static_cast<CalculationJob*>(ctx); std::lock_guard<std::mutex> lock(job->mutex);
 
     job->process = handle; job->has_process = true;
+
+    if (job->stop_requested && job->host->kill) job->host->kill(job->host->ctx, handle);
 }
 
 /// Splits a raw output chunk into complete lines stored for the render thread.
@@ -602,6 +733,8 @@ void CalculationPanel::poll(ViewerState& state) {
 
     bool done = job.drain(log_lines, code);
 
+    for (size_t i = before; i < log_lines.size(); ++i) parseEnergy(log_lines[i], energy_line);
+
     if (log_lines.size() > kMaxLogLines) log_lines.erase(log_lines.begin(), log_lines.begin() + (log_lines.size() - kMaxLogLines));
 
     if (log_lines.size() != before && auto_scroll) scroll_to_end = true;
@@ -618,11 +751,15 @@ bool CalculationPanel::saveInput(const std::string& path) const {
     return static_cast<bool>(file);
 }
 
-/// Writes the geometry and input into a fresh run directory and launches zinq on them.
+/// Writes the geometry and input into a fresh run directory and launches zinq on them, notifying the reason when it cannot.
 void CalculationPanel::run(ViewerState& state) {
-    loadBasisNames(state); refreshSystem(state); refreshInput(state);
+    refresh(state);
 
-    if (!canRun(state) || !prepareRunDirectory(state)) return;
+    if (const std::string reason = blocker(state); !reason.empty()) {
+        state.gui.notify(reason); return;
+    }
+
+    if (!prepareRunDirectory(state)) return;
 
     const fs::path dir(run_dir); std::error_code ec;
 
@@ -636,7 +773,7 @@ void CalculationPanel::run(ViewerState& state) {
         state.last_error = "COULD NOT WRITE THE INPUT '" + (dir / kInputName).string() + "' FOR THE CALCULATION"; return;
     }
 
-    log_lines.clear(); log_lines.push_back("$ zinq " + std::string(kInputName) + "    # in " + run_dir);
+    log_lines.clear(); log_lines.push_back("$ zinq " + std::string(kInputName) + "    # in " + run_dir); energy_line.clear();
 
     if (!job.start(state.host, run_dir, kInputName)) {
         state.last_error = "COULD NOT START THE CALCULATION IN '" + run_dir + "' DIRECTORY"; return;
@@ -644,7 +781,7 @@ void CalculationPanel::run(ViewerState& state) {
 
     status = JobStatus::Running; start_time = glfwGetTime(); pending_load = settings.auto_load; stopping = false;
 
-    show_output = true; scroll_to_end = true;
+    run_charge = settings.charge; run_generalized = settings.generalized; scroll_to_end = true;
 }
 
 /// Requests termination of the running calculation and marks it as stopped by the user.
@@ -654,11 +791,20 @@ void CalculationPanel::stop() {
     stopping = true; job.stop();
 }
 
-/// Returns whether the current input passed validation and a calculation can be started.
-bool CalculationPanel::canRun(const ViewerState& state) const {
-    bool valid = validation_error.empty() && validated_text == input_text && (manual_input || orbital_error.empty());
+/// Renders a compact running indicator with the elapsed time and a stop button for the HUD and menu bars.
+void CalculationPanel::renderRunningChip() {
+    ImGui::TextColored(kBlue, "Calculating %.0f s", glfwGetTime() - start_time);
 
-    return state.host && !job.isRunning() && currentAtoms(state) && valid;
+    ImGui::SameLine();
+
+    if (ImGui::SmallButton("Stop##RunningChip")) stop();
+
+    ImGui::SetItemTooltip("Stop the running calculation");
+}
+
+/// Refreshes the basis names, basis function count, exported orbital indices, and validated input of the displayed system.
+void CalculationPanel::refresh(const ViewerState& state) {
+    loadBasisNames(state); refreshSystem(state); refreshIndices(state); refreshInput(state);
 }
 
 /// Loads the builtin basis set names from the host, separating auxiliary fitting sets from orbital sets.
@@ -711,10 +857,47 @@ void CalculationPanel::refreshSystem(const ViewerState& state) {
     if (nbf < 0) system_error = err[0] ? err : "THE SYSTEM COULD NOT BE INITIALIZED IN THE SELECTED BASIS";
 }
 
+/// Recomputes the 1-based molecular orbital indices to export, left empty for all orbitals, and their error message.
+void CalculationPanel::refreshIndices(const ViewerState& state) {
+    indices.clear(); orbital_error.clear();
+
+    const Geometry* geom = currentAtoms(state);
+
+    if (!settings.export_orbitals || settings.selection == OrbitalSelection::All || !geom) return;
+
+    const int64_t nmo = nbf > 0 ? orbitalCount() : std::numeric_limits<int>::max();
+
+    if (settings.selection == OrbitalSelection::Custom) {
+        std::string bad;
+
+        if (!parseIndexList(settings.custom_orbitals, indices, bad)) {
+            orbital_error = "INVALID ORBITAL INDEX '" + bad + "' IN THE CUSTOM LIST";
+        }
+
+        else if (indices.empty()) orbital_error = "THE CUSTOM ORBITAL LIST IS EMPTY";
+
+        else if (indices.back() > nmo) {
+            orbital_error = "ORBITAL INDEX '" + std::to_string(indices.back()) + "' EXCEEDS THE NUMBER OF ORBITALS";
+        }
+
+        return;
+    }
+
+    const int homo = homoOrbital(nuclearCharge(*geom) - settings.charge, settings.generalized);
+
+    const int lo = std::max(1, homo - settings.frontier_window);
+
+    const int hi = static_cast<int>(std::min<int64_t>(nmo, homo + 1 + settings.frontier_window));
+
+    for (int i = lo; i <= hi; ++i) indices.push_back(i);
+
+    if (indices.empty()) orbital_error = "THE FRONTIER ORBITAL WINDOW AROUND HOMO '" + std::to_string(homo) + "' IS EMPTY";
+}
+
 /// Regenerates the input from the form unless it is edited manually and revalidates any changed text.
 void CalculationPanel::refreshInput(const ViewerState& state) {
     if (!manual_input) {
-        std::string text = buildInput(state);
+        std::string text = buildInput();
 
         if (text != input_text) input_text = std::move(text);
     }
@@ -731,27 +914,17 @@ void CalculationPanel::refreshInput(const ViewerState& state) {
 }
 
 /// Builds the zinq JSON input of the current form state.
-std::string CalculationPanel::buildInput(const ViewerState& state) {
+std::string CalculationPanel::buildInput() const {
     const CalcSettings& s = settings; JsonWriter w;
 
-    std::string aux = settings.aux_basis;
-
-    if (aux.empty()) {
-        std::string matching = settings.basis + "-rifit";
-
-        aux = std::find(aux_bases.begin(), aux_bases.end(), matching) != aux_bases.end() ? matching : "def2-svp-rifit";
-    }
-
-    aux = "builtin:" + aux;
-
-    std::vector<int> indices = s.export_orbitals ? orbitalIndices(state) : std::vector<int>{};
+    const std::string basis = basisSpec(), aux = "builtin:" + auxBasis();
 
     w.open(); w.open("zinq", '['); w.open(); w.open(kMethodKeys[static_cast<int>(s.method)]);
 
-    if (s.method == CalcMethod::HartreeFock) writeReference(w, s, basisSpec(), aux);
+    if (s.method == CalcMethod::HartreeFock) writeReference(w, s, basis, aux);
 
     else {
-        w.open("hartree_fock"); writeReference(w, s, basisSpec(), aux); w.close();
+        w.open("hartree_fock"); writeReference(w, s, basis, aux); w.close();
 
         writeCorrelation(w, s, aux);
     }
@@ -763,52 +936,69 @@ std::string CalculationPanel::buildInput(const ViewerState& state) {
     return w.str();
 }
 
-/// Returns the 1-based molecular orbital indices to export, or an empty list for all orbitals.
-std::vector<int> CalculationPanel::orbitalIndices(const ViewerState& state) {
-    orbital_error.clear();
+/// Returns the basis set specification written to the input, either a builtin name or an absolute custom path.
+std::string CalculationPanel::basisSpec() const {
+    if (!settings.basis.empty()) return "builtin:" + settings.basis;
 
-    const Geometry* geom = currentAtoms(state);
+    if (settings.custom_basis.empty() || settings.custom_basis.rfind("builtin:", 0) == 0) return settings.custom_basis;
 
-    const int64_t nmo = nbf > 0 ? (settings.generalized ? 2 * nbf : nbf) : std::numeric_limits<int>::max();
+    std::error_code ec; fs::path path = fs::absolute(settings.custom_basis, ec);
 
-    std::vector<int> indices;
-
-    if (settings.selection == OrbitalSelection::All || !geom) return indices;
-
-    if (settings.selection == OrbitalSelection::Custom) {
-        std::string bad;
-
-        if (!parseIndexList(settings.custom_orbitals, indices, bad)) {
-            orbital_error = "INVALID ORBITAL INDEX '" + bad + "' IN THE CUSTOM LIST";
-        }
-
-        else if (indices.empty()) orbital_error = "THE CUSTOM ORBITAL LIST IS EMPTY";
-
-        else if (indices.back() > nmo) {
-            orbital_error = "ORBITAL INDEX '" + std::to_string(indices.back()) + "' EXCEEDS THE NUMBER OF ORBITALS";
-        }
-
-        return indices;
-    }
-
-    const int nel = nuclearCharge(*geom) - settings.charge;
-
-    const int homo = settings.generalized ? nel : (nel + 1) / 2;
-
-    const int lo = std::max(1, homo - settings.frontier_window);
-
-    const int hi = static_cast<int>(std::min<int64_t>(nmo, homo + 1 + settings.frontier_window));
-
-    for (int i = lo; i <= hi; ++i) indices.push_back(i);
-
-    if (indices.empty()) orbital_error = "THE FRONTIER ORBITAL WINDOW AROUND HOMO '" + std::to_string(homo) + "' IS EMPTY";
-
-    return indices;
+    return ec ? settings.custom_basis : path.string();
 }
 
-/// Returns the basis set specification written to the input, either a builtin name or a custom path.
-std::string CalculationPanel::basisSpec() const {
-    return settings.basis.empty() ? settings.custom_basis : "builtin:" + settings.basis;
+/// Returns the auxiliary fitting basis name, defaulting to the matching -rifit set or def2-svp-rifit.
+std::string CalculationPanel::auxBasis() const {
+    if (!settings.aux_basis.empty()) return settings.aux_basis;
+
+    const std::string matching = settings.basis + "-rifit";
+
+    return std::find(aux_bases.begin(), aux_bases.end(), matching) != aux_bases.end() ? matching : "def2-svp-rifit";
+}
+
+/// Returns the number of molecular orbitals, doubled for generalized spin orbitals, or -1 when the basis is unknown.
+int64_t CalculationPanel::orbitalCount() const {
+    return nbf > 0 ? (settings.generalized ? 2 * nbf : nbf) : -1;
+}
+
+/// Returns the first reason that prevents a calculation from starting, or an empty string when it can run.
+std::string CalculationPanel::blocker(const ViewerState& state) const {
+    if (!state.host) return "CALCULATIONS ARE NOT AVAILABLE IN THIS VIEWER";
+
+    if (job.isRunning()) return "A CALCULATION IS ALREADY RUNNING";
+
+    if (!currentAtoms(state)) return "OPEN OR BUILD A MOLECULE TO SET UP A CALCULATION";
+
+    if (!validation_error.empty()) return validation_error;
+
+    if (!manual_input && !system_error.empty()) return system_error;
+
+    if (!manual_input && !orbital_error.empty()) return orbital_error;
+
+    return validated_text == input_text ? "" : "THE CALCULATION INPUT HAS NOT BEEN VALIDATED YET";
+}
+
+/// Counts the settings that differ from their defaults and are only editable among the advanced options.
+int CalculationPanel::advancedChanges() const {
+    const CalcSettings d; const CalcSettings& s = settings;
+
+    const bool grid = s.dft && (s.grid_radial != d.grid_radial || s.grid_angular != d.grid_angular);
+
+    const bool population = s.mulliken || s.lowdin || s.mayer || s.wiberg;
+
+    const bool cube_grid = std::abs(s.spacing - d.spacing) > 1e-4f || std::abs(s.padding - d.padding) > 1e-4f;
+
+    const bool scf = s.guess != d.guess || s.threshold_exp != d.threshold_exp || s.iterations != d.iterations;
+
+    const bool diis = s.use_diis != d.use_diis || s.diis != d.diis;
+
+    const bool changes[] = {
+        presetIndex(s) < 0, s.generalized, scf, diis, s.integral_direct, s.density_fitting, s.cosx, grid, s.gradient, s.frequency,
+
+        s.optimize, population, !s.export_orbitals, s.selection != d.selection, s.export_density, cube_grid, !s.auto_load, manual_input,
+    };
+
+    return static_cast<int>(std::count(std::begin(changes), std::end(changes), true));
 }
 
 /// Creates the directory of the next run, unique per launch when requested.
@@ -834,7 +1024,7 @@ bool CalculationPanel::prepareRunDirectory(ViewerState& state) {
     return true;
 }
 
-/// Handles a finished calculation by updating the status, notifying the user, and loading results.
+/// Handles a finished calculation by updating the status, notifying the user with the final energy, and loading results.
 void CalculationPanel::finish(ViewerState& state, int code) {
     end_time = glfwGetTime(); exit_code = code;
 
@@ -843,73 +1033,133 @@ void CalculationPanel::finish(ViewerState& state, int code) {
     if (status != JobStatus::Succeeded) {
         state.gui.notify(status == JobStatus::Stopped ? "Calculation stopped" : "Calculation failed, see the output window");
 
-        show_output = true; return;
+        show_output = status == JobStatus::Failed || show_output; return;
     }
 
     const fs::path orbitals = fs::path(run_dir) / kOrbitalsName, optimized = fs::path(run_dir) / kOptimizedName;
 
+    const std::string energy = energy_line.empty() ? "" : " (" + energy_line + ")";
+
     if (pending_load && fs::exists(orbitals)) {
-        if (state.loadCube(orbitals.string(), true)) state.gui.notify("Calculation finished, orbitals loaded");
+        if (!state.loadCube(orbitals.string(), true)) return;
+
+        state.cube_charge = run_charge; state.cube_generalized = run_generalized; state.selectHomoField();
+
+        state.gui.notify("Orbitals loaded" + energy);
     }
 
     else if (pending_load && fs::exists(optimized)) {
-        if (state.loadTrajectory(optimized.string())) state.gui.notify("Calculation finished, optimized geometry loaded");
+        if (state.loadTrajectory(optimized.string())) state.gui.notify("Optimized geometry loaded" + energy);
     }
 
     else {
-        state.gui.notify("Calculation finished");
+        state.gui.notify("Calculation finished" + energy);
     }
 }
 
-/// Renders the full settings window with method, system, and output sections above the run bar.
+/// Renders the quick setup card above the optional advanced sections.
 void CalculationPanel::renderSettings(ViewerState& state) {
-    ImGui::SetNextWindowSize(ImVec2(px(500.0f), px(720.0f)), ImGuiCond_FirstUseEver);
+    if (!advanced) ImGui::SetNextWindowSize(ImVec2(px(440.0f), 0.0f), ImGuiCond_Always);
 
-    if (!ImGui::Begin("Electronic Structure Calculation", &show_settings)) {
+    else if (resize_window) ImGui::SetNextWindowSize(ImVec2(px(520.0f), px(780.0f)), ImGuiCond_Always);
+
+    resize_window = false;
+
+    if (!ImGui::Begin("Electronic Structure Calculation", &show_settings, advanced ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoResize)) {
         ImGui::End(); return;
     }
 
-    loadBasisNames(state); refreshSystem(state); refreshInput(state);
+    refresh(state); renderQuickSection(state);
 
-    const float footer = 5.0f * ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.0f;
-
-    if (ImGui::BeginChild("##CalcSettings", ImVec2(0.0f, -footer))) {
-        renderMethodSection(); renderSystemSection(state); renderScfSection();
-
-        if (settings.method == CalcMethod::HartreeFock) renderDftSection();
-
-        else {
-            renderCorrelationSection();
-        }
-
-        renderPropertiesSection(); renderOrbitalSection(state); renderInputSection();
-    }
-
-    ImGui::EndChild();
-
-    renderRunBar(state);
+    if (advanced) renderAdvanced(state);
 
     ImGui::End();
 }
 
-/// Renders the method selector together with the basis set and auxiliary basis choices.
-void CalculationPanel::renderMethodSection() {
-    if (!ImGui::CollapsingHeader("Method", ImGuiTreeNodeFlags_DefaultOpen)) return;
+/// Renders the system summary, method preset, basis, charge, spin, orbital window, run button, and status line.
+void CalculationPanel::renderQuickSection(ViewerState& state) {
+    const Geometry* geom = currentAtoms(state);
 
-    int method = static_cast<int>(settings.method);
+    if (!geom) ImGui::TextDisabled("No molecule loaded");
 
-    if (ImGui::Combo("Method##Kind", &method, kMethodLabels, IM_ARRAYSIZE(kMethodLabels))) settings.method = static_cast<CalcMethod>(method);
+    else {
+        ImGui::Text("%zu atoms, %d electrons", geom->getAtoms().size(), nuclearCharge(*geom) - settings.charge);
 
-    hint("Correlated methods run on top of a Hartree-Fock reference whose settings are shared below.");
+        if (nbf > 0) {
+            const ImVec4 color = costColor(static_cast<double>(nbf), 300.0, 1000.0);
 
-    const char* preview = settings.basis.empty() ? "Custom..." : settings.basis.c_str();
+            ImGui::SameLine(); ImGui::TextColored(color, "| %lld basis functions", static_cast<long long>(nbf));
+        }
+    }
+
+    renderPresetCombo(); renderBasisCombo();
+
+    if (ImGui::InputInt("Charge", &settings.charge)) clampInt(settings.charge, -200, 200);
+
+    if (ImGui::InputInt("Multiplicity", &settings.multiplicity)) clampInt(settings.multiplicity, 1, 20);
+
+    hint("Spin multiplicity 2S+1; open-shell systems (multiplicity above 1) need generalized spin orbitals.");
+
+    renderOrbitalSummary(state);
+
+    ImGui::Spacing(); renderBlocker(state); renderRunButton(state); ImGui::Spacing();
+
+    if (ImGui::Checkbox("Advanced options", &advanced) && advanced) resize_window = true;
+
+    hint("Method families, SCF and DFT settings, properties, cube grid, working directory, and the JSON input.");
+
+    if (const int changes = advancedChanges(); !advanced && changes > 0) {
+        ImGui::SameLine(); ImGui::TextColored(kAmber, "(+%d advanced setting%s active)", changes, changes == 1 ? "" : "s");
+    }
+}
+
+/// Renders the method preset selector that combines the method family with a density functional.
+void CalculationPanel::renderPresetCombo() {
+    const int current = presetIndex(settings);
+
+    if (!ImGui::BeginCombo("Method", current >= 0 ? kPresets[current].label : "Custom (advanced options)")) return;
+
+    for (int i = 0; i < static_cast<int>(std::size(kPresets)); ++i) {
+        const MethodPreset& p = kPresets[i];
+
+        if (ImGui::Selectable(p.label, i == current)) {
+            settings.method = p.method; settings.dft = p.functional >= 0; settings.mp_order = 2;
+
+            if (p.functional >= 0) settings.functional = p.functional;
+        }
+
+        ImGui::SameLine(px(110.0f)); ImGui::TextDisabled("%s", p.note);
+    }
+
+    ImGui::EndCombo();
+}
+
+/// Renders the basis set selector listing recommended sets first, then all builtin sets and a custom file.
+void CalculationPanel::renderBasisCombo() {
+    const char* preview = settings.basis.empty() ? "Custom file..." : settings.basis.c_str();
 
     if (ImGui::BeginCombo("Basis Set", preview, ImGuiComboFlags_HeightLarge)) {
-        for (const std::string& name : bases) {
+        auto listed = [this](const std::string& name) { return std::find(bases.begin(), bases.end(), name) != bases.end(); };
+
+        auto recommended = [](const std::string& name) {
+            for (const BasisHint& b : kRecommendedBases) if (name == b.name) return true;
+
+            return false;
+        };
+
+        for (const BasisHint& b : kRecommendedBases) if (listed(b.name)) {
+            if (ImGui::Selectable(b.name, settings.basis == b.name)) settings.basis = b.name;
+
+            ImGui::SameLine(px(110.0f)); ImGui::TextDisabled("%s", b.note);
+        }
+
+        ImGui::Separator();
+
+        for (const std::string& name : bases) if (!recommended(name)) {
             if (ImGui::Selectable(name.c_str(), name == settings.basis)) settings.basis = name;
         }
 
-        if (ImGui::Selectable("Custom...", settings.basis.empty())) settings.basis.clear();
+        if (ImGui::Selectable("Custom file...", settings.basis.empty())) settings.basis.clear();
 
         ImGui::EndCombo();
     }
@@ -917,14 +1167,146 @@ void CalculationPanel::renderMethodSection() {
     if (settings.basis.empty()) {
         inputString("Basis File", settings.custom_basis);
 
-        hint("Absolute path to a Gaussian 94 basis file, or 'builtin:<name>'. Relative paths resolve inside the run directory.");
+        hint("Path to a Gaussian 94 basis file or 'builtin:<name>'; relative paths resolve against the viewer's working directory.");
     }
+}
+
+/// Renders the frontier orbital window and the estimated cube size, or a summary of an advanced orbital selection.
+void CalculationPanel::renderOrbitalSummary(const ViewerState& state) {
+    if (!settings.export_orbitals) ImGui::TextDisabled("Orbital export is turned off in the advanced options");
+
+    else if (settings.selection == OrbitalSelection::Frontier) {
+        const std::string format = "HOMO-%d ... LUMO+" + std::to_string(settings.frontier_window);
+
+        ImGui::SliderInt("Orbitals", &settings.frontier_window, 0, 20, format.c_str());
+
+        hint("Number n of orbitals exported below the HOMO and above the LUMO.");
+
+        if (!indices.empty()) ImGui::TextDisabled("MO %d to %d", indices.front(), indices.back());
+    }
+
+    else if (settings.selection == OrbitalSelection::All) ImGui::TextDisabled("All orbitals are exported");
+
+    else {
+        ImGui::TextDisabled("Custom orbital list from the advanced options");
+    }
+
+    const Geometry* geom = currentAtoms(state); const size_t nfields = cubeFieldCount(settings, indices.size(), orbitalCount());
+
+    if (!geom || nfields == 0) return;
+
+    const double bytes = estimateCubeBytes(*geom, settings, nfields);
+
+    if (settings.export_orbitals && settings.selection == OrbitalSelection::Frontier && !indices.empty()) ImGui::SameLine();
+
+    ImGui::TextColored(costColor(bytes, 256.0 * 1048576.0, 2048.0 * 1048576.0), "| cube files ~%s", formatBytes(bytes).c_str());
+}
+
+/// Renders the blocking reason with a one-click fix when a single setting resolves it.
+void CalculationPanel::renderBlocker(const ViewerState& state) {
+    if (job.isRunning()) return;
+
+    const std::string reason = blocker(state);
+
+    if (reason.empty()) {
+        ImGui::TextColored(kGreen, "Ready to run"); return;
+    }
+
+    ImGui::PushTextWrapPos(0.0f);
+
+    if (!currentAtoms(state) || validated_text != input_text) ImGui::TextDisabled("%s", reason.c_str());
+
+    else {
+        ImGui::TextColored(kRed, "%s", reason.c_str());
+    }
+
+    ImGui::PopTextWrapPos();
+
+    const std::optional<InputFix> fix = manual_input ? std::nullopt : findFix(settings);
+
+    if (fix && ImGui::Button(fix->label)) fix->apply(settings);
+}
+
+/// Renders the full width run or stop button followed by the status and latest output line.
+void CalculationPanel::renderRunButton(ViewerState& state) {
+    const ImVec2 size(-1.0f, ImGui::GetFrameHeight() * 1.6f); const bool running = job.isRunning();
+
+    const ImVec4 base = running ? ImVec4(0.70f, 0.30f, 0.25f, 1.0f) : ImVec4(0.22f, 0.48f, 0.80f, 1.0f);
+
+    ImGui::PushStyleColor(ImGuiCol_Button, base);
+
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(base.x + 0.08f, base.y + 0.08f, base.z + 0.08f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(base.x - 0.06f, base.y - 0.06f, base.z - 0.06f, 1.0f));
+
+    if (running) {
+        if (ImGui::Button("Stop Calculation", size)) stop();
+    }
+
+    else {
+        ImGui::BeginDisabled(!canRun(state));
+
+        if (ImGui::Button(settings.export_orbitals ? "Compute Orbitals" : "Run Calculation", size)) run(state);
+
+        ImGui::EndDisabled();
+
+        ImGui::SetItemTooltip("Shortcut: %s", shortcutLabel(Action::RunCalculation));
+    }
+
+    ImGui::PopStyleColor(3);
+
+    renderStatus(); ImGui::SameLine();
+
+    if (ImGui::SmallButton(show_output ? "Hide Log" : "Show Log")) show_output = !show_output;
+
+    ImGui::SetItemTooltip("Shortcut: %s", shortcutLabel(Action::CalculationOutput));
+
+    auto last = std::find_if(log_lines.rbegin(), log_lines.rend(), [](const std::string& line) { return !line.empty(); });
+
+    if (running && last != log_lines.rend()) ImGui::TextDisabled("%s", truncated(*last, 64).c_str());
+
+    else if (status == JobStatus::Succeeded && !energy_line.empty()) ImGui::TextDisabled("%s", energy_line.c_str());
+}
+
+/// Renders the advanced sections inside a scrolling child region.
+void CalculationPanel::renderAdvanced(ViewerState& state) {
+    ImGui::Separator();
+
+    if (ImGui::BeginChild("##CalcAdvanced")) {
+        renderMethodSection(); renderScfSection();
+
+        if (settings.method == CalcMethod::HartreeFock) renderDftSection();
+
+        else {
+            renderCorrelationSection();
+        }
+
+        renderPropertiesSection(); renderOrbitalSection(); renderRunSection(state); renderInputSection(state);
+    }
+
+    ImGui::EndChild();
+}
+
+/// Renders the method family selector, the generalized spin treatment, and the auxiliary basis choice.
+void CalculationPanel::renderMethodSection() {
+    if (!ImGui::CollapsingHeader("Method", ImGuiTreeNodeFlags_DefaultOpen)) return;
+
+    int method = static_cast<int>(settings.method);
+
+    if (ImGui::Combo("Method Family", &method, kMethodLabels, IM_ARRAYSIZE(kMethodLabels))) {
+        settings.method = static_cast<CalcMethod>(method);
+    }
+
+    hint("Correlated methods run on top of a Hartree-Fock reference whose settings are shared below.");
+
+    ImGui::Checkbox("Generalized Spin Orbitals (GHF)", &settings.generalized);
+
+    hint("Two-component spin orbitals that may break Sz symmetry; orbital indices then count spin orbitals.");
 
     if (!settings.density_fitting) return;
 
-    const char* aux_preview = settings.aux_basis.empty() ? "Auto (matching -rifit)" : settings.aux_basis.c_str();
+    const std::string aux_preview = settings.aux_basis.empty() ? "Auto (" + auxBasis() + ")" : settings.aux_basis;
 
-    if (ImGui::BeginCombo("Auxiliary Basis", aux_preview, ImGuiComboFlags_HeightLarge)) {
+    if (ImGui::BeginCombo("Auxiliary Basis", aux_preview.c_str(), ImGuiComboFlags_HeightLarge)) {
         if (ImGui::Selectable("Auto (matching -rifit)", settings.aux_basis.empty())) settings.aux_basis.clear();
 
         for (const std::string& name : aux_bases) {
@@ -933,37 +1315,6 @@ void CalculationPanel::renderMethodSection() {
 
         ImGui::EndCombo();
     }
-}
-
-/// Renders the charge, multiplicity, and spin treatment controls with the derived electron count.
-void CalculationPanel::renderSystemSection(const ViewerState& state) {
-    if (!ImGui::CollapsingHeader("System", ImGuiTreeNodeFlags_DefaultOpen)) return;
-
-    const Geometry* geom = currentAtoms(state);
-
-    if (!geom) ImGui::TextDisabled("No molecule loaded");
-
-    else {
-        const int nel = nuclearCharge(*geom) - settings.charge;
-
-        ImGui::Text("%zu atoms, %d electrons", geom->getAtoms().size(), nel);
-
-        if (nbf > 0) {
-            ImGui::SameLine(); ImGui::TextDisabled("| %lld basis functions", static_cast<long long>(nbf));
-        }
-    }
-
-    if (ImGui::InputInt("Charge", &settings.charge)) clampInt(settings.charge, -200, 200);
-
-    if (ImGui::InputInt("Multiplicity", &settings.multiplicity)) clampInt(settings.multiplicity, 1, 20);
-
-    hint("Spin multiplicity 2S+1 of the Hartree-Fock reference determinant.");
-
-    ImGui::Checkbox("Generalized Spin Orbitals (GHF)", &settings.generalized);
-
-    hint("Two-component spin orbitals that may break Sz symmetry; orbital indices then count spin orbitals.");
-
-    if (!system_error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.42f, 1.0f), "%s", system_error.c_str());
 }
 
 /// Renders the self-consistent field convergence, guess, and integral approximation controls.
@@ -1135,9 +1486,9 @@ void CalculationPanel::renderPropertiesSection() {
     ImGui::Checkbox("Wiberg", &settings.wiberg);
 }
 
-/// Renders the orbital export, cube grid, and automatic loading controls.
-void CalculationPanel::renderOrbitalSection(const ViewerState& state) {
-    if (!ImGui::CollapsingHeader("Orbitals & Output", ImGuiTreeNodeFlags_DefaultOpen)) return;
+/// Renders the orbital selection, density export, cube grid, and automatic loading controls.
+void CalculationPanel::renderOrbitalSection() {
+    if (!ImGui::CollapsingHeader("Orbitals & Output")) return;
 
     ImGui::Checkbox("Export Orbitals", &settings.export_orbitals);
 
@@ -1153,12 +1504,10 @@ void CalculationPanel::renderOrbitalSection(const ViewerState& state) {
 
         settings.selection = static_cast<OrbitalSelection>(selection);
 
-        std::vector<int> indices = orbitalIndices(state);
+        if (settings.selection == OrbitalSelection::Frontier) ImGui::TextDisabled("The frontier window is set in the quick setup above");
 
-        if (settings.selection == OrbitalSelection::Frontier) {
-            ImGui::SliderInt("HOMO-n ... LUMO+n", &settings.frontier_window, 0, 20, "n = %d");
-
-            if (!indices.empty()) ImGui::TextDisabled("Orbitals %d to %d", indices.front(), indices.back());
+        if (settings.selection == OrbitalSelection::All && orbitalCount() > 0) {
+            ImGui::TextDisabled("%lld orbitals", static_cast<long long>(orbitalCount()));
         }
 
         if (settings.selection == OrbitalSelection::Custom) {
@@ -1166,8 +1515,6 @@ void CalculationPanel::renderOrbitalSection(const ViewerState& state) {
 
             hint("1-based orbital indices and ranges, e.g. 1-5, 9, 12");
         }
-
-        if (!orbital_error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.42f, 1.0f), "%s", orbital_error.c_str());
     }
 
     ImGui::Checkbox("Export Electron Density", &settings.export_density);
@@ -1175,18 +1522,6 @@ void CalculationPanel::renderOrbitalSection(const ViewerState& state) {
     if (settings.export_orbitals || settings.export_density) {
         ImGui::SliderFloat("Grid Spacing (bohr)", &settings.spacing, 0.05f, 0.50f, "%.2f");
         ImGui::SliderFloat("Padding (bohr)",      &settings.padding, 1.00f, 10.0f, "%.1f");
-
-        const Geometry* geom = currentAtoms(state);
-
-        const bool all = settings.selection == OrbitalSelection::All;
-
-        size_t norb = all ? static_cast<size_t>(std::max<int64_t>(nbf, 0)) : orbitalIndices(state).size();
-
-        size_t nfields = (settings.export_orbitals ? norb : 0) + (settings.export_density ? 1 : 0);
-
-        if (geom && nfields > 0) {
-            ImGui::TextDisabled("Estimated cube size: %s", formatBytes(estimateCubeBytes(*geom, settings, nfields)).c_str());
-        }
     }
 
     ImGui::Checkbox("Load Results Automatically", &settings.auto_load);
@@ -1194,26 +1529,13 @@ void CalculationPanel::renderOrbitalSection(const ViewerState& state) {
     hint("After a successful run, open orbitals.cube, or optimized.xyz when no orbitals were exported.");
 }
 
-/// Renders the read-only or editable JSON preview of the calculation input.
-void CalculationPanel::renderInputSection() {
-    if (!ImGui::CollapsingHeader("Input (JSON)")) return;
-
-    if (ImGui::Checkbox("Edit Manually", &manual_input) && !manual_input) validated_text.clear();
-
-    hint("Edit the generated input directly; form changes are ignored until manual editing is turned off.");
-
-    ImGuiInputTextFlags flags = manual_input ? ImGuiInputTextFlags_AllowTabInput : ImGuiInputTextFlags_ReadOnly;
-
-    inputMultiline("##InputJson", input_text, ImVec2(-1.0f, ImGui::GetTextLineHeight() * 18.0f), flags);
-}
-
-/// Renders the working directory, validation status, and run, stop, copy, and save buttons.
-void CalculationPanel::renderRunBar(ViewerState& state) {
-    ImGui::Separator();
-
-    const float browse_w = ImGui::CalcTextSize("Browse...").x + 2.0f * ImGui::GetStyle().FramePadding.x;
+/// Renders the working directory, run subfolder, and thread count controls.
+void CalculationPanel::renderRunSection(ViewerState& state) {
+    if (!ImGui::CollapsingHeader("Execution")) return;
 
     const ImGuiStyle& style = ImGui::GetStyle();
+
+    const float browse_w = ImGui::CalcTextSize("Browse...").x + 2.0f * style.FramePadding.x;
 
     ImGui::SetNextItemWidth(-browse_w - style.ItemSpacing.x - ImGui::CalcTextSize("Directory").x - style.ItemInnerSpacing.x);
 
@@ -1229,42 +1551,28 @@ void CalculationPanel::renderRunBar(ViewerState& state) {
 
     ImGui::SameLine(); ImGui::SetNextItemWidth(px(120.0f));
 
-    int max_threads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+    ImGui::SliderInt("Threads", &settings.nthreads, 1, std::max(1, static_cast<int>(std::thread::hardware_concurrency())));
 
-    ImGui::SliderInt("Threads", &settings.nthreads, 1, max_threads);
+    if (!run_dir.empty()) {
+        ImGui::TextDisabled("Last run: %s", run_dir.c_str());
 
-    const ImVec4 red(1.0f, 0.42f, 0.42f, 1.0f);
+        ImGui::SameLine();
 
-    if (!state.host) ImGui::TextColored(red, "CALCULATIONS ARE NOT AVAILABLE IN THIS VIEWER");
-
-    else if (!currentAtoms(state)) ImGui::TextDisabled("Open or build a molecule to set up a calculation");
-
-    else if (!validation_error.empty()) ImGui::TextColored(red, "%s", validation_error.c_str());
-    else if (!system_error.empty())     ImGui::TextColored(red, "%s",     system_error.c_str());
-
-    else if (!orbital_error.empty() && !manual_input) ImGui::TextColored(red, "%s", orbital_error.c_str());
-
-    else {
-        ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.55f, 1.0f), "Input is valid");
+        if (ImGui::SmallButton("Copy Path")) ImGui::SetClipboardText(run_dir.c_str());
     }
+}
 
-    if (job.isRunning()) {
-        if (ImGui::Button("Stop")) stop();
-    }
+/// Renders the read-only or editable JSON preview of the calculation input with copy and save buttons.
+void CalculationPanel::renderInputSection(ViewerState& state) {
+    if (!ImGui::CollapsingHeader("Input (JSON)")) return;
 
-    else {
-        ImGui::BeginDisabled(!canRun(state));
+    if (ImGui::Checkbox("Edit Manually", &manual_input) && !manual_input) validated_text.clear();
 
-        if (ImGui::Button("Run")) run(state);
-
-        ImGui::EndDisabled();
-
-        ImGui::SetItemTooltip("Shortcut: %s", shortcutLabel(Action::RunCalculation));
-    }
+    hint("Edit the generated input directly; form changes are ignored until manual editing is turned off.");
 
     ImGui::SameLine();
 
-    if (ImGui::Button("Copy Input")) {
+    if (ImGui::SmallButton("Copy Input")) {
         ImGui::SetClipboardText(input_text.c_str()); state.gui.notify("Calculation input copied to clipboard");
     }
 
@@ -1272,13 +1580,15 @@ void CalculationPanel::renderRunBar(ViewerState& state) {
 
     ImGui::SameLine();
 
-    if (ImGui::Button("Save Input...")) state.gui.openDialog(FileDialogKind::SaveInput, state);
+    if (ImGui::SmallButton("Save Input...")) state.gui.openDialog(FileDialogKind::SaveInput, state);
 
-    ImGui::SameLine();
+    ImGuiInputTextFlags flags = manual_input ? ImGuiInputTextFlags_AllowTabInput : ImGuiInputTextFlags_ReadOnly;
 
-    if (ImGui::Button("Output")) show_output = true;
+    if (state.gui.mono_font) ImGui::PushFont(state.gui.mono_font, 0.0f);
 
-    ImGui::SameLine(); renderStatus();
+    inputMultiline("##InputJson", input_text, ImVec2(-1.0f, ImGui::GetTextLineHeight() * 18.0f), flags);
+
+    if (state.gui.mono_font) ImGui::PopFont();
 }
 
 /// Renders the streamed calculation output with status, filtering, and copy controls.
@@ -1354,12 +1664,12 @@ void CalculationPanel::renderStatus() {
         case JobStatus::Idle:
             ImGui::TextDisabled("Idle"); break;
         case JobStatus::Running:
-            ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.00f, 1.0f), "Running %.0f s", elapsed); break;
+            ImGui::TextColored(kBlue, "Running %.0f s", elapsed); break;
         case JobStatus::Succeeded:
-            ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.55f, 1.0f), "Finished in %.1f s", elapsed); break;
+            ImGui::TextColored(kGreen, "Finished in %.1f s", elapsed); break;
         case JobStatus::Failed:
-            ImGui::TextColored(ImVec4(1.00f, 0.42f, 0.42f, 1.0f), "Failed with code %d after %.1f s", exit_code, elapsed); break;
+            ImGui::TextColored(kRed, "Failed with code %d after %.1f s", exit_code, elapsed); break;
         case JobStatus::Stopped:
-            ImGui::TextColored(ImVec4(1.00f, 0.75f, 0.30f, 1.0f), "Stopped after %.1f s", elapsed); break;
+            ImGui::TextColored(kAmber, "Stopped after %.1f s", elapsed); break;
     }
 }

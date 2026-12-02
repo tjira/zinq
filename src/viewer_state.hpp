@@ -296,6 +296,8 @@ struct ViewerState {
     int active_cube_field = 0;
     int cube_charge       = 0;
 
+    bool cube_generalized = false;
+
     float automatic_orbital_isovalue = 0.00f;
     float manual_orbital_isovalue    = 0.00f;
 
@@ -405,13 +407,23 @@ struct ViewerState {
 
         loaded.origin += trajectory.getCenterOffset();
 
-        cube = std::move(loaded); show_orbital = true; cube_charge = 0;
+        cube = std::move(loaded); show_orbital = true; cube_charge = 0; cube_generalized = false;
 
-        int homo_idx = (cube.total_electrons > 0) ? cube.findFieldByMo((cube.total_electrons + 1) / 2) : -1;
-
-        setActiveCubeField(homo_idx >= 0 ? homo_idx : 0);
+        selectHomoField();
 
         return true;
+    }
+
+    /// Returns the 1-based HOMO of the loaded cube from its nuclear charge, the molecular charge, and the spin orbital treatment.
+    int cubeHomo() const {
+        return homoOrbital(cube.total_electrons - cube_charge, cube_generalized);
+    }
+
+    /// Activates the HOMO field of the loaded cube, or the first field when the HOMO was not exported.
+    void selectHomoField() {
+        int homo_idx = cube.findFieldByMo(cubeHomo());
+
+        setActiveCubeField(homo_idx >= 0 ? homo_idx : 0);
     }
 
     /// Clears loaded volumetric cube data and releases orbital isosurface GPU meshes.
@@ -420,7 +432,7 @@ struct ViewerState {
 
         automatic_orbital_isovalue = 0.0f;
 
-        active_cube_field = 0; cube_charge = 0; orbital_mesh_dirty = false;
+        active_cube_field = 0; cube_charge = 0; cube_generalized = false; orbital_mesh_dirty = false;
     }
 
     /// Rebuilds positive and negative lobe isosurface meshes for the active cube field and isovalue.

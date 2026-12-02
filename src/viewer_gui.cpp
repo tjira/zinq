@@ -158,6 +158,47 @@ static ImFont* loadMonoFont(float size) {
     return nullptr;
 }
 
+/// Labels a cube field by its molecular orbital and its offset from the frontier orbitals, e.g. "MO 4 (HOMO-1)".
+static std::string cubeFieldLabel(const ViewerState& state, int k) {
+    const CubeField& field = state.cube.fields[k]; const int homo = state.cubeHomo();
+
+    if (field.mo_index <= 0 || homo <= 0) return field.label;
+
+    const int offset = field.mo_index <= homo ? field.mo_index - homo : field.mo_index - homo - 1;
+
+    std::string tag = field.mo_index <= homo ? "HOMO" : "LUMO";
+
+    if (offset != 0) tag += (offset > 0 ? "+" : "") + std::to_string(offset);
+
+    return field.label + " (" + tag + ")";
+}
+
+/// Moves every visible top-level window back inside the viewport with a small margin, shrinking resizable windows that do not fit.
+static void keepWindowsInViewport() {
+    const ImVec2 disp = ImGui::GetIO().DisplaySize; const float margin = px(8.0f);
+
+    const ImGuiWindowFlags skipped = ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_Popup;
+
+    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows) {
+        if (!window->Active || window->Hidden || (window->Flags & skipped)) continue;
+
+        const ImVec2 room(std::max(0.0f, disp.x - 2.0f * margin), std::max(0.0f, disp.y - 2.0f * margin));
+
+        const bool resizable = !(window->Flags & (ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize));
+
+        if (resizable && (window->Size.x > room.x || window->Size.y > room.y)) {
+            ImGui::SetWindowSize(window, ImVec2(std::min(window->Size.x, room.x), std::min(window->Size.y, room.y)));
+        }
+
+        const ImVec2 size = window->Size;
+
+        const float x = std::clamp(window->Pos.x, margin, std::max(margin, disp.x - margin - size.x));
+        const float y = std::clamp(window->Pos.y, margin, std::max(margin, disp.y - margin - size.y));
+
+        if (x != window->Pos.x || y != window->Pos.y) ImGui::SetWindowPos(window, ImVec2(x, y));
+    }
+}
+
 /// Releases ImGui backend and context resources.
 ViewerGui::~ViewerGui() {
     if (!initialized) return;
@@ -416,7 +457,7 @@ void ViewerGui::renderEditFrame(const ViewerState& state) {
 
 /// Dispatches generated ImGui geometry draw commands to the active OpenGL rasterizer.
 void ViewerGui::draw() {
-    ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    keepWindowsInViewport(); ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
 
 /// Renders a compact bottom-left FPS counter overlay using an exponentially smoothed frame rate.
@@ -614,6 +655,8 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
         ImGui::EndMenu();
     }
+
+    if (calc.isRunning()) calc.renderRunningChip();
 
     std::string mode = state.add_mode ? "EDIT (" + state.active_element + ")" : "SELECT";
 
@@ -942,16 +985,8 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
 
     ImGui::SameLine();
 
-    ImGui::BeginDisabled(state.cube.empty());
-
-    if (ImGui::Button("Clear Cube", ImVec2(btn_w, 0.0f))) state.clearCube();
-
-    ImGui::EndDisabled();
-
-    if (state.cube.empty()) {
-        ImGui::TextDisabled("No volumetric cube loaded");
-
-        return;
+    if (ImGui::Button("Clear Cube", ImVec2(btn_w, 0.0f))) {
+        state.clearCube(); return;
     }
 
     ImGui::Checkbox("Show Orbital", &state.show_orbital);
@@ -960,11 +995,11 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
 
     int nfields = static_cast<int>(state.cube.fields.size());
 
-    if (ImGui::BeginCombo("Active Field", state.cube.fields[state.active_cube_field].label.c_str())) {
+    if (ImGui::BeginCombo("Active Field", cubeFieldLabel(state, state.active_cube_field).c_str(), ImGuiComboFlags_HeightLarge)) {
         for (int k = 0; k < nfields; ++k) {
             bool selected = (k == state.active_cube_field);
 
-            if (ImGui::Selectable(state.cube.fields[k].label.c_str(), selected)) state.setActiveCubeField(k);
+            if (ImGui::Selectable(cubeFieldLabel(state, k).c_str(), selected)) state.setActiveCubeField(k);
 
             if (selected) ImGui::SetItemDefaultFocus();
         }
@@ -987,39 +1022,7 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
             return f.mo_index > 0;
         });
 
-        if (has_mo_ids && state.cube.total_electrons > 0) {
-            ImGui::SetNextItemWidth(px(110.0f));
-
-            if (ImGui::InputInt("Charge", &state.cube_charge)) {
-                state.cube_charge = std::clamp(state.cube_charge, -state.cube.total_electrons, state.cube.total_electrons);
-            }
-
-            int n_elec = std::max(0, state.cube.total_electrons - state.cube_charge);
-
-            int homo_mo = (n_elec > 0) ? (n_elec + 1) / 2 : 0; int lumo_mo = homo_mo + 1;
-
-            int homo_idx = (homo_mo > 0) ? state.cube.findFieldByMo(homo_mo) : -1, lumo_idx = state.cube.findFieldByMo(lumo_mo);
-
-            ImGui::SameLine();
-
-            ImGui::BeginDisabled(homo_idx < 0);
-
-            if (ImGui::Button("HOMO")) state.setActiveCubeField(homo_idx);
-
-            ImGui::EndDisabled();
-
-            ImGui::SetItemTooltip(homo_mo > 0 ? "MO %d (%d e-)" : "No occupied MO", homo_mo, n_elec);
-
-            ImGui::SameLine();
-
-            ImGui::BeginDisabled(lumo_idx < 0);
-
-            if (ImGui::Button("LUMO")) state.setActiveCubeField(lumo_idx);
-
-            ImGui::EndDisabled();
-
-            ImGui::SetItemTooltip("MO %d (%d e-)", lumo_mo, n_elec);
-        }
+        if (has_mo_ids && state.cube.total_electrons > 0) renderFrontierButtons(state);
     }
 
     bool automatic = state.auto_orbital_isovalue;
@@ -1062,6 +1065,39 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
     ImGui::ColorEdit3("Negative Lobe", &state.orbital_style.neg_color.x);
 
     if (ImGui::Button("Reset Orbital Style", ImVec2(-1.0f, 0.0f))) state.resetOrbitalStyle();
+}
+
+/// Renders the molecular charge and spin orbital controls that locate the frontier orbitals, with HOMO and LUMO shortcuts.
+void ViewerGui::renderFrontierButtons(ViewerState& state) {
+    ImGui::SetNextItemWidth(px(110.0f));
+
+    if (ImGui::InputInt("Charge", &state.cube_charge)) {
+        state.cube_charge = std::clamp(state.cube_charge, -state.cube.total_electrons, state.cube.total_electrons);
+    }
+
+    ImGui::SameLine(); ImGui::Checkbox("GHF", &state.cube_generalized);
+
+    ImGui::SetItemTooltip("Orbital indices count spin orbitals of a generalized Hartree-Fock reference.");
+
+    const int homo_mo = state.cubeHomo(), n_elec = std::max(0, state.cube.total_electrons - state.cube_charge);
+
+    const int homo_idx = homo_mo > 0 ? state.cube.findFieldByMo(homo_mo) : -1, lumo_idx = state.cube.findFieldByMo(homo_mo + 1);
+
+    ImGui::SameLine(); ImGui::BeginDisabled(homo_idx < 0);
+
+    if (ImGui::Button("HOMO")) state.setActiveCubeField(homo_idx);
+
+    ImGui::EndDisabled();
+
+    ImGui::SetItemTooltip(homo_mo > 0 ? "MO %d (%d e-)" : "No occupied MO", homo_mo, n_elec);
+
+    ImGui::SameLine(); ImGui::BeginDisabled(lumo_idx < 0);
+
+    if (ImGui::Button("LUMO")) state.setActiveCubeField(lumo_idx);
+
+    ImGui::EndDisabled();
+
+    ImGui::SetItemTooltip("MO %d (%d e-)", homo_mo + 1, n_elec);
 }
 
 /// Manages structure loading and export file browser modals.
@@ -1672,6 +1708,10 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
         if (ImGui::SmallButton("Calculate")) calc.show_settings = !calc.show_settings;
 
         shortcutHint(Action::Calculation);
+
+        if (calc.isRunning()) {
+            ImGui::SameLine(); calc.renderRunningChip();
+        }
 
         ImGui::SameLine();
 

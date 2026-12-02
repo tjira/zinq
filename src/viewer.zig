@@ -123,9 +123,6 @@ fn checkInput(gpa: Allocator, json: []const u8, writer: *std.Io.Writer) bool {
 
     defer parsed.deinit();
 
-    @import("read_write.zig").log_capture = writer;
-    defer @import("read_write.zig").log_capture = null;
-
     for (parsed.value.zinq) |target| switch (target) {
         inline else => |opt| checkInvalidInput(opt) catch |err| {
             if (writer.end == 0) writer.print("INPUT VALIDATION FAILED WITH '{s}' ERROR", .{@errorName(err)}) catch {};
@@ -137,12 +134,8 @@ fn checkInput(gpa: Allocator, json: []const u8, writer: *std.Io.Writer) bool {
     return true;
 }
 
-/// Counts the basis functions of a molecular system, capturing the logged reason of any failure into a writer.
+/// Counts the basis functions of a molecular system, writing the reason of any failure into a writer.
 fn countSystemBasis(host: *Host, xyz: []const u8, basis: []const u8, charge: i32, multiplicity: u32, writer: *std.Io.Writer) i64 {
-    @import("read_write.zig").log_capture = writer;
-
-    defer @import("read_write.zig").log_capture = null;
-
     var sys = MolecularSystem(f64).init(host.io, xyz, basis, charge, multiplicity, host.gpa) catch |err| {
         if (writer.end == 0) writer.print("SYSTEM INITIALIZATION FAILED WITH '{s}' ERROR", .{@errorName(err)}) catch {};
 
@@ -159,9 +152,19 @@ fn processHandle(id: std.process.Child.Id) u64 {
     return if (builtin.os.tag == .windows) @intFromPtr(id) else @intCast(id);
 }
 
-/// Wraps a C error buffer in a fixed writer that leaves room for the null terminator.
-fn errorWriter(err: [*c]u8, err_len: usize) std.Io.Writer {
-    return .fixed(err[0 .. err_len - 1]);
+/// Calls a check with the messages logged on this thread captured into a null-terminated C error buffer passed as its last argument.
+fn captureLog(err: [*c]u8, err_len: usize, comptime func: anytype, args: anytype) @typeInfo(@TypeOf(func)).@"fn".return_type.? {
+    var writer: std.Io.Writer = .fixed(err[0 .. err_len - 1]);
+
+    @import("read_write.zig").log_capture = &writer;
+
+    defer {
+        @import("read_write.zig").log_capture = null;
+
+        err[writer.end] = 0;
+    }
+
+    return @call(.auto, func, args ++ .{&writer});
 }
 
 /// C callback exposing the names of the basis sets embedded in the executable.
@@ -181,13 +184,7 @@ fn basisName(ctx: ?*anyopaque, index: usize, name: [*c][*c]const u8, len: [*c]us
 fn countBasis(ctx: ?*anyopaque, xyz: [*c]const u8, basis: [*c]const u8, charge: i32, multiplicity: u32, err: [*c]u8, err_len: usize) callconv(.c) i64 {
     const host: *Host = @ptrCast(@alignCast(ctx.?));
 
-    var writer = errorWriter(err, err_len);
-
-    const nbf = countSystemBasis(host, std.mem.span(xyz), std.mem.span(basis), charge, multiplicity, &writer);
-
-    err[writer.end] = 0;
-
-    return nbf;
+    return captureLog(err, err_len, countSystemBasis, .{ host, std.mem.span(xyz), std.mem.span(basis), charge, multiplicity });
 }
 
 /// C callback forcibly terminating a running calculation process by its handle.
@@ -196,9 +193,7 @@ fn kill(ctx: ?*anyopaque, process: u64) callconv(.c) void {
 
     if (builtin.os.tag == .windows) {
         _ = TerminateProcess(@ptrFromInt(process), 1);
-    }
-
-    if (builtin.os.tag != .windows) {
+    } else {
         std.posix.kill(@intCast(process), .KILL) catch {};
     }
 }
@@ -224,13 +219,7 @@ fn run(ctx: ?*anyopaque, cwd: [*c]const u8, input: [*c]const u8, sink: [*c]const
 fn validate(ctx: ?*anyopaque, json: [*c]const u8, err: [*c]u8, err_len: usize) callconv(.c) bool {
     const host: *Host = @ptrCast(@alignCast(ctx.?));
 
-    var writer = errorWriter(err, err_len);
-
-    const valid = checkInput(host.gpa, std.mem.span(json), &writer);
-
-    err[writer.end] = 0;
-
-    return valid;
+    return captureLog(err, err_len, checkInput, .{ host.gpa, std.mem.span(json) });
 }
 
 /// Terminates a Windows process by its handle with the given exit code.

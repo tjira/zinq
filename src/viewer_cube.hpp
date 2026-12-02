@@ -7,6 +7,11 @@
 #include <string>
 #include <vector>
 
+/// Returns the 1-based highest occupied orbital of an aufbau filling, counting spin orbitals for generalized (GHF) references.
+inline int homoOrbital(int nel, bool generalized) {
+    return nel <= 0 ? 0 : (generalized ? nel : (nel + 1) / 2);
+}
+
 /// Stores the useful amplitude interval and automatic contour level for a sampled cube field.
 struct CubeIsovalueRange {
     float minimum = 0.0f;
