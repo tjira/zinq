@@ -95,6 +95,10 @@ pub const std_options: std.Options = .{ .logFn = read_write.logMessage };
 pub fn main(init: std.process.Init) !void {
     cblas.openblas_set_num_threads(1);
 
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+
+    if (try viewer.openDetachedWindow(init.io, args, init.gpa)) return;
+
     var timer = std.Io.Timestamp.now(init.io, .real);
 
     const v = builtin.zig_version;
@@ -104,8 +108,6 @@ pub fn main(init: std.process.Init) !void {
     try printf(init.io, "OPENBLAS: {s}, ", .{config.openblas_version});
 
     try printf(init.io, "LIBINT: {s}, LIBXC: {s}\n", .{ config.libint_version, config.libxc_version });
-
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
 
     var parsobj = try parser.Parser.init(args, init.arena.allocator());
 

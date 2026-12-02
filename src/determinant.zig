@@ -309,7 +309,9 @@ pub fn keepSpinProjection(dets: *std.ArrayList([]const usize), multiplicity: u32
         for (det) |k| n_alpha += @intFromBool(k % 2 == 0);
 
         if (2 * n_alpha == det.len + multiplicity - 1) {
-            dets.items[kept] = det; kept += 1;
+            dets.items[kept] = det;
+
+            kept += 1;
         }
 
         if (2 * n_alpha != det.len + multiplicity - 1) {

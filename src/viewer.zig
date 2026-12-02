@@ -104,6 +104,25 @@ pub fn openWindow(io: std.Io, filename: ?[]const u8, gpa: Allocator) !bool {
     return false;
 }
 
+/// Opens the viewer without a console window on Windows when launched by double-click with no parent console.
+pub fn openDetachedWindow(io: std.Io, args: []const []const u8, gpa: Allocator) !bool {
+    if (builtin.os.tag != .windows or !config.has_graphics or !isStandaloneConsole()) return false;
+
+    const path: ?[]const u8 = if (args.len <= 1) null else if (args.len == 2 and isViewerFile(args[1])) args[1] else return false;
+
+    _ = FreeConsole();
+
+    const opened = openWindow(io, path, gpa) catch |err| {
+        showViewerError();
+
+        return err;
+    };
+
+    if (!opened) showViewerError();
+
+    return true;
+}
+
 /// Parses a zinq JSON input into the executable options and checks the physical consistency of every target.
 fn checkInput(gpa: Allocator, json: []const u8, writer: *std.Io.Writer) bool {
     var scanner = std.json.Scanner.initCompleteInput(gpa, json);
@@ -222,5 +241,54 @@ fn validate(ctx: ?*anyopaque, json: [*c]const u8, err: [*c]u8, err_len: usize) c
     return captureLog(err, err_len, checkInput, .{ host.gpa, std.mem.span(json) });
 }
 
+/// Returns true when running on Windows inside a dedicated console window with no parent process and unredirected streams.
+fn isStandaloneConsole() bool {
+    if (builtin.os.tag != .windows) return false;
+
+    if (GetConsoleWindow() == null) return false;
+
+    var pids: [2]u32 = undefined;
+
+    if (GetConsoleProcessList(&pids, pids.len) != 1) return false;
+
+    var mode: u32 = 0;
+
+    for ([_]i32{ -10, -11, -12 }) |id| {
+        const handle = GetStdHandle(@bitCast(id)) orelse return false;
+
+        if (GetConsoleMode(handle, &mode) == 0) return false;
+    }
+
+    return true;
+}
+
+/// Returns true if the path has a molecular coordinate or volumetric cube extension supported by the viewer.
+fn isViewerFile(path: []const u8) bool {
+    return std.ascii.endsWithIgnoreCase(path, ".xyz") or std.ascii.endsWithIgnoreCase(path, ".cube");
+}
+
+/// Displays a native Windows error dialog when the detached viewer fails to open.
+fn showViewerError() void {
+    _ = MessageBoxA(null, "The molecular viewer failed to open.", "Zinq Viewer", 0x10);
+}
+
+/// Detaches the calling process from its Windows console window.
+extern "kernel32" fn FreeConsole() callconv(.winapi) c_int;
+
+/// Retrieves the current input or output mode of a Windows console handle, returning zero for non-console handles.
+extern "kernel32" fn GetConsoleMode(handle: ?*anyopaque, mode: *u32) callconv(.winapi) c_int;
+
+/// Retrieves the count and identifiers of processes attached to the current Windows console.
+extern "kernel32" fn GetConsoleProcessList(list: [*]u32, count: u32) callconv(.winapi) u32;
+
+/// Retrieves the window handle used by the Windows console associated with the calling process.
+extern "kernel32" fn GetConsoleWindow() callconv(.winapi) ?*anyopaque;
+
+/// Retrieves a handle to the specified Windows standard input, output, or error device.
+extern "kernel32" fn GetStdHandle(std_handle: u32) callconv(.winapi) ?*anyopaque;
+
 /// Terminates a Windows process by its handle with the given exit code.
 extern "kernel32" fn TerminateProcess(process: ?*anyopaque, code: u32) callconv(.winapi) c_int;
+
+/// Displays a modal Windows message box with the specified text, caption, and icon flags.
+extern "user32" fn MessageBoxA(hwnd: ?*anyopaque, text: [*:0]const u8, caption: [*:0]const u8, kind: u32) callconv(.winapi) c_int;
