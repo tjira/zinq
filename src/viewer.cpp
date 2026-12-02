@@ -84,7 +84,7 @@ uniform float     u_bond_blend;
 uniform float      u_fog_start;
 uniform float        u_fog_end;
 uniform float   u_fog_strength;
-uniform vec3        u_bg_color;
+uniform vec3       u_fog_color;
 uniform float          u_alpha;
 
 out vec4 o_color;
@@ -141,7 +141,7 @@ void main() {
     if (u_fog_strength > 0.0) {
         float fog_t = clamp((v_view_depth - u_fog_start) / max(u_fog_end - u_fog_start, 1e-4), 0.0, 1.0) * u_fog_strength;
 
-        color = mix(color, toLinear(u_bg_color), fog_t);
+        color = mix(color, toLinear(u_fog_color), fog_t);
     }
 
     o_color = vec4(toSrgb(color), u_alpha);
@@ -312,7 +312,7 @@ static bool exceedsDragThreshold(float dx, float dy) {
     return dx * dx + dy * dy >= threshold * threshold;
 }
 
-/// Applies a completed left click: double-click focusing, Shift multi-selection, atom placement in edit mode, or single selection.
+/// Applies a completed left click: double-click focusing, Shift multi-selection, deselection or atom placement in edit mode, or selection.
 static void handleViewportClick(ViewerState* state, float x, float y, int mods) {
     int picked = state->pickAtom(x, y); bool shift = (mods & GLFW_MOD_SHIFT) != 0; const ImGuiIO& io = ImGui::GetIO();
 
@@ -322,7 +322,7 @@ static void handleViewportClick(ViewerState* state, float x, float y, int mods) 
 
     bool repeat = glfwGetTime() - state->mouse.last_click_time < io.MouseDoubleClickTime && near;
 
-    bool double_click = repeat && !shift && (!state->add_mode || state->isAtomSelected(picked));
+    bool double_click = repeat && !shift && !state->isPlacing();
 
     state->mouse.last_click_time = double_click ? -1.0 : glfwGetTime(); state->mouse.last_click_x = x; state->mouse.last_click_y = y;
 
@@ -338,8 +338,12 @@ static void handleViewportClick(ViewerState* state, float x, float y, int mods) 
         if (picked >= 0) state->toggleAtomSelection(picked);
     }
 
-    else if (state->add_mode) {
-        if (!state->isAtomSelected(picked)) state->addAtomAtCursor(x, y);
+    else if (state->isPlacing()) {
+        if (picked < 0 && !state->selected_atoms.empty()) state->clearSelection();
+
+        else {
+            state->addAtomAtCursor(x, y);
+        }
     }
 
     else if (picked >= 0) {
@@ -387,6 +391,8 @@ static void mouseButtonCallback(GLFWwindow* window, int button, int action, int 
             if (boxing && moved) {
                 state->boxSelect(state->mouse.press_x, state->mouse.press_y, fx, fy, (mods & GLFW_MOD_SHIFT) != 0);
             }
+
+            if (did_move_atoms) state->endAtomDrag();
 
             bool gui_free = !state->gui.isVisible(state) || !state->gui.wantsCaptureMouse();
 
@@ -515,7 +521,7 @@ static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     }
 }
 
-/// Handles mouse wheel scroll events for cursor-anchored zoom, or Ctrl+Wheel internal-coordinate editing in edit mode.
+/// Handles mouse wheel scroll events for cursor-anchored zoom, depth while dragging atoms, or Ctrl+Wheel internal-coordinate editing.
 static void scrollCallback(GLFWwindow* window, double, double dy) {
     auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window));
 
@@ -524,6 +530,10 @@ static void scrollCallback(GLFWwindow* window, double, double dy) {
     float delta = static_cast<float>(dy);
 
     bool ctrl = glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+
+    if (state->mouse.dragging_atoms) {
+        state->moveDragDepth(delta); return;
+    }
 
     if (state->add_mode && ctrl) {
         state->adjustSelectedInternalCoord(delta); return;
@@ -694,7 +704,7 @@ static void setUniforms(const Shader& shader, const ViewerState& state, int view
     shader.set("u_fog_start",    fog_start                  );
     shader.set("u_fog_end",      fog_end                    );
     shader.set("u_fog_strength", state.lighting.depth_cueing);
-    shader.set("u_bg_color",     state.background.color     );
+    shader.set("u_fog_color",    state.fogColor()           );
     shader.set("u_alpha",        1.0f                       );
 }
 

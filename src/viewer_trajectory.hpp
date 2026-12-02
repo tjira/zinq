@@ -56,8 +56,16 @@ public:
         mat4 model; vec3 color_a; vec3 color_b;
     };
 
+    /// Bonded neighbor lists and summed perceived bond orders of every atom, used to complete valences while building.
+    struct Valence {
+        std::vector<std::vector<int>> neighbors; std::vector<int> order_sum;
+    };
+
     /// Constructs a default empty molecular geometry structure.
     Geometry() = default;
+
+    /// Returns the unscaled rendered sphere radius of an atom of the given element.
+    static float elementRadius(const std::string& symbol);
 
     /// Parses natoms XYZ atom lines from a stream, returning an empty geometry if any line is missing or malformed.
     static Geometry load(std::istream& is, int natoms);
@@ -101,6 +109,18 @@ public:
     /// Returns atom indices reachable from seeds in the covalent bond graph without traversing blocked atoms.
     std::vector<int> getConnectedSubtree(const std::vector<int>& seeds, const std::vector<int>& blocked, float tolerance) const;
 
+    /// Perceives the covalent neighbors and bond orders of every atom from interatomic distances and coordination geometry.
+    Valence perceiveValence(float tolerance) const;
+
+    /// Replaces the element of an atom, updating its color and radii from the periodic table.
+    void setElement(int index, const std::string& symbol);
+
+    /// Fixes the current bond list so that rebinding during a drag only moves the cylinders without changing the topology.
+    void freezeBonds(const BondSettings& settings);
+
+    /// Releases a frozen bond list so that the next rebind perceives the topology from the interatomic distances again.
+    void thawBonds() { frozen_bonds.clear(); bonds_frozen = false; }
+
     /// Sets descriptive comment metadata for the geometry frame.
     void setComment(const std::string& c) { comment = c; }
 
@@ -117,10 +137,17 @@ public:
     void render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params) const;
 
 private:
+    /// Atom pair and bond order of a covalent bond kept fixed while atoms are dragged.
+    struct FrozenBond {
+        size_t i; size_t j; int order;
+    };
+
     std::string comment;
 
     std::vector<Atom> atoms;
     std::vector<Bond> bonds;
+
+    std::vector<FrozenBond> frozen_bonds; bool bonds_frozen = false;
 
     std::vector<Atom> initial_atoms;
 

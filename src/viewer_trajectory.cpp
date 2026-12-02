@@ -362,7 +362,7 @@ Geometry Geometry::load(std::istream& is, int natoms) {
 
 /// Replaces the atom collection in the geometry and marks cached GPU instance buffers dirty.
 void Geometry::setAtoms(std::vector<Atom> new_atoms) {
-    atoms = std::move(new_atoms);
+    atoms = std::move(new_atoms); thawBonds();
 
     markDirty();
 }
@@ -408,9 +408,25 @@ int Geometry::addAtom(const std::string& symbol, const vec3& position) {
 
     atoms.push_back({ position, info.color, kAtomSizeFactor * info.radius, info.covalent, symbol });
 
-    markDirty();
+    thawBonds(); markDirty();
 
     return static_cast<int>(atoms.size()) - 1;
+}
+
+/// Returns the unscaled rendered sphere radius of an atom of the given element.
+float Geometry::elementRadius(const std::string& symbol) {
+    return kAtomSizeFactor * get_atom_info(symbol).radius;
+}
+
+/// Replaces the element of an atom, updating its color and radii from the periodic table.
+void Geometry::setElement(int index, const std::string& symbol) {
+    if (index < 0 || index >= static_cast<int>(atoms.size())) return;
+
+    const AtomInfo& info = get_atom_info(symbol);
+
+    atoms[index] = { atoms[index].position, info.color, kAtomSizeFactor * info.radius, info.covalent, symbol };
+
+    markDirty();
 }
 
 /// Removes the atoms at the specified indices from the geometry.
@@ -437,7 +453,7 @@ void Geometry::removeAtoms(const std::vector<int>& indices) {
         if (!remove_mask[i]) kept.push_back(std::move(atoms[i]));
     }
 
-    atoms = std::move(kept);
+    atoms = std::move(kept); thawBonds();
 
     markDirty();
 }
@@ -449,7 +465,7 @@ void Geometry::saveInitialPositions() {
 
 /// Restores atom positions to their recorded baseline coordinates.
 void Geometry::resetPositions() {
-    atoms = initial_atoms;
+    atoms = initial_atoms; thawBonds();
 
     markDirty();
 }
@@ -530,6 +546,35 @@ std::vector<int> Geometry::getConnectedSubtree(const std::vector<int>& seeds, co
     return result;
 }
 
+/// Perceives the covalent neighbors and bond orders of every atom from interatomic distances and coordination geometry.
+Geometry::Valence Geometry::perceiveValence(float tolerance) const {
+    Valence valence{ std::vector<std::vector<int>>(atoms.size()), std::vector<int>(atoms.size(), 0) };
+
+    std::vector<CovalentBond> raw_bonds = computeRawCovalentBonds(atoms, tolerance);
+
+    if (!raw_bonds.empty()) perceiveBondOrders(atoms, raw_bonds);
+
+    for (const CovalentBond& bond : raw_bonds) {
+        valence.neighbors[bond.i].push_back(static_cast<int>(bond.j)); valence.order_sum[bond.i] += bond.order;
+        valence.neighbors[bond.j].push_back(static_cast<int>(bond.i)); valence.order_sum[bond.j] += bond.order;
+    }
+
+    return valence;
+}
+
+/// Fixes the current bond list so that rebinding during a drag only moves the cylinders without changing the topology.
+void Geometry::freezeBonds(const BondSettings& settings) {
+    std::vector<CovalentBond> raw_bonds = computeRawCovalentBonds(atoms, settings.tolerance);
+
+    if (settings.style == BondStyle::Multiple && !raw_bonds.empty()) perceiveBondOrders(atoms, raw_bonds);
+
+    frozen_bonds.clear();
+
+    for (const CovalentBond& bond : raw_bonds) frozen_bonds.push_back({ bond.i, bond.j, bond.order });
+
+    bonds_frozen = true;
+}
+
 /// Computes covalent bond connectivity models based on pairwise covalent radii, tolerance, and active bond style.
 void Geometry::rebind(const BondSettings& settings) {
     const float tolerance = settings.tolerance, bond_size = settings.radius; const BondStyle bond_style = settings.style;
@@ -540,9 +585,17 @@ void Geometry::rebind(const BondSettings& settings) {
 
     if (atoms.size() < 2) return;
 
-    std::vector<CovalentBond> raw_bonds = computeRawCovalentBonds(atoms, tolerance);
+    std::vector<CovalentBond> raw_bonds;
 
-    if (bond_style == BondStyle::Multiple && !raw_bonds.empty()) perceiveBondOrders(atoms, raw_bonds);
+    for (const FrozenBond& frozen : frozen_bonds) {
+        const vec3 vec = atoms[frozen.j].position - atoms[frozen.i].position; const float dist = length(vec);
+
+        if (dist > 1e-6f) raw_bonds.push_back({ frozen.i, frozen.j, dist, vec, frozen.order });
+    }
+
+    if (!bonds_frozen) raw_bonds = computeRawCovalentBonds(atoms, tolerance);
+
+    if (!bonds_frozen && bond_style == BondStyle::Multiple && !raw_bonds.empty()) perceiveBondOrders(atoms, raw_bonds);
 
     constexpr int kDashes = 7; constexpr float kDuty = 0.55f;
 

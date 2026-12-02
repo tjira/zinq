@@ -39,9 +39,20 @@ static void deleteSelection(ViewerState& s) {
     }
 }
 
-/// Unwinds the innermost interaction layer: file dialog, help windows, element prefix, edit mode, and finally the selection.
+/// Saturates open valences with hydrogens in edit mode, or explains through a toast that building requires edit mode.
+static void addHydrogens(ViewerState& s) {
+    if (s.add_mode) s.addHydrogens();
+
+    else {
+        s.gui.notify(std::string("Press ") + shortcutLabel(Action::ToggleEdit) + " to enter Edit mode before adding hydrogens");
+    }
+}
+
+/// Unwinds the innermost interaction layer: atom drag, dialog, help windows, element prefix, selection, element, and finally edit mode.
 static void escape(ViewerState& s) {
-    if (s.gui.isAnyDialogOpen()) s.gui.closeDialog();
+    if (s.mouse.dragging_atoms) s.cancelAtomDrag();
+
+    else if (s.gui.isAnyDialogOpen()) s.gui.closeDialog();
 
     else if (s.gui.show_ptable || s.gui.show_help) {
         s.gui.show_ptable = false; s.gui.show_help = false;
@@ -49,10 +60,12 @@ static void escape(ViewerState& s) {
 
     else if (s.element_prefix != 0) s.element_prefix = 0;
 
-    else if (s.add_mode) s.add_mode = false;
+    else if (!s.selected_atoms.empty()) s.clearSelection();
+
+    else if (s.isPlacing()) s.active_element.clear();
 
     else {
-        s.clearSelection();
+        s.add_mode = false;
     }
 }
 
@@ -129,12 +142,13 @@ const std::vector<ShortcutSpec>& shortcuts() {
         { A::ZoomIn,           camera,  V, true,  {{GLFW_KEY_EQUAL, H}, {GLFW_KEY_KP_ADD}},                    "Zoom in", "+ / Num +" },
         { A::ZoomOut,          camera,  V, true,  {{GLFW_KEY_MINUS}, {GLFW_KEY_KP_SUBTRACT}},                              "Zoom out" },
 
-        { A::ToggleEdit,       editing, V, false, {{GLFW_KEY_E}},                                                     "Toggle Edit mode" },
-        { A::SelectAll,        editing, M, false, {{GLFW_KEY_A, C}},                                                  "Select all atoms" },
-        { A::DeleteSelection,  editing, V, false, {{GLFW_KEY_DELETE}, {GLFW_KEY_BACKSPACE}},              "Delete selected atoms (Edit)" },
-        { A::Undo,             editing, M, true,  {{GLFW_KEY_Z, C}},                                                "Undo geometry edit" },
-        { A::Redo,             editing, M, true,  {{GLFW_KEY_Y, C}, {GLFW_KEY_Z, C | H}},                           "Redo geometry edit" },
-        { A::Escape,           editing, G, false, {{GLFW_KEY_ESCAPE}},                        "Close panel, leave Edit, clear selection" },
+        { A::ToggleEdit,       editing, V, false, {{GLFW_KEY_E}},                                                                       "Toggle Edit mode" },
+        { A::SelectAll,        editing, M, false, {{GLFW_KEY_A, C}},                                                                    "Select all atoms" },
+        { A::DeleteSelection,  editing, V, false, {{GLFW_KEY_DELETE}, {GLFW_KEY_BACKSPACE}},                                "Delete selected atoms (Edit)" },
+        { A::AddHydrogens,     editing, M, false, {{GLFW_KEY_H, C}},                                      "Add hydrogens to selection or all atoms (Edit)" },
+        { A::Undo,             editing, M, true,  {{GLFW_KEY_Z, C}},                                                                  "Undo geometry edit" },
+        { A::Redo,             editing, M, true,  {{GLFW_KEY_Y, C}, {GLFW_KEY_Z, C | H}},                                             "Redo geometry edit" },
+        { A::Escape,           editing, G, false, {{GLFW_KEY_ESCAPE}},                       "Cancel drag, close panel, deselect, drop element, exit Edit" },
 
         { A::NextStyle,        display, V, false, {{GLFW_KEY_TAB}},                          "Next view style" },
         { A::PreviousStyle,    display, V, false, {{GLFW_KEY_TAB, H}},                   "Previous view style" },
@@ -231,6 +245,7 @@ static void runShortcut(Action action, ViewerState& s, bool r) {
         case Action::ToggleEdit:        s.add_mode = !s.add_mode; return;
         case Action::SelectAll:         s.selectAllAtoms();       return;
         case Action::DeleteSelection:   deleteSelection(s);       return;
+        case Action::AddHydrogens:      addHydrogens(s);          return;
         case Action::Undo:              s.undo();                 return;
         case Action::Redo:              s.redo();                 return;
         case Action::Escape:            escape(s);                return;

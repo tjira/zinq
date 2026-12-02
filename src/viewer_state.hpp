@@ -1,5 +1,6 @@
 #pragma once
 
+#include "viewer_build.hpp"
 #include "viewer_cube.hpp"
 #include "viewer_gui.hpp"
 #include "viewer_isosurface.hpp"
@@ -223,10 +224,14 @@ struct LightingSettings {
     vec3 offset = vec3(0.45f, 0.75f, 0.15f);
 };
 
-/// Viewport clear color, selection outline color, and PNG export transparency and supersampling factor.
+/// Viewport clear color, depth-cueing fog color, selection outline color, and PNG export transparency and supersampling factor.
 struct BackgroundSettings {
     vec3 color   = vec3(0.075f, 0.085f, 0.110f);
+    vec3 fog     = vec3(0.700f, 0.720f, 0.760f);
+
     vec3 outline = vec3(1.0f);
+
+    bool fog_matches = true;
 
     bool  transparent      = true;
     float screenshot_scale = 2.0f;
@@ -238,6 +243,11 @@ struct OrbitalStyle {
 
     vec3 pos_color = vec3(0.23f, 0.53f, 1.00f);
     vec3 neg_color = vec3(1.00f, 0.30f, 0.43f);
+};
+
+/// Position of the atom a click would place in edit mode, the atom it bonds to, and the existing atom it crowds, if any.
+struct PlacementPreview {
+    bool valid = false; int clash = -1; int base = -1; vec3 position = vec3(0.0f);
 };
 
 /// Maintains dynamic state for camera projection, molecular trajectory playback, and GUI overlay.
@@ -319,7 +329,7 @@ struct ViewerState {
     bool add_mode       = false;
     bool move_connected =  true;
 
-    std::string active_element = "C";
+    std::string active_element;
 
     std::vector<std::string> recent_elements = { "C", "H", "N", "O" };
 
@@ -359,6 +369,13 @@ struct ViewerState {
         float fixed = getFixedAtomRadius();
 
         return fixed > 0.0f ? fixed : atom.radius * getEffectiveAtomScale();
+    }
+
+    /// Evaluates the rendered radius of an atom of the given element under the active display style.
+    float elementRenderRadius(const std::string& symbol) const {
+        const float fixed = getFixedAtomRadius();
+
+        return fixed > 0.0f ? fixed : Geometry::elementRadius(symbol) * getEffectiveAtomScale();
     }
 
     /// Constructs consolidated geometry and bond rendering parameters from current viewer state.
@@ -523,13 +540,20 @@ struct ViewerState {
         glfwSetWindowTitle(window, title.c_str());
     }
 
-    /// Toggles the viewport background color between white and dark slate presets and adjusts outline color.
+    /// Toggles between the dark slate preset, fogging toward the background, and the off-white preset, fogging toward a mid gray.
     void toggleBackground() {
-        bool was_dark = (background.color.x + background.color.y + background.color.z) < 1.5f;
+        const bool was_dark = (background.color.x + background.color.y + background.color.z) < 1.5f; const BackgroundSettings dark;
 
-        background.color = was_dark ? vec3(1.0f) : BackgroundSettings{}.color;
+        background.color   = was_dark ? vec3(0.94f, 0.95f, 0.97f) :   dark.color;
+        background.fog     = was_dark ? vec3(0.70f, 0.72f, 0.76f) :     dark.fog;
+        background.outline = was_dark ? vec3(0.10f)               : dark.outline;
 
-        background.outline = was_dark ? vec3(0.1f) : BackgroundSettings{}.outline;
+        background.fog_matches = !was_dark; lighting.depth_cueing = was_dark ? 0.25f : LightingSettings{}.depth_cueing;
+    }
+
+    /// Returns the color that distant geometry fades toward, the background itself unless a separate fog color is set.
+    vec3 fogColor() const {
+        return background.fog_matches ? background.color : background.fog;
     }
 
     /// Projects a 3D Cartesian position to 2D screen viewport coordinates.
@@ -626,9 +650,9 @@ struct ViewerState {
         geom->rebind(bonds);
     }
 
-    /// Records undo history and resolves the dragged atom group (selection, or its whole bonded fragment) once a drag starts.
+    /// Records undo history, resolves the dragged atom group (selection, or its whole fragment), and freezes the bond topology.
     void beginAtomDrag() {
-        const Geometry* geom = trajectory.currentGeometry();
+        Geometry* geom = trajectory.currentGeometry();
 
         if (!geom) return;
 
@@ -637,6 +661,45 @@ struct ViewerState {
         if (!isAtomSelected(mouse.drag_pick)) selected_atoms = { mouse.drag_pick };
 
         mouse.drag_group = mouse.drag_fragment ? geom->getConnectedSubtree(selected_atoms, {}, bonds.tolerance) : selected_atoms;
+
+        geom->freezeBonds(bonds);
+    }
+
+    /// Finishes an atom drag by perceiving the covalent topology of the final positions again.
+    void endAtomDrag() {
+        if (Geometry* geom = trajectory.currentGeometry()) {
+            geom->thawBonds(); geom->rebind(bonds);
+        }
+    }
+
+    /// Aborts an atom drag, restoring the positions recorded when it started without leaving a redo entry.
+    void cancelAtomDrag() {
+        const bool moved = mouse.drag_moved;
+
+        mouse.dragging_atoms = false; mouse.drag_moved = false; mouse.press_valid = false;
+
+        if (Geometry* geom = trajectory.currentGeometry()) geom->thawBonds();
+
+        if (!moved || undo_stack.empty()) return;
+
+        HistorySnapshot snap = std::move(undo_stack.back());
+
+        undo_stack.pop_back(); applySnapshot(snap);
+    }
+
+    /// Pushes the dragged atoms away from (positive steps) or toward the camera, keeping the drag plane attached to them.
+    void moveDragDepth(float steps) {
+        if (!mouse.drag_moved) {
+            mouse.drag_moved = true; beginAtomDrag();
+        }
+
+        const vec3 offset = camera.getForward() * (0.1f * steps);
+
+        moveAtomGroup(mouse.drag_group, offset);
+
+        mouse.drag_plane_point += offset;
+
+        castRay(mouse.last_x, mouse.last_y).intersectPlane(mouse.drag_plane_point, mouse.drag_plane_normal, mouse.drag_last_hit);
     }
 
     /// Sets the element used for atom placement and moves it to the front of the recently used element list.
@@ -650,7 +713,7 @@ struct ViewerState {
         if (recent_elements.size() > 6) recent_elements.resize(6);
     }
 
-    /// Interprets a typed letter as an element symbol (Shift starts a two-letter symbol), returning whether the key was consumed.
+    /// Interprets a typed letter as an element symbol (Shift starts a two-letter one) that also replaces the selected atoms' element.
     bool typeElementKey(char letter, bool shift) {
         char upper = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
         char lower = static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
@@ -668,6 +731,8 @@ struct ViewerState {
         if (get_atom_info(symbol).z <= 0) return had_prefix;
 
         setActiveElement(symbol);
+
+        if (!selected_atoms.empty()) replaceSelectedElements(symbol);
 
         return true;
     }
@@ -896,58 +961,128 @@ struct ViewerState {
         redo_stack.clear();
     }
 
-    /// Adds an atom of active_element at the cursor, bonding to clicked atoms or placing on the depth plane.
+    /// Places an atom of the active element where the placement preview under the cursor predicts, leaving the selection unchanged.
     void addAtomAtCursor(float mouse_x, float mouse_y) {
-        Ray ray = castRay(mouse_x, mouse_y);
+        const PlacementPreview preview = previewPlacement(mouse_x, mouse_y);
 
-        float hit_t = 0.0f;
-
-        int base_idx = pickAtom(mouse_x, mouse_y, &hit_t);
-
-        const Geometry* cur_geom = trajectory.currentGeometry();
-
-        vec3 new_pos;
-
-        if (cur_geom && base_idx >= 0 && base_idx < static_cast<int>(cur_geom->getAtoms().size())) {
-            const auto& base = cur_geom->getAtoms()[base_idx];
-
-            const AtomInfo& new_info = get_atom_info(active_element);
-
-            float bond_len = 0.01f * (base.covalent + new_info.covalent);
-
-            vec3 raw_dir = (ray.origin + ray.direction * hit_t) - base.position;
-
-            vec3 dir = (length(raw_dir) > 1e-4f) ? normalize(raw_dir) : -camera.getForward();
-
-            new_pos = base.position + dir * bond_len;
-        }
-
-        else {
-            vec3 plane_point = camera.target;
-
-            if (cur_geom && !selected_atoms.empty()) {
-                int last_idx = selected_atoms.back();
-
-                if (last_idx >= 0 && last_idx < static_cast<int>(cur_geom->getAtoms().size())) {
-                    plane_point = cur_geom->getAtoms()[last_idx].position;
-                }
-            }
-
-            if (!ray.intersectPlane(plane_point, camera.getForward(), new_pos)) return;
-        }
+        if (!preview.valid) return;
 
         pushUndoState();
 
         Geometry* geom = trajectory.ensureCurrentGeometry();
 
-        int new_idx = geom->addAtom(active_element, new_pos);
+        geom->addAtom(active_element, preview.position); geom->rebind(bonds);
+    }
+
+    /// Predicts where a click places an atom: bonded to an unselected atom along a VSEPR direction, or free on the target depth plane.
+    PlacementPreview previewPlacement(float mouse_x, float mouse_y) const {
+        PlacementPreview preview; const Geometry* geom = trajectory.currentGeometry();
+
+        const int base = pickAtom(mouse_x, mouse_y); const Ray ray = castRay(mouse_x, mouse_y);
+
+        if (active_element.empty() || (base >= 0 && isAtomSelected(base))) return preview;
+
+        if (base >= 0) preview.position = bondedPosition(*geom, base, mouse_x, mouse_y);
+
+        else if (!selected_atoms.empty() || !ray.intersectPlane(camera.target, camera.getForward(), preview.position)) return preview;
+
+        preview.valid = true; preview.base = base; preview.clash = geom ? crowdedAtom(*geom, preview.position, base) : -1;
+
+        return preview;
+    }
+
+    /// Returns the position of a new atom of the active element at the covalent bond length along the VSEPR direction nearest the cursor.
+    vec3 bondedPosition(const Geometry& geom, int base, float mouse_x, float mouse_y) const {
+        const Geometry::Atom& atom = geom.getAtoms()[base]; vec3 cursor; const Ray ray = castRay(mouse_x, mouse_y);
+
+        vec3 hint = ray.intersectPlane(atom.position, camera.getForward(), cursor) ? cursor - atom.position : vec3(0.0f);
+
+        hint = length(hint) > 1e-4f ? normalize(hint) : camera.getRight();
+
+        const float bond_length = 0.01f * (atom.covalent + get_atom_info(active_element).covalent);
+
+        return atom.position + newBondDirection(geom, base, hint) * bond_length;
+    }
+
+    /// Returns the unit direction of a new bond on an atom from its perceived neighbors, valence, and a hint direction.
+    vec3 newBondDirection(const Geometry& geom, int base, const vec3& hint) const {
+        const auto& atoms = geom.getAtoms(); const Geometry::Valence valence = geom.perceiveValence(bonds.tolerance);
+
+        std::vector<vec3> bonded; vec3 plane_ref(0.0f);
+
+        for (int j : valence.neighbors[base]) {
+            bonded.push_back(normalize(atoms[j].position - atoms[base].position));
+
+            for (int k : valence.neighbors[j]) if (k != base && length(plane_ref) == 0.0f) plane_ref = atoms[k].position - atoms[j].position;
+        }
+
+        const int domains = electronDomains(atoms[base].symbol, static_cast<int>(bonded.size()), valence.order_sum[base]);
+
+        return bondDirection(bonded, domains, hint, plane_ref);
+    }
+
+    /// Returns the first atom other than the bonding partner closer than 65 % of the covalent contact distance, or -1 if none.
+    int crowdedAtom(const Geometry& geom, const vec3& position, int partner) const {
+        const float covalent = get_atom_info(active_element).covalent; const auto& atoms = geom.getAtoms();
+
+        for (int i = 0; i < static_cast<int>(atoms.size()); ++i) {
+            if (i != partner && length(atoms[i].position - position) < 0.0065f * (atoms[i].covalent + covalent)) return i;
+        }
+
+        return -1;
+    }
+
+    /// Checks whether edit mode places atoms on click, which requires a chosen element.
+    bool isPlacing() const {
+        return add_mode && !active_element.empty();
+    }
+
+    /// Changes the element of every selected atom in one undo step and perceives the covalent bonds of the new elements.
+    void replaceSelectedElements(const std::string& symbol) {
+        Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom || selected_atoms.empty()) return;
+
+        pushUndoState();
+
+        for (int idx : selected_atoms) geom->setElement(idx, symbol);
 
         geom->rebind(bonds);
 
-        selected_atoms = { new_idx };
+        gui.notify("Changed " + std::to_string(selected_atoms.size()) + " atom(s) to " + symbol + ", undo to revert");
+    }
 
-        mouse.dragging_atoms = false;
-        mouse.drag_moved     = false;
+    /// Saturates the open valences of the selected heavy atoms, or of every atom without a selection, with hydrogens along VSEPR directions.
+    void addHydrogens() {
+        Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom) return;
+
+        std::vector<int> targets = selected_atoms; const int natoms = static_cast<int>(geom->getAtoms().size());
+
+        if (targets.empty()) for (int i = 0; i < natoms; ++i) targets.push_back(i);
+
+        const vec3 hint = normalize(camera.getRight() + camera.getUp() * 0.5f); const float covalent = get_atom_info("H").covalent;
+
+        const Geometry::Valence valence = geom->perceiveValence(bonds.tolerance); int added = 0;
+
+        for (int idx : targets) {
+            if (idx < 0 || idx >= natoms || geom->getAtoms()[idx].symbol == "H") continue;
+
+            const int missing = elementValence(geom->getAtoms()[idx].symbol).valence - valence.order_sum[idx];
+
+            for (int k = 0; k < missing; ++k) {
+                if (added++ == 0) pushUndoState();
+
+                const Geometry::Atom atom = geom->getAtoms()[idx];
+
+                geom->addAtom("H", atom.position + newBondDirection(*geom, idx, hint) * (0.01f * (atom.covalent + covalent)));
+            }
+        }
+
+        if (added > 0) geom->rebind(bonds);
+
+        gui.notify(added > 0 ? "Added " + std::to_string(added) + " hydrogen(s)" : std::string("All valences are already saturated"));
     }
 
     /// Removes all currently selected atoms from the active geometry frame and updates covalent bonds.

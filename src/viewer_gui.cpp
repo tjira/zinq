@@ -378,6 +378,8 @@ void ViewerGui::render(ViewerState& state, float fps) {
         renderFloatingLabels(state, *geom);
     }
 
+    renderEditOverlay(state);
+
     renderControls(state); calc.render(state); renderFileDialogs(state); renderPeriodicTable(state); renderHelpOverlay();
 
     if (!state.last_error.empty()) ImGui::OpenPopup("Error");
@@ -597,9 +599,10 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem("Select All",      key(Action::SelectAll),       false, has_atoms                ))      state.selectAllAtoms();
-        if (ImGui::MenuItem("Clear Selection", key(Action::Escape),          false, has_sel                  ))      state.clearSelection();
-        if (ImGui::MenuItem("Delete Selected", key(Action::DeleteSelection), false, has_sel && state.add_mode)) state.deleteSelectedAtoms();
+        if (ImGui::MenuItem("Select All",      key(Action::SelectAll),       false, has_atoms                  ))      state.selectAllAtoms();
+        if (ImGui::MenuItem("Clear Selection", key(Action::Escape),          false, has_sel                    ))      state.clearSelection();
+        if (ImGui::MenuItem("Delete Selected", key(Action::DeleteSelection), false, has_sel && state.add_mode  )) state.deleteSelectedAtoms();
+        if (ImGui::MenuItem("Add Hydrogens",   key(Action::AddHydrogens),    false, has_atoms && state.add_mode))        state.addHydrogens();
 
         if (ImGui::MenuItem("Reset Geometry", nullptr, false, state.add_mode && geom && geom->canReset())) state.resetGeometry();
 
@@ -658,7 +661,7 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
     if (calc.isRunning()) calc.renderRunningChip();
 
-    std::string mode = state.add_mode ? "EDIT (" + state.active_element + ")" : "SELECT";
+    std::string mode = state.isPlacing() ? "EDIT (" + state.active_element + ")" : (state.add_mode ? "EDIT" : "SELECT");
 
     float mode_w = ImGui::CalcTextSize(mode.c_str()).x + 2.0f * ImGui::GetStyle().ItemSpacing.x;
 
@@ -800,6 +803,12 @@ void ViewerGui::renderBackgroundSection(ViewerState& state) {
 
     if (ImGui::CollapsingHeader("Background & Export", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::ColorEdit3("Background Color", &state.background.color.x);
+
+        ImGui::Checkbox("Fog Matches Background", &state.background.fog_matches);
+
+        ImGui::SetItemTooltip("Depth cueing fades distant atoms toward this color; a mid gray reads as depth on light backgrounds.");
+
+        if (!state.background.fog_matches) ImGui::ColorEdit3("Fog Color", &state.background.fog.x);
 
         if (ImGui::Button("Toggle Dark / Light Preset", ImVec2(-1.0f, 0.0f))) state.toggleBackground();
 
@@ -1596,7 +1605,13 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, is_active ? 2.5f : 1.0f);
 
                 if (ImGui::Button(info->symbol, ImVec2(cell_sz, cell_sz))) {
-                    state.setActiveElement(info->symbol); state.add_mode = true; show_ptable = false;
+                    if (is_active) state.active_element.clear();
+
+                    else {
+                        state.setActiveElement(info->symbol);
+                    }
+
+                    state.add_mode = true; show_ptable = false;
                 }
 
                 ImGui::PopStyleVar(); ImGui::PopStyleColor(4);
@@ -1645,13 +1660,15 @@ void ViewerGui::renderHelpOverlay() {
             { "Camera",  "Shift+Left / Right Drag",  "Pan camera (the grabbed point follows the cursor)"          },
             { "Camera",  "Shift+Right Drag",         "Roll camera"                                                },
             { "Camera",  "Wheel",                    "Zoom toward the cursor"                                     },
-            { "Camera",  "Double-Click",             "Focus camera on atom (empty space: fit)"                    },
-            { "Editing", "Click",                    "Select atom (Edit: place atom, bonded when clicked on one)" },
+            { "Camera",  "Double-Click",             "Focus camera on atom (empty space: fit), not in Edit"       },
+            { "Editing", "Click",                    "Select atom (Edit with element: bond a new atom to it)"     },
+            { "Editing", "Click Empty Space",        "Clear selection (Edit: deselect first, then place atom)"    },
             { "Editing", "Shift+Click",              "Multi-select (2-4 atoms to measure or edit)"                },
             { "Editing", "Ctrl+Drag",                "Box select (Ctrl+Shift+Drag: add to selection)"             },
             { "Editing", "Drag Atom / Alt+Drag",     "Move atom or selection / whole fragment (Edit)"             },
+            { "Editing", "Wheel while Dragging",     "Move the dragged atoms in depth (Edit)"                     },
             { "Editing", "Ctrl+Wheel",               "Adjust selected distance, angle or dihedral (Edit)"         },
-            { "Editing", "Letter / Shift+Letter",    "Set element, e.g. N or Shift+C, L for Cl (Edit)"            },
+            { "Editing", "Letter / Shift+Letter",    "Set element, e.g. N or Shift+C, L for Cl; replaces selected"},
         };
 
         ImGui::TextDisabled("In Edit mode, element letters (B C F H I K N O P S U V W Y) set the element instead.");
@@ -1740,7 +1757,7 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
         ImGui::SameLine();
 
         if (state.add_mode) {
-            ImGui::TextColored(editAccent(), "| EDIT (%s)", state.active_element.c_str());
+            ImGui::TextColored(editAccent(), "| EDIT (%s)", state.isPlacing() ? state.active_element.c_str() : "-");
         }
 
         else {
@@ -1813,28 +1830,32 @@ void ViewerGui::renderAddModeBanner(ViewerState& state) {
     if (!state.add_mode) return;
 
     if (beginOverlay("##AddAtomBanner", ImVec2(1.0f, 1.0f))) {
-        ImGui::TextColored(editAccent(), "Edit Mode: %s", state.active_element.c_str());
+        ImGui::TextColored(editAccent(), "Edit Mode: %s", state.isPlacing() ? state.active_element.c_str() : "no element, click selects");
 
         if (state.element_prefix != 0) {
             ImGui::SameLine(); ImGui::TextColored(editAccent(), "(typing: %c_)", state.element_prefix);
         }
 
-        ImGui::TextDisabled("Click: place atom | Shift+Click: select");
+        ImGui::TextDisabled("With element: click atom bonds a new one (aim with cursor), click empty places or deselects");
 
-        ImGui::TextDisabled("Drag: move (Alt: fragment) | Ctrl+Wheel: adjust");
+        ImGui::TextDisabled("Shift+Click: select | Drag: move (Alt: fragment, Wheel: depth)");
 
-        ImGui::TextDisabled("Type symbol: set element | Del: delete");
+        ImGui::TextDisabled("Type symbol: set element, replaces selection | %s: add H", shortcutLabel(Action::AddHydrogens));
+
+        ImGui::TextDisabled("Ctrl+Wheel: adjust | Del: delete | Esc: cancel, deselect, drop element, exit");
 
         for (size_t i = 0; i < state.recent_elements.size(); ++i) {
             if (i > 0) ImGui::SameLine();
 
-            std::string symbol = state.recent_elements[i];
+            const std::string symbol = state.recent_elements[i]; const bool active = symbol == state.active_element;
 
-            ImGui::BeginDisabled(symbol == state.active_element);
+            if (active) ImGui::PushStyleColor(ImGuiCol_Button, editAccent());
 
-            if (ImGui::SmallButton(symbol.c_str())) state.setActiveElement(symbol);
+            if (ImGui::SmallButton(symbol.c_str())) active ? state.active_element.clear() : state.setActiveElement(symbol);
 
-            ImGui::EndDisabled();
+            if (active) {
+                ImGui::PopStyleColor(); ImGui::SetItemTooltip("Click again to drop the element and select by clicking");
+            }
         }
 
         if (ImGui::SmallButton("Periodic Table")) show_ptable = true;
@@ -2092,5 +2113,87 @@ void ViewerGui::renderFloatingLabels(const ViewerState& state, const Geometry& g
                 draw_list->AddText(ImVec2(p_min.x + px(4.0f), p_min.y + px(2.0f)), IM_COL32(255, 255, 255, 255), tag.c_str());
             }
         }
+    }
+}
+
+/// Draws dashed lines and distance pills from the dragged atom to its three nearest atoms within 3.5 A outside the dragged group.
+static void drawDragDistances(ImDrawList* dl, const ViewerState& state, const Geometry& geom) {
+    const auto& atoms = geom.getAtoms(); const int pick = state.mouse.drag_pick;
+
+    if (pick < 0 || pick >= static_cast<int>(atoms.size())) return;
+
+    std::vector<std::pair<float, int>> nearest;
+
+    for (int i = 0; i < static_cast<int>(atoms.size()); ++i) {
+        const bool dragged = std::find(state.mouse.drag_group.begin(), state.mouse.drag_group.end(), i) != state.mouse.drag_group.end();
+
+        const float dist = length(atoms[i].position - atoms[pick].position);
+
+        if (!dragged && dist < 3.5f) nearest.push_back({ dist, i });
+    }
+
+    std::sort(nearest.begin(), nearest.end()); nearest.resize(std::min<size_t>(nearest.size(), 3));
+
+    const ImU32 col = IM_COL32(255, 208, 72, 230); char buf[32];
+
+    for (const auto& [dist, i] : nearest) {
+        drawDashedLine3D(dl, state, atoms[pick].position, atoms[i].position, col, 1.5f);
+
+        float sx = 0.0f, sy = 0.0f;
+
+        if (!state.projectToScreen((atoms[pick].position + atoms[i].position) * 0.5f, sx, sy)) continue;
+
+        std::snprintf(buf, sizeof(buf), "%.2f A", dist); drawPillLabel(dl, ImVec2(sx, sy), buf, col, col);
+    }
+}
+
+/// Draws the ghost atom and bond a click would place in edit mode, and live distances around the atoms being dragged.
+void ViewerGui::renderEditOverlay(const ViewerState& state) {
+    if (!state.add_mode || state.mouse.box_selecting || isAnyDialogOpen()) return;
+
+    ImDrawList* dl = ImGui::GetBackgroundDrawList(); const Geometry* geom = state.trajectory.currentGeometry();
+
+    if (state.mouse.dragging_atoms) {
+        if (geom && state.mouse.drag_moved) drawDragDistances(dl, state, *geom);
+
+        return;
+    }
+
+    if (ImGui::GetIO().WantCaptureMouse) return;
+
+    const PlacementPreview preview = state.previewPlacement(state.mouse.last_x, state.mouse.last_y);
+
+    float cx = 0.0f, cy = 0.0f, ex = 0.0f, ey = 0.0f;
+
+    if (!preview.valid || !state.projectToScreen(preview.position, cx, cy)) return;
+
+    const vec3 edge_point = preview.position + state.camera.getUp() * state.elementRenderRadius(state.active_element);
+
+    const float radius = state.projectToScreen(edge_point, ex, ey) ? std::hypot(ex - cx, ey - cy) : px(10.0f);
+
+    const vec3 c = get_atom_info(state.active_element).color; const ImVec4 accent = editAccent();
+
+    const ImU32 fill = IM_COL32(static_cast<int>(c.x * 255.0f), static_cast<int>(c.y * 255.0f), static_cast<int>(c.z * 255.0f), 110);
+
+    const ImU32 edge = preview.clash >= 0 ? IM_COL32(255, 90, 90, 255) : ImGui::ColorConvertFloat4ToU32(accent);
+
+    float bx = 0.0f, by = 0.0f;
+
+    if (geom && preview.base >= 0 && state.projectToScreen(geom->getAtoms()[preview.base].position, bx, by)) {
+        dl->AddLine(ImVec2(bx, by), ImVec2(cx, cy), edge, px(3.0f));
+    }
+
+    dl->AddCircleFilled(ImVec2(cx, cy), radius, fill); dl->AddCircle(ImVec2(cx, cy), radius, edge, 0, px(2.0f));
+
+    if (preview.clash < 0) return;
+
+    drawPillLabel(dl, ImVec2(cx, cy + radius + px(12.0f)), "too close", edge, edge);
+
+    const Geometry::Atom& crowded = geom->getAtoms()[preview.clash];
+
+    const vec3 rim = crowded.position + state.camera.getUp() * state.getAtomRenderRadius(crowded);
+
+    if (state.projectToScreen(crowded.position, cx, cy) && state.projectToScreen(rim, ex, ey)) {
+        dl->AddCircle(ImVec2(cx, cy), std::hypot(ex - cx, ey - cy), edge, 0, px(2.5f));
     }
 }
