@@ -74,7 +74,7 @@ test "Restricted Hartree-Fock on Water with Integral-Direct Analytical Gradient 
     const opt = zinq.hartree_fock.Options{
         .system = "example/molecule/water.xyz",
         .basis = "builtin:sto-3g",
-        .integral_direct = true,
+        .integral_direct = .{},
         .gradient = .{ .analytic = .{} },
     };
 
@@ -211,7 +211,7 @@ test "Generalized Hartree-Fock on Water with Integral-Direct Analytical Gradient
         .system = "example/molecule/water.xyz",
         .basis = "builtin:sto-3g",
         .generalized = true,
-        .integral_direct = true,
+        .integral_direct = .{},
         .gradient = .{ .analytic = .{} },
     };
 

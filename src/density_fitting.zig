@@ -394,9 +394,23 @@ pub fn RiWorkspace(comptime T: type) type {
     };
 }
 
-/// Evaluates and assigns auxiliary Coulomb integrals and derivatives for density fitting.
-pub fn buildFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const u8, needs_derivs: bool, nthreads: usize, gpa: Allocator) !void {
+/// Evaluates the auxiliary Coulomb integrals of a correlated method, replacing those of a reference fitted in another auxiliary basis.
+pub fn buildFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const u8, ref_basis: ?[]const u8, needs_derivs: bool, nthreads: usize, gpa: Allocator) !void {
     const req: FittingRequest = .{ .metric = true, .three_center = needs_derivs, .fitted = true, .metric_d1 = needs_derivs, .three_center_d1 = needs_derivs };
+
+    if (ref_basis != null and !std.mem.eql(u8, ref_basis.?, aux_basis)) {
+        if (needs_derivs) {
+            std.log.err("ANALYTIC GRADIENTS WITH DIFFERENT HARTREE-FOCK AND CORRELATED AUX_BASIS ARE NOT SUPPORTED", .{});
+
+            return error.InvalidInput;
+        }
+
+        inline for (.{ "J", "J_inv_half", "I", "B", "dJ", "dI", "dB" }) |field| if (@field(ints, field)) |*integrals| {
+            integrals.deinit(gpa);
+
+            @field(ints, field) = null;
+        };
+    }
 
     try ensureFittingIntegrals(T, ints, aux_basis, req, nthreads, gpa);
 }

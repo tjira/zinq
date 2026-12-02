@@ -24,10 +24,10 @@ size_t libint_nat(SystemData *sys);
 size_t libint_aux_nbf(SystemData *sys, const char *aux_basis);
 
 /// Computes the generalized Hartree-Fock two-electron Fock matrix from the density matrix.
-void libint_fock_ghf(double *F, const double *P, double exch_factor, SystemData *sys, size_t nthreads);
+void libint_fock_ghf(double *F, const double *P, double exch_factor, double screening, SystemData *sys, size_t nthreads);
 
 /// Computes the restricted Hartree-Fock two-electron Fock matrix from the density matrix.
-void libint_fock_rhf(double *F, const double *P, double exch_factor, SystemData *sys, size_t nthreads);
+void libint_fock_rhf(double *F, const double *P, double exch_factor, double screening, SystemData *sys, size_t nthreads);
 
 /// Computes four-center two-electron electron repulsion integrals over contracted basis functions.
 void libint_coulomb(double *I, SystemData *sys, size_t nthreads);

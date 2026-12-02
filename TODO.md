@@ -74,7 +74,7 @@
 - [x] Find a way to not export the basis files to disk when using builtin basis sets.
 - [x] Implement the RIJCOSX approximation (RI-J with Chain-of-Spheres numerical exchange COSX) to accelerate Hartree–Fock and DFT calculations.
 - [x] Optimize in-core two-electron Fock contraction by exploiting 8-fold permutational symmetry and contiguous memory traversal.
-- [ ] Implement Cauchy–Schwarz integral screening and incremental Fock builds ($\Delta\mathbf{P}$) in direct SCF.
+- [x] Implement Cauchy–Schwarz integral screening and incremental Fock builds ($\Delta\mathbf{P}$) in direct SCF.
 - [x] Implement Superposition of Atomic Densities (SAD) initial guess to accelerate SCF convergence.
 - [x] Implement NPI for TDC calculation using the logarithm of the overlap matrix.
 - [ ] Add trajectory bond hysteresis or a lock-frame-0-bonds option in the molecular viewer to prevent bond flickering during dynamics playback.
@@ -103,4 +103,6 @@
 - [x] The clean up button in molecular viewer edit mode should use some basic force field to relax the geometry instead of HF/STO-3G.
 - [ ] Implement the Universal Force Field (UFF) with atom typing for the molecular viewer clean-up, replacing the simple valence force field.
 - [ ] Animate every step of the force field clean-up and of the electronic structure geometry optimization in the molecular viewer instead of only showing the final geometry.
+- [ ] Support analytic RI gradients of MP2, CI, and CASSCF when the Hartree–Fock reference uses a different auxiliary basis (JK fitting for the reference response terms, RI-C fitting for the correlation terms), which is now rejected.
+- [ ] Let the automatic auxiliary basis of the molecular viewer use def2-universal-jkfit for the Hartree–Fock reference and the matching -rifit set for MP2 when no analytic gradients are requested.
 - [ ] Animate the orbital relaxation during the SCF and CASSCF iterations in the molecular viewer by streaming the orbitals of each iteration to the isosurface renderer.

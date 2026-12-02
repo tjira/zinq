@@ -146,6 +146,7 @@ BASIS ?= \
     def2-qzvp-rifit \
     def2-qzvpp-rifit \
     def2-qzvppd-rifit \
+    def2-universal-jkfit \
     cc-pvdz-rifit \
     cc-pvtz-rifit \
     cc-pvqz-rifit \
@@ -157,7 +158,7 @@ BASIS ?= \
 
 ifeq ($(OS),windows)
 basis: | example/basis
-	@'$(BASIS)'.Split() | ForEach-Object { bse get-basis $$_ gaussian94 > "example/basis/$$($$_ -replace '\*','s' -replace '\+','p').g94" }
+	@'$(BASIS)'.Split() | ForEach-Object { bse get-basis $$_ gaussian94 | Set-Content -Encoding ascii "example/basis/$$($$_ -replace '\*','s' -replace '\+','p').g94" }
 else
 basis: | example/basis
 	@set -f; for b in $(BASIS); do bse get-basis "$$b" gaussian94 > "example/basis/$$(echo "$$b" | sed 's/\*/s/g; s/+/p/g').g94"; done

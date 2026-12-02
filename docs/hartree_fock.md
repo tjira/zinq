@@ -336,7 +336,7 @@ $$
 V_{\mu\nu}^{\text{x}}=\frac{1}{2}K_{\mu\nu}=\sum_{i=1}^{N_{\text{occ}}}\sum_Q W_{\mu i,Q}W_{\nu i,Q}=\left[\mathbf{W}\mathbf{W}^T\right]_{\mu\nu}
 $$
 
-scaling as $\mathcal{O}(N_{\text{occ}} N_{\text{AO}}^2 N_{\text{aux}})$ and subtracting the exchange potential from the Fock matrix without four-center integral evaluations. In Generalized Hartree–Fock, molecular spin-orbital coefficients partition into spatial spin blocks $\mathbf{C}_{\text{occ}}^\alpha$ and $\mathbf{C}_{\text{occ}}^\beta$, generating intermediate blocks $\mathbf{W}^\alpha$ and $\mathbf{W}^\beta$ whose stacked outer product $\mathbf{K}=\mathbf{W}\mathbf{W}^T$ evaluates all spin blocks of the generalized exchange matrix.
+scaling as $\mathcal{O}(N_{\text{occ}} N_{\text{AO}}^2 N_{\text{aux}})$ and subtracting the exchange potential from the Fock matrix without four-center integral evaluations. In Generalized Hartree–Fock, molecular spin-orbital coefficients partition into spatial spin blocks $\mathbf{C}_{\text{occ}}^\alpha$ and $\mathbf{C}_{\text{occ}}^\beta$, generating intermediate blocks $\mathbf{W}^\alpha$ and $\mathbf{W}^\beta$ whose stacked outer product $\mathbf{K}=\mathbf{W}\mathbf{W}^T$ evaluates all spin blocks of the generalized exchange matrix. Because Coulomb and exchange only involve products of occupied orbitals, the auxiliary basis of the reference is best a JK fitting set such as def2-universal-jkfit, whereas correlated methods fit occupied–virtual products with RI-C sets such as cc-pVDZ-RIFIT. A correlated method with a different auxiliary basis therefore discards the fitted integrals of the reference and evaluates its own, which is supported for energies, while analytic gradients still require both methods to share one auxiliary basis.
 
 ### 9. Density-Fitted Coupled-Perturbed Hartree–Fock Response (RI-CPHF)
 
@@ -407,3 +407,25 @@ $$
 $$
 
 where summing over all occupied molecular orbitals and symmetrizing the total matrix as $\mathbf{K}=\frac{1}{2}\sum_i(\mathbf{K}_i+\mathbf{K}_i^T)$ eliminates numerical grid noise and guarantees exact Hermiticity of the resulting Fock operator. For generalized Hartree–Fock spinors $\psi_i=(\psi_i^\alpha,\psi_i^\beta)$ the same contraction is performed for every spin pair, forming the blocks $\mathbf{K}^{\sigma\tau}$ from $\mathbf{Q}_i^\sigma$ and $\mathbf{A}_i^\tau$ so that the $\alpha\beta$ exchange blocks are retained. Because the quadrature exchange has no matching analytic derivative, COSX cannot be combined with analytic nuclear gradients or coupled-perturbed response, which require numerical gradients instead. In the RIJCOSX scheme, Coulomb repulsion is computed through resolution-of-the-identity density fitting using a compact auxiliary Coulomb basis while exchange is computed via the Chain-of-Spheres numerical integration, combining the high throughput of analytical density-fitted Coulomb potentials with the minimal memory footprint and favorable scaling of semi-numerical exchange.
+
+### 12. Integral-Direct Fock Construction with Schwarz Screening and Incremental Builds
+
+When the four-index integral tensor is too large to store, the two-electron part of the Fock matrix $V_{\mu\nu}^{\text{HF}}=J_{\mu\nu}-K_{\mu\nu}$ is assembled in every iteration from integrals evaluated on the fly. Every integral is bounded by the Cauchy–Schwarz inequality
+
+$$
+|\langle\mu\lambda|\nu\sigma\rangle|\le Q_{\mu\nu}Q_{\lambda\sigma}
+$$
+
+with $Q_{\mu\nu}=\langle\mu\mu|\nu\nu\rangle^{1/2}$, which is evaluated once per geometry for every pair of shells $M$ and $N$ as the largest $Q_{\mu\nu}$ with $\mu\in M$ and $\nu\in N$. The integrals of a shell quartet with $\mu\in M$, $\nu\in N$, $\lambda\in L$, and $\sigma\in S$ are contracted only with the density blocks connecting two of its four shells, so the quartet is skipped whenever
+
+$$
+Q_{MN}Q_{LS}\max\left(|\mathbf{P}_{MN}|,|\mathbf{P}_{LS}|,|\mathbf{P}_{ML}|,|\mathbf{P}_{MS}|,|\mathbf{P}_{NL}|,|\mathbf{P}_{NS}|\right)<\tau
+$$
+
+where $|\mathbf{P}_{XY}|$ is the largest absolute element of a density block and its transpose and the threshold $\tau$ is the `screening` value of the `integral_direct` input, $10^{-12}$ by default, which has to stay several orders of magnitude below the SCF convergence threshold because larger screening errors stall the convergence of the final iterations. The remaining quartets are evaluated with the primitive screening tolerance $\tau/(d\,n_{\text{prim}}^4)$, where $d$ is the density maximum above and $n_{\text{prim}}$ is the largest number of primitives in a shell, so that negligible primitive products are dropped while every contracted contribution stays accurate to $\tau$. For restricted references each unique shell quartet is visited once and weighted by the number of its symmetry-equivalent permutations, while generalized references, whose alpha–beta density block is not symmetric, accumulate every permutation explicitly. Because the two-electron part is linear in the density, it is built incrementally as
+
+$$
+\mathbf{V}^{\text{HF}}[\mathbf{P}_n]=\mathbf{V}^{\text{HF}}[\mathbf{P}_{n-1}]+\mathbf{V}^{\text{HF}}[\mathbf{P}_n-\mathbf{P}_{n-1}]
+$$
+
+so that only the density change between consecutive iterations is contracted. This change shrinks as the iterations converge, which lets the density-weighted bound discard a growing fraction of the quartets, and the accumulation restarts from the full density every twenty builds so that the screening errors cannot add up.

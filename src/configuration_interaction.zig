@@ -291,7 +291,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     if (analytic_grad) try ensureDerivativeIntegrals(T, &hfres.ints, opt.nthreads, gpa);
 
     if (opt.aux_basis) |aux| {
-        try buildFittingIntegrals(T, &hfres.ints, aux, analytic_grad, opt.nthreads, gpa);
+        try buildFittingIntegrals(T, &hfres.ints, aux, opt.hartree_fock.aux_basis, analytic_grad, opt.nthreads, gpa);
     }
 
     var E, var C_ci = try computeCi(T, io_ci, hfres.C_mo, hfres.ints, dets.items, nrep, generalized, penalty, s2_target, gpa);

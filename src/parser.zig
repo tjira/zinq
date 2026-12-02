@@ -454,7 +454,7 @@ pub const Parser = struct {
             .multiplicity = sys.multiplicity,
             .charge = sys.charge,
             .generalized = sys.generalized,
-            .integral_direct = parsed.options.contains("--direct"),
+            .integral_direct = if (parsed.options.contains("--direct")) .{} else null,
             .optimize = if (sys.geometry != null) .{ .bfgs = .{} } else null,
             .write = .{ .geometry = sys.geometry },
         };
@@ -651,7 +651,7 @@ pub const Parser = struct {
                 .multiplicity = sys.multiplicity,
                 .charge = sys.charge,
                 .generalized = sys.generalized,
-                .integral_direct = parsed.options.contains("--direct"),
+                .integral_direct = if (parsed.options.contains("--direct")) .{} else null,
             },
             .order = order,
             .optimize = if (sys.geometry != null) .{ .bfgs = .{} } else null,

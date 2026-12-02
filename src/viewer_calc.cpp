@@ -319,8 +319,16 @@ static void writeReference(JsonWriter& w, const CalcSettings& s, const std::stri
 
     if (!s.use_diis) w.null("diis");
 
-    if (s.use_diis && s.diis != 8) w.integer("diis",         s.diis);
-    if (s.integral_direct)      w.boolean("integral_direct",   true);
+    if (s.use_diis && s.diis != 8) w.integer("diis", s.diis);
+
+    if (s.integral_direct) {
+        w.open("integral_direct");
+
+        if (s.screening_exp != 12) w.number("screening", std::pow(10.0, -s.screening_exp));
+
+        w.close();
+    }
+
     if (s.density_fitting)      w.string("aux_basis",           aux);
 
     if (s.cosx) w.empty("cosx");
@@ -527,12 +535,12 @@ static constexpr MethodPreset kPresets[] = {
 };
 
 static constexpr BasisHint kRecommendedBases[] = {
-    { "sto-3g",    "minimal, fastest"       },
-    { "3-21g",     "split valence, small"   },
-    { "6-31gs",    "6-31G*, polarized"      },
-    { "def2-svp",  "balanced default"       },
-    { "cc-pvdz",   "for correlated methods" },
-    { "def2-tzvp", "accurate, slower"       },
+    { "sto-3g",    "minimal, fastest"     },
+    { "3-21g",     "split valence, small" },
+    { "6-31gs",    "6-31G*, polarized"    },
+    { "def2-svp",  "balanced, compact"    },
+    { "cc-pvdz",   "default, correlated"  },
+    { "def2-tzvp", "accurate, slower"     },
 };
 
 static const ImVec4 kRed  (1.00f, 0.42f, 0.42f, 1.0f);
@@ -862,7 +870,9 @@ void CalculationPanel::loadBasisNames(const ViewerState& state) {
     for (size_t i = 0; state.host->basis_name(state.host->ctx, i, &name, &len); ++i) {
         std::string entry(name, len);
 
-        bool fitting = entry.size() > 6 && entry.compare(entry.size() - 6, 6, "-rifit") == 0;
+        const std::string suffix = entry.size() > 6 ? entry.substr(entry.size() - 6) : "";
+
+        const bool fitting = suffix == "-rifit" || suffix == "-jkfit";
 
         (fitting ? aux_bases : bases).push_back(std::move(entry));
     }
@@ -995,9 +1005,11 @@ std::string CalculationPanel::basisSpec() const {
     return ec ? settings.custom_basis : path.string();
 }
 
-/// Returns the auxiliary fitting basis name, defaulting to the matching -rifit set or def2-svp-rifit.
+/// Returns the auxiliary basis, by default the JK fitting set for SCF alone or the matching -rifit set shared with correlated methods.
 std::string CalculationPanel::auxBasis() const {
     if (!settings.aux_basis.empty()) return settings.aux_basis;
+
+    if (settings.method == CalcMethod::HartreeFock) return "def2-universal-jkfit";
 
     const std::string matching = settings.basis + "-rifit";
 
@@ -1040,8 +1052,10 @@ int CalculationPanel::advancedChanges() const {
 
     const bool diis = s.use_diis != d.use_diis || s.diis != d.diis;
 
+    const bool integrals = s.integral_direct || s.density_fitting != d.density_fitting;
+
     const bool changes[] = {
-        presetIndex(s) < 0, s.generalized, scf, diis, s.integral_direct, s.density_fitting, s.cosx, grid, s.gradient, s.frequency,
+        presetIndex(s) < 0, s.generalized, scf, diis, integrals, s.cosx, grid, s.gradient, s.frequency,
 
         s.optimize, population, !s.export_orbitals, s.selection != d.selection, s.export_density, cube_grid, !s.auto_load, manual_input,
     };
@@ -1377,7 +1391,7 @@ void CalculationPanel::renderMethodSection() {
     const std::string aux_preview = settings.aux_basis.empty() ? "Auto (" + auxBasis() + ")" : settings.aux_basis;
 
     if (ImGui::BeginCombo("Auxiliary Basis", aux_preview.c_str(), ImGuiComboFlags_HeightLarge)) {
-        if (ImGui::Selectable("Auto (Matching -rifit)", settings.aux_basis.empty())) settings.aux_basis.clear();
+        if (ImGui::Selectable("Auto (by Method)", settings.aux_basis.empty())) settings.aux_basis.clear();
 
         for (const std::string& name : aux_bases) {
             if (ImGui::Selectable(name.c_str(), name == settings.aux_basis)) settings.aux_basis = name;
@@ -1409,11 +1423,17 @@ void CalculationPanel::renderScfSection() {
         ImGui::SameLine(); ImGui::SetNextItemWidth(-px(90.0f)); ImGui::SliderInt("Subspace", &settings.diis, 2, 20);
     }
 
-    ImGui::Checkbox("Integral Direct", &settings.integral_direct);
+    if (ImGui::Checkbox("Integral Direct", &settings.integral_direct) && settings.integral_direct) settings.density_fitting = false;
 
-    hint("Recompute two-electron integrals every iteration instead of storing the N^4 tensor.");
+    hint("Recompute screened two-electron integrals every iteration instead of storing the N^4 tensor, turning off 'Density Fitting'.");
 
-    ImGui::Checkbox("Density Fitting (RI)", &settings.density_fitting);
+    if (settings.integral_direct) {
+        ImGui::SameLine(); ImGui::SetNextItemWidth(-px(90.0f)); ImGui::SliderInt("Screening", &settings.screening_exp, 8, 14, "1e-%d");
+
+        hint("Cauchy-Schwarz screening threshold, which has to stay a few orders of magnitude below the 'Convergence' threshold.");
+    }
+
+    if (ImGui::Checkbox("Density Fitting (RI)", &settings.density_fitting) && settings.density_fitting) settings.integral_direct = false;
 
     hint("Resolution of the identity approximation of the Coulomb integrals with an auxiliary basis.");
 

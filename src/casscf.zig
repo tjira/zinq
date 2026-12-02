@@ -171,7 +171,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     }
 
     if (opt.aux_basis) |aux| {
-        try buildFittingIntegrals(T, &hfres.ints, aux, if (opt.gradient) |g| g == .analytic else false, opt.nthreads, gpa);
+        const analytic_grad = if (opt.gradient) |g| g == .analytic else false;
+
+        try buildFittingIntegrals(T, &hfres.ints, aux, opt.hartree_fock.aux_basis, analytic_grad, opt.nthreads, gpa);
     }
 
     try evaluateCasscf(T, io, &C, hfres.ints, .{ .dets = dets.items, .weights = weights, .space = space }, opt, log, gpa);

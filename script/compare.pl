@@ -20,7 +20,7 @@ my %TEMPLATES = (
             "hartree_fock": {
                 "system": "{{XYZ}}",
                 "basis": "builtin:{{BASIS}}",
-                "integral_direct": true
+                "integral_direct": {}
             }
         }
     ]

@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cctype>
 #include <cstring>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -21,8 +23,9 @@ inline int omp_get_thread_num() { return 0; }
 static constexpr int kSoadMaxZ = 53;
 
 struct SystemData {
-    std::vector<libint2::Atom> atoms; libint2::BasisSet obs;
+    std::vector<libint2::Atom> atoms; libint2::BasisSet obs; std::vector<double> schwarz; std::vector<libint2::ShellPair> pairs;
 };
+
 
 /// Reports the in-flight C++ exception and aborts so that no exception ever unwinds through the calling Zig frames.
 [[noreturn]] static void abort_on_exception(const char *name) noexcept {
@@ -299,6 +302,8 @@ extern "C" {
             const_cast<double&>(sys->obs[i].O[1]) = sys->atoms[sh2at[i]].y;
             const_cast<double&>(sys->obs[i].O[2]) = sys->atoms[sh2at[i]].z;
         }
+
+        sys->schwarz.clear(); sys->pairs.clear();
     } catch (...) { abort_on_exception(__func__); }
 }
 
@@ -345,9 +350,9 @@ static void for_each_pair(const libint2::BasisSet &a, const libint2::BasisSet &b
     }
 }
 
-/// Evaluates all unique shell quartets (s1 s2|s3 s4) with s1<=s2, s3<=s4, and (s1,s2)<=(s3,s4) in parallel over functions.
-template <typename Body>
-static void for_each_quartet(const libint2::BasisSet &obs, libint2::Engine &engine, size_t nthreads, Body &&body) {
+/// Evaluates the unique shell quartets (s1 s2|s3 s4) with s1<=s2, s3<=s4, and (s1,s2)<=(s3,s4) at a per-quartet precision, 0 skipping.
+template <typename Precision, typename Body>
+static void for_each_quartet(const libint2::BasisSet &obs, libint2::Engine &engine, size_t nthreads, const libint2::ShellPair *pairs, Precision &&precision, Body &&body) {
     nthreads = thread_count(nthreads); std::vector<libint2::Engine> engines(nthreads, engine);
 
     auto sh2bf = obs.shell2bf();
@@ -357,9 +362,19 @@ static void for_each_quartet(const libint2::BasisSet &obs, libint2::Engine &engi
     #endif
     for (size_t s1 = 0; s1 < obs.size(); s1++) for (size_t s2 = s1; s2 < obs.size(); s2++) for (size_t s3 = s1; s3 < obs.size(); s3++) {
         for (size_t s4 = (s1 == s3 ? s2 : s3); s4 < obs.size(); s4++) {
-            int id = omp_get_thread_num(); auto &eng = engines.at(id);
+            const double eps = precision(s1, s2, s3, s4); if (eps <= 0) continue;
 
-            eng.compute(obs.at(s1), obs.at(s2), obs.at(s3), obs.at(s4));
+            int id = omp_get_thread_num(); auto &eng = engines.at(id); eng.set_precision(eps);
+
+            const size_t ns = obs.size();
+
+            if (!pairs) eng.compute(obs.at(s1), obs.at(s2), obs.at(s3), obs.at(s4));
+
+            else {
+                const libint2::ShellPair *bra = &pairs[s1 * ns + s2], *ket = &pairs[s3 * ns + s4];
+
+                eng.compute2<libint2::Operator::coulomb, libint2::BraKet::xx_xx, 0>(obs[s1], obs[s2], obs[s3], obs[s4], bra, ket);
+            }
 
             const auto &res = eng.results();
 
@@ -374,6 +389,54 @@ static void for_each_quartet(const libint2::BasisSet &obs, libint2::Engine &engi
             }
         }
     }
+}
+
+/// Evaluates all unique shell quartets (s1 s2|s3 s4) with s1<=s2, s3<=s4, and (s1,s2)<=(s3,s4) in parallel over functions.
+template <typename Body>
+static void for_each_quartet(const libint2::BasisSet &obs, libint2::Engine &engine, size_t nthreads, Body &&body) {
+    const double eps = engine.precision();
+
+    for_each_quartet(obs, engine, nthreads, nullptr, [eps](size_t, size_t, size_t, size_t) { return eps; }, body);
+}
+
+/// Returns the Cauchy-Schwarz bounds sqrt(max|(ab|ab)|) of all shell pairs and caches their primitive pair data, once per geometry.
+static const std::vector<double> &schwarz_bounds(SystemData *sys) {
+    const libint2::BasisSet &obs = sys->obs; size_t ns = obs.size();
+
+    if (sys->schwarz.size() == ns * ns) return sys->schwarz;
+
+    sys->pairs.assign(ns * ns, libint2::ShellPair());
+
+    const double ln_prec = std::log(std::numeric_limits<double>::epsilon() / 1e10);
+
+    for (size_t a = 0; a < ns; a++) for (size_t b = a; b < ns; b++) sys->pairs[a * ns + b].init(obs[a], obs[b], ln_prec);
+
+    libint2::Engine engine(libint2::Operator::coulomb, obs.max_nprim(), obs.max_l(), 0, 0.0); sys->schwarz.assign(ns * ns, 0);
+
+    for (size_t a = 0; a < ns; a++) for (size_t b = a; b < ns; b++) {
+        engine.compute(obs[a], obs[b], obs[a], obs[b]); const double *res = engine.results()[0]; double q = 0;
+
+        for (size_t i = 0, n = obs[a].size() * obs[b].size(); res && i < n * n; i++) q = std::max(q, std::abs(res[i]));
+
+        sys->schwarz[a * ns + b] = sys->schwarz[b * ns + a] = std::sqrt(q);
+    }
+
+    return sys->schwarz;
+}
+
+/// Returns the largest absolute element of any of the densities within each shell-pair block or its transpose.
+static std::vector<double> density_bounds(const libint2::BasisSet &obs, const std::vector<const double *> &P) {
+    size_t ns = obs.size(), nbf = obs.nbf(); auto s2b = obs.shell2bf(); std::vector<double> D(ns * ns, 0);
+
+    for (size_t a = 0; a < ns; a++) for (size_t b = 0; b < ns; b++) for (const double *p : P) {
+        for (size_t f1 = 0; f1 < obs[a].size(); f1++) for (size_t f2 = 0; f2 < obs[b].size(); f2++) {
+            D[a * ns + b] = std::max(D[a * ns + b], std::abs(p[(s2b[a] + f1) * nbf + s2b[b] + f2]));
+        }
+    }
+
+    for (size_t a = 0; a < ns; a++) for (size_t b = 0; b < a; b++) D[a * ns + b] = D[b * ns + a] = std::max(D[a * ns + b], D[b * ns + a]);
+
+    return D;
 }
 
 /// Visits the distinct function-index images (pq|rs) of a canonical quartet under the 8-fold permutational symmetry.
@@ -405,15 +468,44 @@ static double center_derivative(const libint2::Engine::target_ptr_vec &res, cons
     return val;
 }
 
-/// Accumulates the Coulomb matrix and exchange matrices of several density blocks with 8-fold symmetric quartets.
-static void fock_kernel(const double *P_coul, const DensityList &P_exch, double exch_factor, std::vector<double> &J, MatrixList &K, SystemData *sys, size_t nthreads) {
+/// Accumulates Coulomb and exchange matrices of several densities from screened quartets, weighting by degeneracy when all are symmetric.
+static void fock_kernel(const double *P_coul, const DensityList &P_exch, double exch_factor, double screening, bool symmetric, std::vector<double> &J, MatrixList &K, SystemData *sys, size_t nthreads) {
     const libint2::BasisSet &obs = sys->obs; size_t nbf = obs.nbf(), nn = nbf * nbf, nb = P_exch.size(); nthreads = thread_count(nthreads);
 
     libint2::Engine engine(libint2::Operator::coulomb, obs.max_nprim(), obs.max_l(), 0, 1e-14);
 
     std::vector<double> J_t(nthreads * nn, 0), K_t(nthreads * nb * nn, 0);
 
-    for_each_quartet(obs, engine, nthreads, [&](int id, const auto &res, const Shells4 &s, const Shells4 &b, size_t idx) {
+    std::vector<const double *> densities = P_exch; densities.push_back(P_coul);
+
+    const std::vector<double> &Q = schwarz_bounds(sys), D = density_bounds(obs, densities); size_t ns = obs.size();
+
+    const double nprim4 = std::pow(static_cast<double>(obs.max_nprim()), 4);
+
+    auto precision = [&](size_t a, size_t b, size_t c, size_t d) {
+        double dmax = std::max({ D[a * ns + b], D[c * ns + d], D[a * ns + c], D[a * ns + d], D[b * ns + c], D[b * ns + d] });
+
+        return Q[a * ns + b] * Q[c * ns + d] * dmax < screening ? 0.0 : screening / (dmax * nprim4);
+    };
+
+    auto contract = [&](int id, const auto &res, const Shells4 &s, const Shells4 &b, size_t idx) {
+        if (symmetric) {
+            const double v = res[0][idx] * (s[0] == s[1] ? 1 : 2) * (s[2] == s[3] ? 1 : 2) * (s[0] == s[2] && s[1] == s[3] ? 1 : 2);
+
+            const size_t p = b[0], q = b[1], r = b[2], t = b[3]; double *Jt = &J_t[id * nn];
+
+            Jt[p * nbf + q] += P_coul[r * nbf + t] * v; Jt[r * nbf + t] += P_coul[p * nbf + q] * v;
+
+            for (size_t k = 0; exch_factor != 0 && k < nb; k++) {
+                double *Kt = &K_t[(id * nb + k) * nn]; const double *Pk = P_exch[k];
+
+                Kt[p * nbf + r] += Pk[q * nbf + t] * v; Kt[q * nbf + t] += Pk[p * nbf + r] * v;
+                Kt[p * nbf + t] += Pk[q * nbf + r] * v; Kt[q * nbf + r] += Pk[p * nbf + t] * v;
+            }
+
+            return;
+        }
+
         if ((s[0] == s[1] && b[0] > b[1]) || (s[2] == s[3] && b[2] > b[3])) return;
 
         if (s[0] == s[2] && s[1] == s[3] && (b[0] > b[2] || (b[0] == b[2] && b[1] > b[3]))) return;
@@ -427,7 +519,9 @@ static void fock_kernel(const double *P_coul, const DensityList &P_exch, double 
                 K_t[(id * nb + k) * nn + p * nbf + t] -= exch_factor * val * P_exch[k][q * nbf + r];
             }
         });
-    });
+    };
+
+    for_each_quartet(obs, engine, nthreads, sys->pairs.data(), precision, contract);
 
     J.assign(nn, 0); K.assign(nb, std::vector<double>(nn, 0));
 
@@ -435,6 +529,12 @@ static void fock_kernel(const double *P_coul, const DensityList &P_exch, double 
         J[i] += J_t[t * nn + i];
 
         for (size_t k = 0; k < nb; k++) K[k][i] += K_t[(t * nb + k) * nn + i];
+    }
+
+    for (size_t i = 0; symmetric && i < nn; i++) {
+        J[i] *= 0.5;
+
+        for (size_t k = 0; k < nb; k++) K[k][i] *= -0.25 * exch_factor;
     }
 }
 
@@ -520,12 +620,12 @@ extern "C" {
     } catch (...) { abort_on_exception(__func__); }
 
     /// Computes the restricted Hartree-Fock two-electron Fock contribution J[P] - exch_factor K[P].
-    void libint_fock_rhf(double *F, const double *P, double exch_factor, SystemData *sys, size_t nthreads) try {
+    void libint_fock_rhf(double *F, const double *P, double exch_factor, double screening, SystemData *sys, size_t nthreads) try {
         if (!sys) return; size_t n = sys->obs.nbf();
 
         std::vector<double> J; MatrixList K;
 
-        fock_kernel(P, { P }, exch_factor, J, K, sys, nthreads);
+        fock_kernel(P, { P }, exch_factor, screening, true, J, K, sys, nthreads);
 
         for (size_t i = 0; i < n; i++) for (size_t j = 0; j < n; j++) {
             F[i * n + j] += 0.5 * (J[i * n + j] + J[j * n + i] + K[0][i * n + j] + K[0][j * n + i]);
@@ -533,12 +633,12 @@ extern "C" {
     } catch (...) { abort_on_exception(__func__); }
 
     /// Computes the generalized Hartree-Fock two-electron Fock contribution including all spin blocks of the exchange.
-    void libint_fock_ghf(double *F, const double *P, double exch_factor, SystemData *sys, size_t nthreads) try {
+    void libint_fock_ghf(double *F, const double *P, double exch_factor, double screening, SystemData *sys, size_t nthreads) try {
         if (!sys) return; size_t n = sys->obs.nbf(), nsp = 2 * n; auto B = spin_blocks(P, n);
 
         std::vector<double> J; MatrixList K;
 
-        fock_kernel(B[0].data(), { B[1].data(), B[2].data(), B[3].data() }, exch_factor, J, K, sys, nthreads);
+        fock_kernel(B[0].data(), { B[1].data(), B[2].data(), B[3].data() }, exch_factor, screening, false, J, K, sys, nthreads);
 
         for (size_t i = 0; i < n; i++) for (size_t j = 0; j < n; j++) {
             double j_val = 0.5 * (J[i * n + j] + J[j * n + i]);

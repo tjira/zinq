@@ -183,14 +183,14 @@ pub fn MolecularSystem(comptime T: type) type {
             libint.libint_coulomb_gradient_rhf(@ptrCast(G.data.ptr), @ptrCast(P.data.ptr), exch_factor, self.ptr, nthreads);
         }
 
-        /// Contracts two-electron integrals with the generalized spin-orbital density matrix into the Fock matrix.
-        pub fn fockGhf(self: @This(), F: *Matrix(T), P: Matrix(T), exch_factor: f64, nthreads: usize) void {
-            libint.libint_fock_ghf(@ptrCast(F.data.ptr), @ptrCast(P.data.ptr), exch_factor, self.ptr, nthreads);
+        /// Contracts Schwarz-screened two-electron integrals with the generalized spin-orbital density matrix into the Fock matrix.
+        pub fn fockGhf(self: @This(), F: *Matrix(T), P: Matrix(T), exch_factor: f64, screening: f64, nthreads: usize) void {
+            libint.libint_fock_ghf(@ptrCast(F.data.ptr), @ptrCast(P.data.ptr), exch_factor, screening, self.ptr, nthreads);
         }
 
-        /// Contracts two-electron integrals with the restricted spatial density matrix into the Fock matrix.
-        pub fn fockRhf(self: @This(), F: *Matrix(T), P: Matrix(T), exch_factor: f64, nthreads: usize) void {
-            libint.libint_fock_rhf(@ptrCast(F.data.ptr), @ptrCast(P.data.ptr), exch_factor, self.ptr, nthreads);
+        /// Contracts Schwarz-screened two-electron integrals with the restricted spatial density matrix into the Fock matrix.
+        pub fn fockRhf(self: @This(), F: *Matrix(T), P: Matrix(T), exch_factor: f64, screening: f64, nthreads: usize) void {
+            libint.libint_fock_rhf(@ptrCast(F.data.ptr), @ptrCast(P.data.ptr), exch_factor, screening, self.ptr, nthreads);
         }
 
         /// Calculates the classical nuclear-nuclear electrostatic repulsion energy of the molecular system.

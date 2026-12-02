@@ -32,7 +32,7 @@ pub fn checkInvalidInput(opt: anytype) !void {
 fn checkCasscf(opt: casscf.Options) !void {
     try checkCasReference("CASSCF", opt.hartree_fock);
 
-    if (opt.hartree_fock.integral_direct) return fail("INTEGRAL DIRECT CALCULATION IS NOT SUPPORTED FOR CASSCF");
+    if (opt.hartree_fock.integral_direct != null) return fail("INTEGRAL DIRECT CALCULATION IS NOT SUPPORTED FOR CASSCF");
 
     try checkReference("CASSCF", opt);
 
@@ -328,7 +328,7 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
 /// Validates determinant excitation spaces, state counts, and derivative requests for configuration interaction.
 fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
-    if (opt.hartree_fock.integral_direct) return fail("INTEGRAL DIRECT CALCULATION IS NOT SUPPORTED FOR CONFIGURATION INTERACTION");
+    if (opt.hartree_fock.integral_direct != null) return fail("INTEGRAL DIRECT CALCULATION IS NOT SUPPORTED FOR CONFIGURATION INTERACTION");
 
     try checkReference("CI", opt);
 
@@ -384,9 +384,13 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
         if (opt.response != null) return fail("CPHF RESPONSE PROPERTIES ARE NOT SUPPORTED WITH COSX EXCHANGE");
     }
 
-    if (opt.integral_direct and opt.aux_basis != null) return fail("INTEGRAL DIRECT AND DENSITY FITTING (RI) ARE MUTUALLY EXCLUSIVE");
+    const direct_ri = opt.integral_direct != null and opt.aux_basis != null;
 
-    if (opt.integral_direct) {
+    if (direct_ri) return fail("INTEGRAL DIRECT AND DENSITY FITTING (RI) ARE MUTUALLY EXCLUSIVE");
+
+    if (opt.integral_direct) |direct| {
+        if (!(direct.screening > 0)) return fail("INTEGRAL DIRECT SCREENING THRESHOLD MUST BE GREATER THAN 0");
+
         if (opt.response != null) return fail("CPHF RESPONSE PROPERTIES ARE NOT SUPPORTED FOR INTEGRAL DIRECT HARTREE-FOCK");
 
         if (opt.write.integrals.coulomb != null or opt.write.integrals.coulomb_d1 != null) {
@@ -501,7 +505,7 @@ fn checkMolecularIntegrals(opt: molecular_integrals.Options) !void {
 
 /// Validates perturbation theory order, reference state compatibility, and correlation energy options.
 fn checkMollerPlesset(opt: moller_plesset.Options) !void {
-    if (opt.hartree_fock.integral_direct) {
+    if (opt.hartree_fock.integral_direct != null) {
         return fail("INTEGRAL DIRECT CALCULATION IS NOT SUPPORTED FOR MOLLER-PLESSET PERTURBATION THEORY");
     }
 
@@ -766,7 +770,7 @@ fn checkCasReference(comptime label: []const u8, hf: hartree_fock.Options) !void
     if (hf.generalized) return fail("GENERALIZED HARTREE-FOCK IS NOT SUPPORTED FOR " ++ label);
 }
 
-/// Requires a Hartree-Fock (not Kohn-Sham) reference whose auxiliary basis, if any, matches the post-SCF method, and no density cube.
+/// Requires a Hartree-Fock (not Kohn-Sham) reference whose fitted integrals, if any, the post-SCF method also fits, and no density cube.
 fn checkReference(comptime label: []const u8, opt: anytype) !void {
     if (opt.hartree_fock.dft != null) return fail(label ++ " REQUIRES A HARTREE-FOCK REFERENCE, A DFT REFERENCE IS NOT SUPPORTED");
 
@@ -774,11 +778,9 @@ fn checkReference(comptime label: []const u8, opt: anytype) !void {
         return fail(label ++ " DENSITY CUBE IS NOT SUPPORTED BECAUSE ONLY THE HARTREE-FOCK REFERENCE DENSITY IS AVAILABLE");
     }
 
-    const ref = opt.hartree_fock.aux_basis orelse return;
-
-    const aux = opt.aux_basis orelse return fail("HARTREE-FOCK USES AUX_BASIS BUT " ++ label ++ " AUX_BASIS IS NOT SPECIFIED");
-
-    if (!std.mem.eql(u8, ref, aux)) return fail("HARTREE-FOCK AUX_BASIS AND " ++ label ++ " AUX_BASIS MUST MATCH");
+    if (opt.hartree_fock.aux_basis != null and opt.aux_basis == null) {
+        return fail("HARTREE-FOCK USES AUX_BASIS BUT " ++ label ++ " AUX_BASIS IS NOT SPECIFIED");
+    }
 }
 
 /// Logs a configuration error message and returns the invalid input error.

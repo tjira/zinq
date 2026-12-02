@@ -61,7 +61,7 @@ pub const Options = struct {
     gradient: ?GradientOptions = null,
     guess: Guess = .sad,
     hessian: ?HessianOptions = null,
-    integral_direct: bool = false,
+    integral_direct: ?DirectOptions = null,
     iterations: u32 = 100,
     lowdin: bool = false,
     mayer: bool = false,
@@ -80,6 +80,11 @@ pub const Options = struct {
 const DftGridOptions = struct {
     angular: usize = 302,
     radial: usize = 50,
+};
+
+/// Integral-direct Fock construction with the Cauchy-Schwarz screening threshold for density-weighted shell quartets.
+const DirectOptions = struct {
+    screening: f64 = 1e-12,
 };
 
 /// Exchange-correlation functionals and integration grid settings for DFT.
@@ -172,6 +177,65 @@ fn ScfWorkspace(comptime T: type) type {
         ri: ?*RiWorkspace(T) = null,
 
         cosx: ?*ChainOfSpheres(T) = null,
+
+        direct: ?*DirectFock(T) = null,
+    };
+}
+
+/// Two-electron Fock contribution G[P_prev] of the last integral-direct build, updated from density differences.
+fn DirectFock(comptime T: type) type {
+    return struct {
+        screening: f64,
+
+        fock_G: Matrix(T),
+        P_prev: Matrix(T),
+        deltaP: Matrix(T),
+
+        builds: usize = 0,
+
+        const rebuild_period = 20;
+
+        /// Allocates the zeroed contribution, reference density, and density difference matrices for a screening threshold.
+        fn init(n: usize, screening: f64, gpa: Allocator) !@This() {
+            var fock_G = try Matrix(T).initZero(n, n, gpa);
+            errdefer fock_G.deinit(gpa);
+
+            var P_prev = try Matrix(T).initZero(n, n, gpa);
+            errdefer P_prev.deinit(gpa);
+
+            return .{ .fock_G = fock_G, .P_prev = P_prev, .deltaP = try Matrix(T).initZero(n, n, gpa), .screening = screening };
+        }
+
+        /// Frees the stored matrices.
+        fn deinit(self: *@This(), gpa: Allocator) void {
+            self.fock_G.deinit(gpa);
+            self.P_prev.deinit(gpa);
+            self.deltaP.deinit(gpa);
+        }
+
+        /// Adds G[P] to the Fock matrix by contracting only P - P_prev, restarting from zero every few builds to bound the round-off.
+        fn addTo(self: *@This(), F: *Matrix(T), P: Matrix(T), sys: anytype, exch_factor: T, generalized: bool, nthreads: usize) void {
+            if (self.builds % rebuild_period == 0) {
+                @memset(self.fock_G.data, 0);
+                @memset(self.P_prev.data, 0);
+            }
+
+            for (self.deltaP.data, P.data, self.P_prev.data) |*d, p, r| d.* = p - r;
+
+            if (generalized) {
+                sys.fockGhf(&self.fock_G, self.deltaP, exch_factor, self.screening, nthreads);
+            }
+
+            if (!generalized) {
+                sys.fockRhf(&self.fock_G, self.deltaP, exch_factor, self.screening, nthreads);
+            }
+
+            @memcpy(self.P_prev.data, P.data);
+
+            for (F.data, self.fock_G.data) |*f, g| f.* += g;
+
+            self.builds += 1;
+        }
     };
 }
 
@@ -248,6 +312,8 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     const needs_derivs = analytic_grad or opt.response != null;
 
+    const in_core = opt.integral_direct == null and opt.aux_basis == null;
+
     const molopts = MolecularIntegralsOptions{
         .system = opt.system,
         .basis = opt.basis,
@@ -257,8 +323,8 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         .multiplicity = opt.multiplicity,
         .nthreads = opt.nthreads,
         .calculate = .{
-            .coulomb = !opt.integral_direct and opt.aux_basis == null,
-            .coulomb_d1 = !opt.integral_direct and opt.aux_basis == null and (opt.response != null or opt.write.integrals.coulomb_d1 != null),
+            .coulomb = in_core,
+            .coulomb_d1 = in_core and (opt.response != null or opt.write.integrals.coulomb_d1 != null),
             .coulomb_ri = opt.aux_basis != null,
             .coulomb_2c_d1 = opt.aux_basis != null and needs_derivs,
             .coulomb_3c = opt.aux_basis != null and needs_derivs,
@@ -482,16 +548,8 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
         contractFock(T, ws.F, g, ws.P.*, in_core_exch);
     }
 
-    if (opt.integral_direct) {
-        const dir_exch = if (ws.cosx != null) 0 else exch_factor;
-
-        if (opt.generalized) {
-            ints.sys.fockGhf(ws.F, ws.P.*, dir_exch, opt.nthreads);
-        }
-
-        if (!opt.generalized) {
-            ints.sys.fockRhf(ws.F, ws.P.*, dir_exch, opt.nthreads);
-        }
+    if (ws.direct) |direct| {
+        direct.addTo(ws.F, ws.P.*, ints.sys, if (ws.cosx != null) 0 else exch_factor, opt.generalized, opt.nthreads);
     }
 
     if (ws.cosx) |cosx| {
@@ -718,10 +776,17 @@ fn extractOrbitalsFromDensity(comptime T: type, C: *Matrix(T), e: *Vector(T), P:
 }
 
 /// Iterates the SCF equations to convergence and returns the energy of the final density with its matching Fock matrix and orbitals.
-fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws: ScfWorkspace(T), dft: ?*DftPotential(T), log: bool, gpa: Allocator) !T {
+fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: ScfWorkspace(T), dft: ?*DftPotential(T), log: bool, gpa: Allocator) !T {
     const VN = ints.sys.nrep();
 
-    const nocc, const nbf = .{ occupiedCount(opt.generalized, ints.sys.nel), ws.P.nrow() };
+    const nocc, const nbf = .{ occupiedCount(opt.generalized, ints.sys.nel), ws_in.P.nrow() };
+
+    var direct = if (opt.integral_direct) |d| try DirectFock(T).init(nbf, d.screening, gpa) else null;
+    defer if (direct) |*d| d.deinit(gpa);
+
+    var ws = ws_in;
+
+    ws.direct = if (direct) |*d| d else null;
 
     var e_old: T = VN;
     var e_new: T = VN;

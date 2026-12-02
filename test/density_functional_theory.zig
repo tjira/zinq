@@ -25,7 +25,7 @@ test "Restricted LDA on Water with Integral-Direct Evaluation (STO-3G)" {
     const opt = zinq.hartree_fock.Options{
         .system = "example/molecule/water.xyz",
         .basis = "builtin:sto-3g",
-        .integral_direct = true,
+        .integral_direct = .{},
         .dft = .{
             .exchange = "lda_x",
             .correlation = "lda_c_vwn",

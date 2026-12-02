@@ -59,6 +59,7 @@ const basis_names = [_][]const u8{
     "def2-tzvpp-rifit",
     "def2-tzvppd",
     "def2-tzvppd-rifit",
+    "def2-universal-jkfit",
     "sto-2g",
     "sto-3g",
     "sto-4g",

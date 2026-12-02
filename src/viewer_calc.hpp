@@ -40,13 +40,13 @@ enum class JobStatus {
 struct CalcSettings {
     CalcMethod method = CalcMethod::HartreeFock;
 
-    std::string basis = "sto-3g"; std::string aux_basis; std::string custom_basis;
+    std::string basis = "cc-pvdz"; std::string aux_basis; std::string custom_basis;
 
     int charge = 0; int multiplicity = 1; bool generalized = false;
 
     int guess = 0; int threshold_exp = 8; int iterations = 100; int diis = 8;
 
-    bool use_diis = true; bool integral_direct = false; bool density_fitting = false; bool cosx = false;
+    bool use_diis = true; bool integral_direct = false; bool density_fitting = true; bool cosx = false; int screening_exp = 12;
 
     bool dft = false; int functional = 5; int grid_radial = 50; int grid_angular = 302;
 
@@ -204,7 +204,7 @@ private:
     /// Returns the basis set specification written to the input, either a builtin name or an absolute custom path.
     std::string basisSpec() const;
 
-    /// Returns the auxiliary fitting basis name, defaulting to the matching -rifit set or def2-svp-rifit.
+    /// Returns the auxiliary basis, by default the JK fitting set for SCF alone or the matching -rifit set shared with correlated methods.
     std::string auxBasis() const;
 
     /// Returns the number of molecular orbitals, doubled for generalized spin orbitals, or -1 when the basis is unknown.
