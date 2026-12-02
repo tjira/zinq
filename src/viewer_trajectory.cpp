@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
-#include <functional>
 #include <iostream>
 #include <queue>
 #include <sstream>
@@ -856,21 +855,6 @@ void Trajectory::adjustSpeed(float factor) {
     wait_ms = std::clamp(wait_ms * factor, 1000.0f / static_cast<float>(kMaxFps), 1000.0f / static_cast<float>(kMinFps));
 }
 
-/// Calculates the maximum radial distance from origin across all atoms in all frames.
-float Trajectory::getMaxRadius() const {
-    if (geoms.empty()) return 3.0f;
-
-    float max_r = 0.0f;
-
-    for (const auto& geom : geoms) {
-        for (const auto& atom : geom.getAtoms()) {
-            max_r = std::max(max_r, length(atom.position));
-        }
-    }
-
-    return max_r > 0.0f ? max_r : 3.0f;
-}
-
 /// Recomputes covalent bond connectivity models across all trajectory frames using given bonding parameters.
 void Trajectory::rebind(const BondSettings& settings) {
     for (auto& g : geoms) {
@@ -959,11 +943,9 @@ bool Trajectory::hasSameAtomLayout(const Geometry& reference) const {
     return std::all_of(geoms.begin(), geoms.end(), [&atoms](const Geometry& geom) {
         const auto& frame_atoms = geom.getAtoms();
 
-        std::function<bool(const Geometry::Atom&, const Geometry::Atom&)> cmp = [](const Geometry::Atom& a, const Geometry::Atom& b) {
+        return std::equal(atoms.begin(), atoms.end(), frame_atoms.begin(), frame_atoms.end(), [](const auto& a, const auto& b) {
             return a.symbol == b.symbol;
-        };
-
-        return std::equal(atoms.begin(), atoms.end(), frame_atoms.begin(), frame_atoms.end(), cmp);
+        });
     });
 }
 

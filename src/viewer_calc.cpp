@@ -199,6 +199,15 @@ static void clampInt(int& value, int lo, int hi) {
     value = std::clamp(value, lo, hi);
 }
 
+/// Writes a text to a file in binary mode, returning whether the file was written completely.
+static bool writeText(const std::string& path, const std::string& text) {
+    std::ofstream file(path, std::ios::binary);
+
+    file << text;
+
+    return static_cast<bool>(file);
+}
+
 /// Returns the default base directory of calculations inside the system temporary folder.
 static std::string defaultWorkingDirectory() {
     std::error_code ec; fs::path tmp = fs::temp_directory_path(ec);
@@ -744,11 +753,7 @@ void CalculationPanel::poll(ViewerState& state) {
 
 /// Writes the generated or edited calculation input to a file, returning whether the file was written.
 bool CalculationPanel::saveInput(const std::string& path) const {
-    std::ofstream file(path, std::ios::binary);
-
-    file << input_text;
-
-    return static_cast<bool>(file);
+    return writeText(path, input_text);
 }
 
 /// Writes the geometry and input into a fresh run directory and launches zinq on them, notifying the reason when it cannot.
@@ -759,6 +764,40 @@ void CalculationPanel::run(ViewerState& state) {
         state.gui.notify(reason); return;
     }
 
+    launch(state, input_text, false);
+}
+
+/// Starts a quick Hartree-Fock/STO-3G geometry optimization whose result replaces the atom positions as one undo step.
+void CalculationPanel::cleanUp(ViewerState& state) {
+    CalcSettings quick; JsonWriter w; char err[1024] = {};
+
+    if (!state.host || !state.host->validate || job.isRunning() || !currentAtoms(state)) {
+        state.gui.notify("Clean-up needs a molecule and no running calculation"); return;
+    }
+
+    const int nel = std::abs(nuclearCharge(*currentAtoms(state)) - settings.charge);
+
+    quick.charge = settings.charge; quick.multiplicity = (nel + settings.multiplicity) % 2 == 1 ? settings.multiplicity : 1 + nel % 2;
+
+    quick.generalized = quick.multiplicity > 1;
+
+    quick.nthreads = settings.nthreads; quick.optimize = true; quick.opt_threshold_exp = 3; quick.export_orbitals = false;
+
+    w.open(); w.open("zinq", '['); w.open(); w.open("hartree_fock");
+
+    writeReference(w, quick, "builtin:sto-3g", ""); writeDerivatives(w, quick); writeOutputs(w, quick, {});
+
+    w.close(); w.close(); w.close(); w.close();
+
+    if (!state.host->validate(state.host->ctx, w.str().c_str(), err, sizeof(err))) {
+        state.gui.notify(err[0] ? err : "THE CLEAN-UP INPUT IS INVALID"); return;
+    }
+
+    launch(state, w.str(), true);
+}
+
+/// Writes the geometry and an input text into a fresh run directory and launches zinq, marking clean-up runs.
+void CalculationPanel::launch(ViewerState& state, const std::string& text, bool cleanup) {
     if (!prepareRunDirectory(state)) return;
 
     const fs::path dir(run_dir); std::error_code ec;
@@ -769,7 +808,7 @@ void CalculationPanel::run(ViewerState& state) {
         state.last_error = "COULD NOT WRITE THE GEOMETRY '" + (dir / kSystemName).string() + "' FOR THE CALCULATION"; return;
     }
 
-    if (!saveInput((dir / kInputName).string())) {
+    if (!writeText((dir / kInputName).string(), text)) {
         state.last_error = "COULD NOT WRITE THE INPUT '" + (dir / kInputName).string() + "' FOR THE CALCULATION"; return;
     }
 
@@ -779,7 +818,9 @@ void CalculationPanel::run(ViewerState& state) {
         state.last_error = "COULD NOT START THE CALCULATION IN '" + run_dir + "' DIRECTORY"; return;
     }
 
-    status = JobStatus::Running; start_time = glfwGetTime(); pending_load = settings.auto_load; stopping = false;
+    status = JobStatus::Running; start_time = glfwGetTime(); pending_load = settings.auto_load && !cleanup; stopping = false;
+
+    cleanup_job = cleanup;
 
     run_charge = settings.charge; run_generalized = settings.generalized; scroll_to_end = true;
 }
@@ -1039,6 +1080,14 @@ void CalculationPanel::finish(ViewerState& state, int code) {
     const fs::path orbitals = fs::path(run_dir) / kOrbitalsName, optimized = fs::path(run_dir) / kOptimizedName;
 
     const std::string energy = energy_line.empty() ? "" : " (" + energy_line + ")";
+
+    if (cleanup_job) {
+        const bool applied = state.applyOptimizedGeometry(optimized.string());
+
+        state.gui.notify(applied ? "Geometry cleaned up with HF/STO-3G, undo to revert" : "Clean-up no longer matches the molecule");
+
+        return;
+    }
 
     if (pending_load && fs::exists(orbitals)) {
         if (!state.loadCube(orbitals.string(), true)) return;

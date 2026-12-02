@@ -595,7 +595,7 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
         ImGui::Separator();
 
         if (ImGui::MenuItem("Edit Mode",         key(Action::ToggleEdit),    state.add_mode)) state.add_mode = !state.add_mode;
-        if (ImGui::MenuItem("Periodic Table...", key(Action::PeriodicTable), show_ptable))    show_ptable    =    !show_ptable;
+        if (ImGui::MenuItem("Periodic Table...", nullptr,                    show_ptable   ))  show_ptable   =    !show_ptable;
 
         ImGui::Separator();
 
@@ -603,6 +603,10 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
         if (ImGui::MenuItem("Clear Selection", key(Action::Escape),          false, has_sel                    ))      state.clearSelection();
         if (ImGui::MenuItem("Delete Selected", key(Action::DeleteSelection), false, has_sel && state.add_mode  )) state.deleteSelectedAtoms();
         if (ImGui::MenuItem("Add Hydrogens",   key(Action::AddHydrogens),    false, has_atoms && state.add_mode))        state.addHydrogens();
+
+        if (ImGui::MenuItem("Clean Up Geometry", nullptr, false, has_atoms && !calc.isRunning())) calc.cleanUp(state);
+
+        ImGui::SetItemTooltip("Relax bond lengths and angles with a quick HF/STO-3G optimization; undo reverts it.");
 
         if (ImGui::MenuItem("Reset Geometry", nullptr, false, state.add_mode && geom && geom->canReset())) state.resetGeometry();
 
@@ -661,7 +665,7 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
     if (calc.isRunning()) calc.renderRunningChip();
 
-    std::string mode = state.isPlacing() ? "EDIT (" + state.active_element + ")" : (state.add_mode ? "EDIT" : "SELECT");
+    std::string mode = state.isPlacing() ? "EDIT (" + state.toolName() + ")" : (state.add_mode ? "EDIT" : "SELECT");
 
     float mode_w = ImGui::CalcTextSize(mode.c_str()).x + 2.0f * ImGui::GetStyle().ItemSpacing.x;
 
@@ -1206,6 +1210,10 @@ void ViewerGui::openXyzExport(FileDialogKind kind, const Trajectory& trajectory)
         resetExportOrder();
     }
 
+    else {
+        export_geometry = Geometry{}; export_order.clear();
+    }
+
     fileDialog().open(kDialogs[static_cast<int>(kind)], [this, can_edit, single_frame](const char*, IGFD::UserDatas, bool* can_save) {
         if (!ViewerState::hasExtension(fileDialog().GetCurrentFileName(), ".xyz")) {
             ImGui::TextWrapped("Use an .xyz filename.");
@@ -1383,9 +1391,15 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
 
         ImGui::Text("Formula: %s", formula.c_str());
 
-        ImGui::Text("Atoms: %zu   Bonds: %zu", atoms.size(), geom->getBondCount());
+        size_t nbonds = 0;
 
-        ImGui::Text("Centroid: (%.3f, %.3f, %.3f) A", center.x, center.y, center.z);
+        for (const std::vector<int>& neighbors : geom->perceiveValence(state.bonds.tolerance).neighbors) nbonds += neighbors.size();
+
+        const vec3 file_center = center - state.trajectory.getCenterOffset();
+
+        ImGui::Text("Atoms: %zu   Bonds: %zu", atoms.size(), nbonds / 2);
+
+        ImGui::Text("Centroid: (%.3f, %.3f, %.3f) A", file_center.x, file_center.y, file_center.z);
 
         ImGui::Separator();
 
@@ -1525,11 +1539,15 @@ void ViewerGui::renderSelectionTable(ViewerState& state, const Geometry& geom) {
 
             ImGui::TableSetColumnIndex(2); ImGui::SetNextItemWidth(-FLT_MIN);
 
-            float coords[3] = { a.position.x, a.position.y, a.position.z };
+            const vec3 offset = state.trajectory.getCenterOffset(), file_pos = a.position - offset;
+
+            float coords[3] = { file_pos.x, file_pos.y, file_pos.z };
 
             ImGuiInputTextFlags input_flags = ImGuiInputTextFlags_EnterReturnsTrue | (state.add_mode ? 0 : ImGuiInputTextFlags_ReadOnly);
 
-            if (ImGui::InputFloat3("##xyz", coords, "%.3f", input_flags)) state.setAtomPosition(idx, vec3(coords[0], coords[1], coords[2]));
+            if (ImGui::InputFloat3("##xyz", coords, "%.3f", input_flags)) {
+                state.setAtomPosition(idx, vec3(coords[0], coords[1], coords[2]) + offset);
+            }
 
             ImGui::PopID();
         }
@@ -1660,9 +1678,12 @@ void ViewerGui::renderHelpOverlay() {
             { "Camera",  "Shift+Left / Right Drag",  "Pan camera (the grabbed point follows the cursor)"          },
             { "Camera",  "Shift+Right Drag",         "Roll camera"                                                },
             { "Camera",  "Wheel",                    "Zoom toward the cursor"                                     },
+            { "Camera",  "Middle Drag",              "Orbit camera, also when starting on an atom"                },
             { "Camera",  "Double-Click",             "Focus camera on atom (empty space: fit), not in Edit"       },
             { "Editing", "Click",                    "Select atom (Edit with element: bond a new atom to it)"     },
             { "Editing", "Click Empty Space",        "Clear selection (Edit: deselect first, then place atom)"    },
+            { "Editing", "Click Hydrogen",           "Replace it by the element or fragment (Edit)"               },
+            { "Editing", "Alt+Click",                "Place freely, ignoring bond angles and clashes (Edit)"      },
             { "Editing", "Shift+Click",              "Multi-select (2-4 atoms to measure or edit)"                },
             { "Editing", "Ctrl+Drag",                "Box select (Ctrl+Shift+Drag: add to selection)"             },
             { "Editing", "Drag Atom / Alt+Drag",     "Move atom or selection / whole fragment (Edit)"             },
@@ -1716,12 +1737,6 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("Elements")) show_ptable = !show_ptable;
-
-        shortcutHint(Action::PeriodicTable);
-
-        ImGui::SameLine();
-
         if (ImGui::SmallButton("Calculate")) calc.show_settings = !calc.show_settings;
 
         shortcutHint(Action::Calculation);
@@ -1757,7 +1772,7 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
         ImGui::SameLine();
 
         if (state.add_mode) {
-            ImGui::TextColored(editAccent(), "| EDIT (%s)", state.isPlacing() ? state.active_element.c_str() : "-");
+            ImGui::TextColored(editAccent(), "| EDIT (%s)", state.isPlacing() ? state.toolName().c_str() : "-");
         }
 
         else {
@@ -1825,53 +1840,226 @@ void ViewerGui::renderTrajectoryBar(ViewerState& state) {
     ImGui::End();
 }
 
-/// Renders the compact bottom-right status panel when edit mode is active.
+/// Describes what the mouse would do in edit mode over the atom or empty space under the cursor, or during an atom drag.
+static std::string editHint(const ViewerState& state) {
+    const std::string tool = state.toolName(), anchor = state.anchorSymbol();
+
+    if (state.mouse.dragging_atoms) return "Wheel: depth | Alt+Drag: whole fragment | Esc: cancel the move";
+
+    if (state.preview.clash >= 0) return "Too close to atom " + std::to_string(state.preview.clash + 1) + " | Alt+Click to place anyway";
+
+    if (ImGui::GetIO().WantCaptureMouse) return state.isPlacing() ? "Click in the viewport to place " + tool : "Pick a tool or click atoms";
+
+    const int picked = state.pickAtom(state.mouse.last_x, state.mouse.last_y); const Geometry* geom = state.trajectory.currentGeometry();
+
+    if (picked >= 0 && state.isAtomSelected(picked)) return "Drag: move selection | Del: delete | Shift+Click: unselect";
+
+    if (picked >= 0 && !state.isPlacing()) return "Click: select | Shift+Click: add to selection | Drag: move";
+
+    const bool on_hydrogen = picked >= 0 && geom->getAtoms()[picked].symbol == "H" && anchor != "H";
+
+    if (on_hydrogen) return "Click: replace H with " + tool + " | Drag: move";
+
+    if (picked >= 0) return "Click: bond " + tool + " (aim with the cursor) | Alt+Click: free angle | Drag: move";
+
+    if (!state.selected_atoms.empty()) return "Click: deselect | Ctrl+Drag: box select | Middle drag: rotate";
+
+    return state.isPlacing() ? "Click: place " + tool + " | Middle drag: rotate | 0: fit view" : "Ctrl+Drag: box select | 0: fit view";
+}
+
+/// Renders a button tinted in the element color with contrasting text, highlighted with an accent border when active.
+static bool elementButton(const std::string& symbol, bool active) {
+    const vec3 c = get_atom_info(symbol).color; const float lum = 0.299f * c.x + 0.587f * c.y + 0.114f * c.z;
+
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(c.x, c.y, c.z, active ? 1.0f : 0.55f));
+
+    ImGui::PushStyleColor(ImGuiCol_Text, lum > 0.55f ? ImVec4(0.08f, 0.08f, 0.08f, 1.0f) : ImVec4(0.96f, 0.96f, 0.96f, 1.0f));
+
+    ImGui::PushStyleColor(ImGuiCol_Border, editAccent());
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, active ? 2.0f : 0.0f);
+
+    const bool clicked = ImGui::SmallButton(symbol.c_str());
+
+    ImGui::PopStyleVar(); ImGui::PopStyleColor(3);
+
+    return clicked;
+}
+
+/// Renders the edit mode window: status, context hint, tool row, selection measurements and actions, and editing actions.
 void ViewerGui::renderAddModeBanner(ViewerState& state) {
     if (!state.add_mode) return;
 
     if (beginOverlay("##AddAtomBanner", ImVec2(1.0f, 1.0f))) {
-        ImGui::TextColored(editAccent(), "Edit Mode: %s", state.isPlacing() ? state.active_element.c_str() : "no element, click selects");
+        const Geometry* geom = state.trajectory.currentGeometry(); const bool has_atoms = geom && !geom->getAtoms().empty();
+
+        if (ImGui::SmallButton(edit_collapsed ? ">" : "v")) edit_collapsed = !edit_collapsed;
+
+        ImGui::SameLine(); ImGui::TextColored(editAccent(), "Edit Mode: %s", state.isPlacing() ? state.toolName().c_str() : "Select");
 
         if (state.element_prefix != 0) {
             ImGui::SameLine(); ImGui::TextColored(editAccent(), "(typing: %c_)", state.element_prefix);
         }
 
-        ImGui::TextDisabled("With element: click atom bonds a new one (aim with cursor), click empty places or deselects");
+        if (has_atoms) {
+            const int open = state.openValences();
 
-        ImGui::TextDisabled("Shift+Click: select | Drag: move (Alt: fragment, Wheel: depth)");
+            const ImVec4 color = open > 0 ? editAccent() : ImVec4(0.45f, 0.85f, 0.55f, 1.0f); const auto& atoms = geom->getAtoms();
 
-        ImGui::TextDisabled("Type symbol: set element, replaces selection | %s: add H", shortcutLabel(Action::AddHydrogens));
+            ImGui::SameLine(); ImGui::TextDisabled("| %s, %zu atoms", formatMolecularFormula(atoms).c_str(), atoms.size());
 
-        ImGui::TextDisabled("Ctrl+Wheel: adjust | Del: delete | Esc: cancel, deselect, drop element, exit");
+            ImGui::SameLine(); ImGui::TextColored(color, "| %d open valence(s)", open);
+        }
 
-        for (size_t i = 0; i < state.recent_elements.size(); ++i) {
-            if (i > 0) ImGui::SameLine();
+        ImGui::SameLine(); if (ImGui::SmallButton("?")) show_help = true;
 
-            const std::string symbol = state.recent_elements[i]; const bool active = symbol == state.active_element;
+        shortcutHint(Action::Help);
 
-            if (active) ImGui::PushStyleColor(ImGuiCol_Button, editAccent());
+        ImGui::Dummy(ImVec2(px(440.0f), 0.0f)); ImGui::TextDisabled("%s", editHint(state).c_str());
 
-            if (ImGui::SmallButton(symbol.c_str())) active ? state.active_element.clear() : state.setActiveElement(symbol);
+        if (!edit_collapsed) {
+            ImGui::Separator(); renderEditTools(state);
 
-            if (active) {
-                ImGui::PopStyleColor(); ImGui::SetItemTooltip("Click again to drop the element and select by clicking");
+            if (!state.selected_atoms.empty()) {
+                ImGui::Separator(); renderEditSelection(state);
             }
+
+            ImGui::Separator(); renderEditActions(state);
         }
-
-        if (ImGui::SmallButton("Periodic Table")) show_ptable = true;
-
-        shortcutHint(Action::PeriodicTable);
-
-        ImGui::SameLine();
-
-        if (ImGui::SmallButton("Done")) {
-            state.add_mode = false; state.element_prefix = 0;
-        }
-
-        shortcutHint(Action::Escape, Action::ToggleEdit);
     }
 
     ImGui::End();
+}
+
+/// Renders the tool row: plain selection, the recent elements in their colors, the fragment templates, and the periodic table.
+void ViewerGui::renderEditTools(ViewerState& state) {
+    const bool selecting = !state.isPlacing();
+
+    if (selecting) ImGui::PushStyleColor(ImGuiCol_Button, editAccent());
+
+    if (ImGui::SmallButton("Select")) state.dropTool();
+
+    if (selecting) ImGui::PopStyleColor();
+
+    ImGui::SetItemTooltip("Click atoms to select them instead of placing new ones (%s)", shortcutLabel(Action::Escape));
+
+    for (size_t i = 0; i < state.recent_elements.size(); ++i) {
+        const std::string symbol = state.recent_elements[i];
+
+        ImGui::SameLine(); ImGui::PushID(static_cast<int>(i));
+
+        if (elementButton(symbol, symbol == state.active_element)) state.setActiveElement(symbol);
+
+        ImGui::PopID();
+    }
+
+    const int fragment = state.active_fragment;
+
+    ImGui::SameLine(); ImGui::SetNextItemWidth(px(110.0f));
+
+    if (ImGui::BeginCombo("##Fragment", fragment >= 0 ? fragmentTemplates()[fragment].name : "Fragment...")) {
+        for (int k = 0; k < static_cast<int>(fragmentTemplates().size()); ++k) {
+            if (ImGui::Selectable(fragmentTemplates()[k].name, k == fragment)) state.setActiveFragment(k);
+        }
+
+        ImGui::EndCombo();
+    }
+
+    ImGui::SetItemTooltip("Attach a functional group to the clicked atom, or put it in place of a clicked hydrogen.");
+
+    ImGui::SameLine(); if (ImGui::SmallButton("Table...")) show_ptable = true;
+
+    ImGui::SetItemTooltip("Pick any element from the periodic table");
+}
+
+/// Renders the measurement of 2 to 4 selected atoms with bond order buttons for a pair, and the delete and hydrogen actions.
+void ViewerGui::renderEditSelection(ViewerState& state) {
+    const Geometry* geom = state.trajectory.currentGeometry(); const auto& sel = state.selected_atoms;
+
+    const int natoms = geom ? static_cast<int>(geom->getAtoms().size()) : 0;
+
+    if (std::any_of(sel.begin(), sel.end(), [natoms](int i) { return i < 0 || i >= natoms; })) return;
+
+    auto pos = [&](size_t k) { return geom->getAtoms()[sel[k]].position; };
+
+    auto label = [&](size_t k) { return geom->getAtoms()[sel[k]].symbol + std::to_string(sel[k] + 1); };
+
+    if (sel.size() == 2) ImGui::Text("%s-%s  %.3f A", label(0).c_str(), label(1).c_str(), length(pos(1) - pos(0)));
+
+    else if (sel.size() == 3) {
+        const float angle = degrees(computeAngle(pos(0), pos(1), pos(2)));
+
+        ImGui::Text("%s-%s-%s  %.1f deg", label(0).c_str(), label(1).c_str(), label(2).c_str(), angle);
+    }
+
+    else if (const auto torsion = sel.size() == 4 ? computeDihedral(pos(0), pos(1), pos(2), pos(3)) : std::nullopt) {
+        ImGui::Text("Dihedral  %.1f deg", degrees(torsion->angle));
+    }
+
+    else {
+        ImGui::Text("%zu atoms selected", sel.size());
+    }
+
+    static constexpr const char* kOrders[] = { "Single", "Double", "Triple" };
+
+    for (int k = 0; sel.size() == 2 && k < 3; ++k) {
+        ImGui::SameLine(); if (ImGui::SmallButton(kOrders[k])) state.setSelectedBondOrder(k + 1);
+
+        ImGui::SetItemTooltip("Set the typical %s bond length so that the bond order is perceived", kOrders[k]);
+    }
+
+    if (ImGui::SmallButton("Delete")) state.deleteSelectedAtoms(true);
+
+    shortcutHint(Action::DeleteSelection);
+
+    ImGui::SameLine(); if (ImGui::SmallButton("Delete, Keep H")) state.deleteSelectedAtoms(false);
+
+    shortcutHint(Action::DeleteAtomsOnly);
+
+    ImGui::SameLine(); if (ImGui::SmallButton("Add H to Selection")) state.addHydrogens();
+
+    shortcutHint(Action::AddHydrogens);
+
+    if (const std::string element = state.active_element; !element.empty()) {
+        ImGui::SameLine(); if (ImGui::SmallButton(("Change to " + element).c_str())) state.replaceSelectedElements(element);
+    }
+}
+
+/// Renders the editing actions: hydrogens, automatic hydrogens, geometry clean-up or its progress, undo, redo, and leaving edit mode.
+void ViewerGui::renderEditActions(ViewerState& state) {
+    if (ImGui::SmallButton("Add H")) state.addHydrogens();
+
+    ImGui::SetItemTooltip("Fill open valences of the selection, or of all atoms, with hydrogens (%s)", shortcutLabel(Action::AddHydrogens));
+
+    ImGui::SameLine(); ImGui::Checkbox("Auto H", &state.auto_hydrogens);
+
+    ImGui::SetItemTooltip("Fill the open valences of every newly placed element with hydrogens.");
+
+    ImGui::SameLine();
+
+    if (calc.isRunning()) calc.renderRunningChip();
+
+    else {
+        if (ImGui::SmallButton("Clean Up")) calc.cleanUp(state);
+
+        ImGui::SetItemTooltip("Relax bond lengths and angles with a quick HF/STO-3G optimization; undo reverts it.");
+    }
+
+    ImGui::SameLine(); ImGui::BeginDisabled(!state.canUndo());
+
+    if (ImGui::SmallButton("Undo")) state.undo();
+
+    ImGui::EndDisabled(); shortcutHint(Action::Undo); ImGui::SameLine(); ImGui::BeginDisabled(!state.canRedo());
+
+    if (ImGui::SmallButton("Redo")) state.redo();
+
+    ImGui::EndDisabled(); shortcutHint(Action::Redo); ImGui::SameLine();
+
+    if (ImGui::SmallButton("Done")) {
+        state.add_mode = false; state.element_prefix = 0;
+    }
+
+    shortcutHint(Action::ToggleEdit);
 }
 
 /// Renders a centered rounded text pill badge at the given screen coordinates.
@@ -2163,7 +2351,9 @@ void ViewerGui::renderEditOverlay(const ViewerState& state) {
 
     float cx = 0.0f, cy = 0.0f, ex = 0.0f, ey = 0.0f;
 
-    if (clash < 0 || clash >= static_cast<int>(geom->getAtoms().size()) || !state.projectToScreen(state.preview.position, cx, cy)) return;
+    if (clash < 0 || clash >= static_cast<int>(geom->getAtoms().size())) return;
+
+    if (!state.projectToScreen(state.preview.atoms[0].second, cx, cy)) return;
 
     drawPillLabel(dl, ImVec2(cx, cy + px(24.0f)), "too close", red, red);
 

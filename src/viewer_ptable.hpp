@@ -4,9 +4,9 @@
 
 #include <string>
 
-/// Physical, visual, and periodic table layout characteristics of a chemical element.
+/// Physical, visual, and periodic table layout characteristics of a chemical element, with its typical valence and lone pairs.
 struct AtomInfo {
-    const char* symbol; int z; int row; int col; float radius; float covalent; vec3 color; double mass;
+    const char* symbol; int z; int row; int col; float radius; float covalent; vec3 color; double mass; int valence = 0; int lone_pairs = 0;
 };
 
 extern const AtomInfo kPeriodicTable[118];

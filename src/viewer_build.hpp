@@ -6,13 +6,18 @@
 #include <string>
 #include <vector>
 
-/// Typical covalent valence and stereochemically active lone pairs of a main group element.
-struct ElementValence {
-    int valence = 0; int lone_pairs = 0;
+/// Atom of a functional group template in Angstrom, with the attachment bond along -x and the group in the xy-plane.
+struct FragmentAtom {
+    const char* symbol; float x; float y;
 };
 
-/// Returns the typical valence and lone pairs of an element, or a zero valence for elements without a standard rule.
-ElementValence elementValence(const std::string& symbol);
+/// Rigid functional group template whose first atom bonds to the attachment site.
+struct FragmentTemplate {
+    const char* name; std::vector<FragmentAtom> atoms;
+};
+
+/// Returns the functional group templates that edit mode can attach to an atom or put in place of a hydrogen.
+const std::vector<FragmentTemplate>& fragmentTemplates();
 
 /// Counts the VSEPR electron domains of an atom gaining one bond, from its neighbor count, bonded order sum, and lone pairs.
 int electronDomains(const std::string& symbol, int nneighbors, int order_sum);

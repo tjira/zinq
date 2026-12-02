@@ -5,9 +5,11 @@
 #include <charconv>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string_view>
 #include <type_traits>
 
@@ -208,10 +210,15 @@ CubeData CubeData::load(const std::string& filepath) {
 
     vec3 orig, sx, sy, sz;
 
-    if (!stream.nextNum(nat_raw) || !stream.nextNum(orig.x) || !stream.nextNum(orig.y) || !stream.nextNum(orig.z)) return CubeData{};
-    if (!stream.nextNum(nx_raw)  || !stream.nextNum(sx.x)   || !stream.nextNum(sx.y)   || !stream.nextNum(sx.z))   return CubeData{};
-    if (!stream.nextNum(ny_raw)  || !stream.nextNum(sy.x)   || !stream.nextNum(sy.y)   || !stream.nextNum(sy.z))   return CubeData{};
-    if (!stream.nextNum(nz_raw)  || !stream.nextNum(sz.x)   || !stream.nextNum(sz.y)   || !stream.nextNum(sz.z))   return CubeData{};
+    auto header = [&stream](int& n, vec3& v) {
+        std::string line; std::istringstream iss;
+
+        if (!stream.nextLine(line)) return false;
+
+        iss.str(line); return static_cast<bool>(iss >> n >> v.x >> v.y >> v.z);
+    };
+
+    if (!header(nat_raw, orig) || !header(nx_raw, sx) || !header(ny_raw, sy) || !header(nz_raw, sz)) return CubeData{};
 
     CubeData cube;
 
@@ -234,7 +241,7 @@ CubeData CubeData::load(const std::string& filepath) {
 
         if (z > 0) cube.total_electrons += z;
 
-        cube.geometry.addAtom((z >= 1 && z <= 118) ? kPeriodicTable[z - 1].symbol : "", pos * unit);
+        cube.geometry.addAtom((z >= 1 && z <= 118) ? kPeriodicTable[z - 1].symbol : "X", pos * unit);
     }
 
     int nfields = 1; std::vector<int> mo_ids;
@@ -253,7 +260,9 @@ CubeData CubeData::load(const std::string& filepath) {
 
     std::string title = (a == std::string::npos) ? "Field 0" : comment2.substr(a, comment2.find_last_not_of(" \t\r\n") - a + 1);
 
-    cube.fields.resize(nfields);
+    cube.fields.resize(nfields); int single_mo = -1;
+
+    if (!multi_mo) std::sscanf(title.c_str(), "MO %d", &single_mo);
 
     if (!multi_mo) {
         std::string description = title;
@@ -266,7 +275,7 @@ CubeData CubeData::load(const std::string& filepath) {
     for (int k = 0; k < nfields; ++k) {
         cube.fields[k].values.resize(npts);
 
-        cube.fields[k].mo_index = multi_mo ? mo_ids[k] : -1;
+        cube.fields[k].mo_index = multi_mo ? mo_ids[k] : single_mo;
 
         cube.fields[k].label    = multi_mo ? ("MO " + std::to_string(mo_ids[k])) : title;
     }

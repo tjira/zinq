@@ -30,9 +30,9 @@ static void jumpToFrame(ViewerState& s, int frame) {
     s.trajectory.setFrame(frame); s.trajectory.setPaused(true);
 }
 
-/// Deletes the selected atoms in edit mode, or explains through a toast that deletion requires edit mode.
-static void deleteSelection(ViewerState& s) {
-    if (s.add_mode) s.deleteSelectedAtoms();
+/// Deletes the selected atoms with or without their hydrogens in edit mode, or explains through a toast that deletion requires edit mode.
+static void deleteSelection(ViewerState& s, bool with_hydrogens) {
+    if (s.add_mode) s.deleteSelectedAtoms(with_hydrogens);
 
     else if (!s.selected_atoms.empty()) {
         s.gui.notify(std::string("Press ") + shortcutLabel(Action::ToggleEdit) + " to enter Edit mode before deleting atoms");
@@ -62,7 +62,7 @@ static void escape(ViewerState& s) {
 
     else if (!s.selected_atoms.empty()) s.clearSelection();
 
-    else if (s.isPlacing()) s.active_element.clear();
+    else if (s.isPlacing()) s.dropTool();
 
     else {
         s.add_mode = false;
@@ -131,60 +131,60 @@ const std::vector<ShortcutSpec>& shortcuts() {
     constexpr const char* calc    =    "Calculation";
 
     static const std::vector<ShortcutSpec> table = {
-        { A::ResetCamera,      camera,  V, false, {{GLFW_KEY_R}},                                                      "Reset camera" },
-        { A::FitCamera,        camera,  V, false, {{GLFW_KEY_F}},                                              "Fit molecule in view" },
-        { A::FocusSelection,   camera,  V, false, {{GLFW_KEY_PERIOD}},                                    "Focus camera on selection" },
-        { A::ViewXY,           camera,  V, false, {{GLFW_KEY_1}},                                          "View XY plane (along -Z)" },
-        { A::ViewXZ,           camera,  V, false, {{GLFW_KEY_2}},                                                     "View XZ plane" },
-        { A::ViewYZ,           camera,  V, false, {{GLFW_KEY_3}},                                                     "View YZ plane" },
-        { A::ToggleProjection, camera,  V, false, {{GLFW_KEY_P}},                             "Perspective / Orthographic projection" },
-        { A::ToggleTurntable,  camera,  V, false, {{GLFW_KEY_T}},                                       "Trackball / Turntable orbit" },
-        { A::ZoomIn,           camera,  V, true,  {{GLFW_KEY_EQUAL, H}, {GLFW_KEY_KP_ADD}},                    "Zoom in", "+ / Num +" },
-        { A::ZoomOut,          camera,  V, true,  {{GLFW_KEY_MINUS}, {GLFW_KEY_KP_SUBTRACT}},                              "Zoom out" },
+        { A::ResetCamera,      camera,  V, false, {{GLFW_KEY_R}},                                                        "Reset camera" },
+        { A::FitCamera,        camera,  V, false, {{GLFW_KEY_F}, {GLFW_KEY_0}},                 "Fit molecule in view (0 also in Edit)" },
+        { A::FocusSelection,   camera,  V, false, {{GLFW_KEY_PERIOD}},                                      "Focus camera on selection" },
+        { A::ViewXY,           camera,  V, false, {{GLFW_KEY_1}},                             "View XY (Edit, 2 selected: single bond)" },
+        { A::ViewXZ,           camera,  V, false, {{GLFW_KEY_2}},                             "View XZ (Edit, 2 selected: double bond)" },
+        { A::ViewYZ,           camera,  V, false, {{GLFW_KEY_3}},                             "View YZ (Edit, 2 selected: triple bond)" },
+        { A::ToggleProjection, camera,  V, false, {{GLFW_KEY_P}},                               "Perspective / Orthographic projection" },
+        { A::ToggleTurntable,  camera,  V, false, {{GLFW_KEY_T}},                                         "Trackball / Turntable orbit" },
+        { A::ZoomIn,           camera,  V, true,  {{GLFW_KEY_EQUAL, H}, {GLFW_KEY_KP_ADD}},                      "Zoom in", "+ / Num +" },
+        { A::ZoomOut,          camera,  V, true,  {{GLFW_KEY_MINUS}, {GLFW_KEY_KP_SUBTRACT}},                                "Zoom out" },
 
-        { A::ToggleEdit,       editing, V, false, {{GLFW_KEY_E}},                                                                       "Toggle Edit mode" },
-        { A::SelectAll,        editing, M, false, {{GLFW_KEY_A, C}},                                                                    "Select all atoms" },
-        { A::DeleteSelection,  editing, V, false, {{GLFW_KEY_DELETE}, {GLFW_KEY_BACKSPACE}},                                "Delete selected atoms (Edit)" },
-        { A::AddHydrogens,     editing, M, false, {{GLFW_KEY_H, C}},                                      "Add hydrogens to selection or all atoms (Edit)" },
-        { A::Undo,             editing, M, true,  {{GLFW_KEY_Z, C}},                                                                  "Undo geometry edit" },
-        { A::Redo,             editing, M, true,  {{GLFW_KEY_Y, C}, {GLFW_KEY_Z, C | H}},                                             "Redo geometry edit" },
-        { A::Escape,           editing, G, false, {{GLFW_KEY_ESCAPE}},                       "Cancel drag, close panel, deselect, drop element, exit Edit" },
+        { A::ToggleEdit,      editing, V, false, {{GLFW_KEY_E}},                                                                             "Toggle Edit mode" },
+        { A::SelectAll,       editing, M, false, {{GLFW_KEY_A, C}},                                                                          "Select all atoms" },
+        { A::DeleteSelection, editing, V, false, {{GLFW_KEY_DELETE}, {GLFW_KEY_BACKSPACE}},                          "Delete selected atoms and their H (Edit)" },
+        { A::DeleteAtomsOnly, editing, V, false, {{GLFW_KEY_DELETE, H}, {GLFW_KEY_BACKSPACE, H}},                           "Delete selected atoms only (Edit)" },
+        { A::AddHydrogens,    editing, M, false, {{GLFW_KEY_H, C}},                                            "Add hydrogens to selection or all atoms (Edit)" },
+        { A::Undo,            editing, M, true,  {{GLFW_KEY_Z, C}},                                                                        "Undo geometry edit" },
+        { A::Redo,            editing, M, true,  {{GLFW_KEY_Y, C}, {GLFW_KEY_Z, C | H}},                                                   "Redo geometry edit" },
+        { A::Escape,          editing, G, false, {{GLFW_KEY_ESCAPE}},                             "Cancel drag, close panel, deselect, drop element, exit Edit" },
 
-        { A::NextStyle,        display, V, false, {{GLFW_KEY_TAB}},                          "Next view style" },
-        { A::PreviousStyle,    display, V, false, {{GLFW_KEY_TAB, H}},                   "Previous view style" },
-        { A::CycleBondStyle,   display, V, false, {{GLFW_KEY_K}},                           "Cycle bond style" },
-        { A::GradientBonds,    display, V, false, {{GLFW_KEY_G}},                             "Gradient bonds" },
-        { A::Background,       display, V, false, {{GLFW_KEY_B}},                    "Dark / Light background" },
-        { A::Hud,              display, V, false, {{GLFW_KEY_H}},                               "Viewport HUD" },
-        { A::Labels,           display, V, false, {{GLFW_KEY_L}},                                "Atom labels" },
-        { A::Measurements,     display, V, false, {{GLFW_KEY_M}},                            "3D measurements" },
-        { A::Orbital,          display, V, false, {{GLFW_KEY_O}},                         "Orbital isosurface" },
-        { A::PreviousField,    display, V, false, {{GLFW_KEY_LEFT_BRACKET}},  "Previous volumetric cube field" },
-        { A::NextField,        display, V, false, {{GLFW_KEY_RIGHT_BRACKET}},     "Next volumetric cube field" },
-        { A::Controls,         display, G, false, {{GLFW_KEY_F1}},                            "Controls panel" },
-        { A::PeriodicTable,    display, G, false, {{GLFW_KEY_F2}},                            "Periodic table" },
-        { A::Fps,              display, G, false, {{GLFW_KEY_F3}},                               "FPS counter" },
-        { A::Help,             display, G, false, {{GLFW_KEY_F4}},                "Keyboard & mouse shortcuts" },
+        { A::NextStyle,      display, V, false, {{GLFW_KEY_TAB}},                          "Next view style" },
+        { A::PreviousStyle,  display, V, false, {{GLFW_KEY_TAB, H}},                   "Previous view style" },
+        { A::CycleBondStyle, display, V, false, {{GLFW_KEY_K}},                           "Cycle bond style" },
+        { A::GradientBonds,  display, V, false, {{GLFW_KEY_G}},                             "Gradient bonds" },
+        { A::Background,     display, V, false, {{GLFW_KEY_B}},                    "Dark / Light background" },
+        { A::Hud,            display, V, false, {{GLFW_KEY_H}},                               "Viewport HUD" },
+        { A::Labels,         display, V, false, {{GLFW_KEY_L}},                                "Atom labels" },
+        { A::Measurements,   display, V, false, {{GLFW_KEY_M}},                            "3D measurements" },
+        { A::Orbital,        display, V, false, {{GLFW_KEY_O}},                         "Orbital isosurface" },
+        { A::PreviousField,  display, V, false, {{GLFW_KEY_LEFT_BRACKET}},  "Previous volumetric cube field" },
+        { A::NextField,      display, V, false, {{GLFW_KEY_RIGHT_BRACKET}},     "Next volumetric cube field" },
+        { A::Help,           display, G, false, {{GLFW_KEY_F1}},                "Keyboard & mouse shortcuts" },
+        { A::Controls,       display, G, false, {{GLFW_KEY_F2}},                            "Controls panel" },
+        { A::Fps,            display, G, false, {{GLFW_KEY_F6}},                               "FPS counter" },
 
-        { A::Calculation,       calc,    G, false, {{GLFW_KEY_F5}},    "Calculation setup" },
-        { A::CalculationOutput, calc,   G, false, {{GLFW_KEY_F6}},    "Calculation output" },
-        { A::RunCalculation,    calc,    M, false, {{GLFW_KEY_R, C}},    "Run calculation" },
+        { A::Calculation,       calc, G, false, {{GLFW_KEY_F3}},                   "Calculation setup" },
+        { A::CalculationOutput, calc, G, false, {{GLFW_KEY_F4}},                  "Calculation output" },
+        { A::RunCalculation,    calc, M, false, {{GLFW_KEY_F5}, {GLFW_KEY_R, C}},    "Run calculation" },
 
-        { A::PlayPause,        traj,    V, false, {{GLFW_KEY_SPACE}},                                 "Play / Pause" },
-        { A::StepBackward,     traj,    V, true,  {{GLFW_KEY_LEFT}},   "Previous frame (Edit: nudge selection left)" },
-        { A::StepForward,      traj,    V, true,  {{GLFW_KEY_RIGHT}},     "Next frame (Edit: nudge selection right)" },
-        { A::Faster,           traj,    V, true,  {{GLFW_KEY_UP}},      "Faster playback (Edit: nudge selection up)" },
-        { A::Slower,           traj,    V, true,  {{GLFW_KEY_DOWN}},  "Slower playback (Edit: nudge selection down)" },
-        { A::FirstFrame,       traj,    V, false, {{GLFW_KEY_HOME}},                                   "First frame" },
-        { A::LastFrame,        traj,    V, false, {{GLFW_KEY_END}},                                     "Last frame" },
+        { A::PlayPause,    traj, V, false, {{GLFW_KEY_SPACE}},                                 "Play / Pause" },
+        { A::StepBackward, traj, V, true,  {{GLFW_KEY_LEFT}},   "Previous frame (Edit: nudge selection left)" },
+        { A::StepForward,  traj, V, true,  {{GLFW_KEY_RIGHT}},     "Next frame (Edit: nudge selection right)" },
+        { A::Faster,       traj, V, true,  {{GLFW_KEY_UP}},      "Faster playback (Edit: nudge selection up)" },
+        { A::Slower,       traj, V, true,  {{GLFW_KEY_DOWN}},  "Slower playback (Edit: nudge selection down)" },
+        { A::FirstFrame,   traj, V, false, {{GLFW_KEY_HOME}},                                   "First frame" },
+        { A::LastFrame,    traj, V, false, {{GLFW_KEY_END}},                                     "Last frame" },
 
-        { A::OpenFile,         files,   M, false, {{GLFW_KEY_O, C}},             "Open file" },
-        { A::SaveGeometry,     files,   M, false, {{GLFW_KEY_S, C}},         "Save geometry" },
-        { A::SaveTrajectory,   files,   M, false, {{GLFW_KEY_S, C | H}},   "Save trajectory" },
-        { A::ScreenshotDialog, files,   M, false, {{GLFW_KEY_S, H}},     "Screenshot dialog" },
-        { A::QuickScreenshot,  files,   M, false, {{GLFW_KEY_F12}},              "Quick PNG" },
-        { A::Fullscreen,       files,   G, false, {{GLFW_KEY_F11}},             "Fullscreen" },
-        { A::Quit,             files,   M, false, {{GLFW_KEY_Q, C}},                  "Quit" },
+        { A::OpenFile,         files, M, false, {{GLFW_KEY_O, C}},             "Open file" },
+        { A::SaveGeometry,     files, M, false, {{GLFW_KEY_S, C}},         "Save geometry" },
+        { A::SaveTrajectory,   files, M, false, {{GLFW_KEY_S, C | H}},   "Save trajectory" },
+        { A::ScreenshotDialog, files, M, false, {{GLFW_KEY_S, H}},     "Screenshot dialog" },
+        { A::QuickScreenshot,  files, M, false, {{GLFW_KEY_F12}},              "Quick PNG" },
+        { A::Fullscreen,       files, G, false, {{GLFW_KEY_F11}},             "Fullscreen" },
+        { A::Quit,             files, M, false, {{GLFW_KEY_Q, C}},                  "Quit" },
     };
 
     return table;
@@ -231,24 +231,25 @@ const char* shortcutLabel(Action action) {
 /// Applies a matched shortcut to the viewer state.
 static void runShortcut(Action action, ViewerState& s, bool r) {
     switch (action) {
-        case Action::ResetCamera:       s.resetCamera();             return;
-        case Action::FitCamera:         s.fitCamera();               return;
-        case Action::FocusSelection:    s.focusSelection();          return;
-        case Action::ViewXY:            s.camera.setViewPreset(0);   return;
-        case Action::ViewXZ:            s.camera.setViewPreset(1);   return;
-        case Action::ViewYZ:            s.camera.setViewPreset(2);   return;
-        case Action::ToggleProjection:  s.camera.toggleProjection(); return;
-        case Action::ToggleTurntable:   toggleTurntable(s);          return;
-        case Action::ZoomIn:            s.camera.zoom( 1.0f);        return;
-        case Action::ZoomOut:           s.camera.zoom(-1.0f);        return;
+        case Action::ResetCamera:       s.resetCamera();                                           return;
+        case Action::FitCamera:         s.fitCamera();                                             return;
+        case Action::FocusSelection:    s.focusSelection();                                        return;
+        case Action::ViewXY:            if (!s.setSelectedBondOrder(1)) s.camera.setViewPreset(0); return;
+        case Action::ViewXZ:            if (!s.setSelectedBondOrder(2)) s.camera.setViewPreset(1); return;
+        case Action::ViewYZ:            if (!s.setSelectedBondOrder(3)) s.camera.setViewPreset(2); return;
+        case Action::ToggleProjection:  s.camera.toggleProjection();                               return;
+        case Action::ToggleTurntable:   toggleTurntable(s);                                        return;
+        case Action::ZoomIn:            s.camera.zoom( 1.0f);                                      return;
+        case Action::ZoomOut:           s.camera.zoom(-1.0f);                                      return;
 
-        case Action::ToggleEdit:        s.add_mode = !s.add_mode; return;
-        case Action::SelectAll:         s.selectAllAtoms();       return;
-        case Action::DeleteSelection:   deleteSelection(s);       return;
-        case Action::AddHydrogens:      addHydrogens(s);          return;
-        case Action::Undo:              s.undo();                 return;
-        case Action::Redo:              s.redo();                 return;
-        case Action::Escape:            escape(s);                return;
+        case Action::ToggleEdit:        s.add_mode = !s.add_mode;  return;
+        case Action::SelectAll:         s.selectAllAtoms();        return;
+        case Action::DeleteSelection:   deleteSelection(s, true);  return;
+        case Action::DeleteAtomsOnly:   deleteSelection(s, false); return;
+        case Action::AddHydrogens:      addHydrogens(s);           return;
+        case Action::Undo:              s.undo();                  return;
+        case Action::Redo:              s.redo();                  return;
+        case Action::Escape:            escape(s);                 return;
 
         case Action::NextStyle:         s.cycleViewStyle( 1);                             return;
         case Action::PreviousStyle:     s.cycleViewStyle(-1);                             return;
@@ -262,7 +263,6 @@ static void runShortcut(Action action, ViewerState& s, bool r) {
         case Action::PreviousField:     s.stepCubeField(-1);                              return;
         case Action::NextField:         s.stepCubeField( 1);                              return;
         case Action::Controls:          s.gui.show_controls = !s.gui.show_controls;       return;
-        case Action::PeriodicTable:     s.gui.show_ptable = !s.gui.show_ptable;           return;
         case Action::Fps:               s.gui.show_fps = !s.gui.show_fps;                 return;
         case Action::Help:              s.gui.show_help = !s.gui.show_help;               return;
 

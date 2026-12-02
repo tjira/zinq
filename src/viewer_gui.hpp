@@ -86,6 +86,8 @@ private:
     static constexpr float  kFontSize     = 15.0f;
     static constexpr double kToastSeconds =   3.0;
 
+    bool edit_collapsed = false;
+
     bool initialized = false; std::vector<int> last_selection; std::string toast_text; double toast_time = -1.0e9;
 
     Geometry export_geometry; std::vector<size_t> export_order; vec3 export_shift = vec3(0.0f);
@@ -162,8 +164,17 @@ private:
     /// Renders a compact bottom-center trajectory playback bar when a multi-frame trajectory is loaded.
     void renderTrajectoryBar(ViewerState& state);
 
-    /// Renders the compact bottom-right status panel when edit mode is active.
+    /// Renders the edit mode window: status, context hint, tool row, selection measurements and actions, and editing actions.
     void renderAddModeBanner(ViewerState& state);
+
+    /// Renders the tool row: plain selection, the recent elements in their colors, the fragment templates, and the periodic table.
+    void renderEditTools(ViewerState& state);
+
+    /// Renders the measurement of 2 to 4 selected atoms with bond order buttons for a pair, and the delete and hydrogen actions.
+    void renderEditSelection(ViewerState& state);
+
+    /// Renders the editing actions: hydrogens, automatic hydrogens, geometry clean-up or its progress, undo, redo, and leaving edit mode.
+    void renderEditActions(ViewerState& state);
 
     /// Constructs the collapsible selection inspector and detailed measurement section inside the controls panel.
     void renderSelectionInspector(ViewerState& state);

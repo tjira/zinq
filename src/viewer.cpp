@@ -342,7 +342,7 @@ static void handleViewportClick(ViewerState* state, float x, float y, int mods) 
         if (picked < 0 && !state->selected_atoms.empty()) state->clearSelection();
 
         else {
-            state->addAtomAtCursor(x, y);
+            state->addAtomAtCursor(x, y, (mods & GLFW_MOD_ALT) != 0);
         }
     }
 
@@ -455,7 +455,7 @@ static void mouseButtonCallback(GLFWwindow* window, int button, int action, int 
         state->mouse.dragging_right  = state->mouse.dragging_right  || button ==  GLFW_MOUSE_BUTTON_RIGHT;
         state->mouse.dragging_middle = state->mouse.dragging_middle || button == GLFW_MOUSE_BUTTON_MIDDLE;
 
-        state->mouse.drag_roll = (mods & GLFW_MOD_SHIFT) != 0;
+        state->mouse.drag_roll = (mods & GLFW_MOD_SHIFT) != 0; state->mouse.orbit_pivot = state->getOrbitPivot();
     }
 }
 
@@ -508,7 +508,7 @@ static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
 
     float view_h = static_cast<float>(state->win_height);
 
-    bool panning = state->mouse.dragging_right || state->mouse.dragging_middle || (state->mouse.dragging_left && state->mouse.drag_pan);
+    bool panning = state->mouse.dragging_right || (state->mouse.dragging_left && state->mouse.drag_pan);
 
     if (panning && state->mouse.drag_roll && !state->mouse.dragging_left) state->camera.roll(dx, view_h);
 
@@ -516,7 +516,7 @@ static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
         state->camera.pan(dx, dy, view_h);
     }
 
-    else if (state->mouse.dragging_left) {
+    else if (state->mouse.dragging_left || state->mouse.dragging_middle) {
         state->camera.orbit(dx, dy, state->mouse.orbit_pivot, view_h);
     }
 }
@@ -758,7 +758,15 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
     outline_shader.set("u_proj", state.getProjMatrix(view_w, view_h));
     outline_shader.set("u_outline_color",   state.background.outline);
 
+    std::vector<InstanceData> masks, outlines;
+
     for (const auto& item : items) {
+        masks.push_back(item.mask); outlines.push_back(item.outline);
+    }
+
+    const size_t batch = items.size() > 64 ? items.size() : 1;
+
+    for (size_t k = 0; k < items.size(); k += batch) {
         glStencilMask(0xFF);
 
         glClear(GL_STENCIL_BUFFER_BIT);
@@ -767,13 +775,13 @@ static void renderSelectionOutlines(const Mesh& sphere_mesh, const Shader& outli
 
         glDepthMask(GL_FALSE); glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 
-        sphere_mesh.renderInstanced(&item.mask, 1);
+        sphere_mesh.renderInstanced(&masks[k], batch);
 
         glStencilMask(0x00); glStencilFunc(GL_NOTEQUAL, 1, 0xFF); glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
 
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
-        sphere_mesh.renderInstanced(&item.outline, 1);
+        sphere_mesh.renderInstanced(&outlines[k], batch);
     }
 
     glDepthFunc(GL_LESS);
@@ -822,20 +830,22 @@ static void renderPlacementPreview(const RenderPipeline& pipe, const ViewerState
 
     if (!preview.valid) return;
 
-    const vec3 color = preview.clash >= 0 ? vec3(1.0f, 0.35f, 0.35f) : get_atom_info(state.active_element).color;
+    std::vector<InstanceData> spheres;
 
-    const float radius = state.elementRenderRadius(state.active_element);
+    for (const auto& [symbol, position] : preview.atoms) {
+        const vec3 color = preview.clash >= 0 ? vec3(1.0f, 0.35f, 0.35f) : get_atom_info(symbol).color;
 
-    const InstanceData atom = { scale(translate(mat4(1.0f), preview.position), vec3(radius)), color, color };
+        spheres.push_back({ scale(translate(mat4(1.0f), position), vec3(state.elementRenderRadius(symbol))), color, color });
+    }
 
     glEnable(GL_BLEND); glDepthMask(GL_FALSE); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
-    pipe.shader.set("u_alpha", 0.45f); pipe.sphere.renderInstanced(&atom, 1);
+    pipe.shader.set("u_alpha", 0.45f); pipe.sphere.renderInstanced(spheres.data(), spheres.size());
 
     if (geom && preview.base >= 0 && state.getRenderParams().show_bonds) {
         const Geometry::Atom& base = geom->getAtoms()[preview.base];
 
-        const InstanceData bond = { bondModel(base.position, preview.position, state.bonds.radius), base.color, color };
+        const InstanceData bond = { bondModel(base.position, preview.atoms[0].second, state.bonds.radius), base.color, spheres[0].color };
 
         pipe.cylinder.renderInstanced(&bond, 1);
     }

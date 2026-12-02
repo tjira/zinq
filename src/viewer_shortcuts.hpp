@@ -15,9 +15,9 @@ enum class KeyScope {
 /// Enumerates every keyboard-triggered viewer action so menus and tooltips can query their key labels.
 enum class Action {
     ResetCamera, FitCamera, FocusSelection, ViewXY, ViewXZ, ViewYZ, ToggleProjection, ToggleTurntable, ZoomIn, ZoomOut,
-    ToggleEdit, SelectAll, DeleteSelection, AddHydrogens, Undo, Redo, Escape,
+    ToggleEdit, SelectAll, DeleteSelection, DeleteAtomsOnly, AddHydrogens, Undo, Redo, Escape,
     NextStyle, PreviousStyle, CycleBondStyle, GradientBonds, Background, Hud, Labels, Measurements, Orbital, PreviousField, NextField,
-    Controls, PeriodicTable, Fps, Help, Calculation, CalculationOutput, RunCalculation,
+    Controls, Fps, Help, Calculation, CalculationOutput, RunCalculation,
     PlayPause, StepBackward, StepForward, Faster, Slower, FirstFrame, LastFrame,
     OpenFile, SaveGeometry, SaveTrajectory, ScreenshotDialog, QuickScreenshot, Fullscreen, Quit
 };

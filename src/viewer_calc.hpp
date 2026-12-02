@@ -145,6 +145,9 @@ public:
     /// Writes the geometry and input into a fresh run directory and launches zinq on them, notifying the reason when it cannot.
     void run(ViewerState& state);
 
+    /// Starts a quick Hartree-Fock/STO-3G geometry optimization whose result replaces the atom positions as one undo step.
+    void cleanUp(ViewerState& state);
+
     /// Requests termination of the running calculation and marks it as stopped by the user.
     void stop();
 
@@ -178,7 +181,7 @@ private:
 
     bool pending_load = false; bool stopping = false; int run_charge = 0; bool run_generalized = false;
 
-    bool advanced = false; bool resize_window = false;
+    bool advanced = false; bool resize_window = false; bool cleanup_job = false;
 
     /// Refreshes the basis names, basis function count, exported orbital indices, and validated input of the displayed system.
     void refresh(const ViewerState& state);
@@ -212,6 +215,9 @@ private:
 
     /// Counts the settings that differ from their defaults and are only editable among the advanced options.
     int advancedChanges() const;
+
+    /// Writes the geometry and an input text into a fresh run directory and launches zinq, marking clean-up runs.
+    void launch(ViewerState& state, const std::string& text, bool cleanup);
 
     /// Creates the directory of the next run, unique per launch when requested.
     bool prepareRunDirectory(ViewerState& state);

@@ -74,9 +74,6 @@ public:
     /// Returns a constant reference to the collection of atoms in the geometry.
     const std::vector<Atom>& getAtoms() const { return atoms; }
 
-    /// Returns the number of inferred or explicit covalent bonds in the geometry.
-    size_t getBondCount() const { return bonds.size(); }
-
     /// Replaces the atom collection in the geometry and marks cached GPU instance buffers dirty.
     void setAtoms(std::vector<Atom> new_atoms);
 
@@ -236,9 +233,6 @@ public:
 
     /// Multiplies playback frame delay by a scaling factor.
     void adjustSpeed(float factor);
-
-    /// Calculates the maximum radial distance from origin across all atoms in all frames.
-    float getMaxRadius() const;
 
     /// Recomputes covalent bond connectivity models across all trajectory frames using given bonding parameters.
     void rebind(const BondSettings& settings);

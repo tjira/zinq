@@ -100,3 +100,4 @@
 - [ ] Add a spin penalty to the `configuration-interaction.json` example so its NACV request couples S0/S1 once excitation-based CI supports it.
 - [ ] Implement non-collinear GHF-DFT (spin-density magnitude and direction from all four spin blocks) so generalized Kohn–Sham calculations no longer have to be rejected.
 - [ ] Remove the unreachable spin-polarized branches of DftPotential and the xc_functional polarized arguments (generalized DFT is rejected by validation), or reuse them when non-collinear GHF-DFT lands.
+- [ ] The clean up button in molecular viewer edit mode should use some basic force field to relax the geometry instead of HF/STO-3G.

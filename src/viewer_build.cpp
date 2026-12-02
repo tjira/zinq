@@ -1,19 +1,9 @@
 /// Implements the valence rules and VSEPR bond directions that guide atom placement in the molecular viewer edit mode.
 #include "viewer_build.hpp"
+#include "viewer_ptable.hpp"
 
 #include <algorithm>
 #include <cmath>
-
-/// Element symbol with its typical valence and lone pairs.
-struct ValenceRule {
-    const char* symbol; ElementValence rule;
-};
-
-static constexpr ValenceRule kValenceRules[] = {
-    { "H",  { 1, 0 } }, { "B",  { 3, 0 } }, { "C",  { 4, 0 } }, { "N",  { 3, 1 } }, { "O",  { 2, 2 } }, { "F",  { 1, 3 } },
-    { "Si", { 4, 0 } }, { "P",  { 3, 1 } }, { "S",  { 2, 2 } }, { "Cl", { 1, 3 } }, { "Ge", { 4, 0 } }, { "As", { 3, 1 } },
-    { "Se", { 2, 2 } }, { "Br", { 1, 3 } }, { "I",  { 1, 3 } },
-};
 
 /// Returns the unit component of a vector perpendicular to a unit axis, or any perpendicular unit vector when they are parallel.
 static vec3 perpendicular(const vec3& v, const vec3& axis) {
@@ -35,16 +25,9 @@ static float domainAngle(int domains) {
     return domains == 3 ? radians(120.0f) : kPi;
 }
 
-/// Returns the typical valence and lone pairs of an element, or a zero valence for elements without a standard rule.
-ElementValence elementValence(const std::string& symbol) {
-    for (const ValenceRule& entry : kValenceRules) if (symbol == entry.symbol) return entry.rule;
-
-    return {};
-}
-
 /// Counts the VSEPR electron domains of an atom gaining one bond, from its neighbor count, bonded order sum, and lone pairs.
 int electronDomains(const std::string& symbol, int nneighbors, int order_sum) {
-    const ElementValence ev = elementValence(symbol);
+    const AtomInfo& ev = get_atom_info(symbol);
 
     if (ev.valence == 0) return nneighbors + 1;
 
@@ -94,4 +77,26 @@ vec3 bondDirection(const std::vector<vec3>& bonded, int domains, const vec3& hin
     const vec3 normal = length(plane) > 1e-4f ? normalize(plane) : perpendicular(hint, bonded[0]);
 
     return dot(normal, hint) >= 0.0f ? normal : -normal;
+}
+
+/// Returns the functional group templates that edit mode can attach to an atom or put in place of a hydrogen.
+const std::vector<FragmentTemplate>& fragmentTemplates() {
+    static const std::vector<FragmentTemplate> templates = {
+        { "Phenyl",   { { "C", 0.000f, 0.000f }, { "C", 0.695f, -1.204f }, { "C", 2.085f, -1.204f }, { "C", 2.780f,  0.000f },
+                        { "C", 2.085f, 1.204f }, { "C", 0.695f,  1.204f }, { "H", 0.155f, -2.139f }, { "H", 2.625f, -2.139f },
+                        { "H", 3.860f, 0.000f }, { "H", 2.625f,  2.139f }, { "H", 0.155f,  2.139f } } },
+
+        { "Carboxyl", { { "C", 0.000f, 0.000f }, { "O", 0.605f,  1.048f }, { "O", 0.670f, -1.160f }, { "H", 1.640f, -1.160f } } },
+
+        { "Aldehyde", { { "C", 0.000f, 0.000f }, { "O", 0.605f,  1.048f }, { "H", 0.550f, -0.953f } } },
+
+        { "Amide",    { { "C", 0.000f,  0.000f }, { "O", 0.615f,  1.065f }, { "N", 0.675f, -1.169f }, { "H", 0.170f, -2.044f },
+                        { "H", 1.685f, -1.169f } } },
+
+        { "Nitrile",  { { "C", 0.000f, 0.000f }, { "N", 1.160f,  0.000f } } },
+
+        { "Nitro",    { { "N", 0.000f, 0.000f }, { "O", 0.610f, -1.057f }, { "O", 0.610f,  1.057f } } },
+    };
+
+    return templates;
 }
