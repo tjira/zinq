@@ -116,6 +116,7 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
     if (has_graphics) {
         const viewer_sources = [_][]const u8{
             "src/viewer.cpp",
+            "src/viewer_calc.cpp",
             "src/viewer_cube.cpp",
             "src/viewer_gui.cpp",
             "src/viewer_isosurface.cpp",

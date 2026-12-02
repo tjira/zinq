@@ -961,9 +961,11 @@ static bool openContextWithFallbacks(WindowContext& ctx, const ViewerState& stat
 }
 
 /// Opens the GLFW window, runs the render loop, and returns false on any initialization failure.
-static bool runViewer(const char *filename) {
+static bool runViewer(const char *filename, const ViewerHost *host) {
     WindowContext ctx;
     ViewerState state;
+
+    state.host = host;
 
     if (filename && filename[0] != '\0' && !state.loadFile(filename)) {
         std::cerr << "\nFAILED TO LOAD INPUT FILE '" << filename << "' FOR VIEWER" << std::endl;
@@ -1050,7 +1052,7 @@ static bool runViewer(const char *filename) {
 
         RenderPipeline pipe{ sphere_mesh, cylinder_mesh, shader, outline_shader };
 
-        state.trajectory.advancePlayback();
+        state.trajectory.advancePlayback(); state.gui.calc.poll(state);
 
         renderMolecularScene(pipe, state, state.width, state.height);
 
@@ -1082,9 +1084,9 @@ static bool runViewer(const char *filename) {
 
 extern "C" {
     /// Opens an interactive OpenGL viewport rendering the molecular system or trajectory at the given file path.
-    bool viewer_open_window(const char *filename) {
+    bool viewer_open_window(const char *filename, const ViewerHost *host) {
         try {
-            return runViewer(filename);
+            return runViewer(filename, host);
         }
 
         catch (const std::exception& err) {

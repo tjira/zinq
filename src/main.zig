@@ -72,7 +72,7 @@ pub const xc_functional = @import("xc_functional.zig");
 const printf = read_write.printf;
 
 /// Parsed configuration options representing target molecular dynamics or electronic structure jobs.
-const Options = struct {
+pub const Options = struct {
     zinq: []union(enum) {
         casscf: casscf.Options,
         classical_dynamics: classical_dynamics.Options,
@@ -87,6 +87,9 @@ const Options = struct {
         tensor: tensor.Options,
     },
 };
+
+/// Standard library overrides routing log messages through a capturable sink so the viewer can display validation errors.
+pub const std_options: std.Options = .{ .logFn = read_write.logMessage };
 
 /// Main entry point printing library versions and executing molecular simulation targets.
 pub fn main(init: std.process.Init) !void {

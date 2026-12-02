@@ -735,7 +735,7 @@ pub const Parser = struct {
             };
         }
 
-        if (!try viewer.openWindow(path, gpa)) {
+        if (!try viewer.openWindow(io, path, gpa)) {
             try printf(io, "\nVIEWER IS NOT AVAILABLE OR FAILED TO OPEN\n", .{});
         }
     }

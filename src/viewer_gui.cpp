@@ -32,6 +32,8 @@ static constexpr FileDialogSpec kDialogs[] = {
     { "screenshot",      "Save Molecular View Screenshot",     ".png",          "screenshot.png", ImGuiFileDialogFlags_ConfirmOverwrite },
     { "save_geometry",   "Save Molecular Geometry",            ".xyz",          "geometry.xyz",   ImGuiFileDialogFlags_ConfirmOverwrite },
     { "save_trajectory", "Save Molecular Trajectory",          ".xyz",          "trajectory.xyz", ImGuiFileDialogFlags_ConfirmOverwrite },
+    { "save_input",      "Save Calculation Input",             ".json",         "input.json",     ImGuiFileDialogFlags_ConfirmOverwrite },
+    { "calc_directory",  "Choose Calculation Directory",       nullptr,         nullptr,          ImGuiFileDialogFlags_None             },
 };
 
 /// Resets the visible file type when opening a viewer dialog, even after another dialog changed the filter.
@@ -53,7 +55,7 @@ public:
 
         OpenDialog(spec.key, spec.title, spec.filter, config);
 
-        if (!IsOpened(spec.key)) return;
+        if (!IsOpened(spec.key) || !spec.filter) return;
 
         const std::string filters(spec.filter);
 
@@ -131,6 +133,31 @@ static void loadUiFont(float size) {
     io.Fonts->AddFontDefaultVector(&config);
 }
 
+/// Loads a monospaced system font for calculation output and input text, returning null when none is installed.
+static ImFont* loadMonoFont(float size) {
+    static constexpr const char* kCandidates[] = {
+        "C:/Windows/Fonts/consola.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+        "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    };
+
+    for (const char* path : kCandidates) {
+        std::FILE* file = std::fopen(path, "rb");
+
+        if (!file) continue;
+
+        std::fclose(file);
+
+        if (ImFont* font = ImGui::GetIO().Fonts->AddFontFromFileTTF(path, size)) return font;
+    }
+
+    return nullptr;
+}
+
 /// Releases ImGui backend and context resources.
 ViewerGui::~ViewerGui() {
     if (!initialized) return;
@@ -206,7 +233,7 @@ bool ViewerGui::init(GLFWwindow* window) {
 
     float ui_scale = std::max(1.0f, std::max(xscale, yscale));
 
-    loadUiFont(kFontSize);
+    loadUiFont(kFontSize); mono_font = loadMonoFont(kFontSize);
 
     applyViewerTheme(ui_scale);
 
@@ -281,7 +308,9 @@ bool ViewerGui::isVisible(const ViewerState* state) const {
 
     bool overlays = transient || has_sel || add_active || labels_active || empty_scene || isToastActive() || isAnyDialogOpen();
 
-    return show_controls || show_ptable || show_fps || show_help || show_hud || overlays;
+    bool calculation = calc.show_settings || calc.show_output;
+
+    return show_controls || show_ptable || show_fps || show_help || show_hud || calculation || overlays;
 }
 
 /// Shows a short-lived confirmation toast at the top of the viewport, e.g. after a file was saved.
@@ -308,7 +337,7 @@ void ViewerGui::render(ViewerState& state, float fps) {
         renderFloatingLabels(state, *geom);
     }
 
-    renderControls(state); renderFileDialogs(state); renderPeriodicTable(state); renderHelpOverlay();
+    renderControls(state); calc.render(state); renderFileDialogs(state); renderPeriodicTable(state); renderHelpOverlay();
 
     if (!state.last_error.empty()) ImGui::OpenPopup("Error");
 
@@ -564,6 +593,18 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
         ImGui::MenuItem("FPS Counter",  key(Action::Fps), &show_fps);
 
         if (ImGui::MenuItem("Hide Controls", key(Action::Controls))) show_controls = false;
+
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("Calculation")) {
+        ImGui::MenuItem("Setup...", key(Action::Calculation),       &calc.show_settings);
+        ImGui::MenuItem("Output",   key(Action::CalculationOutput), &calc.show_output  );
+
+        ImGui::Separator();
+
+        if (ImGui::MenuItem("Run",  key(Action::RunCalculation), false, calc.canRun(state))) calc.run(state);
+        if (ImGui::MenuItem("Stop", nullptr,                      false, calc.isRunning() ))      calc.stop();
 
         ImGui::EndMenu();
     }
@@ -1051,7 +1092,7 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
 
                 const auto mode = opening ? IGFD_ResultMode_KeepInputFile : IGFD_ResultMode_AddIfNoFileExt;
 
-                const std::string path = dialog.GetFilePathName(mode);
+                const std::string path = kind == FileDialogKind::CalcDirectory ? dialog.GetCurrentPath() : dialog.GetFilePathName(mode);
 
                 const std::string name = ViewerState::baseName(path);
 
@@ -1063,6 +1104,14 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
                         break;
                     case FileDialogKind::Screenshot:
                         state.pending_screenshot_path = path; break;
+                    case FileDialogKind::SaveInput:
+                        if (calc.saveInput(path)) notify("Saved calculation input to " + name);
+
+                        else state.last_error = "COULD NOT WRITE CALCULATION INPUT '" + path + "' TO DISK";
+
+                        break;
+                    case FileDialogKind::CalcDirectory:
+                        calc.setWorkingDirectory(path); break;
                     case FileDialogKind::SaveGeometry:
                         if (export_geometry.save(path, export_shift, export_order)) notify("Saved geometry to " + name);
 
@@ -1553,7 +1602,7 @@ void ViewerGui::renderHelpOverlay() {
     if (ImGui::Begin("Keyboard & Mouse Shortcuts", &show_help, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
         struct MouseRow { const char* group; const char* input; const char* description; };
 
-        static constexpr const char* kGroups[] = { "Camera", "Editing", "Display", "Trajectory", "Files & Window" };
+        static constexpr const char* kGroups[] = { "Camera", "Editing", "Display", "Trajectory", "Calculation", "Files & Window" };
 
         static constexpr MouseRow kMouseRows[] = {
             { "Camera",  "Left Drag",                "Orbit camera (around the focused atoms, if any)"            },
@@ -1617,6 +1666,12 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
         if (ImGui::SmallButton("Elements")) show_ptable = !show_ptable;
 
         shortcutHint(Action::PeriodicTable);
+
+        ImGui::SameLine();
+
+        if (ImGui::SmallButton("Calculate")) calc.show_settings = !calc.show_settings;
+
+        shortcutHint(Action::Calculation);
 
         ImGui::SameLine();
 

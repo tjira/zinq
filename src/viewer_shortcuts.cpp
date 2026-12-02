@@ -115,6 +115,7 @@ const std::vector<ShortcutSpec>& shortcuts() {
     constexpr const char* display =        "Display";
     constexpr const char* traj    =     "Trajectory";
     constexpr const char* files   = "Files & Window";
+    constexpr const char* calc    =    "Calculation";
 
     static const std::vector<ShortcutSpec> table = {
         { A::ResetCamera,      camera,  V, false, {{GLFW_KEY_R}},                                                      "Reset camera" },
@@ -150,6 +151,10 @@ const std::vector<ShortcutSpec>& shortcuts() {
         { A::PeriodicTable,    display, G, false, {{GLFW_KEY_F2}},                            "Periodic table" },
         { A::Fps,              display, G, false, {{GLFW_KEY_F3}},                               "FPS counter" },
         { A::Help,             display, G, false, {{GLFW_KEY_F4}},                "Keyboard & mouse shortcuts" },
+
+        { A::Calculation,       calc,    G, false, {{GLFW_KEY_F5}},    "Calculation setup" },
+        { A::CalculationOutput, calc,   G, false, {{GLFW_KEY_F6}},    "Calculation output" },
+        { A::RunCalculation,    calc,    M, false, {{GLFW_KEY_R, C}},    "Run calculation" },
 
         { A::PlayPause,        traj,    V, false, {{GLFW_KEY_SPACE}},                                 "Play / Pause" },
         { A::StepBackward,     traj,    V, true,  {{GLFW_KEY_LEFT}},   "Previous frame (Edit: nudge selection left)" },
@@ -245,6 +250,10 @@ static void runShortcut(Action action, ViewerState& s, bool r) {
         case Action::PeriodicTable:     s.gui.show_ptable = !s.gui.show_ptable;           return;
         case Action::Fps:               s.gui.show_fps = !s.gui.show_fps;                 return;
         case Action::Help:              s.gui.show_help = !s.gui.show_help;               return;
+
+        case Action::Calculation:       s.gui.calc.show_settings = !s.gui.calc.show_settings; return;
+        case Action::CalculationOutput: s.gui.calc.show_output   = !s.gui.calc.show_output;   return;
+        case Action::RunCalculation:    s.gui.calc.run(s);                                    return;
 
         case Action::PlayPause:         s.trajectory.togglePause();                    return;
         case Action::StepBackward:      stepOrNudgeHorizontal(s, -1, r);               return;

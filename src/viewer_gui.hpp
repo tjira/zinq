@@ -1,6 +1,7 @@
 /// Declares the molecular viewer controls, measurements, and XYZ export interface.
 #pragma once
 
+#include "viewer_calc.hpp"
 #include "viewer_trajectory.hpp"
 
 #include <GLFW/glfw3.h>
@@ -8,6 +9,7 @@
 #include <string>
 #include <vector>
 
+struct ImFont;
 struct ViewerState;
 
 /// Identifies the active modal file browser dialog mode for opening or exporting files.
@@ -16,7 +18,9 @@ enum class FileDialogKind {
     OpenCube,
     Screenshot,
     SaveGeometry,
-    SaveTrajectory
+    SaveTrajectory,
+    SaveInput,
+    CalcDirectory
 };
 
 /// Manages Dear ImGui context lifecycle, HUD overlay rendering, and user parameter bindings for molecular viewing.
@@ -27,6 +31,8 @@ public:
     bool show_fps      = false;
     bool show_help     = false;
     bool show_hud      =  true;
+
+    CalculationPanel calc; ImFont* mono_font = nullptr;
 
     /// Constructs an uninitialized viewer GUI manager.
     ViewerGui() = default;

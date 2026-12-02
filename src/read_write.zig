@@ -13,6 +13,9 @@ const A2BOHR = @import("constants.zig").A2BOHR;
 const AMU2AU = @import("constants.zig").AMU2AU;
 const AU2FS = @import("constants.zig").AU2FS;
 
+/// Thread-local writer that captures log messages instead of printing them, used to report invalid input inside the viewer.
+pub threadlocal var log_capture: ?*std.Io.Writer = null;
+
 /// Physical quantity stored in an XYZ block, selecting the conversion from atomic units to output units.
 pub const XyzQuantity = enum {
     momentum,
@@ -111,6 +114,17 @@ pub fn suffixPath(gpa: std.mem.Allocator, path: []const u8, comptime fmt: []cons
 /// Formats an elapsed wall-clock duration into a caller buffer for fixed-width iteration logs without a heap allocation.
 pub fn formatElapsed(buf: []u8, elapsed: anytype) []const u8 {
     return std.fmt.bufPrint(buf, "{f}", .{elapsed}) catch buf[0..0];
+}
+
+/// Routes log messages into the thread-local capture writer when one is installed, otherwise to the default stderr logger.
+pub fn logMessage(comptime level: std.log.Level, comptime scope: @EnumLiteral(), comptime format: []const u8, args: anytype) void {
+    if (log_capture) |writer| {
+        if (writer.end == 0) writer.print(format, args) catch {};
+
+        return;
+    }
+
+    std.log.defaultLog(level, scope, format, args);
 }
 
 /// Formats and prints a string to standard output, flushing the writer buffer.

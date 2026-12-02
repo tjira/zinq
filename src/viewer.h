@@ -1,13 +1,52 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/// Receives the process handle, raw output chunks, end of output, and exit code of a calculation launched by the viewer.
+typedef struct ViewerJobSink {
+    void *ctx;
+
+    /// Reports the operating system handle of the started child process so that it can be terminated.
+    void (*on_start)(void *ctx, uint64_t process);
+
+    /// Appends a raw chunk of the merged standard output and standard error streams of the child process.
+    void (*on_output)(void *ctx, const char *data, size_t len);
+
+    /// Signals that both output streams closed, after which the process handle must no longer be terminated.
+    void (*on_eof)(void *ctx);
+
+    /// Reports the exit code of the finished child process, negative when it was killed or could not be started.
+    void (*on_exit)(void *ctx, int code);
+} ViewerJobSink;
+
+/// Callbacks of the hosting zinq executable that validate, size, run, and terminate electronic structure calculations.
+typedef struct ViewerHost {
+    void *ctx;
+
+    /// Retrieves the name of the builtin basis set at an index, returning false past the last one.
+    bool (*basis_name)(void *ctx, size_t index, const char **name, size_t *len);
+
+    /// Parses and validates a zinq JSON input, writing a null-terminated error message on failure.
+    bool (*validate)(void *ctx, const char *json, char *err, size_t err_len);
+
+    /// Counts the basis functions of a charged XYZ system in a basis, returning a negative value and an error message on failure.
+    int64_t (*count_basis)(void *ctx, const char *xyz_path, const char *basis, int32_t charge, uint32_t multiplicity, char *err, size_t err_len);
+
+    /// Runs zinq on an input file inside a working directory, blocking until the process exits and streaming its output.
+    void (*run)(void *ctx, const char *cwd, const char *input, const ViewerJobSink *sink);
+
+    /// Forcibly terminates a running calculation by the process handle reported through the sink.
+    void (*kill)(void *ctx, uint64_t process);
+} ViewerHost;
+
 /// Opens an interactive OpenGL viewport rendering the molecular system or trajectory at the given file path.
-bool viewer_open_window(const char *filename);
+bool viewer_open_window(const char *filename, const ViewerHost *host);
 
 #ifdef __cplusplus
 }

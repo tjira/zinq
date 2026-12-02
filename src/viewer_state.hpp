@@ -301,6 +301,8 @@ struct ViewerState {
 
     ViewerGui gui;
 
+    const ViewerHost* host = nullptr;
+
     int   last_reported_frame =    -1;
     float last_reported_wait  =  0.0f;
 
@@ -383,13 +385,13 @@ struct ViewerState {
         return hasExtension(new_path, ".cube") ? loadCube(new_path) : loadTrajectory(new_path);
     }
 
-    /// Loads a Gaussian cube file, initializing geometry if empty or overlaying onto the active structure.
-    bool loadCube(const std::string& cube_path) {
+    /// Loads a Gaussian cube file, initializing geometry if empty or mismatched and replaceable, or overlaying onto the active structure.
+    bool loadCube(const std::string& cube_path, bool replace_mismatched = false) {
         CubeData loaded = CubeData::load(cube_path);
 
         if (loaded.empty()) return false;
 
-        if (trajectory.empty()) {
+        if (trajectory.empty() || (replace_mismatched && !cubeMatchesGeometry(loaded))) {
             trajectory = Trajectory::fromGeometry(std::move(loaded.geometry), bonds);
 
             resetViewportForTrajectory(cube_path);
