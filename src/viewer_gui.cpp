@@ -1231,7 +1231,9 @@ void ViewerGui::openXyzExport(FileDialogKind kind, const Trajectory& trajectory)
             return;
         }
 
-        ImGui::TextUnformatted(single_frame ? "Current frame at dialog open" : "Same atom order for every frame");
+        const char* scope = single_frame ? "The frame is exported as it was when this dialog opened." : "Every frame uses the same atom order.";
+
+        ImGui::TextUnformatted(scope);
 
         renderExportOrder();
     });
@@ -1241,7 +1243,7 @@ void ViewerGui::openXyzExport(FileDialogKind kind, const Trajectory& trajectory)
 void ViewerGui::renderExportOrder() {
     constexpr char kPayload[] = "XYZ_EXPORT_ATOM";
 
-    ImGui::Text("%zu atoms in XYZ", export_order.size());
+    ImGui::Text("%zu Atoms in XYZ", export_order.size());
 
     ImGui::SameLine();
 
@@ -1786,7 +1788,7 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
         }
 
         if (!state.selected_atoms.empty()) {
-            ImGui::SameLine(); ImGui::TextDisabled("| %zu sel", state.selected_atoms.size());
+            ImGui::SameLine(); ImGui::TextDisabled("| %zu Selected", state.selected_atoms.size());
         }
     }
 
@@ -1850,27 +1852,27 @@ void ViewerGui::renderTrajectoryBar(ViewerState& state) {
 static std::string editHint(const ViewerState& state) {
     const std::string tool = state.toolName(), anchor = state.anchorSymbol();
 
-    if (state.mouse.dragging_atoms) return "Wheel: depth | Alt+Drag: whole fragment | Esc: cancel the move";
+    if (state.mouse.dragging_atoms) return "Wheel: Depth | Alt+Drag: Whole Fragment | Esc: Cancel the Move";
 
-    if (state.preview.clash >= 0) return "Too close to atom " + std::to_string(state.preview.clash + 1) + " | Alt+Click to place anyway";
+    if (state.preview.clash >= 0) return "Too Close to Atom " + std::to_string(state.preview.clash + 1) + " | Alt+Click: Place Anyway";
 
-    if (ImGui::GetIO().WantCaptureMouse) return state.isPlacing() ? "Click in the viewport to place " + tool : "Pick a tool or click atoms";
+    if (ImGui::GetIO().WantCaptureMouse) return state.isPlacing() ? "Click in the Viewport to Place " + tool : "Pick a Tool or Click Atoms";
 
     const int picked = state.pickAtom(state.mouse.last_x, state.mouse.last_y); const Geometry* geom = state.trajectory.currentGeometry();
 
-    if (picked >= 0 && state.isAtomSelected(picked)) return "Drag: move selection | Del: delete | Shift+Click: unselect";
+    if (picked >= 0 && state.isAtomSelected(picked)) return "Drag: Move Selection | Del: Delete | Shift+Click: Unselect";
 
-    if (picked >= 0 && !state.isPlacing()) return "Click: select | Shift+Click: add to selection | Drag: move";
+    if (picked >= 0 && !state.isPlacing()) return "Click: Select | Shift+Click: Add to Selection | Drag: Move";
 
     const bool on_hydrogen = picked >= 0 && geom->getAtoms()[picked].symbol == "H" && anchor != "H";
 
-    if (on_hydrogen) return "Click: replace H with " + tool + " | Drag: move";
+    if (on_hydrogen) return "Click: Replace H with " + tool + " | Drag: Move";
 
-    if (picked >= 0) return "Click: bond " + tool + " (aim with the cursor) | Alt+Click: free angle | Drag: move";
+    if (picked >= 0) return "Click: Bond " + tool + " (Aim with the Cursor) | Alt+Click: Free Angle | Drag: Move";
 
-    if (!state.selected_atoms.empty()) return "Click: deselect | Ctrl+Drag: box select | Middle drag: rotate";
+    if (!state.selected_atoms.empty()) return "Click: Deselect | Ctrl+Drag: Box Select | Middle Drag: Rotate";
 
-    return state.isPlacing() ? "Click: place " + tool + " | Middle drag: rotate | 0: fit view" : "Ctrl+Drag: box select | 0: fit view";
+    return state.isPlacing() ? "Click: Place " + tool + " | Middle Drag: Rotate | 0: Fit View" : "Ctrl+Drag: Box Select | 0: Fit View";
 }
 
 /// Renders a button tinted in the element color with contrasting text, highlighted with an accent border when active.
@@ -2003,7 +2005,7 @@ void ViewerGui::renderEditSelection(ViewerState& state) {
     }
 
     else {
-        ImGui::Text("%zu atoms selected", sel.size());
+        ImGui::Text("%zu Atoms Selected", sel.size());
     }
 
     static constexpr const char* kOrders[] = { "Single", "Double", "Triple" };
@@ -2213,7 +2215,7 @@ void ViewerGui::renderMeasurementOverlays3D(const ViewerState& state, const Geom
     }
 
     else {
-        std::snprintf(buf, sizeof(buf), "Undefined dihedral");
+        std::snprintf(buf, sizeof(buf), "Undefined Dihedral");
     }
 
     float sx = 0.0f, sy = 0.0f;
@@ -2359,7 +2361,7 @@ void ViewerGui::renderEditOverlay(const ViewerState& state) {
 
     if (!state.projectToScreen(state.preview.atoms[0].second, cx, cy)) return;
 
-    drawPillLabel(dl, ImVec2(cx, cy + px(24.0f)), "too close", red, red);
+    drawPillLabel(dl, ImVec2(cx, cy + px(24.0f)), "Too Close", red, red);
 
     const Geometry::Atom& crowded = geom->getAtoms()[clash];
 

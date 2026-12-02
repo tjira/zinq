@@ -1137,7 +1137,7 @@ void CalculationPanel::renderQuickSection(ViewerState& state) {
     if (!geom) ImGui::TextDisabled("No Molecule Loaded");
 
     else {
-        ImGui::Text("%zu atoms, %d electrons", geom->getAtoms().size(), nuclearCharge(*geom) - settings.charge);
+        ImGui::Text("%zu Atoms, %d Electrons", geom->getAtoms().size(), nuclearCharge(*geom) - settings.charge);
 
         if (nbf > 0) {
             const ImVec4 color = costColor(static_cast<double>(nbf), 300.0, 1000.0);
@@ -1253,7 +1253,7 @@ void CalculationPanel::renderOrbitalSummary(const ViewerState& state) {
 
     if (settings.export_orbitals && settings.selection == OrbitalSelection::Frontier && !indices.empty()) ImGui::SameLine();
 
-    ImGui::TextColored(costColor(bytes, 256.0 * 1048576.0, 2048.0 * 1048576.0), "| cube files ~%s", formatBytes(bytes).c_str());
+    ImGui::TextColored(costColor(bytes, 256.0 * 1048576.0, 2048.0 * 1048576.0), "| Cube Files ~%s", formatBytes(bytes).c_str());
 }
 
 /// Renders the blocking reason with a one-click fix when a single setting resolves it.
@@ -1683,7 +1683,7 @@ void CalculationPanel::renderOutput(ViewerState& state) {
 
     ImGui::SameLine(); ImGui::SetNextItemWidth(-1.0f);
 
-    ImGui::InputTextWithHint("##LogFilter", "Filter lines", log_filter, sizeof(log_filter));
+    ImGui::InputTextWithHint("##LogFilter", "Filter Lines", log_filter, sizeof(log_filter));
 
     if (!run_dir.empty()) {
         ImGui::TextDisabled("%s", run_dir.c_str());
