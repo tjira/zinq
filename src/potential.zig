@@ -596,7 +596,7 @@ fn File(comptime T: type) type {
         /// Evaluates the potential via multilinear interpolation of grid values.
         pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
             if (r.len != self.ndim()) {
-                std.log.err("COORDINATE DIMENSION '{d}' DOES NOT MATCH POTENTIAL FILE DIMENSION '{d}'", .{ r.len, self.ndim() });
+                std.log.err("COORDINATE DIMENSION '{d}' DOES NOT MATCH THE '{d}' POTENTIAL FILE DIMENSIONS", .{ r.len, self.ndim() });
 
                 return error.InvalidInput;
             }

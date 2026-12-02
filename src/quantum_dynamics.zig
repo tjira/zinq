@@ -499,7 +499,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
     }
 
     if (pot.ndim() != opt.grid.bounds.len) {
-        std.log.err("POTENTIAL DIMENSION '{d}' DOES NOT MATCH GRID DIMENSION '{d}'", .{ pot.ndim(), opt.grid.bounds.len });
+        std.log.err("POTENTIAL DIMENSION '{d}' DOES NOT MATCH THE '{d}' DIMENSIONS OF THE GRID", .{ pot.ndim(), opt.grid.bounds.len });
 
         return error.InvalidInput;
     }

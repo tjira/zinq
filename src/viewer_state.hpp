@@ -422,7 +422,7 @@ struct ViewerState {
         }
 
         else if (!cubeMatchesGeometry(loaded)) {
-            last_error = "CUBE GEOMETRY IN '" + cube_path + "' DOES NOT MATCH THE OPENED MOLECULE";
+            last_error = "The cube geometry in '" + cube_path + "' does not match the opened molecule.";
 
             return false;
         }
@@ -974,7 +974,7 @@ struct ViewerState {
         if (!preview.valid) return;
 
         if (preview.clash >= 0 && !free) {
-            gui.notify("Too close to atom " + std::to_string(preview.clash + 1) + ", hold Alt to place anyway"); return;
+            gui.notify("Atom '" + std::to_string(preview.clash + 1) + "' is too close, so hold 'Alt' to place the atom anyway."); return;
         }
 
         pushUndoState();
@@ -1136,7 +1136,9 @@ struct ViewerState {
 
         geom->rebind(bonds);
 
-        gui.notify("Changed " + std::to_string(selected_atoms.size()) + " atom(s) to " + symbol + ", undo to revert");
+        const std::string count = std::to_string(selected_atoms.size());
+
+        gui.notify("The element of '" + count + "' atoms was changed to '" + symbol + "', which 'Undo' reverts.");
     }
 
     /// Adds hydrogens along VSEPR directions to fill the open valences of the given heavy atoms, returning how many were added.
@@ -1199,7 +1201,9 @@ struct ViewerState {
 
         if (added > 0) recordUndo(std::move(before));
 
-        gui.notify(added > 0 ? "Added " + std::to_string(added) + " hydrogen(s)" : std::string("All valences are already saturated"));
+        const std::string done = "Added '" + std::to_string(added) + "' hydrogens to the open valences.";
+
+        gui.notify(added > 0 ? done : "All valences are already saturated.");
     }
 
     /// Relaxes every atom with the building force field in one undo step, then reports and selects what the force field cannot fix.
@@ -1218,17 +1222,17 @@ struct ViewerState {
             pushUndoState(); geom->setAtoms(std::move(atoms)); geom->rebind(bonds);
         }
 
-        const std::string done = "Geometry cleaned up in " + std::to_string(steps) + " steps";
+        const std::string done = "The geometry was cleaned up in '" + std::to_string(steps) + "' steps";
 
-        const std::string result = steps > 0 ? done : "Already at the force field minimum";
+        const std::string result = steps > 0 ? done : "The geometry is already at the force field minimum";
 
         if (warnings.empty()) {
-            gui.notify(result); return;
+            gui.notify(result + "."); return;
         }
 
         if (!flagged.empty()) selected_atoms = flagged;
 
-        gui.notify(result + ", but it could not fix:" + warnings + (flagged.empty() ? "" : "\nThe problem atoms are selected."), 10.0);
+        gui.notify(result + ", but some problems remain." + warnings + (flagged.empty() ? "" : "\nThe problem atoms are selected."), 10.0);
     }
 
     /// Describes what the force field cannot fix, separate fragments, unbonded and overbonded atoms, and open valences, flagging atoms.
@@ -1259,13 +1263,13 @@ struct ViewerState {
             const std::string label = atoms[i].symbol + std::to_string(i + 1);
 
             if (n > 1 && valence.neighbors[i].empty()) {
-                unbonded += (unbonded.empty() ? " " : ", ") + label; flagged.push_back(i);
+                unbonded += (unbonded.empty() ? "" : ", ") + label; flagged.push_back(i);
             }
 
             else if (typical > 0 && bonded > typical) {
                 const std::string count = " (" + std::to_string(bonded) + " > " + std::to_string(typical) + ")";
 
-                overbonded += (overbonded.empty() ? " " : ", ") + label + count;
+                overbonded += (overbonded.empty() ? "" : ", ") + label + count;
 
                 flagged.push_back(i);
             }
@@ -1275,13 +1279,15 @@ struct ViewerState {
 
         std::string text;
 
-        if (fragments > 1) text += "\n- " + std::to_string(fragments) + " separate fragments, a bond may be too long to be detected";
+        const std::string nfrag = std::to_string(fragments);
 
-        if (!unbonded.empty()) text += "\n- atoms without bonds:" + unbonded;
+        if (fragments > 1) text += "\n- The molecule has '" + nfrag + "' separate fragments, so a bond may be too long to be detected.";
 
-        if (!overbonded.empty()) text += "\n- too many bonds:" + overbonded;
+        if (!unbonded.empty()) text += "\n- The atoms '" + unbonded + "' have no bonds.";
 
-        if (open > 0) text += "\n- " + std::to_string(open) + " open valence(s), use Add H";
+        if (!overbonded.empty()) text += "\n- The atoms '" + overbonded + "' have too many bonds.";
+
+        if (open > 0) text += "\n- There are '" + std::to_string(open) + "' open valences, which the 'Add H' button fills.";
 
         return text;
     }

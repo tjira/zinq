@@ -17,7 +17,8 @@
 - **Struct Organization:** State/fields first, `init`/`deinit` functions second, then public functions, then private functions.
 - **Function Design:** Minimize function arguments and strictly limit the number of local variables in a given scope. Prioritize readability. Do not wrap function signatures over multiple lines; function signatures can have a maximum of 180 characters.
 - **Documentation:** Every file, struct, or function declaration needs a physically or mathematically motivated docstring (max ~150 chars), including in C++.
-- **Error Handling:** All error messages (including compile-time errors) must be written in capital letters. Any error details or variables printed with the message must be enclosed in single quotes somewhere in the middle of the message, not at the end.
+- **Error Handling:** All error messages of the computation code and all console output (including compile-time errors) must be written in capital letters without a period at the end. Any error details or variables printed with the message must be enclosed in single quotes somewhere in the middle of the message, not at the end.
+- **Viewer Text:** Notifications, errors, warnings, and tooltips of the molecular viewer are full sentences in sentence case that end with a period, and every referenced button, key, file, or value is enclosed in single quotes in the middle of the sentence, e.g. "The 'Add H' button fills the open valences." Labels of buttons, checkboxes, menus, headers, and other widgets, and short status lines next to values, are not sentences and use title case with lowercase articles, conjunctions, and prepositions.
 
 ## Documentation & Markdown Style
 - **Math Formatting:** Use `\mathbf{}` for matrices/vectors and normal font for operators (e.g., `\hat{H}`). Do not add unnecessary whitespace inside equations.

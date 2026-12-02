@@ -581,18 +581,16 @@ static void dropCallback(GLFWwindow* window, int path_count, const char* paths[]
 
         if (ViewerState::hasExtension(path, ".xyz") || ViewerState::hasExtension(path, ".cube")) {
             if (state->loadFile(path)) {
-                state->gui.closeDialog(); state->updateTitle(window); state->gui.notify("Opened " + ViewerState::baseName(path));
+                state->gui.closeDialog(); state->updateTitle(window);
+
+                state->gui.notify("The file '" + ViewerState::baseName(path) + "' was opened.");
             }
 
             return;
         }
     }
 
-    if (paths[0]) {
-        state->last_error = "DROPPED FILE '" + std::string(paths[0]) + "' IS NOT AN XYZ OR CUBE FILE";
-
-        std::cerr << state->last_error << std::endl;
-    }
+    if (paths[0]) state->last_error = "The dropped file '" + std::string(paths[0]) + "' is not an XYZ or cube file.";
 }
 
 /// Routes key presses through the shortcut table by ImGui focus scope, typing element symbols in edit mode before viewport keys.
@@ -1112,9 +1110,11 @@ static bool runViewer(const char *filename, const ViewerHost *host) {
 
             const std::string& shot = state.pending_screenshot_path;
 
-            if (captureScaledScreenshot(pipe, state, fb_w, fb_h)) state.gui.notify("Saved screenshot " + ViewerState::baseName(shot));
+            const bool saved = captureScaledScreenshot(pipe, state, fb_w, fb_h);
 
-            else state.last_error = "COULD NOT WRITE SCREENSHOT '" + shot + "' TO DISK";
+            if (saved) state.gui.notify("The screenshot '" + ViewerState::baseName(shot) + "' was saved.");
+
+            else state.last_error = "The screenshot '" + shot + "' could not be written to disk.";
 
             state.pending_screenshot_path.clear();
         }

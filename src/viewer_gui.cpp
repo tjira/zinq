@@ -81,12 +81,12 @@ static ImVec4 editAccent() {
 
 /// Attaches a tooltip naming the keyboard shortcut of the preceding widget.
 static void shortcutHint(Action action) {
-    ImGui::SetItemTooltip("Shortcut: %s", shortcutLabel(action));
+    ImGui::SetItemTooltip("The shortcut is '%s'.", shortcutLabel(action));
 }
 
 /// Attaches a tooltip naming the two keyboard shortcuts of the preceding widget.
 static void shortcutHint(Action first, Action second) {
-    ImGui::SetItemTooltip("Shortcut: %s / %s", shortcutLabel(first), shortcutLabel(second));
+    ImGui::SetItemTooltip("The shortcuts are '%s' and '%s'.", shortcutLabel(first), shortcutLabel(second));
 }
 
 /// Opens a fixed, undecorated translucent overlay anchored to the viewport by a normalized pivot (0,0 top-left to 1,1 bottom-right).
@@ -425,9 +425,9 @@ void ViewerGui::renderEmptyHint(const ViewerState& state) {
     if ((geom && !geom->getAtoms().empty()) || isAnyDialogOpen()) return;
 
     if (beginOverlay("##EmptyHint", ImVec2(0.5f, 0.5f), ImGuiWindowFlags_NoInputs)) {
-        ImGui::TextUnformatted("No molecule loaded");
+        ImGui::TextUnformatted("No Molecule Loaded");
 
-        ImGui::TextDisabled("Drop an .xyz or .cube file here, or press Ctrl+O to open one.");
+        ImGui::TextDisabled("Drop an '.xyz' or '.cube' file here, or press 'Ctrl+O' to open one.");
 
         ImGui::TextDisabled(state.add_mode ? "Click anywhere to place the first atom." : "Press E to build a molecule from scratch.");
     }
@@ -608,7 +608,7 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
         if (ImGui::MenuItem("Clean Up Geometry", nullptr, false, has_atoms)) state.cleanUpGeometry();
 
-        ImGui::SetItemTooltip("Relax bond lengths, angles, torsions, and clashes with a simple force field; undo reverts it.");
+        ImGui::SetItemTooltip("Relax bond lengths, angles, torsions, and clashes with a simple force field, which 'Undo' reverts.");
 
         if (ImGui::MenuItem("Reset Geometry", nullptr, false, state.add_mode && geom && geom->canReset())) state.resetGeometry();
 
@@ -667,7 +667,7 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
     if (calc.isRunning()) calc.renderRunningChip();
 
-    std::string mode = state.isPlacing() ? "EDIT (" + state.toolName() + ")" : (state.add_mode ? "EDIT" : "SELECT");
+    std::string mode = state.isPlacing() ? "Edit (" + state.toolName() + ")" : (state.add_mode ? "Edit" : "Select");
 
     float mode_w = ImGui::CalcTextSize(mode.c_str()).x + 2.0f * ImGui::GetStyle().ItemSpacing.x;
 
@@ -681,7 +681,7 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
     ImGui::PopStyleColor();
 
-    ImGui::SetItemTooltip("Toggle Edit mode (%s)", shortcutLabel(Action::ToggleEdit));
+    ImGui::SetItemTooltip("Toggle the edit mode with '%s'.", shortcutLabel(Action::ToggleEdit));
 
     ImGui::EndMenuBar();
 }
@@ -852,7 +852,7 @@ void ViewerGui::renderTrajectoryTab(ViewerState& state) {
     int total = state.trajectory.frameCount(), cur = state.trajectory.currentFrame();
 
     if (total <= 1) {
-        ImGui::TextDisabled("Static structure (1 frame)"); return;
+        ImGui::TextDisabled("Static Structure (1 Frame)"); return;
     }
 
     int slider_frame = cur + 1; float wait_ms = state.trajectory.getWaitMs();
@@ -865,7 +865,7 @@ void ViewerGui::renderTrajectoryTab(ViewerState& state) {
         state.trajectory.setFrame(0); state.trajectory.setPaused(true);
     }
 
-    ImGui::SetItemTooltip("First frame (%s)", shortcutLabel(Action::FirstFrame));
+    ImGui::SetItemTooltip("Go to the first frame with '%s'.", shortcutLabel(Action::FirstFrame));
 
     ImGui::SameLine();
 
@@ -873,13 +873,13 @@ void ViewerGui::renderTrajectoryTab(ViewerState& state) {
         state.trajectory.stepFrame(-1); state.trajectory.setPaused(true);
     }
 
-    ImGui::SetItemTooltip("Previous frame (%s)", shortcutLabel(Action::StepBackward));
+    ImGui::SetItemTooltip("Step to the previous frame with '%s'.", shortcutLabel(Action::StepBackward));
 
     ImGui::SameLine();
 
     if (ImGui::Button(state.trajectory.isPaused() ? " Play " : " Pause ")) state.trajectory.togglePause();
 
-    ImGui::SetItemTooltip("Play / Pause (%s)", shortcutLabel(Action::PlayPause));
+    ImGui::SetItemTooltip("Play or pause the trajectory with '%s'.", shortcutLabel(Action::PlayPause));
 
     ImGui::SameLine();
 
@@ -887,7 +887,7 @@ void ViewerGui::renderTrajectoryTab(ViewerState& state) {
         state.trajectory.stepFrame(1); state.trajectory.setPaused(true);
     }
 
-    ImGui::SetItemTooltip("Next frame (%s)", shortcutLabel(Action::StepForward));
+    ImGui::SetItemTooltip("Step to the next frame with '%s'.", shortcutLabel(Action::StepForward));
 
     ImGui::SameLine();
 
@@ -895,7 +895,7 @@ void ViewerGui::renderTrajectoryTab(ViewerState& state) {
         state.trajectory.setFrame(total - 1); state.trajectory.setPaused(true);
     }
 
-    ImGui::SetItemTooltip("Last frame (%s)", shortcutLabel(Action::LastFrame));
+    ImGui::SetItemTooltip("Go to the last frame with '%s'.", shortcutLabel(Action::LastFrame));
 
     int fps = static_cast<int>(std::round(1000.0f / wait_ms));
 
@@ -952,19 +952,19 @@ void ViewerGui::renderCameraSection(ViewerState& state) {
 
         if (ImGui::Button("XY (+Z)", ImVec2(w3, 0.0f))) state.camera.setViewPreset(0);
 
-        ImGui::SetItemTooltip("Align camera to XY plane (%s)", shortcutLabel(Action::ViewXY));
+        ImGui::SetItemTooltip("Align the camera to the XY plane with '%s'.", shortcutLabel(Action::ViewXY));
 
         ImGui::SameLine();
 
         if (ImGui::Button("XZ (+Y)", ImVec2(w3, 0.0f))) state.camera.setViewPreset(1);
 
-        ImGui::SetItemTooltip("Align camera to XZ plane (%s)", shortcutLabel(Action::ViewXZ));
+        ImGui::SetItemTooltip("Align the camera to the XZ plane with '%s'.", shortcutLabel(Action::ViewXZ));
 
         ImGui::SameLine();
 
         if (ImGui::Button("YZ (+X)", ImVec2(w3, 0.0f))) state.camera.setViewPreset(2);
 
-        ImGui::SetItemTooltip("Align camera to YZ plane (%s)", shortcutLabel(Action::ViewYZ));
+        ImGui::SetItemTooltip("Align the camera to the YZ plane with '%s'.", shortcutLabel(Action::ViewYZ));
 
         const char* proj_modes[] = { "Perspective", "Orthographic" };
 
@@ -978,7 +978,9 @@ void ViewerGui::renderCameraSection(ViewerState& state) {
 
         ImGui::Checkbox("Turntable Orbit", &state.camera.turntable);
 
-        ImGui::SetItemTooltip("Orbit about the vertical axis instead of a free trackball (%s)", shortcutLabel(Action::ToggleTurntable));
+        const char* turntable_key = shortcutLabel(Action::ToggleTurntable);
+
+        ImGui::SetItemTooltip("Orbit about the vertical axis instead of a free trackball, toggled with '%s'.", turntable_key);
 
         ImGui::SliderFloat("Field of View", &state.camera.fov_deg, 10.0f,   120.0f, "%.1f deg");
         ImGui::SliderFloat("Near Plane",    &state.camera.z_near,   0.01f,   10.0f, "%.2f"    );
@@ -1025,13 +1027,13 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
     if (nfields > 1) {
         if (ImGui::Button(" < Prev Field ")) state.stepCubeField(-1);
 
-        ImGui::SetItemTooltip("Previous field (%s)", shortcutLabel(Action::PreviousField));
+        ImGui::SetItemTooltip("Show the previous field with '%s'.", shortcutLabel(Action::PreviousField));
 
         ImGui::SameLine();
 
         if (ImGui::Button(" Next Field > ")) state.stepCubeField(1);
 
-        ImGui::SetItemTooltip("Next field (%s)", shortcutLabel(Action::NextField));
+        ImGui::SetItemTooltip("Show the next field with '%s'.", shortcutLabel(Action::NextField));
 
         bool has_mo_ids = std::any_of(state.cube.fields.begin(), state.cube.fields.end(), [](const CubeField& f) {
             return f.mo_index > 0;
@@ -1042,7 +1044,7 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
 
     bool automatic = state.auto_orbital_isovalue;
 
-    if (ImGui::Checkbox("Auto isovalue", &automatic)) {
+    if (ImGui::Checkbox("Auto Isovalue", &automatic)) {
         if (!automatic) state.setManualOrbitalIsovalue(state.getOrbitalIsovalue());
 
         state.auto_orbital_isovalue = automatic; state.orbital_mesh_dirty = true;
@@ -1063,7 +1065,7 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
 
         edited = ImGui::SliderScalar("Isovalue", ImGuiDataType_Double, &exact, &lower, &upper, "%.9g", flags);
 
-        ImGui::SetItemTooltip("Ctrl-click to enter an exact isovalue.");
+        ImGui::SetItemTooltip("Hold 'Ctrl' and click to enter an exact isovalue.");
     }
 
     else {
@@ -1104,7 +1106,7 @@ void ViewerGui::renderFrontierButtons(ViewerState& state) {
 
     ImGui::EndDisabled();
 
-    ImGui::SetItemTooltip(homo_mo > 0 ? "MO %d (%d e-)" : "No occupied MO", homo_mo, n_elec);
+    ImGui::SetItemTooltip(homo_mo > 0 ? "MO %d (%d e-)" : "No Occupied MO", homo_mo, n_elec);
 
     ImGui::SameLine(); ImGui::BeginDisabled(lumo_idx < 0);
 
@@ -1150,23 +1152,23 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
                 switch (kind) {
                     case FileDialogKind::OpenGeometry:
                     case FileDialogKind::OpenCube:
-                        if (state.loadFile(path)) notify("Opened " + name);
+                        if (state.loadFile(path)) notify("The file '" + name + "' was opened.");
 
                         break;
                     case FileDialogKind::Screenshot:
                         state.pending_screenshot_path = path; break;
                     case FileDialogKind::SaveInput:
-                        if (calc.saveInput(path)) notify("Saved calculation input to " + name);
+                        if (calc.saveInput(path)) notify("The calculation input '" + name + "' was saved.");
 
-                        else state.last_error = "COULD NOT WRITE CALCULATION INPUT '" + path + "' TO DISK";
+                        else state.last_error = "The calculation input '" + path + "' could not be written to disk.";
 
                         break;
                     case FileDialogKind::CalcDirectory:
                         calc.setWorkingDirectory(path); break;
                     case FileDialogKind::SaveGeometry:
-                        if (export_geometry.save(path, export_shift, export_order)) notify("Saved geometry to " + name);
+                        if (export_geometry.save(path, export_shift, export_order)) notify("The geometry '" + name + "' was saved.");
 
-                        else state.last_error = "COULD NOT WRITE GEOMETRY FILE '" + path + "' TO DISK";
+                        else state.last_error = "The geometry file '" + path + "' could not be written to disk.";
 
                         break;
                     case FileDialogKind::SaveTrajectory: {
@@ -1175,14 +1177,14 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
                         const bool edited = export_order.size() != export_geometry.getAtoms().size() || !is_sorted;
 
                         if (edited && !state.trajectory.hasSameAtomLayout(export_geometry)) {
-                            state.last_error = "ATOM LAYOUT CHANGED WHILE SAVING '" + path + "' AS A TRAJECTORY";
+                            state.last_error = "The atom layout changed while saving the trajectory '" + path + "', so it was not saved.";
                         }
 
                         else if (edited ? state.trajectory.save(path, export_order) : state.trajectory.save(path)) {
-                            notify("Saved trajectory to " + name);
+                            notify("The trajectory '" + name + "' was saved.");
                         }
 
-                        else state.last_error = "COULD NOT WRITE TRAJECTORY FILE '" + path + "' TO DISK";
+                        else state.last_error = "The trajectory file '" + path + "' could not be written to disk.";
 
                         break;
                     }
@@ -1218,7 +1220,7 @@ void ViewerGui::openXyzExport(FileDialogKind kind, const Trajectory& trajectory)
 
     fileDialog().open(kDialogs[static_cast<int>(kind)], [this, can_edit, single_frame](const char*, IGFD::UserDatas, bool* can_save) {
         if (!ViewerState::hasExtension(fileDialog().GetCurrentFileName(), ".xyz")) {
-            ImGui::TextWrapped("Use an .xyz filename.");
+            ImGui::TextWrapped("Use a filename that ends with '.xyz'.");
 
             *can_save = false;
         }
@@ -1249,7 +1251,7 @@ void ViewerGui::renderExportOrder() {
 
     ImGui::EndDisabled();
 
-    if (export_order.size() > 1) ImGui::TextWrapped("Drag rows to reorder. Click X to remove.");
+    if (export_order.size() > 1) ImGui::TextWrapped("Drag the rows to reorder them and click 'X' to remove an atom.");
 
     if (!ImGui::BeginChild("##XYZOrder", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
         ImGui::EndChild();
@@ -1299,7 +1301,7 @@ void ViewerGui::renderExportOrder() {
 
             if (ImGui::Button("X", ImVec2(height, height))) removed = row;
 
-            ImGui::SetItemTooltip("Remove %s%zu from export", symbol, index + 1);
+            ImGui::SetItemTooltip("Remove the atom '%s%zu' from the export.", symbol, index + 1);
 
             ImGui::EndDisabled();
 
@@ -1379,7 +1381,7 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
     const Geometry* geom = state.trajectory.currentGeometry();
 
     if (!geom || geom->getAtoms().empty()) {
-        ImGui::TextDisabled("No atoms loaded");
+        ImGui::TextDisabled("No Atoms Loaded");
 
         return;
     }
@@ -1405,7 +1407,7 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
 
         ImGui::Separator();
 
-        ImGui::TextDisabled("Click an atom to inspect, Shift+Click 2-4 atoms to measure, or Ctrl+Drag to box select.");
+        ImGui::TextDisabled("Click an atom to inspect it, 'Shift+Click' 2 to 4 atoms to measure them, or 'Ctrl+Drag' to box select.");
 
         return;
     }
@@ -1459,7 +1461,7 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
             }
 
             else {
-                ImGui::TextDisabled("Dihedral angle undefined");
+                ImGui::TextDisabled("Dihedral Angle Undefined");
             }
         }
 
@@ -1470,7 +1472,7 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
 
     ImGui::EndDisabled();
 
-    ImGui::TextDisabled("Selected Atoms (%zu)%s", count, state.add_mode ? " - Enter to commit" : "");
+    ImGui::TextDisabled("Selected Atoms (%zu)%s", count, state.add_mode ? " - Enter to Commit" : "");
 
     renderSelectionTable(state, *geom);
 
@@ -1478,7 +1480,9 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
 
     if (ImGui::Button("Focus", ImVec2(w3, 0.0f))) state.focusSelection();
 
-    ImGui::SetItemTooltip("Center the camera and orbit pivot on the selection (%s or double-click)", shortcutLabel(Action::FocusSelection));
+    const char* focus_key = shortcutLabel(Action::FocusSelection);
+
+    ImGui::SetItemTooltip("Center the camera and orbit pivot on the selection with '%s' or a double-click.", focus_key);
 
     ImGui::SameLine();
 
@@ -1676,25 +1680,25 @@ void ViewerGui::renderHelpOverlay() {
         static constexpr const char* kGroups[] = { "Camera", "Editing", "Display", "Trajectory", "Calculation", "Files & Window" };
 
         static constexpr MouseRow kMouseRows[] = {
-            { "Camera",  "Left Drag",                "Orbit camera (around the focused atoms, if any)"            },
-            { "Camera",  "Shift+Left / Right Drag",  "Pan camera (the grabbed point follows the cursor)"          },
-            { "Camera",  "Shift+Right Drag",         "Roll camera"                                                },
-            { "Camera",  "Wheel",                    "Zoom toward the cursor"                                     },
-            { "Camera",  "Middle Drag",              "Orbit camera, also when starting on an atom"                },
-            { "Camera",  "Double-Click",             "Focus camera on atom (empty space: fit), not in Edit"       },
-            { "Editing", "Click",                    "Select atom (Edit with element: bond a new atom to it)"     },
-            { "Editing", "Click Empty Space",        "Clear selection (Edit: deselect first, then place atom)"    },
-            { "Editing", "Click Hydrogen",           "Replace it by the element or fragment (Edit)"               },
-            { "Editing", "Alt+Click",                "Place freely, ignoring bond angles and clashes (Edit)"      },
-            { "Editing", "Shift+Click",              "Multi-select (2-4 atoms to measure or edit)"                },
-            { "Editing", "Ctrl+Drag",                "Box select (Ctrl+Shift+Drag: add to selection)"             },
-            { "Editing", "Drag Atom / Alt+Drag",     "Move atom or selection / whole fragment (Edit)"             },
-            { "Editing", "Wheel while Dragging",     "Move the dragged atoms in depth (Edit)"                     },
-            { "Editing", "Ctrl+Wheel",               "Adjust selected distance, angle or dihedral (Edit)"         },
-            { "Editing", "Letter / Shift+Letter",    "Set element, e.g. N or Shift+C, L for Cl; replaces selected"},
+            { "Camera",  "Left Drag",                "Orbit Camera (Around the Focused Atoms, if Any)"            },
+            { "Camera",  "Shift+Left / Right Drag",  "Pan Camera (The Grabbed Point Follows the Cursor)"          },
+            { "Camera",  "Shift+Right Drag",         "Roll Camera"                                                },
+            { "Camera",  "Wheel",                    "Zoom toward the Cursor"                                     },
+            { "Camera",  "Middle Drag",              "Orbit Camera, Also when Starting on an Atom"                },
+            { "Camera",  "Double-Click",             "Focus Camera on Atom (Empty Space: Fit), Not in Edit"       },
+            { "Editing", "Click",                    "Select Atom (Edit with Element: Bond a New Atom to It)"     },
+            { "Editing", "Click Empty Space",        "Clear Selection (Edit: Deselect First, then Place Atom)"    },
+            { "Editing", "Click Hydrogen",           "Replace It by the Element or Fragment (Edit)"               },
+            { "Editing", "Alt+Click",                "Place Freely, Ignoring Bond Angles and Clashes (Edit)"      },
+            { "Editing", "Shift+Click",              "Multi-Select (2-4 Atoms to Measure or Edit)"                },
+            { "Editing", "Ctrl+Drag",                "Box Select (Ctrl+Shift+Drag: Add to Selection)"             },
+            { "Editing", "Drag Atom / Alt+Drag",     "Move Atom or Selection / Whole Fragment (Edit)"             },
+            { "Editing", "Wheel while Dragging",     "Move the Dragged Atoms in Depth (Edit)"                     },
+            { "Editing", "Ctrl+Wheel",               "Adjust Selected Distance, Angle or Dihedral (Edit)"         },
+            { "Editing", "Letter / Shift+Letter",    "Set Element, e.g. N, or Shift+C then L for Cl"              },
         };
 
-        ImGui::TextDisabled("In Edit mode, element letters (B C F H I K N O P S U V W Y) set the element instead.");
+        ImGui::TextDisabled("In the edit mode, the element letters 'B C F H I K N O P S U V W Y' set the element instead.");
 
         if (ImGui::BeginTable("ShortcutsTable", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg)) {
             ImGui::TableSetupColumn("Input",  ImGuiTableColumnFlags_WidthFixed, px(220.0f));
@@ -1769,16 +1773,16 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
 
         if (ImGui::SmallButton("x")) show_hud = false;
 
-        ImGui::SetItemTooltip("Hide this bar (%s)", shortcutLabel(Action::Hud));
+        ImGui::SetItemTooltip("Hide this bar with '%s'.", shortcutLabel(Action::Hud));
 
         ImGui::SameLine();
 
         if (state.add_mode) {
-            ImGui::TextColored(editAccent(), "| EDIT (%s)", state.isPlacing() ? state.toolName().c_str() : "-");
+            ImGui::TextColored(editAccent(), "| Edit (%s)", state.isPlacing() ? state.toolName().c_str() : "-");
         }
 
         else {
-            ImGui::TextDisabled("| SELECT");
+            ImGui::TextDisabled("| Select");
         }
 
         if (!state.selected_atoms.empty()) {
@@ -1900,7 +1904,7 @@ void ViewerGui::renderAddModeBanner(ViewerState& state) {
         ImGui::SameLine(); ImGui::TextColored(editAccent(), "Edit Mode: %s", state.isPlacing() ? state.toolName().c_str() : "Select");
 
         if (state.element_prefix != 0) {
-            ImGui::SameLine(); ImGui::TextColored(editAccent(), "(typing: %c_)", state.element_prefix);
+            ImGui::SameLine(); ImGui::TextColored(editAccent(), "(Typing: %c_)", state.element_prefix);
         }
 
         if (has_atoms) {
@@ -1908,9 +1912,9 @@ void ViewerGui::renderAddModeBanner(ViewerState& state) {
 
             const ImVec4 color = open > 0 ? editAccent() : ImVec4(0.45f, 0.85f, 0.55f, 1.0f); const auto& atoms = geom->getAtoms();
 
-            ImGui::SameLine(); ImGui::TextDisabled("| %s, %zu atoms", formatMolecularFormula(atoms).c_str(), atoms.size());
+            ImGui::SameLine(); ImGui::TextDisabled("| %s, %zu Atoms", formatMolecularFormula(atoms).c_str(), atoms.size());
 
-            ImGui::SameLine(); ImGui::TextColored(color, "| %d open valence(s)", open);
+            ImGui::SameLine(); ImGui::TextColored(color, "| %d Open Valence(s)", open);
         }
 
         ImGui::SameLine(); if (ImGui::SmallButton("?")) show_help = true;
@@ -1943,7 +1947,7 @@ void ViewerGui::renderEditTools(ViewerState& state) {
 
     if (selecting) ImGui::PopStyleColor();
 
-    ImGui::SetItemTooltip("Click atoms to select them instead of placing new ones (%s)", shortcutLabel(Action::Escape));
+    ImGui::SetItemTooltip("Click atoms to select them instead of placing new ones, also with '%s'.", shortcutLabel(Action::Escape));
 
     for (size_t i = 0; i < state.recent_elements.size(); ++i) {
         const std::string symbol = state.recent_elements[i];
@@ -1971,7 +1975,7 @@ void ViewerGui::renderEditTools(ViewerState& state) {
 
     ImGui::SameLine(); if (ImGui::SmallButton("Table...")) show_ptable = true;
 
-    ImGui::SetItemTooltip("Pick any element from the periodic table");
+    ImGui::SetItemTooltip("Pick any element from the periodic table.");
 }
 
 /// Renders the measurement of 2 to 4 selected atoms with bond order buttons for a pair, and the delete and hydrogen actions.
@@ -2007,7 +2011,7 @@ void ViewerGui::renderEditSelection(ViewerState& state) {
     for (int k = 0; sel.size() == 2 && k < 3; ++k) {
         ImGui::SameLine(); if (ImGui::SmallButton(kOrders[k])) state.setSelectedBondOrder(k + 1);
 
-        ImGui::SetItemTooltip("Set the typical %s bond length so that the bond order is perceived", kOrders[k]);
+        ImGui::SetItemTooltip("Set the typical '%s' bond length so that the bond order is perceived.", kOrders[k]);
     }
 
     if (ImGui::SmallButton("Delete")) state.deleteSelectedAtoms(true);
@@ -2031,7 +2035,9 @@ void ViewerGui::renderEditSelection(ViewerState& state) {
 void ViewerGui::renderEditActions(ViewerState& state) {
     if (ImGui::SmallButton("Add H")) state.addHydrogens();
 
-    ImGui::SetItemTooltip("Fill open valences of the selection, or of all atoms, with hydrogens (%s)", shortcutLabel(Action::AddHydrogens));
+    const char* hydrogen_key = shortcutLabel(Action::AddHydrogens);
+
+    ImGui::SetItemTooltip("Fill the open valences of the selection, or of all atoms, with hydrogens using '%s'.", hydrogen_key);
 
     ImGui::SameLine(); ImGui::Checkbox("Auto H", &state.auto_hydrogens);
 
@@ -2041,7 +2047,7 @@ void ViewerGui::renderEditActions(ViewerState& state) {
 
     if (ImGui::SmallButton("Clean Up")) state.cleanUpGeometry();
 
-    ImGui::SetItemTooltip("Relax bond lengths, angles, torsions, and clashes with a simple force field; undo reverts it.");
+    ImGui::SetItemTooltip("Relax bond lengths, angles, torsions, and clashes with a simple force field, which 'Undo' reverts.");
 
     ImGui::SameLine(); ImGui::BeginDisabled(!state.canUndo());
 

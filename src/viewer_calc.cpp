@@ -208,6 +208,11 @@ static bool writeText(const std::string& path, const std::string& text) {
     return static_cast<bool>(file);
 }
 
+/// Puts an error reported by zinq into a viewer sentence about its consequence, or returns the fallback sentence when zinq reported none.
+static std::string zinqError(const char* err, const std::string& consequence, const std::string& fallback) {
+    return err[0] ? "The '" + std::string(err) + "' error " + consequence : fallback;
+}
+
 /// Returns the default base directory of calculations inside the system temporary folder.
 static std::string defaultWorkingDirectory() {
     std::error_code ec; fs::path tmp = fs::temp_directory_path(ec);
@@ -782,7 +787,7 @@ void CalculationPanel::optimize(ViewerState& state) {
     const std::string text = buildInput(opt);
 
     if (!state.host->validate(state.host->ctx, text.c_str(), err, sizeof(err))) {
-        state.gui.notify(err[0] ? err : "THE GEOMETRY OPTIMIZATION INPUT IS INVALID"); return;
+        state.gui.notify(zinqError(err, "makes the input invalid.", "The geometry optimization input is invalid.")); return;
     }
 
     launch(state, text, true);
@@ -797,17 +802,17 @@ void CalculationPanel::launch(ViewerState& state, const std::string& text, bool 
     for (const char* stale : { kOrbitalsName, kDensityName, kOptimizedName }) fs::remove(dir / stale, ec);
 
     if (!currentAtoms(state)->save((dir / kSystemName).string(), -state.trajectory.getCenterOffset())) {
-        state.last_error = "COULD NOT WRITE THE GEOMETRY '" + (dir / kSystemName).string() + "' FOR THE CALCULATION"; return;
+        state.last_error = "The geometry file '" + (dir / kSystemName).string() + "' could not be written for the calculation."; return;
     }
 
     if (!writeText((dir / kInputName).string(), text)) {
-        state.last_error = "COULD NOT WRITE THE INPUT '" + (dir / kInputName).string() + "' FOR THE CALCULATION"; return;
+        state.last_error = "The input file '" + (dir / kInputName).string() + "' could not be written for the calculation."; return;
     }
 
     log_lines.clear(); log_lines.push_back("$ zinq " + std::string(kInputName) + "    # in " + run_dir); energy_line.clear();
 
     if (!job.start(state.host, run_dir, kInputName)) {
-        state.last_error = "COULD NOT START THE CALCULATION IN '" + run_dir + "' DIRECTORY"; return;
+        state.last_error = "The calculation could not be started in the '" + run_dir + "' directory."; return;
     }
 
     status = JobStatus::Running; start_time = glfwGetTime(); pending_load = settings.auto_load && !optimize; stopping = false;
@@ -832,7 +837,7 @@ void CalculationPanel::renderRunningChip() {
 
     if (ImGui::SmallButton("Stop##RunningChip")) stop();
 
-    ImGui::SetItemTooltip("Stop the running calculation");
+    ImGui::SetItemTooltip("Stop the running calculation.");
 }
 
 /// Refreshes the basis names, basis function count, exported orbital indices, and validated input of the displayed system.
@@ -876,7 +881,7 @@ void CalculationPanel::refreshSystem(const ViewerState& state) {
     fs::create_directories(probe.parent_path(), ec);
 
     if (!geom->save(probe.string())) {
-        system_error = "COULD NOT WRITE THE PROBE GEOMETRY '" + probe.string() + "' TO DISK"; return;
+        system_error = "The probe geometry '" + probe.string() + "' could not be written to disk."; return;
     }
 
     char err[1024] = {};
@@ -887,7 +892,9 @@ void CalculationPanel::refreshSystem(const ViewerState& state) {
 
     nbf = state.host->count_basis(state.host->ctx, probe_path.c_str(), basis.c_str(), charge, spin, err, sizeof(err));
 
-    if (nbf < 0) system_error = err[0] ? err : "THE SYSTEM COULD NOT BE INITIALIZED IN THE SELECTED BASIS";
+    if (nbf >= 0) return;
+
+    system_error = zinqError(err, "prevents setting up the system.", "The system could not be set up in this basis.");
 }
 
 /// Recomputes the 1-based molecular orbital indices to export, left empty for all orbitals, and their error message.
@@ -904,13 +911,13 @@ void CalculationPanel::refreshIndices(const ViewerState& state) {
         std::string bad;
 
         if (!parseIndexList(settings.custom_orbitals, indices, bad)) {
-            orbital_error = "INVALID ORBITAL INDEX '" + bad + "' IN THE CUSTOM LIST";
+            orbital_error = "The orbital index '" + bad + "' in the custom list is invalid.";
         }
 
-        else if (indices.empty()) orbital_error = "THE CUSTOM ORBITAL LIST IS EMPTY";
+        else if (indices.empty()) orbital_error = "The custom orbital list is empty.";
 
         else if (indices.back() > nmo) {
-            orbital_error = "ORBITAL INDEX '" + std::to_string(indices.back()) + "' EXCEEDS THE NUMBER OF ORBITALS";
+            orbital_error = "The orbital index '" + std::to_string(indices.back()) + "' exceeds the number of orbitals.";
         }
 
         return;
@@ -924,7 +931,7 @@ void CalculationPanel::refreshIndices(const ViewerState& state) {
 
     for (int i = lo; i <= hi; ++i) indices.push_back(i);
 
-    if (indices.empty()) orbital_error = "THE FRONTIER ORBITAL WINDOW AROUND HOMO '" + std::to_string(homo) + "' IS EMPTY";
+    if (indices.empty()) orbital_error = "The frontier orbital window around the HOMO '" + std::to_string(homo) + "' is empty.";
 }
 
 /// Regenerates the input from the form unless it is edited manually and revalidates any changed text.
@@ -941,7 +948,7 @@ void CalculationPanel::refreshInput(const ViewerState& state) {
 
     bool valid = state.host->validate(state.host->ctx, input_text.c_str(), err, sizeof(err));
 
-    validation_error = valid ? "" : (err[0] ? err : "THE CALCULATION INPUT IS INVALID");
+    validation_error = valid ? "" : zinqError(err, "makes the input invalid.", "The calculation input is invalid.");
 
     validated_text = input_text;
 }
@@ -996,11 +1003,11 @@ int64_t CalculationPanel::orbitalCount() const {
 
 /// Returns the first reason that prevents a calculation from starting, or an empty string when it can run.
 std::string CalculationPanel::blocker(const ViewerState& state) const {
-    if (!state.host) return "CALCULATIONS ARE NOT AVAILABLE IN THIS VIEWER";
+    if (!state.host) return "Calculations are not available in this viewer.";
 
-    if (job.isRunning()) return "A CALCULATION IS ALREADY RUNNING";
+    if (job.isRunning()) return "A calculation is already running.";
 
-    if (!currentAtoms(state)) return "OPEN OR BUILD A MOLECULE TO SET UP A CALCULATION";
+    if (!currentAtoms(state)) return "Open or build a molecule to set up a calculation.";
 
     if (!validation_error.empty()) return validation_error;
 
@@ -1008,7 +1015,7 @@ std::string CalculationPanel::blocker(const ViewerState& state) const {
 
     if (!manual_input && !orbital_error.empty()) return orbital_error;
 
-    return validated_text == input_text ? "" : "THE CALCULATION INPUT HAS NOT BEEN VALIDATED YET";
+    return validated_text == input_text ? "" : "The calculation input has not been validated yet.";
 }
 
 /// Counts the settings that differ from their defaults and are only editable among the advanced options.
@@ -1049,7 +1056,7 @@ bool CalculationPanel::prepareRunDirectory(ViewerState& state) {
     std::error_code ec; fs::create_directories(dir, ec);
 
     if (ec || !fs::is_directory(dir)) {
-        state.last_error = "COULD NOT CREATE THE WORKING DIRECTORY '" + dir.string() + "' FOR THE CALCULATION"; return false;
+        state.last_error = "The working directory '" + dir.string() + "' could not be created for the calculation."; return false;
     }
 
     run_dir = fs::absolute(dir, ec).string();
@@ -1064,19 +1071,25 @@ void CalculationPanel::finish(ViewerState& state, int code) {
     status = code == 0 ? JobStatus::Succeeded : (stopping ? JobStatus::Stopped : JobStatus::Failed);
 
     if (status != JobStatus::Succeeded) {
-        state.gui.notify(status == JobStatus::Stopped ? "Calculation stopped" : "Calculation failed, see the output window");
+        if (status == JobStatus::Stopped) state.gui.notify("The calculation was stopped.");
+
+        else {
+            state.gui.notify("The calculation failed, so click 'Show Log' to see its output.");
+        }
 
         show_output = status == JobStatus::Failed || show_output; return;
     }
 
     const fs::path orbitals = fs::path(run_dir) / kOrbitalsName, optimized = fs::path(run_dir) / kOptimizedName;
 
-    const std::string energy = energy_line.empty() ? "" : " (" + energy_line + ")";
+    const std::string energy = energy_line.empty() ? "" : " after reaching '" + energy_line + "'";
 
     if (optimize_job) {
         const bool applied = state.applyOptimizedGeometry(optimized.string());
 
-        state.gui.notify(applied ? "Geometry optimized" + energy + ", undo to revert" : "Optimized geometry does not match the molecule");
+        const std::string done = "The geometry was optimized" + energy + ", which 'Undo' reverts.";
+
+        state.gui.notify(applied ? done : "The optimized geometry does not match the molecule.");
 
         return;
     }
@@ -1086,15 +1099,15 @@ void CalculationPanel::finish(ViewerState& state, int code) {
 
         state.cube_charge = run_charge; state.cube_generalized = run_generalized; state.selectHomoField();
 
-        state.gui.notify("Orbitals loaded" + energy);
+        state.gui.notify("The orbitals were loaded" + energy + ".");
     }
 
     else if (pending_load && fs::exists(optimized)) {
-        if (state.loadTrajectory(optimized.string())) state.gui.notify("Optimized geometry loaded" + energy);
+        if (state.loadTrajectory(optimized.string())) state.gui.notify("The optimized geometry was loaded" + energy + ".");
     }
 
     else {
-        state.gui.notify("Calculation finished" + energy);
+        state.gui.notify("The calculation finished" + energy + ".");
     }
 }
 
@@ -1121,7 +1134,7 @@ void CalculationPanel::renderSettings(ViewerState& state) {
 void CalculationPanel::renderQuickSection(ViewerState& state) {
     const Geometry* geom = currentAtoms(state);
 
-    if (!geom) ImGui::TextDisabled("No molecule loaded");
+    if (!geom) ImGui::TextDisabled("No Molecule Loaded");
 
     else {
         ImGui::Text("%zu atoms, %d electrons", geom->getAtoms().size(), nuclearCharge(*geom) - settings.charge);
@@ -1129,7 +1142,7 @@ void CalculationPanel::renderQuickSection(ViewerState& state) {
         if (nbf > 0) {
             const ImVec4 color = costColor(static_cast<double>(nbf), 300.0, 1000.0);
 
-            ImGui::SameLine(); ImGui::TextColored(color, "| %lld basis functions", static_cast<long long>(nbf));
+            ImGui::SameLine(); ImGui::TextColored(color, "| %lld Basis Functions", static_cast<long long>(nbf));
         }
     }
 
@@ -1145,12 +1158,12 @@ void CalculationPanel::renderQuickSection(ViewerState& state) {
 
     ImGui::Spacing(); renderBlocker(state); renderRunButton(state); ImGui::Spacing();
 
-    if (ImGui::Checkbox("Advanced options", &advanced) && advanced) resize_window = true;
+    if (ImGui::Checkbox("Advanced Options", &advanced) && advanced) resize_window = true;
 
     hint("Method families, SCF and DFT settings, properties, cube grid, working directory, and the JSON input.");
 
     if (const int changes = advancedChanges(); !advanced && changes > 0) {
-        ImGui::SameLine(); ImGui::TextColored(kAmber, "(+%d advanced setting%s active)", changes, changes == 1 ? "" : "s");
+        ImGui::SameLine(); ImGui::TextColored(kAmber, "(+%d Advanced Setting%s Active)", changes, changes == 1 ? "" : "s");
     }
 }
 
@@ -1158,7 +1171,7 @@ void CalculationPanel::renderQuickSection(ViewerState& state) {
 void CalculationPanel::renderPresetCombo() {
     const int current = presetIndex(settings);
 
-    if (!ImGui::BeginCombo("Method", current >= 0 ? kPresets[current].label : "Custom (advanced options)")) return;
+    if (!ImGui::BeginCombo("Method", current >= 0 ? kPresets[current].label : "Custom (Advanced Options)")) return;
 
     for (int i = 0; i < static_cast<int>(std::size(kPresets)); ++i) {
         const MethodPreset& p = kPresets[i];
@@ -1177,7 +1190,7 @@ void CalculationPanel::renderPresetCombo() {
 
 /// Renders the basis set selector listing recommended sets first, then all builtin sets and a custom file.
 void CalculationPanel::renderBasisCombo() {
-    const char* preview = settings.basis.empty() ? "Custom file..." : settings.basis.c_str();
+    const char* preview = settings.basis.empty() ? "Custom File..." : settings.basis.c_str();
 
     if (ImGui::BeginCombo("Basis Set", preview, ImGuiComboFlags_HeightLarge)) {
         auto listed = [this](const std::string& name) { return std::find(bases.begin(), bases.end(), name) != bases.end(); };
@@ -1200,7 +1213,7 @@ void CalculationPanel::renderBasisCombo() {
             if (ImGui::Selectable(name.c_str(), name == settings.basis)) settings.basis = name;
         }
 
-        if (ImGui::Selectable("Custom file...", settings.basis.empty())) settings.basis.clear();
+        if (ImGui::Selectable("Custom File...", settings.basis.empty())) settings.basis.clear();
 
         ImGui::EndCombo();
     }
@@ -1214,7 +1227,7 @@ void CalculationPanel::renderBasisCombo() {
 
 /// Renders the frontier orbital window and the estimated cube size, or a summary of an advanced orbital selection.
 void CalculationPanel::renderOrbitalSummary(const ViewerState& state) {
-    if (!settings.export_orbitals) ImGui::TextDisabled("Orbital export is turned off in the advanced options");
+    if (!settings.export_orbitals) ImGui::TextDisabled("Orbital export is turned off in the 'Advanced Options'.");
 
     else if (settings.selection == OrbitalSelection::Frontier) {
         const std::string format = "HOMO-%d ... LUMO+" + std::to_string(settings.frontier_window);
@@ -1226,10 +1239,10 @@ void CalculationPanel::renderOrbitalSummary(const ViewerState& state) {
         if (!indices.empty()) ImGui::TextDisabled("MO %d to %d", indices.front(), indices.back());
     }
 
-    else if (settings.selection == OrbitalSelection::All) ImGui::TextDisabled("All orbitals are exported");
+    else if (settings.selection == OrbitalSelection::All) ImGui::TextDisabled("All orbitals are exported.");
 
     else {
-        ImGui::TextDisabled("Custom orbital list from the advanced options");
+        ImGui::TextDisabled("The custom orbital list from the 'Advanced Options' is exported.");
     }
 
     const Geometry* geom = currentAtoms(state); const size_t nfields = cubeFieldCount(settings, indices.size(), orbitalCount());
@@ -1250,7 +1263,7 @@ void CalculationPanel::renderBlocker(const ViewerState& state) {
     const std::string reason = blocker(state);
 
     if (reason.empty()) {
-        ImGui::TextColored(kGreen, "Ready to run"); return;
+        ImGui::TextColored(kGreen, "Ready to Run"); return;
     }
 
     ImGui::PushTextWrapPos(0.0f);
@@ -1290,13 +1303,13 @@ void CalculationPanel::renderRunButton(ViewerState& state) {
 
         if (ImGui::Button(settings.export_orbitals ? "Compute Orbitals" : "Run Calculation", half)) run(state);
 
-        ImGui::SetItemTooltip("Shortcut: %s", shortcutLabel(Action::RunCalculation));
+        ImGui::SetItemTooltip("The shortcut is '%s'.", shortcutLabel(Action::RunCalculation));
 
         ImGui::SameLine();
 
         if (ImGui::Button("Optimize Geometry", half)) optimize(state);
 
-        ImGui::SetItemTooltip("Optimize the geometry with this method and basis, then update the molecule; undo reverts it.");
+        ImGui::SetItemTooltip("Optimize the geometry with this method and basis, then update the molecule, which 'Undo' reverts.");
 
         ImGui::EndDisabled();
     }
@@ -1307,7 +1320,7 @@ void CalculationPanel::renderRunButton(ViewerState& state) {
 
     if (ImGui::SmallButton(show_output ? "Hide Log" : "Show Log")) show_output = !show_output;
 
-    ImGui::SetItemTooltip("Shortcut: %s", shortcutLabel(Action::CalculationOutput));
+    ImGui::SetItemTooltip("The shortcut is '%s'.", shortcutLabel(Action::CalculationOutput));
 
     auto last = std::find_if(log_lines.rbegin(), log_lines.rend(), [](const std::string& line) { return !line.empty(); });
 
@@ -1356,7 +1369,7 @@ void CalculationPanel::renderMethodSection() {
     const std::string aux_preview = settings.aux_basis.empty() ? "Auto (" + auxBasis() + ")" : settings.aux_basis;
 
     if (ImGui::BeginCombo("Auxiliary Basis", aux_preview.c_str(), ImGuiComboFlags_HeightLarge)) {
-        if (ImGui::Selectable("Auto (matching -rifit)", settings.aux_basis.empty())) settings.aux_basis.clear();
+        if (ImGui::Selectable("Auto (Matching -rifit)", settings.aux_basis.empty())) settings.aux_basis.clear();
 
         for (const std::string& name : aux_bases) {
             if (ImGui::Selectable(name.c_str(), name == settings.aux_basis)) settings.aux_basis = name;
@@ -1422,7 +1435,7 @@ void CalculationPanel::renderDftSection() {
         inputString("Exchange##Functional",       settings.custom_exchange);
         inputString("Correlation##Functional", settings.custom_correlation);
 
-        ImGui::TextDisabled("libxc names, e.g. hyb_gga_xc_b3lyp or gga_x_pbe + gga_c_pbe");
+        ImGui::TextDisabled("Use libxc names, such as 'hyb_gga_xc_b3lyp' or 'gga_x_pbe' with 'gga_c_pbe'.");
     }
 
     if (ImGui::InputInt("Radial Points", &settings.grid_radial)) clampInt(settings.grid_radial, 10, 500);
@@ -1541,7 +1554,7 @@ void CalculationPanel::renderOrbitalSection() {
 
     ImGui::Checkbox("Export Orbitals", &settings.export_orbitals);
 
-    hint("Evaluate the selected molecular orbitals on a uniform grid and write them to orbitals.cube.");
+    hint("Evaluate the selected molecular orbitals on a uniform grid and write them to 'orbitals.cube'.");
 
     if (settings.export_orbitals) {
         int selection = static_cast<int>(settings.selection);
@@ -1553,16 +1566,16 @@ void CalculationPanel::renderOrbitalSection() {
 
         settings.selection = static_cast<OrbitalSelection>(selection);
 
-        if (settings.selection == OrbitalSelection::Frontier) ImGui::TextDisabled("The frontier window is set in the quick setup above");
+        if (settings.selection == OrbitalSelection::Frontier) ImGui::TextDisabled("The 'Orbitals' slider above sets the frontier window.");
 
         if (settings.selection == OrbitalSelection::All && orbitalCount() > 0) {
-            ImGui::TextDisabled("%lld orbitals", static_cast<long long>(orbitalCount()));
+            ImGui::TextDisabled("%lld Orbitals", static_cast<long long>(orbitalCount()));
         }
 
         if (settings.selection == OrbitalSelection::Custom) {
             inputString("Indices", settings.custom_orbitals, ImGuiInputTextFlags_CharsNoBlank);
 
-            hint("1-based orbital indices and ranges, e.g. 1-5, 9, 12");
+            hint("Enter 1-based orbital indices and ranges, such as '1-5, 9, 12'.");
         }
     }
 
@@ -1575,7 +1588,7 @@ void CalculationPanel::renderOrbitalSection() {
 
     ImGui::Checkbox("Load Results Automatically", &settings.auto_load);
 
-    hint("After a successful run, open orbitals.cube, or optimized.xyz when no orbitals were exported.");
+    hint("After a successful run, open 'orbitals.cube', or 'optimized.xyz' when no orbitals were exported.");
 }
 
 /// Renders the working directory, run subfolder, and thread count controls.
@@ -1603,7 +1616,7 @@ void CalculationPanel::renderRunSection(ViewerState& state) {
     ImGui::SliderInt("Threads", &settings.nthreads, 1, std::max(1, static_cast<int>(std::thread::hardware_concurrency())));
 
     if (!run_dir.empty()) {
-        ImGui::TextDisabled("Last run: %s", run_dir.c_str());
+        ImGui::TextDisabled("Last Run: %s", run_dir.c_str());
 
         ImGui::SameLine();
 
@@ -1622,10 +1635,10 @@ void CalculationPanel::renderInputSection(ViewerState& state) {
     ImGui::SameLine();
 
     if (ImGui::SmallButton("Copy Input")) {
-        ImGui::SetClipboardText(input_text.c_str()); state.gui.notify("Calculation input copied to clipboard");
+        ImGui::SetClipboardText(input_text.c_str()); state.gui.notify("The calculation input was copied to the clipboard.");
     }
 
-    hint("The input references system.xyz, which is written next to input.json when the calculation runs.");
+    hint("The input references 'system.xyz', which is written next to 'input.json' when the calculation runs.");
 
     ImGui::SameLine();
 
@@ -1661,7 +1674,7 @@ void CalculationPanel::renderOutput(ViewerState& state) {
 
         for (const std::string& line : log_lines) all += line + '\n';
 
-        ImGui::SetClipboardText(all.c_str()); state.gui.notify("Calculation output copied to clipboard");
+        ImGui::SetClipboardText(all.c_str()); state.gui.notify("The calculation output was copied to the clipboard.");
     }
 
     ImGui::SameLine(); if (ImGui::SmallButton("Clear")) log_lines.clear();
@@ -1717,7 +1730,7 @@ void CalculationPanel::renderStatus() {
         case JobStatus::Succeeded:
             ImGui::TextColored(kGreen, "Finished in %.1f s", elapsed); break;
         case JobStatus::Failed:
-            ImGui::TextColored(kRed, "Failed with code %d after %.1f s", exit_code, elapsed); break;
+            ImGui::TextColored(kRed, "Failed with Code %d after %.1f s", exit_code, elapsed); break;
         case JobStatus::Stopped:
             ImGui::TextColored(kAmber, "Stopped after %.1f s", elapsed); break;
     }

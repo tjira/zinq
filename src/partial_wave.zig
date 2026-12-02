@@ -77,7 +77,7 @@ pub fn PartialWaveContext(comptime T: type) type {
                 var sim = initFn(T, io, opt_j, alloc) catch |err| {
                     self.in_mutx.unlock(io);
 
-                    std.log.err("FAILED TO INITIALIZE SIMULATION WITH ERROR '{s}' FOR J={d}", .{ @errorName(err), j });
+                    std.log.err("ERROR '{s}' OCCURRED WHILE INITIALIZING THE 'J={d}' PARTIAL WAVE SIMULATION", .{ @errorName(err), j });
 
                     self.failed.store(true, .monotonic);
 
@@ -89,7 +89,7 @@ pub fn PartialWaveContext(comptime T: type) type {
                 defer sim.deinit(alloc);
 
                 var res = solveFn(T, io, .{ .opt = opt_j, .sim = &sim, .eigs = 0, .log = false }, alloc) catch |err| {
-                    std.log.err("SIMULATION FAILED WITH ERROR '{s}' FOR J={d}", .{ @errorName(err), j });
+                    std.log.err("ERROR '{s}' OCCURRED WHILE RUNNING THE 'J={d}' PARTIAL WAVE SIMULATION", .{ @errorName(err), j });
 
                     self.failed.store(true, .monotonic);
 

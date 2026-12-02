@@ -58,7 +58,7 @@ pub fn MolecularSystem(comptime T: type) type {
             const nbf = libint.libint_nbf(ptr);
 
             if (nat == 0 or nbf == 0) {
-                std.log.err("BASIS SET '{s}' PROVIDES NO FUNCTIONS FOR SYSTEM '{s}'", .{ basis, system });
+                std.log.err("BASIS SET '{s}' PROVIDES NO FUNCTIONS FOR THE '{s}' SYSTEM", .{ basis, system });
 
                 return error.InvalidInput;
             }

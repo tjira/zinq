@@ -494,7 +494,7 @@ fn checkDimensions(opt: Options, ndim: usize) !void {
     } else null;
 
     inline for (.{ opt.mass, ic.position, ic.momentum, gamma }) |maybe| if (maybe) |vec| if (vec.len != ndim) {
-        std.log.err("INPUT VECTOR LENGTH '{d}' DOES NOT MATCH POTENTIAL DIMENSION '{d}'", .{ vec.len, ndim });
+        std.log.err("INPUT VECTOR OF LENGTH '{d}' DOES NOT MATCH THE '{d}' DIMENSIONS OF THE POTENTIAL", .{ vec.len, ndim });
 
         return error.InvalidInput;
     };
