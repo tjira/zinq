@@ -1698,7 +1698,7 @@ void CalculationPanel::renderInputSection(ViewerState& state) {
 
     ImGui::SameLine();
 
-    if (ImGui::SmallButton("Copy Input")) {
+    if (ImGui::Button("Copy Input")) {
         ImGui::SetClipboardText(input_text.c_str()); state.gui.notify("The calculation input was copied to the clipboard.");
     }
 
@@ -1706,7 +1706,7 @@ void CalculationPanel::renderInputSection(ViewerState& state) {
 
     ImGui::SameLine();
 
-    if (ImGui::SmallButton("Save Input...")) state.gui.openDialog(FileDialogKind::SaveInput, state);
+    if (ImGui::Button("Save Input...")) state.gui.openDialog(FileDialogKind::SaveInput, state);
 
     ImGuiInputTextFlags flags = manual_input ? ImGuiInputTextFlags_AllowTabInput : ImGuiInputTextFlags_ReadOnly;
 
@@ -1725,15 +1725,15 @@ void CalculationPanel::renderOutput(ViewerState& state) {
         ImGui::End(); return;
     }
 
-    renderStatus();
+    ImGui::AlignTextToFramePadding(); renderStatus();
 
     if (job.isRunning()) {
-        ImGui::SameLine(); if (ImGui::SmallButton("Stop")) stop();
+        ImGui::SameLine(); if (ImGui::Button("Stop")) stop();
     }
 
     ImGui::SameLine();
 
-    if (ImGui::SmallButton("Copy All")) {
+    if (ImGui::Button("Copy All")) {
         std::string all;
 
         for (const std::string& line : log_lines) all += line + '\n';
@@ -1741,7 +1741,7 @@ void CalculationPanel::renderOutput(ViewerState& state) {
         ImGui::SetClipboardText(all.c_str()); state.gui.notify("The calculation output was copied to the clipboard.");
     }
 
-    ImGui::SameLine(); if (ImGui::SmallButton("Clear")) log_lines.clear();
+    ImGui::SameLine(); if (ImGui::Button("Clear")) log_lines.clear();
 
     ImGui::SameLine(); ImGui::Checkbox("Auto-Scroll", &auto_scroll);
 

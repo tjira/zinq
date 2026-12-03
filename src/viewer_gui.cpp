@@ -1744,11 +1744,11 @@ void ViewerGui::renderHelpOverlay() {
         ImGui::SameLine();
 
         if (filter.IsActive()) {
-            if (ImGui::SmallButton("Clear")) filter.Clear();
+            if (ImGui::Button("Clear")) filter.Clear();
         }
 
         else {
-            ImGui::TextDisabled("Filter Shortcuts");
+            ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Filter Shortcuts");
         }
 
         if (ImGui::BeginTable("ShortcutsTable", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg)) {
@@ -1965,7 +1965,7 @@ static bool elementButton(const std::string& symbol, bool active) {
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, active ? 2.0f : 0.0f);
 
-    const bool clicked = ImGui::SmallButton(symbol.c_str());
+    const bool clicked = ImGui::Button(symbol.c_str());
 
     ImGui::PopStyleVar(); ImGui::PopStyleColor(3);
 
@@ -1979,9 +1979,11 @@ void ViewerGui::renderAddModeBanner(ViewerState& state) {
     if (beginOverlay("##AddAtomBanner", ImVec2(1.0f, 1.0f))) {
         const Geometry* geom = state.trajectory.currentGeometry(); const bool has_atoms = geom && !geom->getAtoms().empty();
 
-        if (ImGui::SmallButton(edit_collapsed ? ">" : "v")) edit_collapsed = !edit_collapsed;
+        if (ImGui::Button(edit_collapsed ? ">" : "v")) edit_collapsed = !edit_collapsed;
 
-        ImGui::SameLine(); ImGui::TextColored(editAccent(), "Edit Mode: %s", state.isPlacing() ? state.toolName().c_str() : "Select");
+        ImGui::SameLine(); ImGui::AlignTextToFramePadding();
+
+        ImGui::TextColored(editAccent(), "Edit Mode: %s", state.isPlacing() ? state.toolName().c_str() : "Select");
 
         if (state.element_prefix != 0) {
             ImGui::SameLine(); ImGui::TextColored(editAccent(), "(Typing: %c_)", state.element_prefix);
@@ -1997,7 +1999,7 @@ void ViewerGui::renderAddModeBanner(ViewerState& state) {
             ImGui::SameLine(); ImGui::TextColored(color, "| %d Open Valence(s)", open);
         }
 
-        ImGui::SameLine(); if (ImGui::SmallButton("?")) show_help = true;
+        ImGui::SameLine(); if (ImGui::Button("?")) show_help = true;
 
         shortcutHint(Action::Help);
 
@@ -2023,7 +2025,7 @@ void ViewerGui::renderEditTools(ViewerState& state) {
 
     if (selecting) ImGui::PushStyleColor(ImGuiCol_Button, editAccent());
 
-    if (ImGui::SmallButton("Select")) state.dropTool();
+    if (ImGui::Button("Select")) state.dropTool();
 
     if (selecting) ImGui::PopStyleColor();
 
@@ -2053,7 +2055,7 @@ void ViewerGui::renderEditTools(ViewerState& state) {
 
     ImGui::SetItemTooltip("Attach a functional group to the clicked atom, or put it in place of a clicked hydrogen.");
 
-    ImGui::SameLine(); if (ImGui::SmallButton("Table...")) show_ptable = true;
+    ImGui::SameLine(); if (ImGui::Button("Table...")) show_ptable = true;
 
     ImGui::SetItemTooltip("Pick any element from the periodic table.");
 }
@@ -2070,7 +2072,9 @@ void ViewerGui::renderEditSelection(ViewerState& state) {
 
     auto label = [&](size_t k) { return geom->getAtoms()[sel[k]].symbol + std::to_string(sel[k] + 1); };
 
-    if (sel.size() == 2) ImGui::Text("%s-%s  %.3f A", label(0).c_str(), label(1).c_str(), length(pos(1) - pos(0)));
+    if (sel.size() == 2) {
+        ImGui::AlignTextToFramePadding(); ImGui::Text("%s-%s  %.3f A", label(0).c_str(), label(1).c_str(), length(pos(1) - pos(0)));
+    }
 
     else if (sel.size() == 3) {
         const float angle = degrees(computeAngle(pos(0), pos(1), pos(2)));
@@ -2089,31 +2093,31 @@ void ViewerGui::renderEditSelection(ViewerState& state) {
     static constexpr const char* kOrders[] = { "Single", "Double", "Triple" };
 
     for (int k = 0; sel.size() == 2 && k < 3; ++k) {
-        ImGui::SameLine(); if (ImGui::SmallButton(kOrders[k])) state.setSelectedBondOrder(k + 1);
+        ImGui::SameLine(); if (ImGui::Button(kOrders[k])) state.setSelectedBondOrder(k + 1);
 
         ImGui::SetItemTooltip("Set the typical '%s' bond length so that the bond order is perceived.", kOrders[k]);
     }
 
-    if (ImGui::SmallButton("Delete")) state.deleteSelectedAtoms(true);
+    if (ImGui::Button("Delete")) state.deleteSelectedAtoms(true);
 
     shortcutHint(Action::DeleteSelection);
 
-    ImGui::SameLine(); if (ImGui::SmallButton("Delete, Keep H")) state.deleteSelectedAtoms(false);
+    ImGui::SameLine(); if (ImGui::Button("Delete, Keep H")) state.deleteSelectedAtoms(false);
 
     shortcutHint(Action::DeleteAtomsOnly);
 
-    ImGui::SameLine(); if (ImGui::SmallButton("Add H to Selection")) state.addHydrogens();
+    ImGui::SameLine(); if (ImGui::Button("Add H to Selection")) state.addHydrogens();
 
     shortcutHint(Action::AddHydrogens);
 
     if (const std::string element = state.active_element; !element.empty()) {
-        ImGui::SameLine(); if (ImGui::SmallButton(("Change to " + element).c_str())) state.replaceSelectedElements(element);
+        ImGui::SameLine(); if (ImGui::Button(("Change to " + element).c_str())) state.replaceSelectedElements(element);
     }
 }
 
 /// Renders the editing actions: hydrogens, automatic hydrogens, geometry clean-up or its progress, undo, redo, and leaving edit mode.
 void ViewerGui::renderEditActions(ViewerState& state) {
-    if (ImGui::SmallButton("Add H")) state.addHydrogens();
+    if (ImGui::Button("Add H")) state.addHydrogens();
 
     const char* hydrogen_key = shortcutLabel(Action::AddHydrogens);
 
@@ -2125,21 +2129,21 @@ void ViewerGui::renderEditActions(ViewerState& state) {
 
     ImGui::SameLine();
 
-    if (ImGui::SmallButton("Clean Up")) state.cleanUpGeometry();
+    if (ImGui::Button("Clean Up")) state.cleanUpGeometry();
 
     ImGui::SetItemTooltip("Relax bond lengths, angles, torsions, and clashes with a simple force field, which 'Undo' reverts.");
 
     ImGui::SameLine(); ImGui::BeginDisabled(!state.canUndo());
 
-    if (ImGui::SmallButton("Undo")) state.undo();
+    if (ImGui::Button("Undo")) state.undo();
 
     ImGui::EndDisabled(); shortcutHint(Action::Undo); ImGui::SameLine(); ImGui::BeginDisabled(!state.canRedo());
 
-    if (ImGui::SmallButton("Redo")) state.redo();
+    if (ImGui::Button("Redo")) state.redo();
 
     ImGui::EndDisabled(); shortcutHint(Action::Redo); ImGui::SameLine();
 
-    if (ImGui::SmallButton("Done")) {
+    if (ImGui::Button("Done")) {
         state.add_mode = false; state.element_prefix = 0;
     }
 
