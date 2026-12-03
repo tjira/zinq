@@ -32,6 +32,7 @@ nav:
       - Geometry Optimization: geometry_optimization.md
       - Vibrational Frequency Analysis: vibrational_frequency_analysis.md
       - Population Analysis: population_analysis.md
+      - Universal Force Field: universal_force_field.md
   - Time Evolution & Dynamics:
       - Classical Molecular Dynamics: classical_molecular_dynamics.md
       - Ehrenfest Dynamics: ehrenfest_dynamics.md

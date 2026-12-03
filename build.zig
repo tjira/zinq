@@ -127,6 +127,8 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
             "src/viewer_shortcuts.cpp",
             "src/viewer_mesh.cpp",
             "src/viewer_trajectory.cpp",
+            "src/viewer_uff_params.cpp",
+            "src/viewer_uff_typing.cpp",
         };
 
         inline for (viewer_sources) |src| {

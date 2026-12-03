@@ -101,7 +101,7 @@
 - [ ] Implement non-collinear GHF-DFT (spin-density magnitude and direction from all four spin blocks) so generalized Kohn–Sham calculations no longer have to be rejected.
 - [ ] Remove the unreachable spin-polarized branches of DftPotential and the xc_functional polarized arguments (generalized DFT is rejected by validation), or reuse them when non-collinear GHF-DFT lands.
 - [x] The clean up button in molecular viewer edit mode should use some basic force field to relax the geometry instead of HF/STO-3G.
-- [ ] Implement the Universal Force Field (UFF) with atom typing for the molecular viewer clean-up, replacing the simple valence force field.
+- [x] Implement the Universal Force Field (UFF) with atom typing for the molecular viewer clean-up, replacing the simple valence force field.
 - [ ] Animate every step of the force field clean-up and of the electronic structure geometry optimization in the molecular viewer instead of only showing the final geometry.
 - [x] Support analytic RI gradients of MP2, CI, and CASSCF when the Hartree–Fock reference uses a different auxiliary basis (JK fitting for the reference response terms, RI-C fitting for the correlation terms), which is now rejected.
 - [x] Let the automatic auxiliary basis of the molecular viewer use def2-universal-jkfit for the Hartree–Fock reference and the matching -rifit set for MP2.
