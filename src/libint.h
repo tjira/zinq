@@ -41,6 +41,9 @@ void libint_nuclear(double *I, SystemData *sys, size_t nthreads);
 /// Computes positive Coulomb potential matrices for a batch of points in Bohr.
 void libint_point_potential(double *I, const double *points, size_t npoints, SystemData *sys, size_t nthreads);
 
+/// Contracts nuclear and point-position derivatives of point Coulomb potentials with a batch of vectors.
+void libint_point_potential_deriv(double *V, const double *Q, size_t nvec, const double *points, size_t npoints, SystemData *sys, size_t nthreads);
+
 /// Computes one-electron overlap integrals between contracted basis functions.
 void libint_overlap(double *I, SystemData *sys, size_t nthreads);
 

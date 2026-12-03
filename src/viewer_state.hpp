@@ -306,8 +306,9 @@ struct ViewerState {
     bool orbital_mesh_dirty    = false;
     bool auto_orbital_isovalue =  true;
 
-    int active_cube_field = 0;
-    int cube_charge       = 0;
+    int active_cube_field =  0;
+    int cube_charge       =  0;
+    int cube_frame        = -1;
 
     bool cube_generalized = false;
 
@@ -431,6 +432,8 @@ struct ViewerState {
 
         cube = std::move(loaded); show_orbital = true; cube_charge = 0; cube_generalized = false;
 
+        cube_frame = trajectory.currentFrame();
+
         selectHomoField();
 
         return true;
@@ -454,7 +457,12 @@ struct ViewerState {
 
         automatic_orbital_isovalue = 0.0f;
 
-        active_cube_field = 0; cube_charge = 0; cube_generalized = false; orbital_mesh_dirty = false;
+        active_cube_field = 0; cube_charge = 0; cube_generalized = false; cube_frame = -1; orbital_mesh_dirty = false;
+    }
+
+    /// Clears loaded orbital cube data when trajectory playback or scrubbing moves to a different frame.
+    void syncCubeFrame() {
+        if (!cube.empty() && cube_frame >= 0 && trajectory.currentFrame() != cube_frame) clearCube();
     }
 
     /// Rebuilds positive and negative lobe isosurface meshes for the active cube field and isovalue.

@@ -600,7 +600,7 @@ static std::optional<InputFix> findFix(const CalcSettings& s) {
         return InputFix{ "Disable the Spin Penalty for GHF", [](CalcSettings& c) { c.use_spin_penalty = false; } };
     }
 
-    if ((s.gradient || s.optimize) && !s.numeric_derivatives && (ks || s.cosx)) {
+    if ((s.gradient || s.optimize) && !s.numeric_derivatives && ks) {
         return InputFix{ "Use Numerical Derivatives", [](CalcSettings& c) { c.numeric_derivatives = true; } };
     }
 
@@ -822,7 +822,7 @@ void CalculationPanel::optimize(ViewerState& state) {
 
     opt.optimize = true; opt.export_orbitals = false; opt.export_density = false;
 
-    opt.numeric_derivatives = opt.numeric_derivatives || opt.cosx || (opt.method == CalcMethod::HartreeFock && opt.dft);
+    opt.numeric_derivatives = opt.numeric_derivatives || (opt.method == CalcMethod::HartreeFock && opt.dft);
 
     const std::string text = buildInput(opt);
 
@@ -854,6 +854,8 @@ void CalculationPanel::launch(ViewerState& state, const std::string& text, bool 
     if (!job.start(state.host, run_dir, kInputName)) {
         state.last_error = "The calculation could not be started in the '" + run_dir + "' directory."; return;
     }
+
+    state.trajectory.setPaused(true); run_frame = state.trajectory.currentFrame();
 
     status = JobStatus::Running; start_time = glfwGetTime(); pending_load = settings.auto_load && !optimize; stopping = false;
 
@@ -1133,6 +1135,12 @@ void CalculationPanel::finish(ViewerState& state, int code) {
     const std::string short_energy = roundedEnergy(energy_line);
 
     const std::string energy = short_energy.empty() ? "" : " with '" + short_energy + "' energy";
+
+    if ((optimize_job || (pending_load && fs::exists(orbitals))) && state.trajectory.frameCount() > 1) {
+        if (run_frame >= 0 && run_frame < state.trajectory.frameCount()) {
+            state.trajectory.setPaused(true); state.trajectory.setFrame(run_frame);
+        }
+    }
 
     if (optimize_job) {
         const bool applied = state.applyOptimizedGeometry(optimized.string());

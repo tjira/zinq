@@ -376,12 +376,6 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
         if (c.grid.radial == 0 or !isLebedevSize(c.grid.angular)) {
             return fail("COSX GRID REQUIRES RADIAL POINTS > 0 AND ANGULAR SIZE 50, 74, 110, 302, 590, OR 974");
         }
-
-        if (opt.gradient) |g| if (g == .analytic) {
-            return fail("ANALYTIC GRADIENTS ARE NOT SUPPORTED WITH COSX EXCHANGE, USE NUMERIC GRADIENTS");
-        };
-
-        if (opt.response != null) return fail("CPHF RESPONSE PROPERTIES ARE NOT SUPPORTED WITH COSX EXCHANGE");
     }
 
     const direct_ri = opt.integral_direct != null and opt.aux_basis != null;

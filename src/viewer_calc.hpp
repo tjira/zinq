@@ -40,7 +40,7 @@ enum class JobStatus {
 struct CalcSettings {
     CalcMethod method = CalcMethod::HartreeFock;
 
-    std::string basis = "cc-pvdz"; std::string aux_basis; std::string corr_aux_basis; std::string custom_basis;
+    std::string basis = "def2-svp"; std::string aux_basis; std::string corr_aux_basis; std::string custom_basis;
 
     int charge = 0; int multiplicity = 1; bool generalized = false;
 
@@ -179,7 +179,7 @@ private:
 
     JobStatus status = JobStatus::Idle; int exit_code = 0; double start_time = 0.0; double end_time = 0.0;
 
-    bool pending_load = false; bool stopping = false; int run_charge = 0; bool run_generalized = false;
+    bool pending_load = false; bool stopping = false; int run_charge = 0; bool run_generalized = false; int run_frame = 0;
 
     bool advanced = false; bool resize_window = false; bool optimize_job = false;
 

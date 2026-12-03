@@ -4,6 +4,7 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
+const ChainOfSpheres = @import("chain_of_spheres.zig").ChainOfSpheres;
 const Diis = @import("diis.zig").Diis;
 const HartreeFockResult = @import("hartree_fock.zig").Result;
 const Matrix = @import("tensor.zig").Matrix;
@@ -33,7 +34,6 @@ pub fn CphfSolver(comptime T: type) type {
         hfres: HartreeFockResult(T),
 
         opt: ResponseOptions,
-
         ws: CphfWorkspace(T),
 
         ri_ws: ?RiWorkspace(T),
@@ -45,8 +45,12 @@ pub fn CphfSolver(comptime T: type) type {
 
         deriv_ws: ?FittingDerivativeWorkspace(T),
 
-        /// Prepares the response workspaces, using four-center integrals when present and the reference fitting tensor otherwise.
-        pub fn init(hfres: HartreeFockResult(T), opt: ResponseOptions, gpa: Allocator) !@This() {
+        dK: ?Tensor(T, 3),
+
+        cosx: ?*ChainOfSpheres(T),
+
+        /// Prepares the response workspaces from four-center or fitted Coulomb integrals, taking the exchange from COSX when given.
+        pub fn init(hfres: HartreeFockResult(T), cosx: ?*ChainOfSpheres(T), opt: ResponseOptions, gpa: Allocator) !@This() {
             const generalized, const C = .{ hfres.isGeneralized(), hfres.C_mo };
 
             _ = hfres.ints.dS orelse return error.MissingIntegrals;
@@ -69,20 +73,24 @@ pub fn CphfSolver(comptime T: type) type {
             var deriv_ws: ?FittingDerivativeWorkspace(T) = null;
             errdefer if (deriv_ws) |*w| w.deinit(gpa);
 
+            var dK = try cosxDerivative(T, hfres, cosx, gpa);
+            errdefer if (dK) |*t| t.deinit(gpa);
+
             if (!four_center) {
                 const B, const J = .{ hfres.ints.B.?, hfres.ints.J orelse return error.MissingIntegrals };
 
                 _ = hfres.ints.dI orelse return error.MissingIntegrals;
                 _ = hfres.ints.dJ orelse return error.MissingIntegrals;
+
                 _ = hfres.ints.I orelse return error.MissingIntegrals;
 
                 deriv_ws = try FittingDerivativeWorkspace(T).init(J, B.shape, gpa);
 
-                const flags: RiFlags = .{ .exchange = true, .generalized = generalized, .response = true };
+                const flags: RiFlags = .{ .exchange = dK == null, .generalized = generalized, .response = true };
 
                 ri_ws = try RiWorkspace(T).init(hfres.ints.sys.nbf, J.nrow(), nocc, flags, gpa);
 
-                ri_ws.?.updateExchange(B, C);
+                if (dK == null) ri_ws.?.updateExchange(B, C);
             }
 
             return .{
@@ -91,6 +99,8 @@ pub fn CphfSolver(comptime T: type) type {
                 .ws = ws,
                 .ri_ws = ri_ws,
                 .deriv_ws = deriv_ws,
+                .dK = dK,
+                .cosx = cosx,
                 .nocc = nocc,
                 .exch_factor = hfExchangeFactor(T, generalized),
                 .dens_factor = occupationNumber(T, generalized),
@@ -100,6 +110,8 @@ pub fn CphfSolver(comptime T: type) type {
         /// Frees the response workspaces.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
             if (self.deriv_ws) |*w| w.deinit(gpa);
+
+            if (self.dK) |*t| t.deinit(gpa);
 
             if (self.ri_ws) |*w| w.deinit(gpa);
 
@@ -122,7 +134,11 @@ pub fn CphfSolver(comptime T: type) type {
                 w.contractFockDerivative(&ws.F_x, ints.B.?, dB, P, C);
             }
 
-            if (self.ri_ws == null) contractFockDerivative(T, &ws.F_x, ints.dg.?, c, P, self.exch_factor);
+            if (self.ri_ws == null) contractFockDerivative(T, &ws.F_x, ints.dg.?, c, P, self.exchange4c());
+
+            if (self.dK) |dK| for (ws.F_x.data, dK.slice(c).data) |*f, d| {
+                f.* += d;
+            };
 
             ws.F_x.symmetrize();
 
@@ -219,13 +235,20 @@ pub fn CphfSolver(comptime T: type) type {
 
             if (self.ri_ws) |*w| w.contractResponseHessian(&ws.V_x, ints.B.?, ws.P_x, ws.dC_x);
 
-            if (self.ri_ws == null) contractResponseHessian(T, &ws.V_x, ints.g.?, ws.P_x, self.exch_factor);
+            if (self.ri_ws == null) contractResponseHessian(T, &ws.V_x, ints.g.?, ws.P_x, self.exchange4c());
+
+            if (self.cosx) |cosx| cosx.contractExchange(&ws.V_x, ws.P_x, ints.sys, self.exch_factor);
 
             ws.V_x.symmetrize();
 
             ao2mo1eScratch(T, &ws.V_x_mo, ws.V_x, C, &ws.half);
 
             return rms_dp;
+        }
+
+        /// Returns the exchange scaling of the four-center contractions, zero when COSX provides the exchange.
+        fn exchange4c(self: @This()) T {
+            return if (self.dK != null) 0 else self.exch_factor;
         }
     };
 }
@@ -275,28 +298,25 @@ fn CphfWorkspace(comptime T: type) type {
 }
 
 /// Computes the first-order derivative of molecular orbital coefficients and energies using CPHF.
-pub fn orbitalResponse(comptime T: type, io: std.Io, hfres: HartreeFockResult(T), opt: ResponseOptions, log: bool, gpa: Allocator) !struct { Tensor(T, 3), Matrix(T) } {
-    const nbf = hfres.C_mo.shape[0];
+pub fn orbitalResponse(comptime T: type, io: std.Io, solver: *CphfSolver(T), log: bool, gpa: Allocator) !struct { Tensor(T, 3), Matrix(T) } {
+    const ncoord, const nbf = .{ 3 * solver.hfres.ints.sys.atoms.len, solver.hfres.C_mo.shape[0] };
 
-    var dC = try Tensor(T, 3).initZero(.{ 3 * hfres.ints.sys.atoms.len, nbf, nbf }, gpa);
+    var dC = try Tensor(T, 3).initZero(.{ ncoord, nbf, nbf }, gpa);
     errdefer dC.deinit(gpa);
 
-    var de = try Matrix(T).initZero(3 * hfres.ints.sys.atoms.len, nbf, gpa);
+    var de = try Matrix(T).initZero(ncoord, nbf, gpa);
     errdefer de.deinit(gpa);
 
-    try solveCPHF(T, io, &dC, &de, hfres, opt, log, gpa);
+    try solveCPHF(T, io, &dC, &de, solver, log, gpa);
 
     return .{ dC, de };
 }
 
-/// Solves the Coupled-Perturbed Hartree-Fock equations to obtain the first-order orbital response to perturbations.
-pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T), hfres: HartreeFockResult(T), opt: ResponseOptions, log: bool, gpa: Allocator) !void {
-    var solver = try CphfSolver(T).init(hfres, opt, gpa);
-    defer solver.deinit(gpa);
+/// Solves the Coupled-Perturbed Hartree-Fock equations of every nuclear coordinate for the first-order orbital response.
+fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T), solver: *CphfSolver(T), log: bool, gpa: Allocator) !void {
+    const ws, const e = .{ &solver.ws, solver.hfres.e_mo };
 
-    const ws, const e = .{ &solver.ws, hfres.e_mo };
-
-    for (0..3 * hfres.ints.sys.atoms.len) |c| {
+    for (0..3 * solver.hfres.ints.sys.atoms.len) |c| {
         if (log) {
             try printf(io, "\nSOLVING CPHF FOR COORDINATE {d}\n", .{c + 1});
 
@@ -309,7 +329,7 @@ pub fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T)
 
         try solver.iterate(io, log, gpa);
 
-        try finalizeCoordinateResponse(T, dC, de, ws, c, hfres.C_mo, e);
+        try finalizeCoordinateResponse(T, dC, de, ws, c, solver.hfres.C_mo, e);
     }
 }
 
@@ -409,4 +429,18 @@ fn finalizeCoordinateResponse(comptime T: type, dC: *Tensor(T, 3), de: *Matrix(T
     for (0..nbf) |p| {
         de.ptr(c, p).* = ws.F_x_mo.at(p, p) + ws.V_x_mo.at(p, p) - ws.S_x_mo.at(p, p) * e.at(p);
     }
+}
+
+/// Returns the fixed-density COSX exchange derivatives dK/dX of all nuclear coordinates, or null without COSX exchange.
+fn cosxDerivative(comptime T: type, hfres: HartreeFockResult(T), cosx_ws: ?*ChainOfSpheres(T), gpa: Allocator) !?Tensor(T, 3) {
+    const cosx = cosx_ws orelse return null;
+
+    const n, const sys = .{ hfres.P_ao.nrow(), hfres.ints.sys };
+
+    var dK = try Tensor(T, 3).initZero(.{ 3 * sys.atoms.len, n, n }, gpa);
+    errdefer dK.deinit(gpa);
+
+    try cosx.exchangeDerivative(&dK, hfres.P_ao, sys, hfExchangeFactor(T, hfres.isGeneralized()), gpa);
+
+    return dK;
 }

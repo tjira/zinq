@@ -9,6 +9,7 @@ const Allocator = std.mem.Allocator;
 
 const ChainOfSpheres = @import("chain_of_spheres.zig").ChainOfSpheres;
 const CosxOptions = @import("chain_of_spheres.zig").Options;
+const CphfSolver = @import("orbital_response.zig").CphfSolver;
 const CubeWrite = @import("cube.zig").CubeWrite;
 const DftPotential = @import("density_functional_theory.zig").DftPotential;
 const Diis = @import("diis.zig").Diis;
@@ -251,6 +252,8 @@ pub fn calculateNuclearGradient(comptime T: type, ints: Integrals(T), ws: ScfWor
 
     const exch_factor = fockExchangeFactor(T, generalized, dft);
 
+    const exch_2e: T = if (ws.cosx != null) 0 else exch_factor;
+
     var W = try Matrix(T).init(ws.P.shape[0], ws.P.shape[0], gpa);
     defer W.deinit(gpa);
 
@@ -266,25 +269,27 @@ pub fn calculateNuclearGradient(comptime T: type, ints: Integrals(T), ws: ScfWor
         var g_G: T = 0;
 
         if (ints.dg) |dg| {
-            g_G += contractGradient(T, dg, coord, ws.P.*, exch_factor);
+            g_G += contractGradient(T, dg, coord, ws.P.*, exch_2e);
         }
 
         G.ptr(A, alpha).* += h_G + g_G - s_G;
     };
 
     if (ints.dJ != null and ints.dI != null) {
-        try ws.ri.?.contractGradient(&G, ints, ws.C.*, ws.P.*, exch_factor, gpa);
+        try ws.ri.?.contractGradient(&G, ints, ws.C.*, ws.P.*, exch_2e, gpa);
     }
 
     if (ints.dg == null and ints.dI == null) {
         if (generalized) {
-            ints.sys.coulombGradientGhf(&G, ws.P.*, exch_factor, nthreads);
+            ints.sys.coulombGradientGhf(&G, ws.P.*, exch_2e, nthreads);
         }
 
         if (!generalized) {
-            ints.sys.coulombGradientRhf(&G, ws.P.*, exch_factor, nthreads);
+            ints.sys.coulombGradientRhf(&G, ws.P.*, exch_2e, nthreads);
         }
     }
+
+    if (ws.cosx) |cosx| try cosx.addGradient(&G, ws.P.*, ints.sys, exch_factor, gpa);
 
     return G;
 }
@@ -407,7 +412,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     var cosx_ws: ?ChainOfSpheres(T) = null;
 
     if (opt.cosx) |c_opt| {
-        cosx_ws = try ChainOfSpheres(T).init(sys.*, c_opt, opt.generalized, gpa);
+        cosx_ws = try ChainOfSpheres(T).init(sys.*, c_opt, opt.generalized, opt.nthreads, gpa);
     }
 
     defer if (cosx_ws) |*w| w.deinit(gpa);
@@ -477,7 +482,10 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     };
 
     if (opt.response) |response| {
-        result.dC_mo, result.de_mo = try orbitalResponse(T, io, result, response, log, gpa);
+        var solver = try CphfSolver(T).init(result, ws.cosx, response, gpa);
+        defer solver.deinit(gpa);
+
+        result.dC_mo, result.de_mo = try orbitalResponse(T, io, &solver, log, gpa);
     }
 
     return result;
@@ -553,7 +561,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
     }
 
     if (ws.cosx) |cosx| {
-        cosx.contractExchange(ws.F, ws.P.*, ints.sys, exch_factor, opt.nthreads);
+        cosx.contractExchange(ws.F, ws.P.*, ints.sys, exch_factor);
     }
 
     if (dft) |pot| {

@@ -233,14 +233,14 @@ pub fn RiWorkspace(comptime T: type) type {
             gemm(T, V_x, self.W_exc.?, self.W_resp.?, -1.0, 1.0, false, true);
         }
 
-        /// Contracts 3-center fitting tensors with response density and perturbed orbitals for Hessian response.
+        /// Contracts 3-center fitting tensors with response density and perturbed orbitals, exchange only when allocated.
         pub fn contractResponseHessian(self: *@This(), V_x: *Matrix(T), B: Tensor(T, 3), P_x: Matrix(T), dC_x: Matrix(T)) void {
             self.contractCoulomb(V_x, B, P_x);
 
-            self.contractExchangeResponse(V_x, B, dC_x);
+            if (self.W_exc != null) self.contractExchangeResponse(V_x, B, dC_x);
         }
 
-        /// Contracts fitting tensor derivatives with density and orbitals to form the 2e Fock response.
+        /// Contracts fitting tensor derivatives with density and orbitals to form the 2e Fock response, exchange only when allocated.
         pub fn contractFockDerivative(self: *@This(), F_x: *Matrix(T), B: Tensor(T, 3), dB: Tensor(T, 3), P: Matrix(T), C: Matrix(T)) void {
             const B_mat, const dB_mat, const P_vec = .{ B.asMatrix(), dB.asMatrix(), self.foldDensity(P, B.shape[0]) };
 
@@ -251,6 +251,8 @@ pub fn RiWorkspace(comptime T: type) type {
             self.addCoulomb(F_x, dB_mat, self.q_aux.?);
 
             self.addCoulomb(F_x, B_mat, self.q_der.?);
+
+            if (self.W_exc == null) return;
 
             copyBlock(&self.C_occ.?, C, 0, 0);
 

@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const CasSpace = @import("casscf_orbital.zig").CasSpace;
+const ChainOfSpheres = @import("chain_of_spheres.zig").ChainOfSpheres;
 const CphfSolver = @import("orbital_response.zig").CphfSolver;
 const CubeWrite = @import("cube.zig").CubeWrite;
 const DualMatrix = @import("dual.zig").DualMatrix;
@@ -408,7 +409,13 @@ fn calculateCiGradient(comptime T: type, io: std.Io, ref: anytype, opt: Options,
 
     hfres_ref.ints = ref_fit.view(hfres.ints);
 
-    var solver = try CphfSolver(T).init(hfres_ref, opt.hartree_fock.response orelse ResponseOptions{}, gpa);
+    var cosx: ?ChainOfSpheres(T) = null;
+
+    if (opt.hartree_fock.cosx) |c| cosx = try ChainOfSpheres(T).init(hfres.ints.sys, c, hfres.isGeneralized(), opt.nthreads, gpa);
+
+    defer if (cosx) |*w| w.deinit(gpa);
+
+    var solver = try CphfSolver(T).init(hfres_ref, if (cosx) |*w| w else null, opt.hartree_fock.response orelse ResponseOptions{}, gpa);
     defer solver.deinit(gpa);
 
     const Z = try initMatrices(T, states.len, hfres.C_mo.nrow(), hfres.C_mo.nrow(), gpa);

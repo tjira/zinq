@@ -241,6 +241,15 @@ pub fn MolecularSystem(comptime T: type) type {
             libint.libint_point_potential(potentials.data.ptr, points.data.ptr, points.nrow(), self.ptr, nthreads);
         }
 
+        /// Contracts the derivatives of point potentials with nvec vectors per point, the last three coordinates moving the point.
+        pub fn pointPotentialsD1(self: @This(), V: Matrix(T), Q: Matrix(T), nvec: usize, points: Matrix(T), nthreads: usize) void {
+            std.debug.assert(points.ncol() == 3 and Q.nrow() == points.nrow() and V.nrow() == points.nrow());
+
+            std.debug.assert(Q.ncol() == nvec * self.nbf and V.ncol() == Q.ncol() * 3 * (self.atoms.len + 1));
+
+            libint.libint_point_potential_deriv(V.data.ptr, Q.data.ptr, nvec, points.data.ptr, points.nrow(), self.ptr, nthreads);
+        }
+
         /// Computes nuclear first derivatives of one-electron matrices, spin-blocked when requested.
         pub fn oneElectronD1(self: @This(), comptime kind: OneElectron, spin: bool, nthreads: usize, gpa: Allocator) !Tensor(T, 3) {
             var I = try Tensor(T, 3).initZero(.{ 3 * self.atoms.len, self.nbf, self.nbf }, gpa);

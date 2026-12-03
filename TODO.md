@@ -78,7 +78,7 @@
 - [x] Implement Superposition of Atomic Densities (SAD) initial guess to accelerate SCF convergence.
 - [x] Implement NPI for TDC calculation using the logarithm of the overlap matrix.
 - [ ] Add trajectory bond hysteresis or a lock-frame-0-bonds option in the molecular viewer to prevent bond flickering during dynamics playback.
-- [ ] Implement analytic gradients and CPHF response for RIJCOSX.
+- [x] Implement analytic gradients and CPHF response for RIJCOSX.
 - [x] Fix SA-CASSCF gradients for nstate > 1 by solving the full coupled orbital–CI Z-vector (CP-MCSCF); the current orbital-only response gives incorrect gradients.
 - [x] Replace the dense n_grid × n_grid COSX Coulomb kernel with analytic pointwise potential integrals (libint nuclear operator with a unit charge at each grid point).
 - [ ] Interpolate the electronic Hamiltonian between t and t + dt across electronic substeps in FSSH and Ehrenfest propagation.

@@ -1880,7 +1880,7 @@ void ViewerGui::renderTrajectoryBar(ViewerState& state) {
     if (!show_hud || show_controls || total <= 1) return;
 
     if (beginOverlay("##TrajectoryBar", ImVec2(0.5f, 1.0f))) {
-        if (ImGui::SmallButton("|<")) {
+        if (ImGui::Button("|<")) {
             state.trajectory.setFrame(0); state.trajectory.setPaused(true);
         }
 
@@ -1888,7 +1888,7 @@ void ViewerGui::renderTrajectoryBar(ViewerState& state) {
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("<")) {
+        if (ImGui::Button("<")) {
             state.trajectory.stepFrame(-1); state.trajectory.setPaused(true);
         }
 
@@ -1896,13 +1896,13 @@ void ViewerGui::renderTrajectoryBar(ViewerState& state) {
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton(state.trajectory.isPaused() ? "Play" : "Pause")) state.trajectory.togglePause();
+        if (ImGui::Button(state.trajectory.isPaused() ? "Play" : "Pause")) state.trajectory.togglePause();
 
         shortcutHint(Action::PlayPause);
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton(">")) {
+        if (ImGui::Button(">")) {
             state.trajectory.stepFrame(1); state.trajectory.setPaused(true);
         }
 
@@ -1920,7 +1920,7 @@ void ViewerGui::renderTrajectoryBar(ViewerState& state) {
 
         ImGui::SameLine();
 
-        ImGui::TextDisabled("/ %d", total);
+        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("/ %d", total);
     }
 
     ImGui::End();

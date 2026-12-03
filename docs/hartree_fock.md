@@ -396,7 +396,23 @@ $$
 
 where the signed quadrature weight $w_g$ enters once. The assembled Fock matrix is symmetrized after combining all contributions, which pairs transposed spin blocks as well as spatial indices. The exchange contribution uses the same factors as analytic exchange, $-\frac{1}{2}$ for a restricted spin-summed density and $-1$ for generalized spin blocks, multiplied by the exact-exchange fraction for hybrid DFT. The contraction uses the current SCF density, including initial densities with fractional occupations.
 
-The point-charge matrices are computed in bounded batches and contracted before their buffers are reused. The persistent grid storage scales as $\mathcal{O}(N_{\text{grid}}N_{\text{AO}})$, and the point-charge buffer scales as $\mathcal{O}(N_{\text{batch}}N_{\text{AO}}^2)$. In RIJCOSX, the Coulomb term is evaluated by density fitting and the exchange term by this quadrature. Analytic gradients and coupled-perturbed response are unavailable with COSX. Numerical gradients can be obtained from the SCF energy.
+The point-charge matrices are computed in bounded batches and contracted before their buffers are reused. The persistent grid storage scales as $\mathcal{O}(N_{\text{grid}}N_{\text{AO}})$, and the point-charge buffer scales as $\mathcal{O}(N_{\text{batch}}N_{\text{AO}}^2)$. In RIJCOSX, the Coulomb term is evaluated by density fitting and the exchange term by this quadrature. Since $\widetilde{\mathbf{K}}$ is linear in the density, the exchange energy is $E_{\text{x}}=\frac{1}{2}\text{Tr}(\mathbf{P}\widetilde{\mathbf{K}})=-\frac{c_{\text{x}}}{2}\sum_g w_g\sum_{\sigma\tau}\mathbf{q}_g^{\sigma\tau T}\mathbf{A}(\mathbf{r}_g)\mathbf{q}_g^{\sigma\tau}$ with the exchange factor $c_{\text{x}}$, and the COSX Fock matrix is its exact density derivative.
+
+#### Nuclear Derivatives and Orbital Response
+
+Every grid point moves rigidly with its owner atom $o(g)$, so a nuclear displacement $X$ changes the basis values through $\frac{\partial\phi_\mu(\mathbf{r}_g)}{\partial X}=\nabla\phi_\mu(\mathbf{r}_g)\cdot(\delta_{o(g)X}-\delta_{\mu X})$, where $\delta_{\mu X}$ selects functions centered on the displaced atom, changes the point-charge matrix through the basis centers and the charge position, and changes the Becke weight $w_g=w_g^{\text{rad}}w_g^{\text{ang}}W_{o}(\mathbf{r}_g)/\sum_IW_I(\mathbf{r}_g)$ through the cell functions $W_I=\prod_{J\neq I}s(\nu_{IJ})$. At fixed density, the derivative of the unsymmetrized exchange block is
+
+$$
+\frac{\partial\widetilde{K}_{\mu\nu}^{\sigma\tau}}{\partial X}=-c_{\text{x}}\sum_g w_g\left[\frac{\partial\phi_\mu}{\partial X}(\mathbf{A}\mathbf{q}_g^{\sigma\tau})_\nu+\phi_\mu\left(\mathbf{A}\frac{\partial\mathbf{q}_g^{\sigma\tau}}{\partial X}+\frac{\partial\mathbf{A}}{\partial X}\mathbf{q}_g^{\sigma\tau}+\frac{\partial\ln w_g}{\partial X}\mathbf{A}\mathbf{q}_g^{\sigma\tau}\right)_\nu\right]
+$$
+
+where $\frac{\partial q_{g\kappa}^{\sigma\tau}}{\partial X}=\sum_\lambda\frac{\partial\phi_\lambda}{\partial X}P_{\lambda\kappa}^{\sigma\tau}$ and the integral derivatives are contracted with $\mathbf{q}_g^{\sigma\tau}$ inside the integral loop, so that only vectors of length $N_{\text{AO}}$ are stored per point and coordinate. The logarithmic weight derivative follows from the cell functions as
+
+$$
+\frac{\partial\ln w_g}{\partial X}=\sum_I\left(\delta_{Io}-\frac{W_I}{\sum_KW_K}\right)\sum_{J\neq I}\frac{s'(\nu_{IJ})}{s(\nu_{IJ})}(1-2a_{IJ}\mu_{IJ})\frac{\partial\mu_{IJ}}{\partial X}
+$$
+
+with $\mu_{IJ}=(r_I-r_J)/R_{IJ}$ evaluated at the moving point. The exchange contribution to the analytic gradient is $\frac{1}{2}\text{Tr}(\mathbf{P}\,\partial\widetilde{\mathbf{K}}/\partial X)$, while the Coulomb term keeps its four-center, integral-direct, or density-fitted derivative with the exchange removed. The same tensor $\partial\widetilde{\mathbf{K}}/\partial X$, computed once for all coordinates, enters the CPHF derivative Fock matrix, and the response exchange is the COSX contraction of the response density $\mathbf{P}^V$ itself because $\widetilde{\mathbf{K}}$ is linear in the density. Correlated methods built on a COSX reference therefore obtain their orbital relaxation, either the CPHF orbital derivatives or the Z-vector equations, from the same COSX response, which keeps their analytic gradients consistent with the COSX reference orbitals.
 
 ### 12. Integral-Direct Fock Construction with Schwarz Screening and Incremental Builds
 

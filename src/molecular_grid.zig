@@ -130,11 +130,7 @@ pub fn Becke(comptime T: type) type {
             for (0..nat) |A| for (0..nat) |B| {
                 R_AB[A * nat + B] = distance(T, xyz[3 * A ..][0..3].*, xyz[3 * B ..][0..3].*);
 
-                const radius_A, const radius_B = .{ getBraggSlaterRadius(T, @intCast(Z[A])), getBraggSlaterRadius(T, @intCast(Z[B])) };
-
-                const u = (radius_A - radius_B) / (radius_A + radius_B);
-
-                a_AB[A * nat + B] = if (A == B) 0 else std.math.clamp(u / (u * u - 1), -0.5, 0.5);
+                a_AB[A * nat + B] = if (A == B) 0 else sizeAdjustment(Z[A], Z[B]);
             };
 
             var idx: usize = 0;
@@ -168,6 +164,73 @@ pub fn Becke(comptime T: type) type {
             return .{ pts, wgh };
         }
 
+        /// Writes d ln(w)/dR of the Becke weight w = W_o / sum_I W_I of a point moving with its owner atom o, using cell scratch W.
+        pub fn logWeightGradient(sys: MolecularSystem(T), pt: [3]T, o: usize, W: []T, dlnw: []T) void {
+            const nat = sys.atoms.len;
+
+            var W_sum: T = 0;
+
+            for (0..nat) |I| {
+                W[I] = 1;
+
+                for (0..nat) |J| if (I != J) {
+                    W[I] *= beckeStep(cellCoordinate(sys, pt, I, J)[1]);
+                };
+
+                W_sum += W[I];
+            }
+
+            @memset(dlnw, 0);
+
+            for (0..nat) |I| for (0..nat) |J| if (I != J) {
+                addCellLogGradient(sys, pt, o, I, J, @as(T, if (I == o) 1 else 0) - W[I] / W_sum, dlnw);
+            };
+        }
+
+        /// Adds c d ln s(nu_IJ)/dR of one Becke cell factor to dlnw, the point moving with atom o and nu depending on R_I and R_J.
+        fn addCellLogGradient(sys: MolecularSystem(T), pt: [3]T, o: usize, I: usize, J: usize, c: T, dlnw: []T) void {
+            const mu, const nu, const a = cellCoordinate(sys, pt, I, J);
+
+            const s = beckeStep(nu);
+
+            if (c == 0 or s == 0) return;
+
+            const R_I, const R_J = .{ sys.coors[3 * I ..][0..3].*, sys.coors[3 * J ..][0..3].* };
+
+            const r_I, const r_J, const R_IJ = .{ distance(T, pt, R_I), distance(T, pt, R_J), distance(T, R_I, R_J) };
+
+            const t = c * beckeStepDerivative(nu) / s * (1 - 2 * a * mu) / R_IJ;
+
+            for (0..3) |d| {
+                const u_I, const u_J, const e_IJ = .{ (pt[d] - R_I[d]) / r_I, (pt[d] - R_J[d]) / r_J, (R_I[d] - R_J[d]) / R_IJ };
+
+                dlnw[3 * o + d] += t * (u_I - u_J);
+
+                dlnw[3 * I + d] -= t * (u_I + mu * e_IJ);
+                dlnw[3 * J + d] += t * (u_J + mu * e_IJ);
+            }
+        }
+
+        /// Returns the Becke cell coordinate mu_IJ = (r_I - r_J) / R_IJ of a point, its size-adjusted nu_IJ, and the adjustment a_IJ.
+        fn cellCoordinate(sys: MolecularSystem(T), pt: [3]T, I: usize, J: usize) [3]T {
+            const R_I, const R_J = .{ sys.coors[3 * I ..][0..3].*, sys.coors[3 * J ..][0..3].* };
+
+            const mu = (distance(T, pt, R_I) - distance(T, pt, R_J)) / distance(T, R_I, R_J);
+
+            const a = sizeAdjustment(sys.atoms[I], sys.atoms[J]);
+
+            return .{ mu, mu + a * (1 - mu * mu), a };
+        }
+
+        /// Returns the Becke heteronuclear cell size adjustment a_IJ from the Bragg-Slater radii of the atomic numbers Z_I and Z_J.
+        fn sizeAdjustment(Z_I: i32, Z_J: i32) T {
+            const radius_I, const radius_J = .{ getBraggSlaterRadius(T, @intCast(Z_I)), getBraggSlaterRadius(T, @intCast(Z_J)) };
+
+            const u = (radius_I - radius_J) / (radius_I + radius_J);
+
+            return std.math.clamp(u / (u * u - 1), -0.5, 0.5);
+        }
+
         /// Computes the Becke partition coordinate transform step function for atomic cell smoothing.
         fn beckeStep(mu: T) T {
             var p = 1.5 * mu - 0.5 * mu * mu * mu;
@@ -176,6 +239,14 @@ pub fn Becke(comptime T: type) type {
             p = 1.5 * p - 0.5 * p * p * p;
 
             return 0.5 * (1.0 - p);
+        }
+
+        /// Computes the derivative ds/dmu of the threefold iterated Becke cell step function.
+        fn beckeStepDerivative(mu: T) T {
+            const p1 = 1.5 * mu - 0.5 * mu * mu * mu;
+            const p2 = 1.5 * p1 - 0.5 * p1 * p1 * p1;
+
+            return -0.5 * 1.5 * (1 - p2 * p2) * 1.5 * (1 - p1 * p1) * 1.5 * (1 - mu * mu);
         }
 
         /// Computes Chebyshev radial quadrature nodes and weights mapped to a physical atomic radius.

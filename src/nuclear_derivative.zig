@@ -27,7 +27,7 @@ const axis_labels = [_][]const u8{ "'x'", "'y'", "'z'" };
 pub fn GradientOptions(comptime multistate: bool) type {
     return union(enum) {
         analytic: if (multistate) struct { states: ?[]const u32 = null } else struct {},
-        numeric: NumericOptions(multistate, 1e-5),
+        numeric: NumericOptions(multistate, 1e-4),
     };
 }
 
@@ -40,7 +40,7 @@ pub fn HessianOptions(comptime multistate: bool) type {
 
 /// Options for computing nonadiabatic coupling vectors between state pairs by finite differences.
 pub const NacvOptions = union(enum) {
-    numeric: struct { pairs: ?[]const [2]u32 = null, step: f64 = 1e-5 },
+    numeric: struct { pairs: ?[]const [2]u32 = null, step: f64 = 1e-4 },
 };
 
 /// Finite difference displacement step, larger for energy second derivatives to suppress SCF noise amplification by 1/h^2.

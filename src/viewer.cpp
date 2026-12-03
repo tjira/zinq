@@ -1099,7 +1099,7 @@ static bool runViewer(const char *filename, const ViewerHost *host) {
 
         RenderPipeline pipe{ sphere_mesh, cylinder_mesh, shader, outline_shader };
 
-        state.trajectory.advancePlayback(); state.gui.calc.poll(state); state.updatePreview();
+        state.trajectory.advancePlayback(); state.syncCubeFrame(); state.gui.calc.poll(state); state.updatePreview();
 
         renderMolecularScene(pipe, state, state.width, state.height, true);
 

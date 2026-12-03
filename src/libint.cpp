@@ -750,6 +750,53 @@ extern "C" {
         }
     }
 
+    /// Contracts point-potential derivatives with vectors, V_gkXv = sum_u Q_gku dA_uv(r_g)/dX, the last three X moving the point.
+    void libint_point_potential_deriv(double *V, const double *Q, size_t nvec, const double *points, size_t npoints, SystemData *sys, size_t nthreads) {
+        if (!sys || npoints == 0) return;
+
+        const auto &obs = sys->obs; const size_t n = obs.nbf(), nx = 3 * (sys->atoms.size() + 1);
+
+        const auto *offsets = obs.shell2bf().data(); const auto sh2at = shell_atoms(obs, sys->atoms);
+
+        nthreads = std::min(npoints, thread_count(nthreads));
+
+        #ifdef _OPENMP
+        #pragma omp parallel num_threads(nthreads)
+        #endif
+        {
+            try {
+                Engine eng(Operator::nuclear, obs.max_nprim(), obs.max_l(), 1, 1e-14);
+
+                libint2::operator_traits<Operator::nuclear>::oper_params_type charge{{-1.0, {0.0, 0.0, 0.0}}};
+
+                #ifdef _OPENMP
+                #pragma omp for schedule(static)
+                #endif
+                for (size_t g = 0; g < npoints; g++) {
+                    try {
+                        double *Vg = V + g * nvec * nx * n; const double *Qg = Q + g * nvec * n;
+
+                        std::copy_n(points + 3 * g, 3, charge[0].second.begin());
+
+                        eng.set_params(charge); std::fill_n(Vg, nvec * nx * n, 0);
+
+                        for (size_t s = 0; s < obs.size(); s++) {
+                            for_pair_row(obs, obs, true, s, offsets, offsets, eng, [&](const auto &res, size_t s1, size_t s2, size_t p, size_t q, size_t i) {
+                                const size_t at[3] = { sh2at[s1], sh2at[s2], nx / 3 - 1 };
+
+                                for (size_t k = 0; k < 3; k++) for (size_t d = 0; d < 3; d++) for (size_t v = 0; v < nvec; v++) {
+                                    double *Vx = Vg + (v * nx + 3 * at[k] + d) * n; const double val = res[3 * k + d][i];
+
+                                    Vx[q] += Qg[v * n + p] * val; if (s1 != s2) Vx[p] += Qg[v * n + q] * val;
+                                }
+                            });
+                        }
+                    } catch (...) { abort_on_exception(__func__); }
+                }
+            } catch (...) { abort_on_exception(__func__); }
+        }
+    }
+
     /// Computes one-electron overlap integrals between contracted basis functions.
     void libint_overlap(double *I, SystemData *sys, size_t nthreads) try {
         if (!sys) return; Engine engine(Operator::overlap, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
