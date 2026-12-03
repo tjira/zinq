@@ -10,7 +10,13 @@ const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Vector = @import("tensor.zig").Vector;
 
-const gemm = @import("linear_algebra.zig").gemm;
+const gemv = @import("linear_algebra.zig").gemv;
+const geru = @import("linear_algebra.zig").geru;
+
+/// Options for the Chain-of-Spheres (COSX) semi-numerical exchange approximation.
+pub const Options = struct {
+    grid: GridOptions = .{},
+};
 
 /// Angular and radial grid specifications for Chain-of-Spheres (COSX) numerical integration.
 pub const GridOptions = struct {
@@ -18,138 +24,111 @@ pub const GridOptions = struct {
     radial: usize = 25,
 };
 
-/// Options for the Chain-of-Spheres (COSX) semi-numerical exchange approximation.
-pub const Options = struct {
-    grid: GridOptions = .{},
-};
-
-/// Numerical integration grid and potential kernel for evaluating the COSX exchange matrix.
+/// Holds the outer quadrature and reusable buffers for analytic Gaussian-pair Coulomb potentials.
 pub fn ChainOfSpheres(comptime T: type) type {
     return struct {
-        kernel: Matrix(T),
+        points: Matrix(T),
 
-        phi: Matrix(T),
-        wgh: Vector(T),
+        applied: Vector(T),
+        weights: Vector(T),
 
-        /// Initializes the COSX integration grid, evaluates atomic basis functions, and constructs the Coulomb kernel.
-        pub fn init(sys: MolecularSystem(T), opt: Options, gpa: Allocator) !@This() {
+        basis: BasisGrid(T),
+
+        pots: Matrix(T),
+        proj: Vector(T),
+
+        /// Builds the Becke grid and allocates bounded point-potential and spin-density scratch storage.
+        pub fn init(sys: MolecularSystem(T), opt: Options, generalized: bool, gpa: Allocator) !@This() {
             var grid = try (Becke(T){ .n_rad = opt.grid.radial, .n_leb = opt.grid.angular }).buildGrid(sys, gpa);
-            defer grid[0].deinit(gpa);
-
+            errdefer grid[0].deinit(gpa);
             errdefer grid[1].deinit(gpa);
 
-            const n_grid = grid[0].shape[0];
+            const n_grid, const nbf = .{ grid[0].nrow(), sys.nbf };
 
-            var basis_grid = try BasisGrid(T).init(n_grid, sys.nbf, false, false, gpa);
-            defer basis_grid.deinit(gpa);
+            var basis = try BasisGrid(T).init(n_grid, nbf, false, false, gpa);
+            errdefer basis.deinit(gpa);
 
-            basis_grid.evaluate(sys, grid[0]);
+            basis.evaluate(sys, grid[0]);
 
-            var phi = try basis_grid.phi.clone(gpa);
-            errdefer phi.deinit(gpa);
+            const matrix_size = try std.math.mul(usize, nbf, nbf);
 
-            var kernel = try Matrix(T).init(n_grid, n_grid, gpa);
-            errdefer kernel.deinit(gpa);
+            const batch_capacity = @max(1, (8 * 1024 * 1024 / @sizeOf(T)) / matrix_size);
 
-            @setFloatMode(.optimized);
+            const batch_size = @min(n_grid, @min(128, batch_capacity));
 
-            for (0..n_grid) |a| {
-                const xa = grid[0].at(a, 0);
-                const ya = grid[0].at(a, 1);
-                const za = grid[0].at(a, 2);
+            var pots = try Matrix(T).init(batch_size, matrix_size, gpa);
+            errdefer pots.deinit(gpa);
 
-                const wa = grid[1].at(a);
+            const density_size = if (generalized) 2 * nbf else nbf;
 
-                const r_self = 2.0 * std.math.pi * std.math.pow(T, 0.75 * wa / std.math.pi, 2.0 / 3.0);
+            var proj = try Vector(T).init(density_size, gpa);
+            errdefer proj.deinit(gpa);
 
-                for (0..a) |b| {
-                    const xb = grid[0].at(b, 0);
-                    const yb = grid[0].at(b, 1);
-                    const zb = grid[0].at(b, 2);
-
-                    const dx = xa - xb;
-                    const dy = ya - yb;
-                    const dz = za - zb;
-
-                    const r = @sqrt(dx * dx + dy * dy + dz * dz);
-
-                    kernel.ptr(a, b).*, kernel.ptr(b, a).* = .{ grid[1].at(b) / r, wa / r };
-                }
-
-                kernel.ptr(a, a).* = r_self;
-            }
-
-            return .{ .kernel = kernel, .phi = phi, .wgh = grid[1] };
-        }
-
-        /// Deallocates grid weights, basis grid values, and the Coulomb kernel matrix.
-        pub fn deinit(self: *@This(), gpa: Allocator) void {
-            self.kernel.deinit(gpa);
-
-            self.phi.deinit(gpa);
-            self.wgh.deinit(gpa);
-        }
-
-        /// Evaluates the semi-numerical exchange matrix from occupied MO coefficients, resolving GHF spin blocks, and adds it to F.
-        pub fn contractExchange(self: *@This(), F: *Matrix(T), C: Matrix(T), nocc: usize, exch_factor: T, gpa: Allocator) !void {
-            const n_grid, const nbf = .{ self.phi.shape[0], self.phi.shape[1] };
-
-            const ns = C.shape[0] / nbf;
-
-            var K_tot = try Matrix(T).initZero(ns * nbf, ns * nbf, gpa);
-            defer K_tot.deinit(gpa);
-
-            var Psi = try Matrix(T).init(n_grid, ns * nocc, gpa);
-            defer Psi.deinit(gpa);
-
-            var C_occ = try Matrix(T).init(nbf, ns * nocc, gpa);
-            defer C_occ.deinit(gpa);
-
-            for (0..ns) |sigma| for (0..nbf) |mu| for (0..nocc) |i| {
-                C_occ.ptr(mu, sigma * nocc + i).* = C.at(sigma * nbf + mu, i);
+            return .{
+                .points = grid[0],
+                .weights = grid[1],
+                .basis = basis,
+                .pots = pots,
+                .proj = proj,
+                .applied = try Vector(T).init(density_size, gpa),
             };
+        }
 
-            gemm(T, &Psi, self.phi, C_occ, 1, 0, false, false);
+        /// Releases the quadrature and point-potential contraction buffers.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            self.points.deinit(gpa);
 
-            var rho = try Matrix(T).init(n_grid, nbf, gpa);
-            defer rho.deinit(gpa);
+            self.weights.deinit(gpa);
+            self.applied.deinit(gpa);
 
-            var A = try Matrix(T).init(n_grid, nbf, gpa);
-            defer A.deinit(gpa);
+            self.basis.deinit(gpa);
 
-            var Q = try Matrix(T).init(ns * nbf, n_grid, gpa);
-            defer Q.deinit(gpa);
+            self.pots.deinit(gpa);
+            self.proj.deinit(gpa);
+        }
 
-            var K_i = try Matrix(T).init(nbf, nbf, gpa);
-            defer K_i.deinit(gpa);
+        /// Adds density-contracted exchange to the Fock matrix before the SCF caller symmetrizes it.
+        pub fn contractExchange(self: *@This(), F: *Matrix(T), P: Matrix(T), sys: MolecularSystem(T), exch_factor: T, nthreads: usize) void {
+            if (exch_factor == 0) return;
 
-            for (0..nocc) |i| {
-                for (0..ns) |sigma| for (0..n_grid) |g| for (0..nbf) |nu| {
-                    Q.ptr(sigma * nbf + nu, g).* = self.wgh.at(g) * self.phi.at(g, nu) * Psi.at(g, sigma * nocc + i);
-                };
+            const n_grid, const nbf, const batch_size = .{ self.points.nrow(), sys.nbf, self.pots.nrow() };
 
-                for (0..ns) |tau| {
-                    for (0..n_grid) |g| for (0..nbf) |nu| {
-                        rho.ptr(g, nu).* = self.phi.at(g, nu) * Psi.at(g, tau * nocc + i);
-                    };
+            const ns, var start: usize = .{ P.nrow() / nbf, 0 };
 
-                    gemm(T, &A, self.kernel, rho, 1, 0, false, false);
+            while (start < n_grid) : (start += batch_size) {
+                const count = @min(batch_size, n_grid - start);
+
+                const pots = self.pots.sliceRows(0, count);
+
+                sys.pointPotentials(pots, self.points.sliceRows(start, count), nthreads);
+
+                for (0..count) |g| {
+                    const scale = -exch_factor * self.weights.at(start + g);
+                    if (scale == 0) continue;
+
+                    const phi = Vector(T).fromSlice(self.basis.phi.rowSlice(start + g));
+
+                    const A = Matrix(T).fromSlice(nbf, nbf, pots.rowSlice(g));
 
                     for (0..ns) |sigma| {
-                        gemm(T, &K_i, Q.sliceRows(sigma * nbf, nbf), A, 1, 0, false, false);
+                        gemv(T, &self.proj, P.sliceRows(sigma * nbf, nbf), phi, 1, 0, true);
 
-                        for (0..nbf) |mu| for (0..nbf) |nu| {
-                            K_tot.ptr(sigma * nbf + mu, tau * nbf + nu).* += K_i.at(mu, nu);
-                        };
+                        for (0..ns) |tau| {
+                            const offset = tau * nbf;
+
+                            const q = Vector(T).fromSlice(self.proj.data[offset..][0..nbf]);
+
+                            var applied = Vector(T).fromSlice(self.applied.data[offset..][0..nbf]);
+
+                            gemv(T, &applied, A, q, 1, 0, false);
+                        }
+
+                        var F_rows = F.sliceRows(sigma * nbf, nbf);
+
+                        geru(T, &F_rows, phi, self.applied, scale);
                     }
                 }
             }
-
-            const scale: T = if (ns == 2) -exch_factor else -2.0 * exch_factor;
-
-            for (0..ns * nbf) |p| for (0..ns * nbf) |q| {
-                F.ptr(p, q).* += scale * 0.5 * (K_tot.at(p, q) + K_tot.at(q, p));
-            };
         }
     };
 }

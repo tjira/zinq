@@ -38,6 +38,9 @@ void libint_kinetic(double *I, SystemData *sys, size_t nthreads);
 /// Computes one-electron nuclear attraction integrals over contracted basis functions.
 void libint_nuclear(double *I, SystemData *sys, size_t nthreads);
 
+/// Computes positive Coulomb potential matrices for a batch of points in Bohr.
+void libint_point_potential(double *I, const double *points, size_t npoints, SystemData *sys, size_t nthreads);
+
 /// Computes one-electron overlap integrals between contracted basis functions.
 void libint_overlap(double *I, SystemData *sys, size_t nthreads);
 

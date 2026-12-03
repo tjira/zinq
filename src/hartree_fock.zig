@@ -390,7 +390,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     if (guess) |p| {
         @memcpy(P.data, p.data);
 
-        if (ints.B != null or opt.cosx != null) {
+        if (ints.B != null) {
             try extractOrbitalsFromDensity(T, &C, &e, p, ints.S.?, &B);
         }
     }
@@ -407,7 +407,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     var cosx_ws: ?ChainOfSpheres(T) = null;
 
     if (opt.cosx) |c_opt| {
-        cosx_ws = try ChainOfSpheres(T).init(sys.*, c_opt, gpa);
+        cosx_ws = try ChainOfSpheres(T).init(sys.*, c_opt, opt.generalized, gpa);
     }
 
     defer if (cosx_ws) |*w| w.deinit(gpa);
@@ -553,9 +553,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
     }
 
     if (ws.cosx) |cosx| {
-        const nocc = occupiedCount(opt.generalized, ints.sys.nel);
-
-        try cosx.contractExchange(ws.F, ws.C.*, nocc, exch_factor, gpa);
+        cosx.contractExchange(ws.F, ws.P.*, ints.sys, exch_factor, opt.nthreads);
     }
 
     if (dft) |pot| {

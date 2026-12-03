@@ -101,7 +101,7 @@ private:
     void renderToast();
 
     /// Renders a centered getting-started hint when no molecule is loaded.
-    void renderEmptyHint(const ViewerState& state);
+    void renderEmptyHint(ViewerState& state);
 
     /// Draws the translucent rubber-band rectangle of an in-progress Ctrl+Drag box selection.
     void renderSelectionBox(const ViewerState& state);
@@ -165,6 +165,9 @@ private:
 
     /// Renders a compact bottom-center trajectory playback bar when a multi-frame trajectory is loaded.
     void renderTrajectoryBar(ViewerState& state);
+
+    /// Renders a subtle bottom-center navigation hint when a static molecule is viewed without the controls panel.
+    void renderNavigationHint(const ViewerState& state);
 
     /// Renders the edit mode window: status, context hint, tool row, selection measurements and actions, and editing actions.
     void renderAddModeBanner(ViewerState& state);

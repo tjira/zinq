@@ -19,11 +19,13 @@
 inline int omp_get_thread_num() { return 0; }
 #endif
 
+using libint2::Atom; using libint2::BasisSet; using libint2::BraKet; using libint2::Engine; using libint2::Operator; using libint2::Shell; using libint2::ShellPair;
+
 /// Largest atomic number with a tabulated STO-3G atomic occupation vector for the SAD guess.
 static constexpr int kSoadMaxZ = 53;
 
 struct SystemData {
-    std::vector<libint2::Atom> atoms; libint2::BasisSet obs; std::vector<double> schwarz; std::vector<libint2::ShellPair> pairs;
+    std::vector<Atom> atoms; BasisSet obs; std::vector<double> schwarz; std::vector<ShellPair> pairs;
 };
 
 
@@ -72,8 +74,8 @@ static int g94_angular_momentum(const std::string& tag) {
 }
 
 /// Parses a Gaussian 94 basis stream into Libint shells, recording the atomic numbers of elements that carry an ECP block.
-static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istream& is, std::vector<size_t>* ecp_z) {
-    std::vector<std::vector<libint2::Shell>> ref_shells; std::string line, tag; size_t Z = 0;
+static std::vector<std::vector<Shell>> read_g94_basis_stream(std::istream& is, std::vector<size_t>* ecp_z) {
+    std::vector<std::vector<Shell>> ref_shells; std::string line, tag; size_t Z = 0;
 
     while (is >> tag) {
         if (tag[0] == '!') {
@@ -128,12 +130,12 @@ static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istre
 
         if (Z >= ref_shells.size()) ref_shells.resize(Z + 1);
 
-        bool pure = l > 1; // SPHERICAL D AND HIGHER SHELLS FOR EVERY BASIS INCLUDING POPLE SETS, MATCHING ORCA CONVENTIONS
+        bool pure = l > 1;
 
-        ref_shells[Z].push_back(libint2::Shell{is_sp ? exps : std::move(exps), {{l, pure, std::move(c1)}}, {{0, 0, 0}}});
+        ref_shells[Z].push_back(Shell{is_sp ? exps : std::move(exps), {{l, pure, std::move(c1)}}, {{0, 0, 0}}});
 
         if (is_sp) {
-            ref_shells[Z].push_back(libint2::Shell{std::move(exps), {{1, false, std::move(c2)}}, {{0, 0, 0}}});
+            ref_shells[Z].push_back(Shell{std::move(exps), {{1, false, std::move(c2)}}, {{0, 0, 0}}});
         }
     }
 
@@ -141,10 +143,10 @@ static std::vector<std::vector<libint2::Shell>> read_g94_basis_stream(std::istre
 }
 
 /// Loads basis set shells from an inline string or file path, throwing when an atom requires an unsupported ECP.
-static std::vector<std::vector<libint2::Shell>> load_basis(const char *basis_str, const std::vector<libint2::Atom>& atoms) {
+static std::vector<std::vector<Shell>> load_basis(const char *basis_str, const std::vector<Atom>& atoms) {
     if (!basis_str) return {};
 
-    std::vector<size_t> ecp_z; std::vector<std::vector<libint2::Shell>> shells;
+    std::vector<size_t> ecp_z; std::vector<std::vector<Shell>> shells;
 
     if (std::strchr(basis_str, '\n')) {
         std::istringstream iss(basis_str); shells = read_g94_basis_stream(iss, &ecp_z);
@@ -168,8 +170,6 @@ static std::vector<std::vector<libint2::Shell>> load_basis(const char *basis_str
 }
 
 extern "C" {
-    using namespace libint2;
-
     /// Initializes the Libint molecular integral environment, atomic coordinates, and basis set.
     SystemData* libint_init(const char *system, const char *basis, double bohr_to_angstrom) {
         try {
@@ -177,7 +177,7 @@ extern "C" {
 
             if (!file.is_open()) return nullptr;
 
-            std::vector<Atom> atoms = read_dotxyz(file, bohr_to_angstrom);
+            std::vector<Atom> atoms = libint2::read_dotxyz(file, bohr_to_angstrom);
 
             if (!libint2::initialized()) libint2::initialize();
 
@@ -310,7 +310,7 @@ extern "C" {
 using DensityList = std::vector<const double *>; using MatrixList = std::vector<std::vector<double>>; using Shells4 = std::array<size_t, 4>;
 
 /// Maps every shell of a basis set to the index of the atom it is centered on.
-static std::vector<size_t> shell_atoms(const libint2::BasisSet &bs, const std::vector<libint2::Atom> &atoms) {
+static std::vector<size_t> shell_atoms(const BasisSet &bs, const std::vector<Atom> &atoms) {
     auto map = bs.shell2atom(atoms);
 
     return std::vector<size_t>(map.begin(), map.end());
@@ -325,35 +325,43 @@ static size_t thread_count(size_t nthreads) {
     #endif
 }
 
+/// Evaluates the ket shells for one bra shell and supplies surviving integral elements with their basis indices.
+template <typename Body>
+static void for_pair_row(const BasisSet &a, const BasisSet &b, bool symmetric, size_t s1, const size_t *sa, const size_t *sb, Engine &eng, Body &&body) {
+    for (size_t s2 = symmetric ? s1 : 0; s2 < b.size(); s2++) {
+        eng.compute(a[s1], b[s2]);
+
+        const auto &res = eng.results();
+
+        if (res[0] == nullptr) continue;
+
+        size_t idx = 0;
+
+        for (size_t f1 = 0; f1 < a[s1].size(); f1++) for (size_t f2 = 0; f2 < b[s2].size(); f2++, idx++) {
+            body(res, s1, s2, sa[s1] + f1, sb[s2] + f2, idx);
+        }
+    }
+}
+
 /// Evaluates all significant shell pairs of two basis sets in parallel, passing per-thread results and offsets to the body.
 template <typename Body>
-static void for_each_pair(const libint2::BasisSet &a, const libint2::BasisSet &b, bool symmetric, libint2::Engine &engine, size_t nthreads, Body &&body) {
-    nthreads = thread_count(nthreads); std::vector<libint2::Engine> engines(nthreads, engine);
+static void for_each_pair(const BasisSet &a, const BasisSet &b, bool symmetric, Engine &engine, size_t nthreads, Body &&body) {
+    nthreads = thread_count(nthreads); std::vector<Engine> engines(nthreads, engine);
 
     auto sa = a.shell2bf(), sb = b.shell2bf();
 
     #ifdef _OPENMP
     #pragma omp parallel for schedule(dynamic) num_threads(nthreads)
     #endif
-    for (size_t s1 = 0; s1 < a.size(); s1++) for (size_t s2 = symmetric ? s1 : 0; s2 < b.size(); s2++) {
-        auto &eng = engines.at(omp_get_thread_num()); eng.compute(a.at(s1), b.at(s2));
-
-        const auto &res = eng.results();
-
-        if (res.at(0) == nullptr) continue;
-
-        size_t idx = 0;
-
-        for (size_t f1 = 0; f1 < a.at(s1).size(); f1++) for (size_t f2 = 0; f2 < b.at(s2).size(); f2++, idx++) {
-            body(res, s1, s2, sa.at(s1) + f1, sb.at(s2) + f2, idx);
-        }
+    for (size_t s1 = 0; s1 < a.size(); s1++) {
+        for_pair_row(a, b, symmetric, s1, sa.data(), sb.data(), engines.at(omp_get_thread_num()), body);
     }
 }
 
 /// Evaluates the unique shell quartets (s1 s2|s3 s4) with s1<=s2, s3<=s4, and (s1,s2)<=(s3,s4) at a per-quartet precision, 0 skipping.
 template <typename Precision, typename Body>
-static void for_each_quartet(const libint2::BasisSet &obs, libint2::Engine &engine, size_t nthreads, const libint2::ShellPair *pairs, Precision &&precision, Body &&body) {
-    nthreads = thread_count(nthreads); std::vector<libint2::Engine> engines(nthreads, engine);
+static void for_each_quartet(const BasisSet &obs, Engine &engine, size_t nthreads, const ShellPair *pairs, Precision &&precision, Body &&body) {
+    nthreads = thread_count(nthreads); std::vector<Engine> engines(nthreads, engine);
 
     auto sh2bf = obs.shell2bf();
 
@@ -371,9 +379,9 @@ static void for_each_quartet(const libint2::BasisSet &obs, libint2::Engine &engi
             if (!pairs) eng.compute(obs.at(s1), obs.at(s2), obs.at(s3), obs.at(s4));
 
             else {
-                const libint2::ShellPair *bra = &pairs[s1 * ns + s2], *ket = &pairs[s3 * ns + s4];
+                const ShellPair *bra = &pairs[s1 * ns + s2], *ket = &pairs[s3 * ns + s4];
 
-                eng.compute2<libint2::Operator::coulomb, libint2::BraKet::xx_xx, 0>(obs[s1], obs[s2], obs[s3], obs[s4], bra, ket);
+                eng.compute2<Operator::coulomb, BraKet::xx_xx, 0>(obs[s1], obs[s2], obs[s3], obs[s4], bra, ket);
             }
 
             const auto &res = eng.results();
@@ -393,7 +401,7 @@ static void for_each_quartet(const libint2::BasisSet &obs, libint2::Engine &engi
 
 /// Evaluates all unique shell quartets (s1 s2|s3 s4) with s1<=s2, s3<=s4, and (s1,s2)<=(s3,s4) in parallel over functions.
 template <typename Body>
-static void for_each_quartet(const libint2::BasisSet &obs, libint2::Engine &engine, size_t nthreads, Body &&body) {
+static void for_each_quartet(const BasisSet &obs, Engine &engine, size_t nthreads, Body &&body) {
     const double eps = engine.precision();
 
     for_each_quartet(obs, engine, nthreads, nullptr, [eps](size_t, size_t, size_t, size_t) { return eps; }, body);
@@ -401,17 +409,17 @@ static void for_each_quartet(const libint2::BasisSet &obs, libint2::Engine &engi
 
 /// Returns the Cauchy-Schwarz bounds sqrt(max|(ab|ab)|) of all shell pairs and caches their primitive pair data, once per geometry.
 static const std::vector<double> &schwarz_bounds(SystemData *sys) {
-    const libint2::BasisSet &obs = sys->obs; size_t ns = obs.size();
+    const BasisSet &obs = sys->obs; size_t ns = obs.size();
 
     if (sys->schwarz.size() == ns * ns) return sys->schwarz;
 
-    sys->pairs.assign(ns * ns, libint2::ShellPair());
+    sys->pairs.assign(ns * ns, ShellPair());
 
     const double ln_prec = std::log(std::numeric_limits<double>::epsilon() / 1e10);
 
     for (size_t a = 0; a < ns; a++) for (size_t b = a; b < ns; b++) sys->pairs[a * ns + b].init(obs[a], obs[b], ln_prec);
 
-    libint2::Engine engine(libint2::Operator::coulomb, obs.max_nprim(), obs.max_l(), 0, 0.0); sys->schwarz.assign(ns * ns, 0);
+    Engine engine(Operator::coulomb, obs.max_nprim(), obs.max_l(), 0, 0); sys->schwarz.assign(ns * ns, 0);
 
     for (size_t a = 0; a < ns; a++) for (size_t b = a; b < ns; b++) {
         engine.compute(obs[a], obs[b], obs[a], obs[b]); const double *res = engine.results()[0]; double q = 0;
@@ -425,7 +433,7 @@ static const std::vector<double> &schwarz_bounds(SystemData *sys) {
 }
 
 /// Returns the largest absolute element of any of the densities within each shell-pair block or its transpose.
-static std::vector<double> density_bounds(const libint2::BasisSet &obs, const std::vector<const double *> &P) {
+static std::vector<double> density_bounds(const BasisSet &obs, const std::vector<const double *> &P) {
     size_t ns = obs.size(), nbf = obs.nbf(); auto s2b = obs.shell2bf(); std::vector<double> D(ns * ns, 0);
 
     for (size_t a = 0; a < ns; a++) for (size_t b = 0; b < ns; b++) for (const double *p : P) {
@@ -460,7 +468,7 @@ static void for_each_image(const Shells4 &b, Body &&body) {
 }
 
 /// Sums the nuclear derivative components of all centers belonging to one atom from an engine result set.
-static double center_derivative(const libint2::Engine::target_ptr_vec &res, const size_t *atoms, size_t ncenter, size_t atom, size_t d, size_t idx) {
+static double center_derivative(const Engine::target_ptr_vec &res, const size_t *atoms, size_t ncenter, size_t atom, size_t d, size_t idx) {
     double val = 0;
 
     for (size_t k = 0; k < ncenter; k++) if (atoms[k] == atom) val += res.at(3 * k + d)[idx];
@@ -470,9 +478,9 @@ static double center_derivative(const libint2::Engine::target_ptr_vec &res, cons
 
 /// Accumulates Coulomb and exchange matrices of several densities from screened quartets, weighting by degeneracy when all are symmetric.
 static void fock_kernel(const double *P_coul, const DensityList &P_exch, double exch_factor, double screening, bool symmetric, std::vector<double> &J, MatrixList &K, SystemData *sys, size_t nthreads) {
-    const libint2::BasisSet &obs = sys->obs; size_t nbf = obs.nbf(), nn = nbf * nbf, nb = P_exch.size(); nthreads = thread_count(nthreads);
+    const BasisSet &obs = sys->obs; size_t nbf = obs.nbf(), nn = nbf * nbf, nb = P_exch.size(); nthreads = thread_count(nthreads);
 
-    libint2::Engine engine(libint2::Operator::coulomb, obs.max_nprim(), obs.max_l(), 0, 1e-14);
+    Engine engine(Operator::coulomb, obs.max_nprim(), obs.max_l(), 0, 1e-14);
 
     std::vector<double> J_t(nthreads * nn, 0), K_t(nthreads * nb * nn, 0);
 
@@ -540,9 +548,9 @@ static void fock_kernel(const double *P_coul, const DensityList &P_exch, double 
 
 /// Accumulates the two-electron nuclear gradient from derivative quartets contracted with Coulomb and exchange densities.
 static void gradient_kernel(double *G, const double *P_coul, const DensityList &P_exch, double exch_factor, SystemData *sys, size_t nthreads) {
-    const libint2::BasisSet &obs = sys->obs; size_t nbf = obs.nbf(), nat = sys->atoms.size(); nthreads = thread_count(nthreads);
+    const BasisSet &obs = sys->obs; size_t nbf = obs.nbf(), nat = sys->atoms.size(); nthreads = thread_count(nthreads);
 
-    libint2::Engine engine(libint2::Operator::coulomb, obs.max_nprim(), obs.max_l(), 1, 1e-14); auto sh2at = shell_atoms(obs, sys->atoms);
+    Engine engine(Operator::coulomb, obs.max_nprim(), obs.max_l(), 1, 1e-14); auto sh2at = shell_atoms(obs, sys->atoms);
 
     std::vector<double> G_t(nthreads * nat * 3, 0);
 
@@ -589,8 +597,6 @@ static std::array<std::vector<double>, 5> spin_blocks(const double *P, size_t nb
 }
 
 extern "C" {
-    using namespace libint2;
-
     /// Computes four-center two-electron repulsion integrals stored in physicist order <pr|qs> = (pq|rs).
     void libint_coulomb(double *I, SystemData *sys, size_t nthreads) try {
         if (!sys) return; size_t n = sys->obs.nbf();
@@ -698,8 +704,51 @@ extern "C" {
     void libint_nuclear(double *I, SystemData *sys, size_t nthreads) try {
         if (!sys) return; Engine engine(Operator::nuclear, sys->obs.max_nprim(), sys->obs.max_l(), 0, 1e-14);
 
-        engine.set_params(make_point_charges(sys->atoms)); oneelec(I, engine, sys->obs, nthreads);
+        engine.set_params(libint2::make_point_charges(sys->atoms)); oneelec(I, engine, sys->obs, nthreads);
     } catch (...) { abort_on_exception(__func__); }
+
+    /// Evaluates positive Gaussian-pair Coulomb potentials at grid points, reusing one integral engine per worker.
+    void libint_point_potential(double *I, const double *points, size_t npoints, SystemData *sys, size_t nthreads) {
+        if (!sys || npoints == 0) return;
+
+        const auto &obs = sys->obs; const size_t n = obs.nbf();
+
+        const auto *offsets = obs.shell2bf().data();
+
+        nthreads = std::min(npoints, thread_count(nthreads));
+
+        #ifdef _OPENMP
+        #pragma omp parallel num_threads(nthreads)
+        #endif
+        {
+            try {
+                Engine eng(Operator::nuclear, obs.max_nprim(), obs.max_l(), 0, 1e-14);
+
+                libint2::operator_traits<Operator::nuclear>::oper_params_type charge{{-1.0, {0.0, 0.0, 0.0}}};
+
+                #ifdef _OPENMP
+                #pragma omp for schedule(static)
+                #endif
+                for (size_t g = 0; g < npoints; g++) {
+                    try {
+                        double *A = I + g * n * n;
+
+                        std::copy_n(points + 3 * g, 3, charge[0].second.begin());
+
+                        eng.set_params(charge);
+
+                        std::fill_n(A, n * n, 0);
+
+                        for (size_t s = 0; s < obs.size(); s++) {
+                            for_pair_row(obs, obs, true, s, offsets, offsets, eng, [&](const auto &res, size_t, size_t, size_t p, size_t q, size_t i) {
+                                A[p * n + q] = A[q * n + p] = res[0][i];
+                            });
+                        }
+                    } catch (...) { abort_on_exception(__func__); }
+                }
+            } catch (...) { abort_on_exception(__func__); }
+        }
+    }
 
     /// Computes one-electron overlap integrals between contracted basis functions.
     void libint_overlap(double *I, SystemData *sys, size_t nthreads) try {
@@ -719,7 +768,7 @@ extern "C" {
     void libint_nuclear_deriv(double *I, SystemData *sys, size_t nthreads) try {
         if (!sys) return; Engine engine(Operator::nuclear, sys->obs.max_nprim(), sys->obs.max_l(), 1, 1e-14);
 
-        engine.set_params(make_point_charges(sys->atoms)); oneelec_deriv(I, engine, sys->obs, sys->atoms, nthreads);
+        engine.set_params(libint2::make_point_charges(sys->atoms)); oneelec_deriv(I, engine, sys->obs, sys->atoms, nthreads);
     } catch (...) { abort_on_exception(__func__); }
 
     /// Computes first geometric derivatives of one-electron overlap integrals.
@@ -748,7 +797,7 @@ extern "C" {
     void libint_coulomb_2c(double *J, SystemData *sys, const char *aux_basis, size_t nthreads) try {
         if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis, sys->atoms)); size_t n = aux.nbf();
 
-        Engine engine(Operator::coulomb, aux.max_nprim(), aux.max_l(), 0, 1e-14, default_params(Operator::coulomb), BraKet::xs_xs);
+        Engine engine(Operator::coulomb, aux.max_nprim(), aux.max_l(), 0, 1e-14, libint2::default_params(Operator::coulomb), BraKet::xs_xs);
 
         for_each_pair(aux, aux, true, engine, nthreads, [&](const auto &res, size_t, size_t, size_t p, size_t q, size_t idx) {
             J[p * n + q] = J[q * n + p] = res[0][idx];
@@ -761,7 +810,7 @@ extern "C" {
 
         auto sh2at = shell_atoms(aux, sys->atoms);
 
-        Engine engine(Operator::coulomb, aux.max_nprim(), aux.max_l(), 1, 1e-14, default_params(Operator::coulomb), BraKet::xs_xs);
+        Engine engine(Operator::coulomb, aux.max_nprim(), aux.max_l(), 1, 1e-14, libint2::default_params(Operator::coulomb), BraKet::xs_xs);
 
         for_each_pair(aux, aux, true, engine, nthreads, [&](const auto &res, size_t s1, size_t s2, size_t p, size_t q, size_t idx) {
             size_t at[2] = { sh2at[s1], sh2at[s2] };
@@ -780,7 +829,7 @@ extern "C" {
 
         size_t max_prim = std::max(obs.max_nprim(), aux.max_nprim()); int max_l = std::max(obs.max_l(), aux.max_l());
 
-        Engine engine(Operator::coulomb, max_prim, max_l, 0, 1e-14, default_params(Operator::coulomb), BraKet::xx_xs);
+        Engine engine(Operator::coulomb, max_prim, max_l, 0, 1e-14, libint2::default_params(Operator::coulomb), BraKet::xx_xs);
 
         std::vector<Engine> engines(thread_count(nthreads), engine); auto obs_bf = obs.shell2bf();
 
@@ -816,7 +865,7 @@ extern "C" {
 
         size_t max_prim = std::max(obs.max_nprim(), aux.max_nprim()); int max_l = std::max(obs.max_l(), aux.max_l());
 
-        Engine engine(Operator::coulomb, max_prim, max_l, 1, 1e-14, default_params(Operator::coulomb), BraKet::xs_xx);
+        Engine engine(Operator::coulomb, max_prim, max_l, 1, 1e-14, libint2::default_params(Operator::coulomb), BraKet::xs_xx);
 
         std::vector<Engine> engines(thread_count(nthreads), engine);
 
@@ -850,8 +899,6 @@ extern "C" {
 /// Evaluates contracted basis functions at a point with gradients (ORDER >= 1) and Laplacians (ORDER == 2).
 template <int ORDER>
 static void evaluate_basis(double *phi, double *dx_out, double *dy_out, double *dz_out, double *lapl_out, double x, double y, double z, SystemData *sys) {
-    using libint2::solidharmonics::SolidHarmonicsCoefficients;
-
     size_t bf = 0; int max_l = sys->obs.max_l(); size_t max_ncart = (max_l + 1) * (max_l + 2) / 2;
 
     thread_local std::vector<double> px, py, pz, vals[5];
@@ -904,7 +951,7 @@ static void evaluate_basis(double *phi, double *dx_out, double *dy_out, double *
             for (int j = 0; j < nfn; j++, bf++) for (int q = 0; q < nout; q++) {
                 if (!contr.pure) { out[q][bf] = vals[q][j]; continue; }
 
-                const auto &coefs = SolidHarmonicsCoefficients<double>::instance(L); double val = 0;
+                const auto &coefs = libint2::solidharmonics::SolidHarmonicsCoefficients<double>::instance(L); double val = 0;
 
                 for (unsigned int k = 0; k < coefs.nnz(j); k++) val += coefs.row_values(j)[k] * vals[q][coefs.row_idx(j)[k]];
 
@@ -915,8 +962,6 @@ static void evaluate_basis(double *phi, double *dx_out, double *dy_out, double *
 }
 
 extern "C" {
-    using namespace libint2; using namespace libint2::solidharmonics;
-
     /// Evaluates molecular orbital basis function amplitudes at a Cartesian spatial coordinate.
     void libint_evaluate_basis_v(double *phi, double x, double y, double z, SystemData *sys) try {
         if (sys) evaluate_basis<0>(phi, nullptr, nullptr, nullptr, nullptr, x, y, z, sys);
@@ -1002,7 +1047,7 @@ extern "C" {
                 for (const auto& contr : sh.contr) {
                     int L = contr.l, nbf_c = contr.pure ? (2 * L + 1) : ((L + 1) * (L + 2) / 2);
 
-                    const auto *coefs = contr.pure ? &SolidHarmonicsCoefficients<double>::instance(L) : nullptr;
+                    const auto *coefs = contr.pure ? &libint2::solidharmonics::SolidHarmonicsCoefficients<double>::instance(L) : nullptr;
 
                     for (size_t p = 0; p < nprim; p++) c_xy[p] = contr.coeff[p] * ex_s[p] * ey_s[p];
 

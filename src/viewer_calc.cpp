@@ -653,6 +653,17 @@ static void parseEnergy(const std::string& line, std::string& energy) {
     energy = line.substr(first, colon - first) + ": " + buffer;
 }
 
+/// Formats the numeric energy from a parsed energy line to three decimal places, e.g. "-75.123 Eh".
+static std::string roundedEnergy(const std::string& energy_line) {
+    const size_t colon = energy_line.rfind(':');
+
+    if (colon == std::string::npos) return "";
+
+    char buffer[48]; std::snprintf(buffer, sizeof(buffer), "%.3f Eh", std::strtod(energy_line.c_str() + colon + 1, nullptr));
+
+    return buffer;
+}
+
 /// Terminates a still running process and joins the worker thread.
 CalculationJob::~CalculationJob() {
     stop(); join();
@@ -1119,7 +1130,9 @@ void CalculationPanel::finish(ViewerState& state, int code) {
 
     const fs::path orbitals = fs::path(run_dir) / kOrbitalsName, optimized = fs::path(run_dir) / kOptimizedName;
 
-    const std::string energy = energy_line.empty() ? "" : " after reaching '" + energy_line + "'";
+    const std::string short_energy = roundedEnergy(energy_line);
+
+    const std::string energy = short_energy.empty() ? "" : " with '" + short_energy + "' energy";
 
     if (optimize_job) {
         const bool applied = state.applyOptimizedGeometry(optimized.string());

@@ -232,6 +232,15 @@ pub fn MolecularSystem(comptime T: type) type {
             return (if (spin) try spinBlock(2, &I, 2, gpa) else I).asMatrix();
         }
 
+        /// Fills one positive Gaussian-pair Coulomb potential matrix per grid point in Bohr.
+        pub fn pointPotentials(self: @This(), potentials: Matrix(T), points: Matrix(T), nthreads: usize) void {
+            std.debug.assert(points.ncol() == 3 and potentials.nrow() == points.nrow());
+
+            std.debug.assert(potentials.ncol() == self.nbf * self.nbf);
+
+            libint.libint_point_potential(potentials.data.ptr, points.data.ptr, points.nrow(), self.ptr, nthreads);
+        }
+
         /// Computes nuclear first derivatives of one-electron matrices, spin-blocked when requested.
         pub fn oneElectronD1(self: @This(), comptime kind: OneElectron, spin: bool, nthreads: usize, gpa: Allocator) !Tensor(T, 3) {
             var I = try Tensor(T, 3).initZero(.{ 3 * self.atoms.len, self.nbf, self.nbf }, gpa);

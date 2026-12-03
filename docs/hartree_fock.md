@@ -382,31 +382,21 @@ which preserves positive semi-definiteness and symmetric character. Scaling the 
 
 ### 11. Chain-of-Spheres Semi-Numerical Exchange (COSX and RIJCOSX)
 
-Although density fitting with three-center intermediate tensors accelerates the evaluation of exact exchange, the storage and contraction of the fitting tensor $B_{\mu\nu,Q}$ scaling as $\mathcal{O}(N_{\text{aux}} N_{\text{AO}}^2)$ imposes an enormous memory footprint that quickly exhausts available random-access memory for extended molecular systems. The Chain-of-Spheres (COSX) approximation overcomes this memory bottleneck by replacing analytical four-center or three-center exchange integrals with a semi-numerical quadrature over atom-centered numerical grids, eliminating the need to store or transform auxiliary exchange tensors. Expressing the exchange matrix in terms of occupied molecular orbitals $\psi_i(\mathbf{r})=\sum_\mu C_{\mu i}\phi_\mu(\mathbf{r})$ yields
+Chain-of-spheres exchange evaluates the inner Coulomb integral analytically and approximates the outer integral with a Becke quadrature. For each outer grid point $\mathbf{r}_g$, the positive point-charge potential matrix is
 
 $$
-K_{\mu\nu}=\sum_{i=1}^{N_{\text{occ}}}\iint\phi_\mu(\mathbf{r}_1)\psi_i(\mathbf{r}_1)\frac{1}{|\mathbf{r}_1-\mathbf{r}_2|}\phi_\nu(\mathbf{r}_2)\psi_i(\mathbf{r}_2)d\mathbf{r}_1 d\mathbf{r}_2
+A_{\kappa\nu}(\mathbf{r}_g)=\int\frac{\phi_\kappa(\mathbf{r})\phi_\nu(\mathbf{r})}{|\mathbf{r}-\mathbf{r}_g|}d\mathbf{r}
 $$
 
-where the double spatial integration is discretized over a multicenter Becke numerical integration grid consisting of Cartesian coordinates $\mathbf{r}_g$ and quadrature weights $w_g$. Projecting atomic basis functions $\phi_\mu$ onto the grid points defines the rectangular collocation matrix $\mathbf{\Phi}$ with dimensions $N_{\text{grid}}\times N_{\text{AO}}$, enabling the efficient evaluation of occupied molecular orbital amplitudes on the entire numerical grid via a single matrix-matrix multiplication as
+which is evaluated over Gaussian basis-function pairs using the nuclear attraction operator with a charge of $-1$ so that the resulting operator is positive. For a spatial density or a generalized spin block $\mathbf{P}^{\sigma\tau}$, its contraction with the outer basis values is $q_{g\kappa}^{\sigma\tau}=\sum_\lambda\phi_\lambda(\mathbf{r}_g)P_{\lambda\kappa}^{\sigma\tau}$, yielding the unsymmetrized exchange block
 
 $$
-\mathbf{\Psi}=\mathbf{\Phi}\mathbf{C}_{\text{occ}}
+\widetilde{K}_{\mu\nu}^{\sigma\tau}=\sum_g w_g\phi_\mu(\mathbf{r}_g)\sum_\kappa q_{g\kappa}^{\sigma\tau}A_{\kappa\nu}(\mathbf{r}_g)
 $$
 
-where $\Psi_{gi}=\psi_i(\mathbf{r}_g)$. The electronic exchange potential produced by orbital pair density $\rho_i(\mathbf{r},\nu)=\phi_\nu(\mathbf{r})\psi_i(\mathbf{r})$ at grid point $\mathbf{r}_g$ is evaluated by discretizing the singular Coulomb kernel $\frac{1}{|\mathbf{r}_1-\mathbf{r}_2|}$ over the numerical grid as
+where the signed quadrature weight $w_g$ enters once. The assembled Fock matrix is symmetrized after combining all contributions, which pairs transposed spin blocks as well as spatial indices. The exchange contribution uses the same factors as analytic exchange, $-\frac{1}{2}$ for a restricted spin-summed density and $-1$ for generalized spin blocks, multiplied by the exact-exchange fraction for hybrid DFT. The contraction uses the current SCF density, including initial densities with fractional occupations.
 
-$$
-A_{gi,\nu}=\sum_{g'=1}^{N_{\text{grid}}}W_{gg'}\phi_\nu(\mathbf{r}_{g'})\psi_i(\mathbf{r}_{g'})
-$$
-
-where the discrete Coulomb kernel matrix $\mathbf{W}$ contains the off-diagonal volume-weighted Coulomb factors $W_{gg'}=w_{g'}/|\mathbf{r}_g-\mathbf{r}_{g'}|$ for $g\neq g'$ and regularizes the diagonal self-interaction singularity over a spherical Voronoi cell of volume $w_g$ as $W_{gg}=2\pi(3w_g/4\pi)^{2/3}$. Defining the weighted grid-orbital product matrix $Q_{\nu g,i}=w_g\phi_\nu(\mathbf{r}_g)\psi_i(\mathbf{r}_g)$, the contribution of each occupied orbital $i$ to the exchange matrix evaluates through consecutive Level-3 BLAS matrix-matrix multiplications as
-
-$$
-\mathbf{A}_i=\mathbf{W}\mathbf{\rho}_i,\quad\mathbf{K}_i=\mathbf{Q}_i\mathbf{A}_i
-$$
-
-where summing over all occupied molecular orbitals and symmetrizing the total matrix as $\mathbf{K}=\frac{1}{2}\sum_i(\mathbf{K}_i+\mathbf{K}_i^T)$ eliminates numerical grid noise and guarantees exact Hermiticity of the resulting Fock operator. For generalized Hartree–Fock spinors $\psi_i=(\psi_i^\alpha,\psi_i^\beta)$ the same contraction is performed for every spin pair, forming the blocks $\mathbf{K}^{\sigma\tau}$ from $\mathbf{Q}_i^\sigma$ and $\mathbf{A}_i^\tau$ so that the $\alpha\beta$ exchange blocks are retained. Because the quadrature exchange has no matching analytic derivative, COSX cannot be combined with analytic nuclear gradients or coupled-perturbed response, which require numerical gradients instead. In the RIJCOSX scheme, Coulomb repulsion is computed through resolution-of-the-identity density fitting using a compact auxiliary Coulomb basis while exchange is computed via the Chain-of-Spheres numerical integration, combining the high throughput of analytical density-fitted Coulomb potentials with the minimal memory footprint and favorable scaling of semi-numerical exchange.
+The point-charge matrices are computed in bounded batches and contracted before their buffers are reused. The persistent grid storage scales as $\mathcal{O}(N_{\text{grid}}N_{\text{AO}})$, and the point-charge buffer scales as $\mathcal{O}(N_{\text{batch}}N_{\text{AO}}^2)$. In RIJCOSX, the Coulomb term is evaluated by density fitting and the exchange term by this quadrature. Analytic gradients and coupled-perturbed response are unavailable with COSX. Numerical gradients can be obtained from the SCF energy.
 
 ### 12. Integral-Direct Fock Construction with Schwarz Screening and Incremental Builds
 

@@ -396,7 +396,7 @@ void ViewerGui::render(ViewerState& state, float fps) {
         ImGui::EndPopup();
     }
 
-    renderCornerHint(state); renderTrajectoryBar(state); renderAddModeBanner(state);
+    renderCornerHint(state); renderTrajectoryBar(state); renderNavigationHint(state); renderAddModeBanner(state);
 
     renderEditFrame(state); renderSelectionBox(state); renderEmptyHint(state); renderToast();
 
@@ -419,17 +419,27 @@ void ViewerGui::renderToast() {
 }
 
 /// Renders a centered getting-started hint when no molecule is loaded.
-void ViewerGui::renderEmptyHint(const ViewerState& state) {
+void ViewerGui::renderEmptyHint(ViewerState& state) {
     const Geometry* geom = state.trajectory.currentGeometry();
 
-    if ((geom && !geom->getAtoms().empty()) || isAnyDialogOpen()) return;
+    if ((geom && !geom->getAtoms().empty()) || state.add_mode || isAnyDialogOpen()) return;
 
-    if (beginOverlay("##EmptyHint", ImVec2(0.5f, 0.5f), ImGuiWindowFlags_NoInputs)) {
+    if (beginOverlay("##EmptyHint", ImVec2(0.5f, 0.5f))) {
         ImGui::TextUnformatted("No Molecule Loaded");
 
-        ImGui::TextDisabled("Drop an '.xyz' or '.cube' file here, or press 'Ctrl+O' to open one.");
+        ImGui::TextDisabled("Drop an '.xyz' or '.cube' file here to open it.");
 
-        ImGui::TextDisabled(state.add_mode ? "Click anywhere to place the first atom." : "Press E to build a molecule from scratch.");
+        ImGui::Spacing();
+
+        if (ImGui::SmallButton("Open File...")) openDialog(FileDialogKind::OpenGeometry, state);
+
+        shortcutHint(Action::OpenFile);
+
+        ImGui::SameLine();
+
+        if (ImGui::SmallButton("Build Molecule")) state.add_mode = true;
+
+        shortcutHint(Action::ToggleEdit);
     }
 
     ImGui::End();
@@ -719,6 +729,8 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
 
         if (ImGui::SliderFloat("Atom Scale", &state.atom_scale, 0.2f, 3.0f, "%.2f")) state.refreshAutomaticOrbitalIsovalue();
 
+        ImGui::SetItemTooltip("Scale the drawn atom sphere radii.");
+
         if (is_licorice) ImGui::EndDisabled();
 
         const char* bond_styles[] = { "Single", "Multiple (Inferred)", "Dashed" };
@@ -741,17 +753,23 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
 
         ImGui::SliderFloat("Bond Color Blend", &state.bonds.blend, 0.0f, 1.0f, "%.2f");
 
+        ImGui::SetItemTooltip("Blend between sharp half-bonds and a smooth gradient across each bond.");
+
         if (!state.bonds.gradient) ImGui::EndDisabled();
 
         if (ImGui::SliderFloat("Bond Tolerance", &state.bonds.tolerance, 0.00f, 1.00f, "%.2f A")) {
             state.trajectory.rebind(state.bonds);
         }
 
+        ImGui::SetItemTooltip("Adjust the extra covalent distance allowed when detecting bonds.");
+
         if (ImGui::SliderFloat("Bond Radius", &state.bonds.radius, 0.01f, 0.30f, "%.3f")) {
             state.trajectory.rebind(state.bonds);
 
             if (state.style == ViewStyle::Licorice) state.refreshAutomaticOrbitalIsovalue();
         }
+
+        ImGui::SetItemTooltip("Set the cylinder radius of drawn bonds.");
 
         if (state.bonds.gradient) ImGui::BeginDisabled();
 
@@ -1679,7 +1697,24 @@ void ViewerGui::renderHelpOverlay() {
     if (ImGui::Begin("Keyboard & Mouse Shortcuts", &show_help, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
         struct MouseRow { const char* group; const char* input; const char* description; };
 
+        struct QuickRow { const char* input; const char* description; };
+
         static constexpr const char* kGroups[] = { "Camera", "Editing", "Display", "Trajectory", "Calculation", "Files & Window" };
+
+        const QuickRow quick_rows[] = {
+            { "Left Drag",                       "Orbit Camera"                   },
+            { "Shift+Left / Right Drag",         "Pan Camera"                     },
+            { "Wheel",                           "Zoom toward the Cursor"         },
+            { "Double-Click",                    "Focus Atom or Fit View"         },
+            { shortcutLabel(Action::FitCamera),  "Fit Molecule in View"           },
+            { shortcutLabel(Action::OpenFile),   "Open File"                      },
+            { shortcutLabel(Action::Controls),   "Controls Panel"                 },
+            { shortcutLabel(Action::ToggleEdit), "Toggle Edit Mode"               },
+            { shortcutLabel(Action::Undo),       "Undo Geometry Edit"             },
+            { shortcutLabel(Action::PlayPause),  "Play / Pause Trajectory"        },
+            { shortcutLabel(Action::Calculation),"Calculation Setup"              },
+            { shortcutLabel(Action::Escape),     "Cancel, Deselect, or Exit Edit" },
+        };
 
         static constexpr MouseRow kMouseRows[] = {
             { "Camera",  "Left Drag",                "Orbit Camera (Around the Focused Atoms, if Any)"            },
@@ -1700,12 +1735,30 @@ void ViewerGui::renderHelpOverlay() {
             { "Editing", "Letter / Shift+Letter",    "Set Element, e.g. N, or Shift+C then L for Cl"              },
         };
 
+        static ImGuiTextFilter filter;
+
         ImGui::TextDisabled("In the edit mode, the element letters 'B C F H I K N O P S U V W Y' set the element instead.");
+
+        filter.Draw("##ShortcutFilter", px(260.0f));
+
+        ImGui::SameLine();
+
+        if (filter.IsActive()) {
+            if (ImGui::SmallButton("Clear")) filter.Clear();
+        }
+
+        else {
+            ImGui::TextDisabled("Filter Shortcuts");
+        }
 
         if (ImGui::BeginTable("ShortcutsTable", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg)) {
             ImGui::TableSetupColumn("Input",  ImGuiTableColumnFlags_WidthFixed, px(220.0f));
 
             ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
+
+            auto matches = [&](const char* input, const char* description) {
+                return !filter.IsActive() || filter.PassFilter(input) || filter.PassFilter(description);
+            };
 
             auto row = [](const char* input, const char* description) {
                 ImGui::TableNextRow();
@@ -1715,15 +1768,35 @@ void ViewerGui::renderHelpOverlay() {
                 ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(description);
             };
 
+            if (!filter.IsActive()) {
+                ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::SeparatorText("Quick Start");
+
+                for (const QuickRow& quick : quick_rows) row(quick.input, quick.description);
+            }
+
             for (const char* group : kGroups) {
-                ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::SeparatorText(group);
+                bool header_drawn = false;
+
+                auto ensureHeader = [&]() {
+                    if (header_drawn) return;
+
+                    ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::SeparatorText(group);
+
+                    header_drawn = true;
+                };
 
                 for (const MouseRow& mouse : kMouseRows) {
-                    if (std::strcmp(mouse.group, group) == 0) row(mouse.input, mouse.description);
+                    if (std::strcmp(mouse.group, group) == 0 && matches(mouse.input, mouse.description)) {
+                        ensureHeader(); row(mouse.input, mouse.description);
+                    }
                 }
 
                 for (const ShortcutSpec& spec : shortcuts()) {
-                    if (std::strcmp(spec.group, group) == 0) row(shortcutLabel(spec.action), spec.description);
+                    const char* label = shortcutLabel(spec.action);
+
+                    if (std::strcmp(spec.group, group) == 0 && matches(label, spec.description)) {
+                        ensureHeader(); row(label, spec.description);
+                    }
                 }
             }
 
@@ -1743,21 +1816,9 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
 
         shortcutHint(Action::Controls);
 
-        ImGui::SameLine();
-
-        if (ImGui::SmallButton("Calculate")) calc.show_settings = !calc.show_settings;
-
-        shortcutHint(Action::Calculation);
-
         if (calc.isRunning()) {
             ImGui::SameLine(); calc.renderRunningChip();
         }
-
-        ImGui::SameLine();
-
-        if (ImGui::SmallButton("FPS")) show_fps = !show_fps;
-
-        shortcutHint(Action::Fps);
 
         ImGui::SameLine();
 
@@ -1767,29 +1828,46 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("Screenshot")) state.triggerQuickScreenshot();
-
-        shortcutHint(Action::QuickScreenshot);
-
-        ImGui::SameLine();
-
         if (ImGui::SmallButton("x")) show_hud = false;
 
         ImGui::SetItemTooltip("Hide this bar with '%s'.", shortcutLabel(Action::Hud));
 
         ImGui::SameLine();
 
-        if (state.add_mode) {
-            ImGui::TextColored(editAccent(), "| Edit (%s)", state.isPlacing() ? state.toolName().c_str() : "-");
+        const std::string mode_label = state.add_mode ? ("Edit (" + (state.isPlacing() ? state.toolName() : std::string("-")) + ")") : "Select";
+
+        ImGui::PushStyleColor(ImGuiCol_Text, state.add_mode ? editAccent() : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+
+        if (ImGui::SmallButton(mode_label.c_str())) {
+            state.add_mode = !state.add_mode;
+
+            if (!state.add_mode) state.element_prefix = 0;
         }
 
-        else {
-            ImGui::TextDisabled("| Select");
-        }
+        ImGui::PopStyleColor();
+
+        ImGui::SetItemTooltip("Toggle the edit mode with '%s'.", shortcutLabel(Action::ToggleEdit));
 
         if (!state.selected_atoms.empty()) {
             ImGui::SameLine(); ImGui::TextDisabled("| %zu Selected", state.selected_atoms.size());
         }
+    }
+
+    ImGui::End();
+}
+
+/// Renders a subtle bottom-center navigation hint when a static molecule is viewed without the controls panel.
+void ViewerGui::renderNavigationHint(const ViewerState& state) {
+    const Geometry* geom = state.trajectory.currentGeometry();
+
+    if (!show_hud || show_controls || state.add_mode || state.trajectory.frameCount() > 1) return;
+
+    if (!geom || geom->getAtoms().empty()) return;
+
+    if (beginOverlay("##NavHint", ImVec2(0.5f, 1.0f), ImGuiWindowFlags_NoInputs)) {
+        auto sl1 = shortcutLabel(Action::ToggleEdit), sl2 = shortcutLabel(Action::Help);
+
+        ImGui::TextDisabled("Left Drag: Orbit | Right Drag: Pan | Wheel: Zoom | %s: Edit | %s: Help", sl1, sl2);
     }
 
     ImGui::End();
