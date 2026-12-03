@@ -13,7 +13,7 @@ use Getopt::Long   qw(GetOptions);
 # DEFINE TEMPLATES FOR EACH METHOD
 my %TEMPLATES = (
     rhf => {
-        orca => "! NoRI RHF {{BASIS}} TightSCF NoAutoStart\n* xyzfile 0 1 {{XYZ}}\n",
+        orca => "! NoRI NoAutoStart NoCheapInts RHF {{BASIS}} TightSCF\n* xyzfile 0 1 {{XYZ}}\n",
         zinq => <<'EOF',
 {
     "zinq": [
@@ -29,7 +29,7 @@ my %TEMPLATES = (
 EOF
     },
     mp2 => {
-        orca => "! NoRI MP2 {{BASIS}} TightSCF NoFrozenCore NoAutoStart\n* xyzfile 0 1 {{XYZ}}\n",
+        orca => "! NoRI NoAutoStart NoCheapInts NoFrozenCore MP2 {{BASIS}} TightSCF\n* xyzfile 0 1 {{XYZ}}\n",
         zinq => <<'EOF',
 {
     "zinq": [
@@ -47,7 +47,7 @@ EOF
 EOF
     },
     mp3 => {
-        orca => "! NoRI MP3 {{BASIS}} TightSCF NoFrozenCore NoAutoStart\n* xyzfile 0 1 {{XYZ}}\n",
+        orca => "! NoRI NoAutoStart NoCheapInts NoFrozenCore MP3 {{BASIS}} TightSCF\n* xyzfile 0 1 {{XYZ}}\n",
         zinq => <<'EOF',
 {
     "zinq": [
@@ -65,7 +65,7 @@ EOF
 EOF
     },
     cisd => {
-        orca => "! NoRI CISD {{BASIS}} TightSCF NoFrozenCore NoAutoStart\n* xyzfile 0 1 {{XYZ}}\n",
+        orca => "! NoRI NoAutoStart NoCheapInts NoFrozenCore CISD {{BASIS}} TightSCF\n* xyzfile 0 1 {{XYZ}}\n",
         zinq => <<'EOF',
 {
     "zinq": [
@@ -88,7 +88,7 @@ EOF
 EOF
     },
     casscf => {
-        orca => "! NoRI CASSCF {{BASIS}} TightSCF NoAutoStart\n%casscf\n  nel 2\n  norb 2\nend\n* xyzfile 0 1 {{XYZ}}\n",
+        orca => "! NoRI NoAutoStart NoCheapInts CASSCF {{BASIS}} TightSCF\n%casscf\n  nel 2\n  norb 2\nend\n* xyzfile 0 1 {{XYZ}}\n",
         zinq => <<'EOF',
 {
     "zinq": [
@@ -108,7 +108,7 @@ EOF
 EOF
     },
     dft_b3lyp => {
-        orca => "! NoRI B3LYP/G {{BASIS}} TightSCF NoAutoStart\n* xyzfile 0 1 {{XYZ}}\n",
+        orca => "! NoRI NoAutoStart NoCheapInts B3LYP/G {{BASIS}} TightSCF\n* xyzfile 0 1 {{XYZ}}\n",
         zinq => <<'EOF',
 {
     "zinq": [
@@ -126,7 +126,7 @@ EOF
 EOF
     },
     dft_pbe => {
-        orca => "! NoRI PBE {{BASIS}} TightSCF NoAutoStart\n* xyzfile 0 1 {{XYZ}}\n",
+        orca => "! NoRI NoAutoStart NoCheapInts PBE {{BASIS}} TightSCF\n* xyzfile 0 1 {{XYZ}}\n",
         zinq => <<'EOF',
 {
     "zinq": [
@@ -149,8 +149,11 @@ EOF
 # DEFINE METHOD ORDER
 my @methods = qw(rhf mp2 mp3 cisd casscf dft_b3lyp dft_pbe);
 
-# DEFINE CLI OPTIONS
-my $keep = 0; GetOptions("keep" => \$keep);
+# CONTROL WHETHER TO RETAIN INPUT AND OUTPUT FILES
+my $keep = 0;
+
+# READ CLI OPTIONS
+GetOptions("keep" => \$keep) or die "INVALID COMMAND LINE OPTIONS\n";
 
 # DEFINE REPOSITORY ROOT
 my $root = abs_path(dirname(abs_path($0)) . "/..");
@@ -187,8 +190,10 @@ for my $t (@targets) {
     # CHECK IF XYZ FILE EXISTS
     die "XYZ FILE FOR '$system' NOT FOUND IN '$root/example/molecule'\n" unless $xyz;
 
-    # PREPARE TEMPLATES
+    # LOAD THE ZINQ INPUT TEMPLATE
     my $zinq_cfg = $TEMPLATES{$method}{zinq};
+
+    # LOAD THE ORCA INPUT TEMPLATE
     my $orca_cfg = $TEMPLATES{$method}{orca};
 
     # XYZ SUBSTITUTION
