@@ -36,7 +36,7 @@ int electronDomains(const std::string& symbol, int nneighbors, int order_sum) {
     return std::clamp(domains, nneighbors + 1, std::max(4, nneighbors + 1));
 }
 
-/// Picks the unit direction of a new bond from unit vectors to the bonded neighbors, the domain count, a hint, and a plane reference.
+/// Picks a new bond direction from the neighbors and domains, anti to the plane reference on sp3 atoms so that new bonds stay staggered.
 vec3 bondDirection(const std::vector<vec3>& bonded, int domains, const vec3& hint, const vec3& plane_ref) {
     if (bonded.empty()) return hint;
 
@@ -45,7 +45,9 @@ vec3 bondDirection(const std::vector<vec3>& bonded, int domains, const vec3& hin
 
         const bool planar = domains == 3 && length(plane_ref) > 1e-4f;
 
-        vec3 p = perpendicular(planar ? plane_ref : hint, u);
+        const bool staggered = domains == 4 && length(plane_ref - u * dot(plane_ref, u)) > 1e-3f;
+
+        vec3 p = staggered ? -perpendicular(plane_ref, u) : perpendicular(planar ? plane_ref : hint, u);
 
         if (planar && dot(p, hint) < 0.0f) p = -p;
 

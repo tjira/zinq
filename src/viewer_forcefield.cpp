@@ -43,7 +43,9 @@ struct History {
 
 static constexpr float kG = 332.06f, kLambda = 0.1332f, kDeg2Rad = kPi / 180.0f, kVdwCutoff = 4.0f;
 
-static constexpr float kGradientTolerance = 0.01f, kMaxDisplacement = 0.3f; static constexpr double kEnergyTolerance = 1e-7;
+static constexpr float kGradientTolerance = 0.01f, kMaxDisplacement = 0.3f, kSaddleKick = 0.02f;
+
+static constexpr double kEnergyTolerance = 1e-7;
 
 static constexpr int kMaxSteps = 2000, kMemory = 8;
 
@@ -320,6 +322,34 @@ static double evaluate(const ForceField& ff, const std::vector<vec3>& x, std::ve
     return energy + addVdwEnergy(ff, x, g);
 }
 
+/// Moves the center of every straight bend whose energy drops on bending off the axis, since bend gradients vanish at 180 degrees.
+static void kickStraightBends(const ForceField& ff, std::vector<vec3>& x) {
+    for (const BendTerm& t : ff.bends) {
+        const vec3 u = x[t.a] - x[t.center], v = x[t.b] - x[t.center]; const float lu = length(u), lv = length(v), *p = t.poly;
+
+        if (lu < 1e-6f || lv < 1e-6f || dot(u, v) > -0.9999f * lu * lv || p[1] - 2.0f * p[2] + 3.0f * p[3] - 4.0f * p[4] >= 0.0f) continue;
+
+        const vec3 axis = std::fabs(u.x) < 0.9f * lu ? vec3(1.0f, 0.0f, 0.0f) : vec3(0.0f, 1.0f, 0.0f);
+
+        x[t.center] += normalize(cross(u, axis)) * kSaddleKick;
+    }
+}
+
+/// Rotates the end atom of every torsion resting on its barrier top about the central bond, since the torsion gradient vanishes there.
+static void kickEclipsedTorsions(const ForceField& ff, std::vector<vec3>& x) {
+    for (const TorsionTerm& t : ff.torsions) {
+        const vec3 f = x[t.i] - x[t.j], b2 = x[t.j] - x[t.k], h = x[t.l] - x[t.k], a = cross(f, b2), b = cross(h, b2);
+
+        const float aa = dot(a, a), bb = dot(b, b), lg = length(b2);
+
+        if (aa < 1e-8f || bb < 1e-8f || lg < 1e-6f) continue;
+
+        const float phi = std::atan2(dot(cross(b, a), b2) / lg, dot(a, b));
+
+        if (t.sign * std::cos(static_cast<float>(t.n) * phi) > 0.9999f) x[t.l] += b * (kSaddleKick / std::sqrt(bb));
+    }
+}
+
 /// Returns the dot product of two Cartesian configuration vectors.
 static float dotAll(const std::vector<vec3>& a, const std::vector<vec3>& b) {
     float sum = 0.0f;
@@ -376,6 +406,8 @@ int relaxGeometry(std::vector<Geometry::Atom>& atoms, const Geometry::Valence& v
     std::vector<vec3> x(n), g(n), trial(n), trial_g(n);
 
     for (size_t i = 0; i < n; ++i) x[i] = atoms[i].position;
+
+    kickStraightBends(ff, x); kickEclipsedTorsions(ff, x);
 
     double energy = evaluate(ff, x, g); int it = 0;
 

@@ -70,32 +70,30 @@ static std::vector<int> smallestRing(const Topology& topo, int skip, int from, i
     return {};
 }
 
-/// Counts the pi electrons an atom gives a ring, one from a double bond to a ring atom, two from a lone pair, or -1 breaking conjugation.
-static int piElectrons(const Geometry::Valence& valence, const Topology& topo, const std::vector<char>& ring_atom, int a) {
-    for (const Edge& e : topo.edges[a]) if (valence.links[e.link].order == 2 && ring_atom[e.atom]) return 1;
+/// Counts the pi electrons an atom gives a ring, one from a double bond inside the ring, two from a lone pair, or -1 breaking conjugation.
+static int piElectrons(const Geometry::Valence& valence, const Topology& topo, const std::vector<int>& ring, int a) {
+    const auto inside = [&](int b) { return std::find(ring.begin(), ring.end(), b) != ring.end(); };
+
+    for (const Edge& e : topo.edges[a]) if (valence.links[e.link].order == 2 && inside(e.atom)) return 1;
 
     return topo.donor[a] ? 2 : -1;
 }
 
 /// Marks the atoms of five- and six-membered rings holding six conjugated pi electrons and sets the bond orders inside them to 1.5.
 static std::vector<char> perceiveAromatic(const Geometry::Valence& valence, const Topology& topo, std::vector<float>& orders) {
-    std::vector<std::vector<int>> rings; std::vector<char> ring_atom(topo.edges.size(), 0), aromatic(topo.edges.size(), 0);
+    std::vector<std::vector<int>> rings; std::vector<char> aromatic(topo.edges.size(), 0);
 
     for (int l = 0; l < static_cast<int>(valence.links.size()); ++l) {
         std::vector<int> ring = smallestRing(topo, l, valence.links[l].i, valence.links[l].j);
 
-        if (ring.size() < 5) continue;
-
-        for (int a : ring) ring_atom[a] = 1;
-
-        rings.push_back(std::move(ring));
+        if (ring.size() >= 5) rings.push_back(std::move(ring));
     }
 
     for (const std::vector<int>& ring : rings) {
         int electrons = 0;
 
         for (int a : ring) {
-            const int pi = piElectrons(valence, topo, ring_atom, a); electrons = pi < 0 || electrons < 0 ? -1 : electrons + pi;
+            const int pi = piElectrons(valence, topo, ring, a); electrons = pi < 0 || electrons < 0 ? -1 : electrons + pi;
         }
 
         if (electrons != 6) continue;

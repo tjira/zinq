@@ -18,11 +18,11 @@ $$
 N=n+\max(0,v-s)+\max\left(0,l-\left\lceil\frac{\max(0,s-v)}{2}\right\rceil\right)
 $$
 
-where the second term counts open valences that will later carry hydrogens and the last term removes lone pairs consumed by hypervalent bonding, such as in sulfoxides, sulfones, or nitro groups. Steric numbers of 2, 3, and 4 give the hybridizations 1, 2, and 3. Sulfur and phosphorus types also follow the bond order sum (`S_3+2`, `S_3+4`, `S_3+6`, `P_3+3`, `P_3+5`), hydrogen bridging two boron atoms becomes `H_b`, and elements without hybridization rules take their tetrahedral or square planar type up to four neighbors and their octahedral type above.
+where the second term counts open valences that will later carry hydrogens and the last term removes lone pairs consumed by hypervalent bonding, such as in sulfoxides, sulfones, or nitro groups. Steric numbers of 2, 3, and 4 give the hybridizations 1, 2, and 3. Sulfur and phosphorus types also follow the bond order sum (`S_3+2`, `S_3+4`, `S_3+6`, `P_3+3`, `P_3+5`), hydrogen bridging two boron atoms becomes `H_b`, and elements without hybridization rules take their first non-octahedral type of the parameter table up to four neighbors and their octahedral type above.
 
 ### 3. Aromaticity and Resonance
 
-Five- and six-membered rings are found as the smallest ring closed by every bond. A ring is aromatic when it holds six pi electrons, where each atom with a double bond to another ring atom donates one electron and each singly bonded atom with a lone pair, such as the nitrogen of pyrrole or the oxygen of furan, donates two. Atoms of aromatic rings receive the resonant type R and the bonds between them the order 1.5. A nitrogen with a lone pair bonded to a trigonal atom, as in amides or anilines, is also resonant, and the bond between a resonant nitrogen and a carbonyl carbon gets the amide order 1.41.
+Five- and six-membered rings are found as the smallest ring closed by every bond. A ring is aromatic when it holds six pi electrons, where each atom with a double bond to another atom of the same ring donates one electron and each singly bonded atom with a lone pair, such as the nitrogen of pyrrole or the oxygen of furan, donates two. Atoms of aromatic rings receive the resonant type R and the bonds between them the order 1.5. A nitrogen with a lone pair bonded to a trigonal atom, as in amides or anilines, is also resonant, and the bond between a resonant nitrogen and a carbonyl carbon gets the amide order 1.41.
 
 ---
 
@@ -66,13 +66,13 @@ $$
 E_\theta=K_{ijk}\left(C_0+C_1\cos\theta+C_2\cos2\theta\right)
 $$
 
-with $C_2=1/(4\sin^2\theta_0)$, $C_1=-4C_2\cos\theta_0$, and $C_0=C_2(2\cos^2\theta_0+1)$, which has its minimum at $\theta_0$. Centers with $\theta_0=180°$ use $E_\theta=K_{ijk}(1+\cos\theta)$, while trigonal planar centers with $\theta_0=120°$ and square planar or octahedral centers with $\theta_0=90°$ use
+with $C_2=1/(4\sin^2\theta_0)$, $C_1=-4C_2\cos\theta_0$, and $C_0=C_2(2\cos^2\theta_0+1)$, which has its minimum at $\theta_0$. Centers with $\theta_0=180°$ use $E_\theta=K_{ijk}(1+\cos\theta)$, while trigonal planar centers with $\theta_0=120°$ and square planar or octahedral centers with $\theta_0=90°$ and at least four neighbors use
 
 $$
 E_\theta=\frac{K_{ijk}}{n^2}\left[1-\cos(n\theta)\right]
 $$
 
-with $n=3$ and $n=4$. Since all forms are polynomials in $\cos\theta$, the implementation stores each bend as a quartic polynomial in $\cos\theta$.
+with $n=3$ and $n=4$. Since all forms are polynomials in $\cos\theta$, the implementation stores each bend as a quartic polynomial in $\cos\theta$. The gradient of every bend vanishes at $\theta=180°$, so the center of a straight angle whose energy drops on bending is displaced by 0.02 Å perpendicular to the bonds before the minimization starts.
 
 ### 6. Torsions
 
@@ -88,7 +88,7 @@ $$
 V=5\sqrt{U_jU_k}(1+4.18\ln n_{jk})
 $$
 
-with $n=2$ and $\phi_0=180°$. A bond between an sp2 and an sp3 atom uses $V=1$ kcal/mol, $n=6$, and $\phi_0=0°$, except for a single bond to an sp3 group 16 atom, which uses the sp2 barrier with $n=2$ and $\phi_0=90°$, and a single bond with an sp2 end atom, as in propene, which uses $V=2$ kcal/mol, $n=3$, and $\phi_0=180°$.
+with $n=2$ and $\phi_0=180°$. A bond between an sp2 and an sp3 atom uses $V=1$ kcal/mol, $n=6$, and $\phi_0=0°$, except for a single bond between an sp3 group 16 atom and an sp2 atom outside group 16, which uses the sp2 barrier with $n=2$ and $\phi_0=90°$, and a single bond with an sp2 end atom, as in propene, which uses $V=2$ kcal/mol, $n=3$, and $\phi_0=180°$. The gradient of a torsion vanishes on its barrier top, where $E_\phi=V$, as in an eclipsed ethane, so the end atom $l$ of every such torsion is rotated by 0.02 Å about the bond $j$–$k$ before the minimization starts.
 
 ### 7. Inversions
 

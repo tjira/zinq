@@ -25,5 +25,5 @@ float idealBondAngle(int domains);
 /// Counts the VSEPR electron domains of an atom gaining one bond, from its neighbor count, bonded order sum, and lone pairs.
 int electronDomains(const std::string& symbol, int nneighbors, int order_sum);
 
-/// Picks the unit direction of a new bond from unit vectors to the bonded neighbors, the domain count, a hint, and a plane reference.
+/// Picks a new bond direction from the neighbors and domains, anti to the plane reference on sp3 atoms so that new bonds stay staggered.
 vec3 bondDirection(const std::vector<vec3>& bonded, int domains, const vec3& hint, const vec3& plane_ref);
