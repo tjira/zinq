@@ -106,3 +106,4 @@
 - [x] Support analytic RI gradients of MP2, CI, and CASSCF when the Hartree–Fock reference uses a different auxiliary basis (JK fitting for the reference response terms, RI-C fitting for the correlation terms), which is now rejected.
 - [x] Let the automatic auxiliary basis of the molecular viewer use def2-universal-jkfit for the Hartree–Fock reference and the matching -rifit set for MP2.
 - [ ] Animate the orbital relaxation during the SCF and CASSCF iterations in the molecular viewer by streaming the orbitals of each iteration to the isosurface renderer.
+- [ ] Improve BFGS geometry optimization convergence (optimize in redundant internal coordinates or use a scaled/model initial Hessian, add trust-radius step clamping and a proper line search instead of resetting H to identity, falling back to steepest descent with a 0.1 step floor, and skipping updates on noisy/low-curvature steps).

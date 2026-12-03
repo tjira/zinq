@@ -243,7 +243,7 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
         try replaceGuess(T, &guess_density, getDensity(T, res), gpa);
         try replaceGuess(T, &guess_orbitals, getOrbitals(T, res), gpa);
 
-        if (rms_grad < algo.threshold) break;
+        if (rms_grad < algo.threshold and grad.maxAbs() < algo.threshold) break;
 
         stepper.step(sys.coors, grad.data);
 
