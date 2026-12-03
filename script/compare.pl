@@ -1,4 +1,5 @@
 #!/usr/bin/env perl
+# COMPARE TOTAL ELECTRONIC ENERGIES FROM ZINQ AND ORCA FOR THE SAME MOLECULAR INPUTS
 
 # ENABLE SAFE MODE
 use strict; use warnings;
@@ -166,6 +167,9 @@ my $workdir = tempdir(CLEANUP => !$keep);
 # INITIALIZE TABLE
 my @table;
 
+# INITIALIZE COMPARISON STATUS
+my $failed = 0;
+
 # EXECUTE BENCHMARKS
 for my $t (@targets) {
     # PARSE TARGET STRING
@@ -210,28 +214,47 @@ for my $t (@targets) {
     # PRINT PROGRESS
     print "Method: $method, System: $system, Basis: $basis\n";
 
-    # RUN ZINQ
-    system("$zinq \"$zinq_in\" > \"$zinq_out\" 2>&1");
+    # RUN ZINQ AND CHECK ITS EXIT STATUS
+    my $zinq_ok = system("$zinq \"$zinq_in\" > \"$zinq_out\" 2>&1") == 0;
 
-    # RUN ORCA IN WORKDIR TO CONTAIN INTERMEDIATE FILES
-    system("cd \"$workdir\" && $orca \"$orca_in\" > \"$orca_out\" 2>&1");
+    # RUN ORCA IN THE WORK DIRECTORY AND CHECK ITS EXIT STATUS
+    my $orca_ok = system("cd \"$workdir\" && $orca \"$orca_in\" > \"$orca_out\" 2>&1") == 0;
 
-    # PARSE OUTPUTS
-    my ($ez, $tz) = parse_zinq_output($zinq_out);
-    my ($eo, $to) = parse_orca_output($orca_out);
+    # PARSE ENERGY AND TIME IF ZINQ SUCCEEDED
+    my ($ez, $tz) = $zinq_ok ? parse_zinq_output($zinq_out, $method) : (undef, "FAILED");
 
-    # COMPUTE ENERGY DIFFERENCE
+    # PARSE ENERGY AND TIME IF ORCA SUCCEEDED
+    my ($eo, $to) = $orca_ok ? parse_orca_output($orca_out) : (undef, "FAILED");
+
+    # MARK THE COMPARISON AS FAILED IF EITHER ENERGY IS MISSING
+    $failed = 1 unless defined $ez && defined $eo;
+
+    # SET THE DISPLAY VALUE FOR A MISSING ZINQ TIME
+    $tz //= "N/A";
+
+    # SET THE DISPLAY VALUE FOR A MISSING ORCA TIME
+    $to //= "N/A";
+
+    # FORMAT ZINQ ENERGY
+    my $zinq_energy = defined $ez ? sprintf("%.8f", $ez) : "N/A";
+
+    # FORMAT ORCA ENERGY
+    my $orca_energy = defined $eo ? sprintf("%.8f", $eo) : "N/A";
+
+    # COMPUTE ENERGY DIFFERENCE IF BOTH ENERGIES ARE AVAILABLE
     my $de = (defined $ez && defined $eo) ? sprintf("%.8f", $ez - $eo) : "N/A";
 
-    # PRINT LIVE RESULT ENERGIES
-    printf "  ZINQ: %14.8f Eh (%s)\n", $ez // 0, $tz // "N/A";
-    printf "  ORCA: %14.8f Eh (%s)\n", $eo // 0, $to // "N/A";
+    # PRINT LIVE ZINQ ENERGY AND TIME
+    printf "  ZINQ: %14s (%s)\n", defined $ez ? "$zinq_energy Eh" : $zinq_energy, $tz;
+
+    # PRINT LIVE ORCA ENERGY AND TIME
+    printf "  ORCA: %14s (%s)\n", defined $eo ? "$orca_energy Eh" : $orca_energy, $to;
 
     # PRINT LIVE RESULT DIFFERENCE
-    printf "  DE:   %14s Eh\n\n",    $de;
+    printf "  DE:   %14s\n\n", $de eq "N/A" ? $de : "$de Eh";
 
     # GENERATE FORMATTED TABLE ROW
-    my $row = sprintf("%-12s %-8s %-10s %16.8f %-12s %16.8f %-10s %16s", $method, $system, $basis, $ez // 0, "($tz)", $eo // 0, "($to)", $de);
+    my $row = sprintf("%-12s %-8s %-10s %16s %-12s %16s %-10s %16s", $method, $system, $basis, $zinq_energy, "($tz)", $orca_energy, "($to)", $de);
 
     # STORE ROW IN TABLE
     push @table, $row;
@@ -246,8 +269,15 @@ print "-------------------------------------------------------------------------
 # PRINT TABLE ROWS
 print "$_\n" for @table;
 
+# PRINT THE DIRECTORY FOR RETAINED LOGS
+print "LOGS SAVED IN '$workdir' FOR INSPECTION\n" if $keep;
+
+# RETURN THE COMPARISON STATUS
+exit $failed;
+
 # HELPER FUNCTIONS =====================================================================================================
 
+# LOCATE THE MOLECULAR GEOMETRY USED BY BOTH ENERGY CALCULATIONS
 sub find_xyz {
     # EXTRACT ARGUMENTS
     my ($root, $system) = @_;
@@ -259,6 +289,7 @@ sub find_xyz {
     return $file;
 }
 
+# WRITE THE MOLECULAR CALCULATION INPUT FOR EITHER PROGRAM
 sub write_file {
     # EXTRACT ARGUMENTS
     my ($path, $content) = @_;
@@ -273,29 +304,37 @@ sub write_file {
     close $fh;
 }
 
+# READ THE REQUESTED ELECTRONIC ENERGY AND ELAPSED TIME FROM ZINQ OUTPUT
 sub parse_zinq_output {
     # EXTRACT ARGUMENTS
-    my ($path) = @_;
+    my ($path, $method) = @_;
 
     # READ FILE CONTENT
-    open my $fh, '<', $path or return (undef, undef); my $out = do { local $/; <$fh> }; close $fh;
+    open my $fh, '<', $path or return (undef, undef); my $out = do { local $/; <$fh> } // ""; close $fh;
 
-    # EXTRACT LAST REPORTED ENERGY
-    my ($ez) = $out =~ /.*(?:FINAL|MP0).*?\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s+Eh/s;
+    # EXTRACT THE REQUESTED PERTURBATION ORDER FOR AN MP METHOD
+    my ($order) = $method =~ /^mp(\d+)$/;
+
+    # SELECT THE ENERGY LABEL FOR THE REQUESTED METHOD
+    my $label = defined $order ? sprintf("MP%02d TOTAL ENERGY", $order) : qr/[^\r\n]*\bFINAL\b[^\r\n]*\bENERGY[^\r\n:]*/;
+
+    # EXTRACT ENERGIES WITH THE SELECTED LABEL
+    my @energies = $out =~ /^${label}:\h*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\h+Eh\b/gm;
 
     # EXTRACT EXECUTION TIME
     my ($tz) = $out =~ /TOTAL EXECUTION TIME:\s*(\S+)/;
 
-    # RETURN PARSED VALUES
-    return ($ez, $tz);
+    # RETURN THE LAST MATCHING ENERGY AND EXECUTION TIME
+    return ($energies[-1], $tz);
 }
 
+# READ THE FINAL SINGLE-POINT ELECTRONIC ENERGY AND ELAPSED TIME FROM ORCA OUTPUT
 sub parse_orca_output {
     # EXTRACT ARGUMENTS
     my ($path) = @_;
 
     # READ FILE CONTENT
-    open my $fh, '<', $path or return (undef, undef); my $out = do { local $/; <$fh> }; close $fh;
+    open my $fh, '<', $path or return (undef, undef); my $out = do { local $/; <$fh> } // ""; close $fh;
 
     # EXTRACT LAST SINGLE POINT ENERGY
     my ($eo) = $out =~ /.*FINAL SINGLE POINT ENERGY\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/s;
