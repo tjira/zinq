@@ -54,6 +54,11 @@ pub const CasSpace = struct {
     pub fn nvir(self: @This()) usize {
         return self.nmo - self.ncore - self.nact;
     }
+
+    /// Counts independent rotations between the core, active, and virtual subspaces.
+    pub fn nrot(self: @This()) usize {
+        return self.nocc() * self.nvir() + self.ncore * self.nact;
+    }
 };
 
 /// Orbital index pair representing a non-redundant rotation parameter between subspaces.
@@ -371,9 +376,7 @@ pub fn buildGeneralizedFockDerivRi(comptime T: type, dF: *Matrix(T), dh: Matrix(
 
 /// Enumerates non-redundant orbital pairs across core-virtual, active-virtual, and core-active subspaces.
 pub fn buildNonRedundantPairs(space: CasSpace, gpa: Allocator) ![]OrbitalPair {
-    const total = space.ncore * space.nvir() + space.nact * space.nvir() + space.ncore * space.nact;
-
-    var pairs, var idx: usize = .{ try gpa.alloc(OrbitalPair, total), 0 };
+    var pairs, var idx: usize = .{ try gpa.alloc(OrbitalPair, space.nrot()), 0 };
 
     for (0..space.ncore) |j| for (space.nocc()..space.nmo) |b| {
         pairs[idx] = .{ .p = b, .q = j };
@@ -396,7 +399,7 @@ pub fn buildNonRedundantPairs(space: CasSpace, gpa: Allocator) ![]OrbitalPair {
     return pairs;
 }
 
-/// Evaluates the analytic orbital Hessian of the state-averaged energy with respect to orbital rotations.
+/// Differentiates the orbital gradient at fixed active densities with respect to the rotation that mixes phi_q into phi_p.
 pub fn buildOrbitalHessian(comptime T: type, A: *Matrix(T), h_mo: Matrix(T), two_e: anytype, rdm: anytype, pairs: []const OrbitalPair, space: CasSpace, gpa: Allocator) !void {
     const nmo = space.nmo;
 
@@ -449,6 +452,69 @@ pub fn buildOrbitalHessian(comptime T: type, A: *Matrix(T), h_mo: Matrix(T), two
     }
 
     A.symmetrize();
+}
+
+/// Computes a bounded rotation from the fixed-density augmented Hessian and orbital gradient.
+pub fn buildAugmentedRotation(comptime T: type, kappa: *Matrix(T), mo: anytype, rdm: anytype, pairs: []const OrbitalPair, space: CasSpace, gpa: Allocator) !bool {
+    const nrot = pairs.len;
+
+    var A = try Matrix(T).init(nrot, nrot, gpa);
+    defer A.deinit(gpa);
+
+    switch (mo.two_e) {
+        inline else => |t| try buildOrbitalHessian(T, &A, mo.h, t, rdm, pairs, space, gpa),
+    }
+
+    var augmented = try Matrix(T).init(nrot + 1, nrot + 1, gpa);
+    defer augmented.deinit(gpa);
+
+    for (pairs, 0..) |pair, i| {
+        for (0..nrot) |j| augmented.set(i, j, -A.at(i, j));
+
+        const g = mo.gradient.at(pair.p, pair.q);
+
+        augmented.set(i, nrot, g);
+        augmented.set(nrot, i, g);
+    }
+
+    augmented.set(nrot, nrot, 0);
+
+    var values = try Vector(T).init(nrot + 1, gpa);
+    defer values.deinit(gpa);
+
+    var vectors = try Matrix(T).init(nrot + 1, nrot + 1, gpa);
+    defer vectors.deinit(gpa);
+
+    syevd(T, &values, &vectors, augmented) catch return false;
+
+    for (0..nrot + 1) |root| {
+        const reference = vectors.at(nrot, root);
+
+        if (!std.math.isFinite(reference) or @abs(reference) < 0.1) continue;
+
+        var norm_squared: T = 0;
+
+        for (0..nrot) |i| {
+            const component = vectors.at(i, root);
+
+            norm_squared += component * component;
+        }
+
+        if (!std.math.isFinite(norm_squared) or norm_squared == 0) return false;
+
+        const scale = @min(1, 0.3 * @abs(reference) / @sqrt(norm_squared)) / reference;
+
+        for (pairs, 0..) |pair, i| {
+            const step = scale * vectors.at(i, root);
+
+            kappa.set(pair.p, pair.q, step);
+            kappa.set(pair.q, pair.p, -step);
+        }
+
+        return true;
+    }
+
+    return false;
 }
 
 /// Evaluates the anti-symmetric orbital rotation generator matrix kappa using a diagonal Hessian approximation.

@@ -114,7 +114,15 @@ At stationary points of the energy hypersurface, the generalized Brillouin theor
 
 The CASSCF optimization proceeds via a two-step macro-iteration cycle that alternates between configuration interaction and orbital optimization until self-consistency is reached. In the CI step, the molecular orbitals are held fixed, and the active-space configuration interaction Hamiltonian is diagonalized to determine state energies $E_k$, expansion eigenvectors $\mathbf{c}_k$, and active reduced density matrices $\mathbf{D}$ and $\mathbf{d}$.
 
-In the orbital step, the density matrices are held fixed, and the generalized Fock matrix $\mathbf{F}$ and orbital gradient $\mathbf{g}$ are assembled. An approximate quasi-Newton step computes the non-redundant orbital rotation parameters $\boldsymbol{\kappa}$ using a diagonal Hessian approximation with diagonal orbital energies $F_{pp}$ as
+In the orbital step, the density matrices are held fixed, and the generalized Fock matrix $\mathbf{F}$ and orbital gradient $\mathbf{g}$ are assembled. For up to 256 non-redundant rotations, zinq computes the fixed-density orbital Hessian $\mathbf{H}_{\mathrm{orb}}$ in the Cayley rotation convention and solves the symmetric augmented eigenproblem
+
+$$
+\begin{pmatrix}\mathbf{H}_{\mathrm{orb}}&\mathbf{g}\\\mathbf{g}^{T}&0\end{pmatrix}\begin{pmatrix}\mathbf{x}\\\alpha\end{pmatrix}=\lambda\begin{pmatrix}\mathbf{x}\\\alpha\end{pmatrix}
+$$
+
+using the lowest eigenvector with $|\alpha|\ge0.1$. The trial rotation parameters are $\mathbf{x}/\alpha$, scaled to a Euclidean norm of at most 0.3. After rotating the orbitals, a new CAS-CI solve evaluates the relaxed state-averaged energy. If the energy rises beyond rounding error, the step is halved and retried, with at most five trial evaluations. The next macro-iteration reuses the accepted trial CAS-CI solution.
+
+For larger rotation spaces, or when the augmented step cannot be accepted, a diagonal Hessian approximation uses the diagonal orbital energies $F_{pp}$ to compute the orbital rotation parameters $\boldsymbol{\kappa}$ as
 
 $$
 \kappa_{bj}=-\frac{g_{bj}}{4(F_{bb}-F_{jj})},\quad\kappa_{bu}=-\frac{g_{bu}}{2D_{uu}(F_{bb}-F_{uu})},\quad\kappa_{uj}=-\frac{g_{uj}}{2(2-D_{uu})(F_{uu}-F_{jj})}

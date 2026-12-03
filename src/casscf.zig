@@ -23,10 +23,12 @@ const Vector = @import("tensor.zig").Vector;
 
 const ao2mo1e = @import("integral_transform.zig").ao2mo1e;
 const applyCayleyTransform = @import("casscf_orbital.zig").applyCayleyTransform;
+const buildAugmentedRotation = @import("casscf_orbital.zig").buildAugmentedRotation;
 const buildCoreFock = @import("casscf_orbital.zig").buildCoreFock;
 const buildDiagonalFock = @import("casscf_orbital.zig").buildDiagonalFock;
 const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegrals;
 const buildGeneralizedFock = @import("casscf_orbital.zig").buildGeneralizedFock;
+const buildNonRedundantPairs = @import("casscf_orbital.zig").buildNonRedundantPairs;
 const buildOrbitalRotationGenerator = @import("casscf_orbital.zig").buildOrbitalRotationGenerator;
 const buildStateAveragedActRdm = @import("reduced_density_matrix.zig").buildStateAveragedActRdm;
 const calculateCasscfGradient = @import("casscf_gradient.zig").calculateCasscfGradient;
@@ -250,7 +252,17 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, cas: CasState(T), opt: Options, log: bool, gpa: Allocator) !void {
     const dets, const weights, const space = .{ cas.dets, cas.weights, cas.space };
 
-    const nmo, var prev_energy: T, const nrep = .{ space.nmo, 0, ints.sys.nrep() };
+    const pairs = if (space.nrot() <= 256) try buildNonRedundantPairs(space, gpa) else &.{};
+    defer gpa.free(pairs);
+
+    var accepted_ci: ?struct { Vector(T), Matrix(T) } = null;
+
+    defer if (accepted_ci) |*ci| {
+        ci[0].deinit(gpa);
+        ci[1].deinit(gpa);
+    };
+
+    const nmo, var prev_energy: T = .{ space.nmo, 0 };
 
     for (0..opt.iterations) |iter| {
         var sw = Stopwatch.init(io, log);
@@ -265,18 +277,18 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
 
         const s2 = spinEigenvalue(opt.multiplicity);
 
-        var all_E, var C_ci = switch (two_e) {
-            inline else => |t| try diagonalizeCasHamiltonian(T, dets, h_mo, t, nrep, opt.spin_penalty, s2, space.nocc(), gpa),
+        var all_E, var C_ci = accepted_ci orelse switch (two_e) {
+            inline else => |t| try diagonalizeCasHamiltonian(T, dets, h_mo, t, ints.sys.nrep(), opt.spin_penalty, s2, space.nocc(), gpa),
         };
+
+        accepted_ci = null;
 
         defer {
             all_E.deinit(gpa);
             C_ci.deinit(gpa);
         }
 
-        var sa_energy: T = 0;
-
-        for (0..opt.nstate) |I| sa_energy += weights[I] * all_E.at(I);
+        const sa_energy = stateAverageEnergy(T, all_E, weights);
 
         const e_diff = if (iter == 0) 0 else @abs(sa_energy - prev_energy);
 
@@ -313,6 +325,19 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
 
         if (iter == opt.iterations - 1) continue;
 
+        var kappa = try Matrix(T).initZero(nmo, nmo, gpa);
+        defer kappa.deinit(gpa);
+
+        if (pairs.len > 0 and grad_norm > 0) {
+            const mo = .{ .h = h_mo, .two_e = two_e, .gradient = g_orb };
+
+            if (try buildAugmentedRotation(T, &kappa, mo, .{ D_act, d_act }, pairs, space, gpa)) {
+                accepted_ci = try backtrackStep(T, C, &kappa, ints, cas, opt, sa_energy, gpa);
+
+                if (accepted_ci != null) continue;
+            }
+        }
+
         var F_core = try Matrix(T).init(nmo, nmo, gpa);
         defer F_core.deinit(gpa);
 
@@ -327,13 +352,48 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
             },
         }
 
-        var kappa = try Matrix(T).initZero(nmo, nmo, gpa);
-        defer kappa.deinit(gpa);
-
         buildOrbitalRotationGenerator(T, &kappa, g_orb, F_diag, D_act, space);
 
         try applyCayleyTransform(T, C, kappa, gpa);
     } else return error.CasscfDidNotConverge;
+}
+
+/// Averages the CAS-CI energies over the states that determine the orbital gradient.
+fn stateAverageEnergy(comptime T: type, energies: Vector(T), weights: []const T) T {
+    var energy: T = 0;
+
+    for (weights, 0..) |w, i| energy += w * energies.at(i);
+
+    return energy;
+}
+
+/// Shortens an orbital rotation until the relaxed CAS-CI energy decreases within rounding error.
+fn backtrackStep(comptime T: type, C: *Matrix(T), kappa: *Matrix(T), ints: anytype, cas: CasState(T), opt: Options, energy: T, gpa: Allocator) !?struct { Vector(T), Matrix(T) } {
+    var trial = try Matrix(T).init(C.nrow(), C.ncol(), gpa);
+    defer trial.deinit(gpa);
+
+    const roundoff = 8 * std.math.floatEps(T) * @max(1, @abs(energy));
+
+    for (0..5) |_| {
+        @memcpy(trial.data, C.data);
+
+        try applyCayleyTransform(T, &trial, kappa.*, gpa);
+
+        var ci = try computeCasCiInOrbitals(T, ints, trial, cas, opt, gpa);
+
+        if (stateAverageEnergy(T, ci[0], cas.weights) <= energy + roundoff) {
+            @memcpy(C.data, trial.data);
+
+            return ci;
+        }
+
+        ci[0].deinit(gpa);
+        ci[1].deinit(gpa);
+
+        kappa.muls(0.5);
+    }
+
+    return null;
 }
 
 /// Solves CAS-CI in the core and active orbitals of C using integrals transformed only to that subspace.
