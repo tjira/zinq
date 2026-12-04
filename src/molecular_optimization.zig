@@ -21,8 +21,8 @@ pub fn BfgsOptions(comptime GradOpt: type) type {
     return struct {
         gradient: GradOpt = .{ .analytic = .{} },
         iterations: u32 = 100,
-        step: f64 = 1,
         threshold: f64 = 1e-4,
+        trust_radius: f64 = 0.3,
     };
 }
 
@@ -48,7 +48,7 @@ pub fn SteepestDescentOptions(comptime GradOpt: type) type {
 pub fn optimizeGeometry(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, sys: *MolecularSystem(T), Pg: ?Matrix(T), log: bool, gpa: Allocator) anyerror!Matrix(T) {
     return switch (opt.optimize.?) {
         .bfgs => |o| {
-            var stepper = try Bfgs(T).init(3 * sys.atoms.len, o.step, gpa);
+            var stepper = try Bfgs(T).init(3 * sys.atoms.len, o.trust_radius, gpa);
             defer stepper.deinit(gpa);
 
             return optimizeLoop(T, io, runFn, opt, o, &stepper, sys, Pg, log, gpa);
@@ -61,7 +61,7 @@ pub fn optimizeGeometry(comptime T: type, io: std.Io, runFn: anytype, opt: anyty
     };
 }
 
-/// Quasi-Newton BFGS stepper updating an inverse Hessian estimate from accepted steps and halving the step after an energy rise.
+/// Quasi-Newton BFGS stepper with a self-scaled inverse Hessian, trust-radius step clamping, and backtracking after an energy rise.
 fn Bfgs(comptime T: type) type {
     return struct {
         pub const title = "BFGS";
@@ -73,6 +73,8 @@ fn Bfgs(comptime T: type) type {
         y: Vector(T),
         u: Vector(T),
 
+        scaled: bool = false,
+
         x_old: Vector(T),
         g_old: Vector(T),
 
@@ -80,13 +82,15 @@ fn Bfgs(comptime T: type) type {
 
         alpha: T,
 
-        alpha_max: T,
+        trust_radius: T,
 
         /// Allocates the inverse Hessian, set to identity, and the coordinate and gradient history vectors.
-        fn init(n: usize, max_step: f64, gpa: Allocator) !@This() {
+        fn init(n: usize, trust_radius: f64, gpa: Allocator) !@This() {
             var self: @This() = undefined;
 
-            self.energy_old, self.alpha, self.alpha_max, self.has_history = .{ std.math.inf(T), @floatCast(max_step), @floatCast(max_step), false };
+            self.energy_old, self.alpha, self.trust_radius = .{ std.math.inf(T), 1, @floatCast(trust_radius) };
+
+            self.has_history, self.scaled = .{ false, false };
 
             self.H = try Matrix(T).init(n, n, gpa);
             errdefer self.H.deinit(gpa);
@@ -115,7 +119,7 @@ fn Bfgs(comptime T: type) type {
             inline for (.{ "x_old", "g_old", "s", "y", "u" }) |name| @field(self, name).deinit(gpa);
         }
 
-        /// Rejects a geometry whose energy rose: restores the previous point, resets H, and retries along the old gradient with half the step.
+        /// Rejects a geometry whose energy rose: keeps H and backtracks along the previous quasi-Newton direction with half the step.
         fn reject(self: *@This(), coors: []T, energy: T) bool {
             if (!(energy > self.energy_old)) {
                 self.energy_old = energy;
@@ -123,20 +127,16 @@ fn Bfgs(comptime T: type) type {
                 return false;
             }
 
-            resetIdentity(T, &self.H);
+            self.alpha *= 0.5;
 
-            self.alpha = @max(self.alpha * 0.5, 0.1);
-
-            for (coors, self.x_old.data, self.g_old.data) |*x, x0, g0| x.* = x0 - self.alpha * g0;
+            for (coors, self.x_old.data, self.u.data) |*x, x0, p| x.* = x0 + self.alpha * p;
 
             return true;
         }
 
-        /// Updates H with the curvature pair of the last step when it is well conditioned and moves along -H g.
+        /// Updates H with the curvature pair of the last step and moves along -H g, clamped to the trust radius.
         fn step(self: *@This(), coors: []T, grad: []const T) void {
             if (self.has_history) {
-                self.alpha = @min(self.alpha * 1.1, self.alpha_max);
-
                 for (self.s.data, self.y.data, coors, self.x_old.data, grad, self.g_old.data) |*sj, *yj, x, x0, g, g0| {
                     sj.*, yj.* = .{ x - x0, g - g0 };
                 }
@@ -145,16 +145,21 @@ fn Bfgs(comptime T: type) type {
             }
 
             @memcpy(self.x_old.data, coors);
+
             @memcpy(self.g_old.data, grad);
 
             self.has_history = true;
 
             gemv(T, &self.u, self.H, self.g_old, -1, 0, false);
 
+            const norm = @sqrt(dotSlice(T, self.u.data, self.u.data));
+
+            self.alpha = if (norm > self.trust_radius) self.trust_radius / norm else 1;
+
             for (coors, self.u.data) |*x, p| x.* += self.alpha * p;
         }
 
-        /// Applies the BFGS inverse Hessian update when y.s is positive and the angle between s and y is below about 87 degrees.
+        /// Applies the BFGS update when y.s is positive and the s-y angle is below about 87 degrees, scaling H0 by y.s/y.y on first use.
         fn updateInverseHessian(self: *@This()) void {
             const s, const y = .{ self.s.data, self.y.data };
 
@@ -163,6 +168,14 @@ fn Bfgs(comptime T: type) type {
             const cos_theta = if (s_sq * y_sq > 1e-24) y_dot_s / @sqrt(s_sq * y_sq) else 0;
 
             if (y_dot_s <= 1e-12 or cos_theta <= 0.05) return;
+
+            if (!self.scaled) {
+                self.H.zero();
+
+                for (0..s.len) |j| self.H.ptr(j, j).* = y_dot_s / y_sq;
+
+                self.scaled = true;
+            }
 
             gemv(T, &self.u, self.H, self.y, 1, 0, false);
 
@@ -262,7 +275,7 @@ fn replaceGuess(comptime T: type, guess: *?Matrix(T), latest: Matrix(T), gpa: Al
     guess.* = copy;
 }
 
-/// Overwrites a square matrix with the identity, the initial and reset inverse Hessian guess.
+/// Overwrites a square matrix with the identity, the inverse Hessian guess before the first curvature pair is known.
 fn resetIdentity(comptime T: type, H: *Matrix(T)) void {
     H.zero();
 

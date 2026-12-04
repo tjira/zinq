@@ -26,7 +26,7 @@ $$
 \mathbf{x}_{k+1}=\mathbf{x}_k-\alpha\mathbf{H}_k\mathbf{g}_k
 $$
 
-where the inverse Hessian matrix $\mathbf{H}_k$ scales and rotates the step direction to point directly towards the minimum, allowing the optimizer to take large, efficient steps.
+where the inverse Hessian matrix $\mathbf{H}_k$ scales and rotates the step direction to point directly towards the minimum, allowing the optimizer to take large, efficient steps. The step factor is $\alpha=1$, the full quasi-Newton step that gives BFGS its superlinear convergence near the minimum, unless the step has to be shortened by the trust radius or by backtracking as described in the safeguards below.
 
 ---
 
@@ -34,7 +34,13 @@ where the inverse Hessian matrix $\mathbf{H}_k$ scales and rotates the step dire
 
 ### 3. BFGS Update Formula
 
-At the start of the optimization, we do not know the curvature of the energy surface, so we initialize the approximate inverse Hessian matrix $\mathbf{H}$ as the identity matrix. As we take steps, we measure the change in our positions and the change in the gradients to learn about the curvature of the landscape. We define the position change vector as $\mathbf{s}_k=\mathbf{x}_{k+1}-\mathbf{x}_k$ and the gradient change vector as $\mathbf{y}_k=\mathbf{g}_{k+1}-\mathbf{g}_k$. The approximate inverse Hessian matrix is updated at each step using the formula
+At the start of the optimization, we do not know the curvature of the energy surface, so the very first step uses the identity matrix as the approximate inverse Hessian $\mathbf{H}_0$. The identity carries the wrong units and magnitude, since typical Cartesian force constants of bonds and angles are between roughly $0.1$ and $0.7$ Hartree/bohr², so as soon as the first curvature pair is known, and before it is used in the update, the initial matrix is replaced by the self-scaled guess
+
+$$
+\mathbf{H}_0=\frac{\mathbf{y}_0^{\text{T}}\mathbf{s}_0}{\mathbf{y}_0^{\text{T}}\mathbf{y}_0}\mathbf{I}
+$$
+
+which is the inverse of the average curvature along the first step (Shanno–Phua scaling) and gives early steps of the right length. As we take steps, we measure the change in our positions and the change in the gradients to learn about the curvature of the landscape. We define the position change vector as $\mathbf{s}_k=\mathbf{x}_{k+1}-\mathbf{x}_k$ and the gradient change vector as $\mathbf{y}_k=\mathbf{g}_{k+1}-\mathbf{g}_k$. The approximate inverse Hessian matrix is updated at each step using the formula
 
 $$
 \mathbf{H}_{k+1}=\mathbf{H}_k-\rho_k\left(\mathbf{s}_k\mathbf{u}_k^{\text{T}}+\mathbf{u}_k\mathbf{s}_k^{\text{T}}\right)+c_k\mathbf{s}_k\mathbf{s}_k^{\text{T}}
@@ -44,7 +50,15 @@ where the intermediate variables are defined as $\mathbf{u}_k=\mathbf{H}_k\mathb
 
 ### 4. Implementation Details and Safeguards
 
-In our codebase, a molecule's coordinates are stored as a 2D matrix of shape `N_atoms x 3`. For the matrix-vector multiplications required by the BFGS algorithm, we temporarily flatten this matrix into a 1D vector of length `3 * N_atoms`. To prevent numerical errors, the code implements safeguards such that if the dot product of the coordinate change and gradient change $\mathbf{y}_k^{\text{T}}\mathbf{s}_k$ is negative or smaller than $10^{-12}$, we skip the BFGS update for that step. This prevents division by zero and ensures that the inverse Hessian does not become corrupted due to numerical noise or tiny steps near the minimum.
+In our codebase, a molecule's coordinates are stored as a 2D matrix of shape `N_atoms x 3`. For the matrix-vector multiplications required by the BFGS algorithm, we temporarily flatten this matrix into a 1D vector of length `3 * N_atoms`. To prevent numerical errors, the code implements safeguards such that if the dot product of the coordinate change and gradient change $\mathbf{y}_k^{\text{T}}\mathbf{s}_k$ is negative or smaller than $10^{-12}$, or if the cosine of the angle between $\mathbf{s}_k$ and $\mathbf{y}_k$ is below $0.05$, we skip the BFGS update for that step. This prevents division by zero and ensures that the inverse Hessian does not become corrupted due to numerical noise or tiny steps near the minimum.
+
+The quasi-Newton step is only trustworthy in a region where the quadratic model of the energy holds, so its length is clamped to the trust radius $\Delta$ (the `trust_radius` option in bohr, $0.3$ by default), which gives the step factor
+
+$$
+\alpha=\min\left(1,\frac{\Delta}{\|\mathbf{H}_k\mathbf{g}_k\|}\right)
+$$
+
+and prevents the large overshoots that an inaccurate early Hessian would otherwise cause. If the energy of the new geometry is nevertheless higher than the energy of the previous accepted geometry, the step is rejected and retried from the previous geometry along the same direction $-\mathbf{H}_k\mathbf{g}_k$ with half the step factor, repeated until the energy decreases. The approximate inverse Hessian is kept during this backtracking, because the curvature it has learned is still valid and discarding it would restart the optimization from steepest descent.
 
 ### 5. Convergence Criteria
 

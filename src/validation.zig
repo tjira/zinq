@@ -396,6 +396,8 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
 
     try checkWriteCalculated(opt);
 
+    try checkOptimize(opt);
+
     const needs_derivs = (opt.gradient != null and opt.gradient.? == .analytic) or opt.response != null;
 
     if (!needs_derivs) inline for (.{ "coulomb", "hamiltonian", "kinetic", "nuclear", "overlap" }) |name| {
@@ -507,6 +509,8 @@ fn checkMollerPlesset(opt: moller_plesset.Options) !void {
 
     try checkWriteCalculated(opt);
 
+    try checkOptimize(opt);
+
     if (opt.order < 2) return fail("MØLLER-PLESSET PERTURBATION ORDER MUST BE AT LEAST 2 (MP2)");
 
     if (opt.nthreads == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
@@ -514,6 +518,8 @@ fn checkMollerPlesset(opt: moller_plesset.Options) !void {
 
 /// Validates multi-state target index bounds, derivative state selections, and nonadiabatic coupling pairs.
 fn checkMultiState(comptime method_name: []const u8, opt: anytype) !void {
+    try checkOptimize(opt);
+
     if (opt.gradient) |gradopt| {
         const states = switch (gradopt) {
             inline else => |g| g.states orelse &[_]u32{0},
@@ -564,6 +570,13 @@ fn checkMultiState(comptime method_name: []const u8, opt: anytype) !void {
 
         if (states[0] >= opt.nstate) return fail("OPTIMIZATION STATE MUST BE LESS THAN NUMBER OF STATES");
     }
+}
+
+/// Validates the geometry optimizer settings, requiring a positive BFGS trust radius that bounds the length of every step.
+fn checkOptimize(opt: anytype) !void {
+    const optopt = opt.optimize orelse return;
+
+    if (optopt == .bfgs and !(optopt.bfgs.trust_radius > 0)) return fail("BFGS TRUST RADIUS MUST BE GREATER THAN 0");
 }
 
 /// Validates the evaluation grid of a potential energy surface plot.

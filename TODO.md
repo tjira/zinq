@@ -1,109 +1,108 @@
-- [x] The QD code always saves diabatic wavefunction, even if adiabatic is selected.
-- [x] Cloning the wavefunction does not clone the FFTW plan.
-- [x] Add the option to choose the FFTW plan type (estimate, measure, patient, exhaustive).
-- [x] Try to join the eval and evalDual methods into one method that can handle both cases.
-- [x] Implement better integrators for the FSSH coefficients.
-- [x] Generalize the Runge-Kutta integrators.
-- [x] Use CPHF for MP2 gradients.
-- [ ] Implement gradients for DFT calculations.
-- [x] Add ab initio potential to classical MD.
-- [x] Add spectrum calculation to the QD code.
-- [x] Add complex absorbing potential to the QD code.
-- [x] Implement arbitrary order Moller-Plesset perturbation theory.
+- [x] Fix the quantum dynamics code always saving the diabatic wavefunction even when the adiabatic representation is selected.
+- [x] Clone the FFTW plan together with the wavefunction.
+- [x] Add an option to choose the FFTW plan type (estimate, measure, patient, or exhaustive).
+- [x] Merge the `eval` and `evalDual` methods into a single method handling both real and dual numbers.
+- [x] Implement more accurate integrators for the FSSH electronic coefficients.
+- [x] Generalize the Runge–Kutta integrators.
+- [x] Use the CPHF response for MP2 gradients.
+- [ ] Implement analytic gradients for DFT calculations.
+- [x] Add an ab initio potential to classical molecular dynamics.
+- [x] Add spectrum calculation to the quantum dynamics code.
+- [x] Add a complex absorbing potential to the quantum dynamics code.
+- [x] Implement Møller–Plesset perturbation theory of arbitrary order.
 - [x] Implement gradients for the CI methods.
-- [x] Print version of all the libraries at the beginning of the output.
-- [x] Add the docs target.
-- [x] Add population tracking so that the CAP would not eat the population of the wavefunction.
-- [x] Implement stop_norm option for the QD code that stops the propagation when the norm of the wavefunction drops below a certain threshold.
-- [x] Embed bases in the binary.
-- [x] Add custom potential that will utilize exprtk.hpp.
-- [x] Add potential that will read function values from a file.
-- [ ] Implement Bohmian dynamics for the QD code.
-- [x] Add support for numerical gradients for all electronic structure methods.
-- [x] Add support for numerical Hessians for all electronic structure methods.
-- [x] Implement frequency analysis for the electronic structure methods.
-- [x] Implement mulliken population analysis for the electronic structure methods.
-- [ ] Expose relaxed and unrelaxed MPn one-particle density matrices and natural orbitals (CI and CASSCF RDMs already exist).
-- [x] Add support for more atoms in constant.zig.
+- [x] Print the versions of all linked libraries at the beginning of the output.
+- [x] Add the docs build target.
+- [x] Track the population absorbed by the complex absorbing potential so it is not lost from the wavefunction population.
+- [x] Add a `stop_norm` option that stops quantum dynamics propagation once the wavefunction norm drops below a threshold.
+- [x] Embed the basis sets in the binary and use the builtin basis sets without exporting them to disk.
+- [x] Add a custom potential evaluated from a user expression with exprtk.
+- [x] Add a potential that reads its function values from a file.
+- [ ] Implement Bohmian dynamics in the quantum dynamics code.
+- [x] Support numerical gradients and Hessians for all electronic structure methods.
+- [x] Implement vibrational frequency analysis for the electronic structure methods.
+- [x] Implement Mulliken population analysis for the electronic structure methods.
+- [ ] Expose relaxed and unrelaxed MPn one-particle density matrices and natural orbitals, as the CI and CASSCF reduced density matrices already are.
+- [x] Support more elements in `constant.zig`.
 - [x] Add tests for numerical gradients.
-- [x] Implement the ability to optimize the geometry of a molecule.
-- [x] Add charge and multiplicity to the input file for electronic structure calculations.
-- [x] Implement providing guess density for electronic structure calculations.
-- [ ] Add a line search satisfying the Wolfe conditions to BFGS optimization to replace the current heuristic of halving the step and resetting the Hessian on energy increase.
-- [x] Add an option to specify path to export molecule.
-- [x] Fix the allocation issue with the sys field in result structs.
+- [x] Implement molecular geometry optimization.
+- [x] Add charge and multiplicity to the input of electronic structure calculations.
+- [x] Allow providing a guess density for electronic structure calculations.
+- [ ] Replace the BFGS backtracking, which halves the step along the same direction after an energy rise, with a line search satisfying the Wolfe conditions.
+- [x] Add an option to specify the export path of the molecule.
+- [x] Fix the allocation issue with the `sys` field in result structs.
 - [x] Implement Ehrenfest dynamics in the classical dynamics code.
-- [ ] Implement Newton-Raphson geometry optimization using the existing numerical Hessians (analytic Hessians are not required).
-- [ ] Implement second derivatives of integrals over atomic orbitals.
-- [ ] Implement analytical Hessian for HF method.
-- [x] Partial wave simulation sometimes fail to initialize, probably due to parallelism issues.
-- [x] Check if the HF is parallelized correctly when run from CI module.
-- [x] Extract all anonymous struct from the options structs and make them named structs.
-- [x] Evaluate nuclear gradients for the active electronic state dynamically in AbInitio and GradientBuffer to prevent zero acceleration after surface hops.
+- [ ] Implement Newton–Raphson geometry optimization using the existing numerical Hessians, without requiring analytic Hessians.
+- [ ] Implement second derivatives of the atomic orbital integrals and use them for the analytic Hartree–Fock Hessian.
+- [x] Fix the partial wave simulation sometimes failing to initialize due to a parallelism issue.
+- [x] Check that Hartree–Fock is parallelized correctly when run from the CI module.
+- [x] Extract all anonymous structs from the options structs into named structs.
+- [x] Evaluate nuclear gradients of the active state dynamically in `AbInitio` and `GradientBuffer` to prevent zero acceleration after surface hops.
 - [x] Implement nonadiabatic coupling vectors or time-step CI wavefunction overlaps to support ab initio FSSH and Ehrenfest dynamics.
-- [x] Prevent redundant diagonalization of already adiabatic potentials in gradient buffer to avoid state flipping at crossings.
-- [x] Implement directional momentum rescaling along coupling or gradient difference vectors and momentum reflection for frustrated hops in surface hopping.
+- [x] Prevent redundant diagonalization of already adiabatic potentials in the gradient buffer to avoid state flipping at crossings.
+- [x] Rescale momentum along the coupling or gradient difference vector in surface hopping and reflect it for frustrated hops.
 - [x] Add electronic decoherence corrections to surface hopping.
-- [x] When active state is specified in NAMD input, ab initio potential still accepts gradient state. This should be fixed to prevent confusion.
-- [x] Check if Zig translate-c / Aro fixed the x86_64 long double array alignment bug to remove #define long in src/fftw.h.
-- [x] Implement Wigner sampling of initial conditions (positions and momenta) for AIMD.
-- [x] Track electronic wavefunction phases across consecutive molecular dynamics time steps in ab initio NAMD.
-- [x] Decouple nonadiabatic coupling vector time-derivative coupling evaluation from the eigenvector history NaN check in adiabatic Ehrenfest and surface hopping propagation.
-- [x] Store initial SCF guess density matrix per trajectory in AbInitio to avoid cross-trajectory contamination.
-- [x] Default ab initio potential gradient to analytic in MD or validate that gradients are explicitly configured.
-- [x] Subtract net center-of-mass linear momentum after Maxwell-Boltzmann sampling to eliminate unphysical drift.
-- [x] Add kinetic energy guard in isotropic momentum rescaling to prevent division by zero and NaN momentum.
-- [x] Handle zero active state amplitude in Granucci-Persico decoherence to prevent norm depletion and divergence.
-- [x] Disable nonadiabatic coupling evaluation in AbInitio when updating active-state gradient after a surface hop.
-- [x] Allow ab initio Wigner sampling to inherit the method and molecular system from the potential configuration.
-- [x] Validate that Granucci-Persico decoherence parameter alpha is positive and non-NaN.
-- [ ] Implement electronic state tracking (root following via CI wavefunction overlaps) in CASSCF and excited-state dynamics to prevent root flipping at crossings.
-- [x] Implement an $\hat{S}^2$ penalty operator in CASSCF to explicitly isolate pure singlet or triplet states.
-- [x] Check the situation with NACVS, because it can now be calculated between arbitrary pairs of states regardless of multiplicity, so it is probably not entirely correct.
-- [x] The libint auxiliary basis set function to calculate the number of basis functions should probably not read the basis from disk.
-- [x] Write to AGENTS.md to write modularized code in imperative style.
-- [x] Implement analytical nuclear gradients for RI-MP2 using density fitting and CPHF response.
-- [x] Find a reason for the double free when running MP3 with c-pVDZ basis set.
-- [x] Check if the CPHF solver can be modularized as there is some code duplication.
-- [x] Check if CI ca use the CasSpace struct.
-- [x] Adopt the CasSpace struct across CASSCF.
-- [x] Add stricter compile-time guard in linear_algebra.zig.
-- [x] Accelerate b2ms (spin-orbital integral reconstruction) with BLAS.
-- [ ] Full analytic Hessian (Newton–Raphson) macro-iterations in CASSCF.
-- [x] De-interleave dual tensors to enable BLAS for analytic gradients.
-- [x] Find a way to not export the basis files to disk when using builtin basis sets.
-- [x] Implement the RIJCOSX approximation (RI-J with Chain-of-Spheres numerical exchange COSX) to accelerate Hartree–Fock and DFT calculations.
-- [x] Optimize in-core two-electron Fock contraction by exploiting 8-fold permutational symmetry and contiguous memory traversal.
-- [x] Implement Cauchy–Schwarz integral screening and incremental Fock builds ($\Delta\mathbf{P}$) in direct SCF.
-- [x] Implement Superposition of Atomic Densities (SAD) initial guess to accelerate SCF convergence.
-- [x] Implement NPI for TDC calculation using the logarithm of the overlap matrix.
-- [ ] Add trajectory bond hysteresis or a lock-frame-0-bonds option in the molecular viewer to prevent bond flickering during dynamics playback.
-- [x] Implement analytic gradients and CPHF response for RIJCOSX.
-- [x] Fix SA-CASSCF gradients for nstate > 1 by solving the full coupled orbital–CI Z-vector (CP-MCSCF); the current orbital-only response gives incorrect gradients.
-- [x] Replace the dense n_grid × n_grid COSX Coulomb kernel with analytic pointwise potential integrals (libint nuclear operator with a unit charge at each grid point).
-- [ ] Interpolate the electronic Hamiltonian between t and t + dt across electronic substeps in FSSH and Ehrenfest propagation.
-- [x] Conserve energy for diabatic surface hops by isotropic momentum rescaling with the diabatic diagonal gap and rejecting frustrated hops.
-- [x] Enforce det(P) = +1 (phase-align columns) before the NPI matrix logarithm and handle eigenvalue −1 in logmOrthogonal.
-- [x] Remove the unreachable non-orthogonal branch of logmSliceWithWorkspace in matrix_logarithm.zig.
-- [x] Align the Granucci–Persico correction: damp once per nuclear step (documentation fixed) and renormalize the active state with the documented formula.
-- [x] Complete the Bragg–Slater radius table beyond argon for DFT and COSX grids.
-- [x] Catch C++ exceptions at the extern "C" boundary in libint.cpp and exprtk.cpp.
-- [x] Make the coulomb_ri_d1 molecular integrals output the true fitted derivative dB and let Hartree–Fock request the raw 2-center and 3-center derivatives explicitly.
-- [x] Avoid materializing the full nmo⁴ rotated integral tensor per orbital pair in buildOrbitalHessian.
-- [ ] Precompute determinant pair differences and phases once for RDMs (all states in one pass), CI gradients, and CASSCF gradients.
-- [x] Use per-slice GEMMs instead of full N⁴ permutations in ao2mo_2e and ao2mo_oovv.
-- [x] Fix cache-hostile loop orders in contractFockDerivative, contractGradient, and contractResponseHessian.
-- [x] Hoist loop invariants and the forward FFT out of the per-dimension loop in flux analysis; hoist per-dimension work out of the lerp corner loop.
-- [x] Deduplicate CASSCF active-space contractions (v_core, v_act, W, Q_aux), spin-orbital integral scattering, CAS validation, PRNG seeding, and matrix powers into shared helpers.
-- [x] Factor the repeated option parsing in parser.zig into helpers and generate molint flags from the Calculate fields.
-- [x] Add a spin penalty to the `casscf.json` and `casci.json` examples so their NACV requests couple S0/S1.
-- [x] Add a spin penalty to the `configuration-interaction.json` example so its NACV request couples S0/S1 once excitation-based CI supports it.
-- [ ] Implement non-collinear GHF-DFT (spin-density magnitude and direction from all four spin blocks) so generalized Kohn–Sham calculations no longer have to be rejected.
-- [ ] Remove the unreachable spin-polarized branches of DftPotential and the xc_functional polarized arguments (generalized DFT is rejected by validation), or reuse them when non-collinear GHF-DFT lands.
-- [x] The clean up button in molecular viewer edit mode should use some basic force field to relax the geometry instead of HF/STO-3G.
-- [x] Implement the Universal Force Field (UFF) with atom typing for the molecular viewer clean-up, replacing the simple valence force field.
-- [ ] Animate every step of the force field clean-up and of the electronic structure geometry optimization in the molecular viewer instead of only showing the final geometry.
-- [x] Support analytic RI gradients of MP2, CI, and CASSCF when the Hartree–Fock reference uses a different auxiliary basis (JK fitting for the reference response terms, RI-C fitting for the correlation terms), which is now rejected.
-- [x] Let the automatic auxiliary basis of the molecular viewer use def2-universal-jkfit for the Hartree–Fock reference and the matching -rifit set for MP2.
-- [ ] Animate the orbital relaxation during the SCF and CASSCF iterations in the molecular viewer by streaming the orbitals of each iteration to the isosurface renderer.
-- [ ] Improve BFGS geometry optimization convergence (optimize in redundant internal coordinates or use a scaled/model initial Hessian, add trust-radius step clamping and a proper line search instead of resetting H to identity, falling back to steepest descent with a 0.1 step floor, and skipping updates on noisy/low-curvature steps).
+- [x] Prevent the ab initio potential from accepting a gradient state when the active state is set in the NAMD input.
+- [x] Remove the `#define long` workaround in `src/fftw.h` once Zig translate-c handles the x86_64 long double array alignment.
+- [x] Implement Wigner sampling of initial positions and momenta for ab initio molecular dynamics.
+- [x] Track electronic wavefunction phases across consecutive time steps in ab initio nonadiabatic molecular dynamics.
+- [x] Decouple the time-derivative coupling from the eigenvector history NaN check in adiabatic Ehrenfest and surface hopping propagation.
+- [x] Store the initial SCF guess density per trajectory in `AbInitio` to avoid contamination between trajectories.
+- [x] Default the ab initio potential gradient to analytic in molecular dynamics or require it to be configured explicitly.
+- [x] Remove the center-of-mass momentum after Maxwell–Boltzmann sampling to eliminate unphysical drift.
+- [x] Guard isotropic momentum rescaling against zero kinetic energy to prevent division by zero and NaN momenta.
+- [x] Handle a zero active state amplitude in Granucci–Persico decoherence to prevent norm depletion and divergence.
+- [x] Disable the nonadiabatic coupling evaluation in `AbInitio` when updating the active state gradient after a surface hop.
+- [x] Let ab initio Wigner sampling inherit the method and molecular system from the potential configuration.
+- [x] Validate that the Granucci–Persico decoherence parameter alpha is positive and not NaN.
+- [ ] Implement root following via CI wavefunction overlaps in CASSCF and excited state dynamics to prevent root flipping at state crossings.
+- [x] Implement an S² penalty operator in CASSCF to isolate pure singlet or triplet states.
+- [x] Check the correctness of NACVs between states of different multiplicity, which can now be requested for arbitrary state pairs.
+- [x] Count the basis functions of a libint auxiliary basis set without reading the basis from disk.
+- [x] Instruct agents in `AGENTS.md` to write modularized code in an imperative style.
+- [x] Implement analytic nuclear gradients for RI-MP2 using density fitting and the CPHF response.
+- [x] Fix the double free when running MP3 with the cc-pVDZ basis set.
+- [x] Modularize the CPHF solver to remove code duplication.
+- [x] Adopt the `CasSpace` struct across CI and CASSCF.
+- [x] Add a stricter compile-time guard in `linear_algebra.zig`.
+- [x] Accelerate `b2ms`, the spin-orbital integral reconstruction, with BLAS.
+- [ ] Implement full analytic Hessian (Newton–Raphson) macro-iterations in CASSCF.
+- [x] De-interleave dual number tensors to enable BLAS for analytic gradients.
+- [x] Implement the RIJCOSX approximation (RI-J with chain-of-spheres numerical exchange) to accelerate Hartree–Fock and DFT calculations.
+- [x] Exploit the 8-fold permutational symmetry and contiguous memory traversal in the in-core two-electron Fock contraction.
+- [x] Implement Cauchy–Schwarz integral screening and incremental Fock builds from the density difference in direct SCF.
+- [x] Implement the superposition of atomic densities (SAD) initial guess to accelerate SCF convergence.
+- [x] Compute time-derivative couplings with norm-preserving interpolation (NPI) from the logarithm of the overlap matrix.
+- [ ] Add bond hysteresis or an option to lock the bonds of the first frame in the molecular viewer to prevent bond flickering during trajectory playback.
+- [x] Implement analytic gradients and the CPHF response for RIJCOSX.
+- [x] Fix SA-CASSCF gradients for more than one state by solving the fully coupled orbital–CI Z-vector equations (CP-MCSCF) instead of the orbital-only response.
+- [x] Replace the dense grid-by-grid COSX Coulomb kernel with analytic pointwise potential integrals from the libint nuclear operator with unit charges at the grid points.
+- [ ] Interpolate the electronic Hamiltonian between t and t + dt across the electronic substeps of FSSH and Ehrenfest propagation.
+- [x] Conserve energy in diabatic surface hops by isotropic momentum rescaling with the diabatic diagonal gap and rejecting frustrated hops.
+- [x] Enforce det(P) = +1 by phase-aligning the columns before the NPI matrix logarithm and handle the eigenvalue −1 in `logmOrthogonal`.
+- [x] Remove the unreachable non-orthogonal branch of `logmSliceWithWorkspace` in `matrix_logarithm.zig`.
+- [x] Apply the Granucci–Persico damping once per nuclear step and renormalize the active state with the documented formula.
+- [x] Complete the Bragg–Slater radius table beyond argon for the DFT and COSX grids.
+- [x] Catch C++ exceptions at the `extern "C"` boundary in `libint.cpp` and `exprtk.cpp`.
+- [x] Make `coulomb_ri_d1` return the fitted derivative and let Hartree–Fock request the raw 2-center and 3-center derivatives explicitly.
+- [x] Avoid materializing the full rotated nmo⁴ integral tensor per orbital pair in `buildOrbitalHessian`.
+- [ ] Precompute determinant pair differences and phases once for the RDMs of all states, the CI gradients, and the CASSCF gradients.
+- [x] Use per-slice GEMMs instead of full N⁴ permutations in `ao2mo_2e` and `ao2mo_oovv`.
+- [x] Fix cache-hostile loop orders in `contractFockDerivative`, `contractGradient`, and `contractResponseHessian`.
+- [x] Hoist loop invariants and the forward FFT out of the per-dimension loop in flux analysis and per-dimension work out of the lerp corner loop.
+- [x] Deduplicate CASSCF active space contractions, spin-orbital integral scattering, CAS validation, PRNG seeding, and matrix powers into shared helpers.
+- [x] Factor the repeated option parsing in `parser.zig` into helpers and generate the molecular integral flags from the `Calculate` fields.
+- [x] Add a spin penalty to the `casscf.json`, `casci.json`, and `configuration-interaction.json` examples so their NACV requests couple S0 and S1.
+- [ ] Implement non-collinear GHF-DFT from all four spin blocks, reusing the unreachable spin-polarized branches of `DftPotential` and `xc_functional` or removing them.
+- [x] Relax the geometry in the molecular viewer clean-up with the Universal Force Field (UFF) and atom typing instead of HF/STO-3G.
+- [ ] Animate every step of the force field clean-up and of the electronic structure geometry optimization in the molecular viewer.
+- [x] Support analytic RI gradients of MP2, CI, and CASSCF with separate JK-fit and RI-C auxiliary bases for the reference and correlation terms.
+- [x] Use def2-universal-jkfit for the Hartree–Fock reference and the matching -rifit set for MP2 in the automatic auxiliary basis of the molecular viewer.
+- [ ] Animate the orbital relaxation during SCF and CASSCF iterations by streaming the orbitals of each iteration to the isosurface renderer of the molecular viewer.
+- [x] Improve BFGS convergence with a self-scaled initial inverse Hessian, trust-radius step clamping, and backtracking that keeps the Hessian.
+- [ ] Use the Lindh model Hessian with distance-dependent stretch, bend, and torsion force constants as the initial BFGS Hessian.
+- [ ] Optimize geometries in redundant internal coordinates (bonds, angles, and dihedrals) with iterative back-transformation to Cartesian coordinates.
+- [ ] Adapt the BFGS trust radius from the ratio of the actual to the predicted energy change instead of keeping it fixed.
+- [ ] Add separate maximum and RMS convergence thresholds for the gradient and the displacement, optionally with an energy change criterion.
+- [ ] Project translations and rotations out of the gradient and the BFGS step to keep zero-curvature modes out of the inverse Hessian.
+- [ ] Allow initializing the BFGS Hessian with the numerical or future analytic Hessian for difficult optimizations and transition state searches.
