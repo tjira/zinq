@@ -30,6 +30,12 @@ const PREDICTION_MIN = 1e-8;
 /// Curvature assigned to the redundant combinations of internal coordinates, 1 - P, which keeps the RFO step out of them.
 const REDUNDANT_CURVATURE = 1000.0;
 
+/// Largest number of rescalings of a curvilinear internal step to fit its Cartesian displacement into the trust radius.
+const STEP_SCALINGS = 10;
+
+/// Relative excess of the Cartesian displacement over the trust radius tolerated after rescaling a curvilinear step.
+const TRUST_EXCESS = 1.01;
+
 /// Configuration options for BFGS quasi-Newton molecular geometry optimization.
 fn BfgsOptions(comptime GradOpt: type) type {
     return struct {
@@ -183,14 +189,16 @@ fn Bfgs(comptime T: type) type {
         }
 
         /// Accepts a lower energy and adapts the trust radius, or backtracks along the last Cartesian displacement with half the step.
-        fn reject(self: *@This(), coors: []T, energy: T) bool {
-            if (!(energy > self.energy_old)) {
+        fn reject(self: *@This(), coors: []T, energy: T) !bool {
+            if (energy <= self.energy_old) {
                 if (self.has_history) self.adaptTrustRadius(energy - self.energy_old);
 
                 self.energy_old = energy;
 
                 return false;
             }
+
+            if (!self.has_history) return error.EnergyNotANumber;
 
             self.alpha *= 0.5;
 
@@ -228,23 +236,30 @@ fn Bfgs(comptime T: type) type {
 
             if (self.space) |sp| try sp.project(&u, gpa);
 
-            const norm = @sqrt(dotSlice(T, u.data, u.data));
-
-            if (norm > self.trust_radius) u.muls(self.trust_radius / norm);
-
-            self.step_norm = @min(norm, self.trust_radius);
+            try self.fitTrustRadius(coors, &u, gpa);
 
             try self.predictEnergyChange(Hp, u, gpa);
 
-            if (self.space) |sp| try sp.displace(coors, u, gpa);
-
-            if (self.space == null) for (coors, u.data) |*x, p| {
-                x.* += p;
-            };
-
-            for (self.dx.data, coors, self.x_old.data) |*d, x, x0| d.* = x - x0;
-
             self.alpha = 1;
+        }
+
+        /// Moves the coordinates along u, rescaling u until the Cartesian displacement dx fits the trust radius, and stores its norm.
+        fn fitTrustRadius(self: *@This(), coors: []T, u: *Vector(T), gpa: Allocator) !void {
+            for (0..STEP_SCALINGS) |i| {
+                @memcpy(coors, self.x_old.data);
+
+                if (self.space) |sp| try sp.displace(coors, u.*, gpa) else for (coors, u.data) |*x, p| {
+                    x.* += p;
+                }
+
+                for (self.dx.data, coors, self.x_old.data) |*d, x, x0| d.* = x - x0;
+
+                self.step_norm = @sqrt(dotSlice(T, self.dx.data, self.dx.data));
+
+                if (self.step_norm <= TRUST_EXCESS * self.trust_radius or i + 1 == STEP_SCALINGS) return;
+
+                u.muls(self.trust_radius / self.step_norm);
+            }
         }
 
         /// Doubles the trust radius when the quadratic model was accurate on a step at the radius and quarters it when it was poor.
@@ -360,7 +375,7 @@ fn SteepestDescent(comptime T: type) type {
         step_size: T,
 
         /// Steepest descent never rejects a geometry.
-        fn reject(_: *@This(), _: []T, _: T) bool {
+        fn reject(_: *@This(), _: []T, _: T) !bool {
             return false;
         }
 
@@ -418,7 +433,7 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
             try printf(io, "{d:4} {d:20.14} {e:9.3} {e:9.3} {e:9.3} {e:9.3} {e:9.3} {s:9}\n", values);
         }
 
-        if (stepper.reject(sys.coors, energy)) {
+        if (try stepper.reject(sys.coors, energy)) {
             sys.updateCoords();
 
             continue;

@@ -60,7 +60,7 @@ as the step $\mathbf{p}=\mathbf{v}/v_0$. The lowest eigenvalue is never positive
 
 ### 5. Adaptive Trust Radius
 
-The quadratic model is only trustworthy in a region around the current geometry, so the step is scaled down to the trust radius $\Delta$ whenever it is longer. The radius starts at the `trust_radius` option, $0.3$ by default, in bohr for Cartesian coordinates and in the mixed bohr and radian units of the step vector for internal coordinates, and it never grows beyond this value. Once the energy $E_{k+1}$ of the new geometry is known, the actual energy change is compared with the change $\Delta E_{\text{pred}}=\mathbf{g}_k^{\text{T}}\mathbf{p}+\frac{1}{2}\mathbf{p}^{\text{T}}\mathbf{H}_k\mathbf{p}$ predicted by the model through the ratio
+The quadratic model is only trustworthy in a region around the current geometry, so the step is scaled down whenever the norm of the Cartesian displacement it produces is longer than the trust radius $\Delta$. The radius starts at the `trust_radius` option, $0.3$ bohr by default, and it never grows beyond this value. The radius is measured in Cartesian coordinates also for internal coordinate steps, because their mixed bohr and radian units do not bound the motion of the atoms, and a step of a given length in $\mathbf{q}$ can move the atoms by up to $1/\sqrt{\lambda_{\text{min}}}$ times as much, where $\lambda_{\text{min}}$ is the smallest nonzero eigenvalue of the matrix $\mathbf{G}$ of Section III. The back-transformation of Section III is curvilinear, so the internal step is rescaled by the ratio of $\Delta$ to the Cartesian norm and transformed again, up to ten times, until the norm exceeds $\Delta$ by at most one percent. Once the energy $E_{k+1}$ of the new geometry is known, the actual energy change is compared with the change $\Delta E_{\text{pred}}=\mathbf{g}_k^{\text{T}}\mathbf{p}+\frac{1}{2}\mathbf{p}^{\text{T}}\mathbf{H}_k\mathbf{p}$ predicted by the model through the ratio
 
 $$
 r=\frac{E_{k+1}-E_k}{\Delta E_{\text{pred}}}
@@ -68,7 +68,7 @@ $$
 
 and the radius is doubled, up to its starting value, if $r>0.75$ and the step was longer than $0.8\Delta$, because the model is accurate and the step was limited by the radius. If $r<0.25$, the model is poor and the radius is set to a quarter of the step length, but never below $10^{-2}$. The radius is not changed when the predicted decrease is below $10^{-8}$ Hartree, where the ratio is dominated by the noise of the SCF energies.
 
-If the energy of the new geometry is higher than the energy of the previous accepted geometry, the step is rejected and retried from the previous geometry along the same Cartesian displacement with half the step factor, and the trust radius is reduced to the length of the retried step. This is repeated until the energy decreases, after which the ratio is evaluated for the shortened step. The approximate Hessian is kept during this backtracking, because the curvature it has learned is still valid and discarding it would restart the optimization from steepest descent.
+If the energy of the new geometry is higher than the energy of the previous accepted geometry, or if it is not a number because the SCF diverged, the step is rejected and retried from the previous geometry along the same Cartesian displacement with half the step factor, and the trust radius is reduced to the length of the retried step, but never below $10^{-2}$. This is repeated until the energy decreases, after which the ratio is evaluated for the shortened step. The approximate Hessian is kept during this backtracking, because the curvature it has learned is still valid and discarding it would restart the optimization from steepest descent.
 
 ### 6. Convergence Criteria
 
@@ -96,7 +96,7 @@ $$
 \mathbf{g}_q=\mathbf{G}^-\mathbf{B}\mathbf{g}_x,\qquad\tilde{\mathbf{H}}=\mathbf{P}\mathbf{H}\mathbf{P}+1000(\mathbf{I}-\mathbf{P})
 $$
 
-where $\mathbf{P}=\mathbf{G}\mathbf{G}^-$ is the projector onto the space of internal displacements that a Cartesian displacement can actually produce. The large curvature assigned to the redundant combinations $\mathbf{I}-\mathbf{P}$ keeps the RFO step of Section II out of them, and the step is projected once more as $\Delta\mathbf{q}=\mathbf{P}\mathbf{p}$ before the trust radius is applied. The BFGS update of Section II is applied unchanged to the internal vectors $\mathbf{s}_k=\mathbf{q}_{k+1}-\mathbf{q}_k$ and $\mathbf{y}_k=\mathbf{g}_{q,k+1}-\mathbf{g}_{q,k}$, where differences of dihedral angles are wrapped into the interval $(-\pi,\pi]$.
+where $\mathbf{P}=\mathbf{G}\mathbf{G}^-$ is the projector onto the space of internal displacements that a Cartesian displacement can actually produce. The large curvature assigned to the redundant combinations $\mathbf{I}-\mathbf{P}$ keeps the RFO step of Section II out of them, and the step is projected once more as $\Delta\mathbf{q}=\mathbf{P}\mathbf{p}$ before it is fitted into the Cartesian trust radius. The BFGS update of Section II is applied unchanged to the internal vectors $\mathbf{s}_k=\mathbf{q}_{k+1}-\mathbf{q}_k$ and $\mathbf{y}_k=\mathbf{g}_{q,k+1}-\mathbf{g}_{q,k}$, where differences of dihedral angles are wrapped into the interval $(-\pi,\pi]$.
 
 ### 8. Back-Transformation to Cartesian Coordinates
 

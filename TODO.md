@@ -106,3 +106,9 @@
 - [x] Add separate maximum and RMS convergence thresholds for the gradient and the displacement.
 - [ ] Project translations and rotations out of the gradient and the BFGS step to keep zero-curvature modes out of the inverse Hessian.
 - [ ] Allow initializing the BFGS Hessian with the numerical or future analytic Hessian for difficult optimizations and transition state searches.
+- [ ] Extend dihedrals through linear atom chains in the redundant internal coordinates so that near-linear hydrogen bonds keep their torsion and do not fall back to Cartesian coordinates.
+- [ ] Rebuild the redundant internal coordinates and reset the internal Hessian when a bond angle crosses 175 degrees or the back-transformation falls back to the linear step.
+- [ ] Skip the BFGS trust radius growth after a backtracked step so that the radius does not double back to the rejected step length.
+- [ ] Floor the BFGS trust radius at the smaller of `TRUST_MIN` and the `trust_radius` option so that radii below 0.01 bohr are respected.
+- [ ] Fall back to the linear step when the internal coordinate back-transformation exhausts its iterations, as the documentation describes.
+- [ ] Test a larger default BFGS trust radius or a per-atom RMS limit, since the Cartesian norm limit of 0.3 bohr restricts the early steps of larger molecules.
