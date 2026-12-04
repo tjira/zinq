@@ -51,3 +51,15 @@ which is solved with the same iterative CPHF solver, the same response potential
 ### 5. Relaxation Treatment of the Implemented Methods
 
 State-specific CASSCF uses the unrelaxed connection with $\Delta_{\text{rel}}^x=0$, and state-averaged CASSCF uses the unrelaxed connection with the coupled-perturbed MCSCF multipliers described in the CASSCF documentation, which add $-\mathbf{Z}^T\mathbf{B}^x$ and replace $\mathbf{X}$ by the relaxed CI density. Configuration interaction over excitation-level determinant spaces uses the unrelaxed connection with the Hartree–Fock Z-vector relaxation of Section 4. Complete active space configuration interaction on Hartree–Fock orbitals and Møller–Plesset perturbation theory use the relaxed CPHF connection, which remains the generic fallback for any energy that can be evaluated with dual numbers but whose orbital Lagrangian is not available.
+
+## IV. Numerical Derivatives
+
+### 6. Convergence of the Displaced Calculations
+
+Every method also provides gradients, Hessians, and nonadiabatic coupling vectors by central finite differences with the displacement `step` $h$ of the `numeric` option, which defaults to $10^{-4}$ bohr for gradients and coupling vectors and to $10^{-3}$ bohr for Hessians. A finite difference divides the convergence error $\delta$ of the displaced calculations by the step, so that the gradient error is about $\delta/h$ and the diagonal Hessian error is about $4\delta/h^2$. The error is linear in the convergence of the orbitals whenever the differentiated energy is not variational in them, which holds for Møller–Plesset and configuration interaction energies on Hartree–Fock orbitals and for the individual states of a state-averaged CASSCF calculation, so the orbital convergence thresholds matter as much as the energy threshold. The reference and all displaced calculations are therefore converged to the `threshold` of the `numeric` option, which caps the energy and density threshold of the method and its Hartree–Fock reference and the orbital gradient threshold of CASSCF, while thresholds the user already set tighter are kept. When the option is omitted, it is chosen from the step as
+
+$$
+\delta=\max\left(\tau h^n/c,10^{-12}\right)
+$$
+
+with $\tau=10^{-5}$ Eh/bohr, $n=1$, and $c=1$ for gradients, $\tau=10^{-4}$ Eh/bohr², $n=2$, and $c=4$ for Hessians, and $\tau=10^{-5}$ bohr⁻¹, $n=1$, and $c=1$ for coupling vectors, which gives $10^{-9}$ for the default gradient and coupling steps and $2.5\cdot10^{-11}$ for the default Hessian step. The floor of $10^{-12}$ keeps the thresholds above the round-off of double precision total energies, and the chosen value is printed before the derivative components.

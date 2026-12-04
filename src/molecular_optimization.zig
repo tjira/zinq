@@ -7,6 +7,7 @@ const Allocator = std.mem.Allocator;
 const Matrix = @import("tensor.zig").Matrix;
 const Vector = @import("tensor.zig").Vector;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
+const Primitive = @import("internal_coordinates.zig").Primitive;
 const Space = @import("internal_coordinates.zig").Space;
 
 const dotSlice = @import("linear_algebra.zig").dotSlice;
@@ -18,6 +19,8 @@ const getOrbitals = @import("electronic_structure.zig").getOrbitals;
 const cartesianHessian = @import("model_hessian.zig").cartesianHessian;
 const lindhForceConstants = @import("model_hessian.zig").lindhForceConstants;
 const printf = @import("read_write.zig").printf;
+const removeRigid = @import("internal_coordinates.zig").removeRigid;
+const rigidBasis = @import("internal_coordinates.zig").rigidBasis;
 const stripSecondaryOptions = @import("electronic_structure.zig").stripSecondaryOptions;
 const syevd = @import("linear_algebra.zig").syevd;
 
@@ -95,7 +98,11 @@ pub fn optimizeGeometry(comptime T: type, io: std.Io, runFn: anytype, opt: anyty
                 try printf(io, "\nNUMBER OF REDUNDANT INTERNAL COORDINATES: {d}\n", .{stepper.space.?.prims.len});
             }
 
-            return optimizeLoop(T, io, runFn, opt, o, &stepper, sys, Pg, log, gpa);
+            const density = try optimizeLoop(T, io, runFn, opt, o, &stepper, sys, Pg, log, gpa);
+
+            if (log and stepper.rebuilds > 0) try printf(io, "\nNUMBER OF INTERNAL COORDINATE REBUILDS: {d}\n", .{stepper.rebuilds});
+
+            return density;
         },
         .steepest_descent => |o| {
             var stepper: SteepestDescent(T) = .{ .step_size = @floatCast(o.step) };
@@ -110,13 +117,20 @@ fn Bfgs(comptime T: type) type {
     return struct {
         const title = "BFGS";
 
+        hessian: InitialHessian,
+
+        atoms: []const i32,
+        rigid_count: usize,
+
         trust_radius: T,
+
+        trust_min: T,
+        trust_max: T,
 
         alpha: T,
 
         H: Matrix(T),
         scaled: bool,
-        trust_max: T,
         step_norm: T,
 
         space: ?Space(T),
@@ -132,60 +146,48 @@ fn Bfgs(comptime T: type) type {
 
         step_linear: T,
 
-        /// Builds the internal space when needed, falls back to Cartesians if it is incomplete, and sets the initial Hessian.
+        rigid: []T,
+
+        rebuild: bool,
+        rebuilds: u32,
+
+        /// Allocates the Cartesian history and rigid basis, then builds the optimization coordinates and the initial Hessian.
         fn init(atoms: []const i32, coors: []const T, coordinates: Coordinates, hessian: InitialHessian, trust_radius: f64, gpa: Allocator) !@This() {
-            var space: ?Space(T) = null;
-            errdefer if (space) |*sp| sp.deinit(gpa);
-
-            if (coordinates == .internal or hessian == .lindh) space = try Space(T).init(atoms, coors, gpa);
-
-            const internal = coordinates == .internal and space.?.complete(coors);
-
-            const m, const n = .{ if (internal) space.?.prims.len else coors.len, coors.len };
-
             var self: @This() = undefined;
 
-            self.has_history, self.scaled, self.energy_old, self.alpha = .{ false, hessian == .lindh, std.math.inf(T), 1 };
+            self.atoms, self.hessian, self.trust_radius = .{ atoms, hessian, @floatCast(trust_radius) };
 
-            self.trust_radius, self.trust_max = .{ @floatCast(trust_radius), @floatCast(trust_radius) };
+            self.trust_max, self.trust_min = .{ self.trust_radius, @min(TRUST_MIN, self.trust_radius) };
+
+            self.has_history, self.energy_old, self.alpha = .{ false, std.math.inf(T), 1 };
 
             self.step_norm, self.step_linear, self.step_quadratic = .{ 0, 0, 0 };
 
-            self.H = if (hessian == .lindh) try initialLindh(T, space.?, atoms, coors, internal, gpa) else try Matrix(T).init(m, m, gpa);
-            errdefer self.H.deinit(gpa);
+            self.rigid_count, self.rebuild, self.rebuilds = .{ 0, false, 0 };
 
-            if (hessian == .identity) resetIdentity(T, &self.H);
+            self.x_old = try Vector(T).init(coors.len, gpa);
+            errdefer self.x_old.deinit(gpa);
 
-            const names, const sizes = .{ .{ "q_old", "g_old", "x_old", "dx" }, .{ m, m, n, n } };
+            self.dx = try Vector(T).init(coors.len, gpa);
+            errdefer self.dx.deinit(gpa);
 
-            var done: usize = 0;
+            self.rigid = try gpa.alloc(T, 6 * coors.len);
+            errdefer gpa.free(self.rigid);
 
-            errdefer inline for (names, 0..) |name, k| if (k < done) @field(self, name).deinit(gpa);
-
-            inline for (names, sizes) |name, size| {
-                @field(self, name) = try Vector(T).init(size, gpa);
-
-                done += 1;
-            }
-
-            if (!internal) if (space) |*sp| {
-                sp.deinit(gpa);
-
-                space = null;
-            };
-
-            self.space = space;
+            try self.initCoordinates(coors, coordinates == .internal, gpa);
 
             return self;
         }
 
-        /// Frees the internal space, the Hessian, and the history vectors.
+        /// Frees the optimization coordinates, the Hessian, the history vectors, and the rigid basis.
         fn deinit(self: *@This(), gpa: Allocator) void {
-            if (self.space) |*sp| sp.deinit(gpa);
+            self.deinitCoordinates(gpa);
 
-            self.H.deinit(gpa);
+            self.x_old.deinit(gpa);
 
-            inline for (.{ "q_old", "g_old", "x_old", "dx" }) |name| @field(self, name).deinit(gpa);
+            self.dx.deinit(gpa);
+
+            gpa.free(self.rigid);
         }
 
         /// Accepts a lower energy and adapts the trust radius, or backtracks along the last Cartesian displacement with half the step.
@@ -202,7 +204,7 @@ fn Bfgs(comptime T: type) type {
 
             self.alpha *= 0.5;
 
-            self.trust_radius = @max(TRUST_MIN, self.alpha * self.step_norm);
+            self.trust_radius = @max(self.trust_min, self.alpha * self.step_norm);
 
             for (coors, self.x_old.data, self.dx.data) |*x, x0, d| x.* = x0 + self.alpha * d;
 
@@ -211,6 +213,8 @@ fn Bfgs(comptime T: type) type {
 
         /// Updates H with the last curvature pair and takes the RFO step of the projected model, clamped to the trust radius.
         fn step(self: *@This(), coors: []T, grad: []const T, gpa: Allocator) !void {
+            const rebuilt = try self.refreshCoordinates(coors, gpa);
+
             var gq = try Vector(T).init(self.H.nrow(), gpa);
             defer gq.deinit(gpa);
 
@@ -219,7 +223,7 @@ fn Bfgs(comptime T: type) type {
 
             const q = try self.currentCoordinates(coors, grad, &gq, gpa);
 
-            if (self.has_history) try self.updateHessian(q, gq, gpa);
+            if (self.has_history and !rebuilt) try self.updateHessian(q, gq, gpa);
 
             @memcpy(self.q_old.data, q);
 
@@ -234,7 +238,7 @@ fn Bfgs(comptime T: type) type {
 
             try rfoStep(T, Hp, self.g_old, &u, gpa);
 
-            if (self.space) |sp| try sp.project(&u, gpa);
+            if (self.space) |sp| try sp.project(&u, gpa) else removeRigid(T, u.data, self.rigid, self.rigid_count);
 
             try self.fitTrustRadius(coors, &u, gpa);
 
@@ -243,12 +247,103 @@ fn Bfgs(comptime T: type) type {
             self.alpha = 1;
         }
 
+        /// Builds the internal space when requested, falls back to Cartesians if it is incomplete, and sets the initial Hessian.
+        fn initCoordinates(self: *@This(), coors: []const T, internal: bool, gpa: Allocator) !void {
+            var space: ?Space(T) = null;
+            errdefer if (space) |*sp| sp.deinit(gpa);
+
+            if (internal or self.hessian == .lindh) space = try Space(T).init(self.atoms, coors, gpa);
+
+            const complete = internal and space.?.complete(coors);
+
+            const m = if (complete) space.?.prims.len else coors.len;
+
+            const lindh = self.hessian == .lindh;
+
+            self.H = if (lindh) try initialLindh(T, space.?, self.atoms, coors, complete, gpa) else try Matrix(T).init(m, m, gpa);
+            errdefer self.H.deinit(gpa);
+
+            if (self.hessian == .identity) resetIdentity(T, &self.H);
+
+            self.q_old = try Vector(T).init(m, gpa);
+            errdefer self.q_old.deinit(gpa);
+
+            self.g_old = try Vector(T).init(m, gpa);
+
+            if (!complete) if (space) |*sp| {
+                sp.deinit(gpa);
+
+                space = null;
+            };
+
+            self.space, self.scaled = .{ space, self.hessian == .lindh };
+        }
+
+        /// Frees the internal space, the Hessian, and the coordinate and gradient history, whose sizes depend on the coordinates.
+        fn deinitCoordinates(self: *@This(), gpa: Allocator) void {
+            if (self.space) |*sp| sp.deinit(gpa);
+
+            self.H.deinit(gpa);
+
+            self.q_old.deinit(gpa);
+            self.g_old.deinit(gpa);
+        }
+
+        /// Updates the internal space and rebuilds it after a linear angle or a failed back-transformation, or the Cartesian rigid basis.
+        fn refreshCoordinates(self: *@This(), coors: []const T, gpa: Allocator) !bool {
+            const sp = if (self.space) |*space| space else {
+                self.rigid_count = rigidBasis(T, coors, self.rigid);
+
+                return false;
+            };
+
+            try sp.update(coors, gpa);
+
+            if (!self.rebuild and !sp.crossedLinear()) return false;
+
+            const rebuilt = try self.rebuildSpace(coors, gpa);
+
+            if (self.space == null) self.rigid_count = rigidBasis(T, coors, self.rigid);
+
+            return rebuilt;
+        }
+
+        /// Rebuilds the primitives at the current geometry and carries the learned Hessian into them, unless the primitive set is unchanged.
+        fn rebuildSpace(self: *@This(), coors: []const T, gpa: Allocator) !bool {
+            self.rebuild = false;
+
+            var fresh = try Space(T).init(self.atoms, coors, gpa);
+            defer fresh.deinit(gpa);
+
+            if (samePrimitives(self.space.?.prims, fresh.prims)) return false;
+
+            var Hx = try internalToCartesian(T, self.H, self.space.?, gpa);
+            defer Hx.deinit(gpa);
+
+            var next = self.*;
+
+            try next.initCoordinates(coors, true, gpa);
+            errdefer next.deinitCoordinates(gpa);
+
+            if (next.space) |sp| try cartesianToInternal(T, &next.H, Hx, sp, gpa) else @memcpy(next.H.data, Hx.data);
+
+            next.scaled = self.scaled;
+
+            self.deinitCoordinates(gpa);
+
+            self.* = next;
+
+            self.rebuilds += 1;
+
+            return true;
+        }
+
         /// Moves the coordinates along u, rescaling u until the Cartesian displacement dx fits the trust radius, and stores its norm.
         fn fitTrustRadius(self: *@This(), coors: []T, u: *Vector(T), gpa: Allocator) !void {
             for (0..STEP_SCALINGS) |i| {
                 @memcpy(coors, self.x_old.data);
 
-                if (self.space) |sp| try sp.displace(coors, u.*, gpa) else for (coors, u.data) |*x, p| {
+                if (self.space) |sp| self.rebuild = !try sp.displace(coors, u.*, gpa) else for (coors, u.data) |*x, p| {
                     x.* += p;
                 }
 
@@ -262,7 +357,7 @@ fn Bfgs(comptime T: type) type {
             }
         }
 
-        /// Doubles the trust radius when the quadratic model was accurate on a step at the radius and quarters it when it was poor.
+        /// Doubles the trust radius when the model was accurate on a full step at the radius and shrinks it to a quarter when it was poor.
         fn adaptTrustRadius(self: *@This(), actual: T) void {
             const predicted = self.alpha * self.step_linear + self.alpha * self.alpha * self.step_quadratic;
 
@@ -270,20 +365,22 @@ fn Bfgs(comptime T: type) type {
 
             const ratio, const length = .{ actual / predicted, self.alpha * self.step_norm };
 
-            if (ratio > 0.75 and length > 0.8 * self.trust_radius) self.trust_radius = @min(2 * self.trust_radius, self.trust_max);
+            const full = self.alpha == 1 and length > 0.8 * self.trust_radius;
 
-            if (ratio < 0.25) self.trust_radius = @max(TRUST_MIN, 0.25 * length);
+            if (ratio > 0.75 and full) self.trust_radius = @min(2 * self.trust_radius, self.trust_max);
+
+            if (ratio < 0.25) self.trust_radius = @max(self.trust_min, 0.25 * length);
         }
 
-        /// Evaluates the optimization coordinates and writes their gradient to gq, transforming both into internals if needed.
+        /// Returns the optimization coordinates and writes their gradient to gq, in internals or as the Cartesian one without rigid motion.
         fn currentCoordinates(self: *@This(), coors: []const T, grad: []const T, gq: *Vector(T), gpa: Allocator) ![]const T {
-            const sp = if (self.space) |*space| space else {
+            const sp = self.space orelse {
                 @memcpy(gq.data, grad);
+
+                removeRigid(T, gq.data, self.rigid, self.rigid_count);
 
                 return coors;
             };
-
-            try sp.update(coors, gpa);
 
             try sp.gradient(grad, gq, gpa);
 
@@ -536,6 +633,45 @@ fn initialLindh(comptime T: type, space: Space(T), atoms: []const i32, coors: []
     for (k, 0..) |kj, j| H.ptr(j, j).* = kj;
 
     return H;
+}
+
+/// Transforms a Cartesian Hessian into redundant internals, H_q = G^- B H_x B^T G^-, neglecting the gradient term of the curvilinear map.
+fn cartesianToInternal(comptime T: type, Hq: *Matrix(T), Hx: Matrix(T), space: Space(T), gpa: Allocator) !void {
+    var A = try Matrix(T).init(space.B.nrow(), space.B.ncol(), gpa);
+    defer A.deinit(gpa);
+
+    var AH = try Matrix(T).init(space.B.nrow(), space.B.ncol(), gpa);
+    defer AH.deinit(gpa);
+
+    gemm(T, &A, space.Ginv, space.B, 1, 0, false, false);
+
+    gemm(T, &AH, A, Hx, 1, 0, false, false);
+
+    gemm(T, Hq, AH, A, 1, 0, false, true);
+}
+
+/// Transforms an internal Hessian into Cartesians, H_x = B^T H_q B, neglecting the gradient term of the curvilinear map.
+fn internalToCartesian(comptime T: type, Hq: Matrix(T), space: Space(T), gpa: Allocator) !Matrix(T) {
+    var HB = try Matrix(T).init(space.B.nrow(), space.B.ncol(), gpa);
+    defer HB.deinit(gpa);
+
+    var Hx = try Matrix(T).init(space.B.ncol(), space.B.ncol(), gpa);
+    errdefer Hx.deinit(gpa);
+
+    gemm(T, &HB, Hq, space.B, 1, 0, false, false);
+
+    gemm(T, &Hx, space.B, HB, 1, 0, true, false);
+
+    return Hx;
+}
+
+/// Returns true when two primitive sets contain the same kinds on the same atoms, in which case a rebuild would change nothing.
+fn samePrimitives(a: []const Primitive, b: []const Primitive) bool {
+    if (a.len != b.len) return false;
+
+    for (a, b) |pa, pb| if (pa.kind != pb.kind or !std.mem.eql(usize, &pa.atoms, &pb.atoms)) return false;
+
+    return true;
 }
 
 /// Overwrites a square matrix with the identity, the Hessian guess before the first curvature pair is known.

@@ -24,6 +24,12 @@ const LINEAR_ANGLE = 175.0 * std.math.pi / 180.0;
 /// Eigenvalues of G = B B^T below this cutoff belong to redundant combinations and are discarded from the pseudoinverse.
 const G_CUTOFF = 1e-8;
 
+/// Largest number of iterations of the back-transformation before it falls back to the linear step.
+const BACKTRANSFORM_ITERATIONS = 50;
+
+/// RMS Cartesian change in bohr below which the iterative back-transformation of an internal step is converged.
+const BACKTRANSFORM_THRESHOLD = 1e-7;
+
 /// Primitive internal coordinate on up to four atoms with a fixed reference direction orthogonal to the axis for linear bends.
 pub const Primitive = struct {
     kind: Kind,
@@ -119,8 +125,15 @@ pub fn Space(comptime T: type) type {
             }
         }
 
-        /// Moves the coordinates to realize the internal step dq by iterating x += B^T G^- (q0 + dq - q(x)) with B fixed at x0.
-        pub fn displace(self: @This(), coors: []T, dq: Vector(T), gpa: Allocator) !void {
+        /// Returns true when a bond angle opened beyond 175 degrees, where its B row turns singular and the primitives must be rebuilt.
+        pub fn crossedLinear(self: @This()) bool {
+            for (self.prims, self.q.data) |p, qj| if (p.kind == .angle and qj >= LINEAR_ANGLE) return true;
+
+            return false;
+        }
+
+        /// Realizes dq by iterating x += B^T G^- (q0 + dq - q(x)) with B fixed at x0, returning false if it fell back to the linear step.
+        pub fn displace(self: @This(), coors: []T, dq: Vector(T), gpa: Allocator) !bool {
             var r = try dq.clone(gpa);
             defer r.deinit(gpa);
 
@@ -135,7 +148,7 @@ pub fn Space(comptime T: type) type {
 
             var rms_old = std.math.inf(T);
 
-            for (0..50) |iter| {
+            for (0..BACKTRANSFORM_ITERATIONS) |iter| {
                 gemv(T, &t, self.Ginv, r, 1, 0, false);
 
                 gemv(T, &dx, self.B, t, 1, 0, true);
@@ -146,7 +159,7 @@ pub fn Space(comptime T: type) type {
 
                 if (iter == 0) @memcpy(x_lin, coors);
 
-                if (rms < 1e-7) return;
+                if (rms < BACKTRANSFORM_THRESHOLD) return true;
 
                 if (rms > rms_old) break;
 
@@ -157,9 +170,11 @@ pub fn Space(comptime T: type) type {
                 self.difference(r.data, t.data, self.q.data);
 
                 for (r.data, dq.data) |*rj, dqj| rj.* = dqj - rj.*;
-            } else return;
+            }
 
             @memcpy(coors, x_lin);
+
+            return false;
         }
 
         /// Evaluates q, B, the pseudoinverse G^-, and the projector P = G G^- at the given geometry.
@@ -198,6 +213,48 @@ pub fn Space(comptime T: type) type {
 
 /// Kind of a primitive internal coordinate.
 const Kind = enum { bond, angle, linear_bend, dihedral, improper };
+
+/// Removes the rigid components from a Cartesian vector with the orthonormal rigid basis of rigidBasis, v <- (1 - E E^T) v.
+pub fn removeRigid(comptime T: type, v: []T, basis: []const T, count: usize) void {
+    for (0..count) |l| orthogonalize(T, v, basis[l * v.len .. (l + 1) * v.len]);
+}
+
+/// Writes the orthonormal infinitesimal translations and rotations about the centroid into basis (6 x 3N) and returns their number.
+pub fn rigidBasis(comptime T: type, coors: []const T, basis: []T) usize {
+    const n = coors.len;
+
+    var center: [3]T = .{ 0, 0, 0 };
+
+    for (0..n / 3) |i| center = add(T, center, scale(T, pos(T, coors, i), 3 / @as(T, @floatFromInt(n))));
+
+    var count: usize = 0;
+
+    for (0..6) |k| {
+        const e = basis[count * n .. (count + 1) * n];
+
+        for (0..n / 3) |i| {
+            var axis: [3]T = .{ 0, 0, 0 };
+
+            axis[k % 3] = 1;
+
+            const v = if (k < 3) axis else cross(T, axis, sub(T, pos(T, coors, i), center));
+
+            @memcpy(e[3 * i .. 3 * i + 3], &v);
+        }
+
+        for (0..count) |l| orthogonalize(T, e, basis[l * n .. (l + 1) * n]);
+
+        const len = @sqrt(dotSlice(T, e, e));
+
+        if (len < 1e-6) continue;
+
+        for (e) |*x| x.* /= len;
+
+        count += 1;
+    }
+
+    return count;
+}
 
 /// Builds bonds from Bragg-Slater radii, links fragments by their closest contacts, and adds angles, linear bends, and torsions.
 fn build(comptime T: type, atoms: []const i32, coors: []const T, gpa: Allocator) ![]Primitive {
@@ -413,35 +470,7 @@ fn projectRigid(comptime T: type, coors: []const T, B: Matrix(T), gpa: Allocator
     const basis = try gpa.alloc(T, 6 * n);
     defer gpa.free(basis);
 
-    var center: [3]T = .{ 0, 0, 0 };
-
-    for (0..n / 3) |i| center = add(T, center, scale(T, pos(T, coors, i), 3 / @as(T, @floatFromInt(n))));
-
-    var count: usize = 0;
-
-    for (0..6) |k| {
-        const e = basis[count * n .. (count + 1) * n];
-
-        for (0..n / 3) |i| {
-            var axis: [3]T = .{ 0, 0, 0 };
-
-            axis[k % 3] = 1;
-
-            const v = if (k < 3) axis else cross(T, axis, sub(T, pos(T, coors, i), center));
-
-            @memcpy(e[3 * i .. 3 * i + 3], &v);
-        }
-
-        for (0..count) |l| orthogonalize(T, e, basis[l * n .. (l + 1) * n]);
-
-        const len = @sqrt(dotSlice(T, e, e));
-
-        if (len < 1e-6) continue;
-
-        for (e) |*x| x.* /= len;
-
-        count += 1;
-    }
+    const count = rigidBasis(T, coors, basis);
 
     for (0..B.nrow()) |i| for (0..count) |l| orthogonalize(T, B.rowSlice(i), basis[l * n .. (l + 1) * n]);
 }

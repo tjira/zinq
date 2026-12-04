@@ -398,6 +398,8 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
 
     try checkOptimize(opt);
 
+    try checkNumericDerivatives(opt);
+
     const needs_derivs = (opt.gradient != null and opt.gradient.? == .analytic) or opt.response != null;
 
     if (!needs_derivs) inline for (.{ "coulomb", "hamiltonian", "kinetic", "nuclear", "overlap" }) |name| {
@@ -511,6 +513,8 @@ fn checkMollerPlesset(opt: moller_plesset.Options) !void {
 
     try checkOptimize(opt);
 
+    try checkNumericDerivatives(opt);
+
     if (opt.order < 2) return fail("MØLLER-PLESSET PERTURBATION ORDER MUST BE AT LEAST 2 (MP2)");
 
     if (opt.nthreads == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
@@ -519,6 +523,8 @@ fn checkMollerPlesset(opt: moller_plesset.Options) !void {
 /// Validates multi-state target index bounds, derivative state selections, and nonadiabatic coupling pairs.
 fn checkMultiState(comptime method_name: []const u8, opt: anytype) !void {
     try checkOptimize(opt);
+
+    try checkNumericDerivatives(opt);
 
     if (opt.gradient) |gradopt| {
         const states = switch (gradopt) {
@@ -585,6 +591,26 @@ fn checkOptimize(opt: anytype) !void {
     const limits = [_]f64{ conv.gradient_max, conv.gradient_rms, conv.step_max, conv.step_rms };
 
     for (limits) |limit| if (!(limit > 0)) return fail("OPTIMIZATION CONVERGENCE LIMITS MUST BE GREATER THAN 0");
+
+    const gradopt = switch (optopt) {
+        inline else => |o| o.gradient,
+    };
+
+    if (gradopt == .numeric) try checkFiniteDifference(gradopt.numeric);
+}
+
+/// Validates the finite difference step and the optional convergence threshold of one numerical derivative option.
+fn checkFiniteDifference(numeric: anytype) !void {
+    if (!(numeric.step > 0)) return fail("FINITE DIFFERENCE STEP MUST BE GREATER THAN 0");
+
+    if (numeric.threshold) |t| if (!(t > 0)) return fail("FINITE DIFFERENCE CONVERGENCE THRESHOLD MUST BE GREATER THAN 0");
+}
+
+/// Validates the numerical gradient, Hessian, and nonadiabatic coupling options of an electronic structure method.
+fn checkNumericDerivatives(opt: anytype) !void {
+    inline for (.{ "gradient", "hessian", "nacv" }) |field| if (comptime @hasField(@TypeOf(opt), field)) {
+        if (@field(opt, field)) |derivative| if (derivative == .numeric) try checkFiniteDifference(derivative.numeric);
+    };
 }
 
 /// Validates the evaluation grid of a potential energy surface plot.

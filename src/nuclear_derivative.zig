@@ -23,6 +23,18 @@ const printf = @import("read_write.zig").printf;
 /// Quoted Cartesian axis names used in derivative log messages.
 const axis_labels = [_][]const u8{ "'x'", "'y'", "'z'" };
 
+/// Target accuracy in Eh/bohr of numerical gradients, whose error from displaced energies converged to delta is about delta / h.
+const GRADIENT_ACCURACY = 1e-5;
+
+/// Target accuracy in Eh/bohr^2 of numerical Hessians, whose error from displaced energies converged to delta is about 4 delta / h^2.
+const HESSIAN_ACCURACY = 1e-4;
+
+/// Target accuracy in 1/bohr of numerical NACVs, whose error from displaced wavefunctions converged to delta is about delta / h.
+const NACV_ACCURACY = 1e-5;
+
+/// Smallest automatic convergence threshold, below which the round-off of double precision total energies dominates.
+const THRESHOLD_MIN = 1e-12;
+
 /// Options for computing nuclear gradients analytically or numerically, optionally for selected electronic states.
 pub fn GradientOptions(comptime multistate: bool) type {
     return union(enum) {
@@ -40,12 +52,14 @@ pub fn HessianOptions(comptime multistate: bool) type {
 
 /// Options for computing nonadiabatic coupling vectors between state pairs by finite differences.
 pub const NacvOptions = union(enum) {
-    numeric: struct { pairs: ?[]const [2]u32 = null, step: f64 = 1e-4 },
+    numeric: struct { pairs: ?[]const [2]u32 = null, step: f64 = 1e-4, threshold: ?f64 = null },
 };
 
-/// Finite difference displacement step, larger for energy second derivatives to suppress SCF noise amplification by 1/h^2.
+/// Finite difference step, larger for second derivatives against 1/h^2 noise, and convergence threshold of the displaced calculations.
 fn NumericOptions(comptime multistate: bool, comptime default_step: f64) type {
-    return if (multistate) struct { states: ?[]const u32 = null, step: f64 = default_step } else struct { step: f64 = default_step };
+    const Single = struct { step: f64 = default_step, threshold: ?f64 = null };
+
+    return if (multistate) struct { states: ?[]const u32 = null, step: f64 = default_step, threshold: ?f64 = null } else Single;
 }
 
 /// Execution context encapsulating molecular system geometry, IO streams, memory allocator, and logging settings.
@@ -65,9 +79,13 @@ pub fn calculateNumericalGradient(comptime T: type, ctx: DerivativeContext(T), r
     const grad = try initMatrices(T, states.len, ctx.sys.atoms.len, 3, ctx.gpa);
     errdefer freeMatrices(T, grad, ctx.gpa);
 
-    const h = @as(T, @floatCast(opt.gradient.?.numeric.step));
+    const h, const numeric = .{ @as(T, @floatCast(opt.gradient.?.numeric.step)), opt.gradient.?.numeric };
 
-    if (ctx.log) try printf(ctx.io, "\n", .{});
+    const delta = automaticThreshold(numeric.threshold, GRADIENT_ACCURACY * numeric.step);
+
+    const run_opt = displacedOptions(opt, delta);
+
+    try logThreshold(ctx, delta);
 
     const n = @as(usize, std.mem.max(u32, states)) + 1;
 
@@ -76,7 +94,7 @@ pub fn calculateNumericalGradient(comptime T: type, ctx: DerivativeContext(T), r
 
     const ep, const em = .{ energies[0..n], energies[n .. 2 * n] };
 
-    var res_ref = try runFn(T, ctx.io, electronic_structure.stripSecondaryOptions(opt, .{}), ctx.sys, ctx.Pg, ctx.C_mo, false, ctx.gpa);
+    var res_ref = try runFn(T, ctx.io, run_opt, ctx.sys, ctx.Pg, ctx.C_mo, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
 
     if (res_ref.energy.len < n) return stateUnavailable();
@@ -85,8 +103,8 @@ pub fn calculateNumericalGradient(comptime T: type, ctx: DerivativeContext(T), r
     defer Pg.deinit(ctx.gpa);
 
     for (0..ctx.sys.atoms.len) |i| for (0..3) |j| {
-        try computeDisplacedEnergies(T, ctx, runFn, opt, .{ i * 3 + j, 0 + h }, Pg, ep);
-        try computeDisplacedEnergies(T, ctx, runFn, opt, .{ i * 3 + j, 0 - h }, Pg, em);
+        try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ i * 3 + j, 0 + h }, Pg, ep);
+        try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ i * 3 + j, 0 - h }, Pg, em);
 
         for (states, 0..) |s, s_idx| {
             grad[s_idx].ptr(i, j).* = (ep[s] - em[s]) / (2 * h);
@@ -105,9 +123,13 @@ pub fn calculateNumericalHessian(comptime T: type, ctx: DerivativeContext(T), ru
     const hess = try initMatrices(T, states.len, 3 * ctx.sys.atoms.len, 3 * ctx.sys.atoms.len, ctx.gpa);
     errdefer freeMatrices(T, hess, ctx.gpa);
 
-    const h = @as(T, @floatCast(opt.hessian.?.numeric.step));
+    const h, const numeric = .{ @as(T, @floatCast(opt.hessian.?.numeric.step)), opt.hessian.?.numeric };
 
-    if (ctx.log) try printf(ctx.io, "\n", .{});
+    const delta = automaticThreshold(numeric.threshold, 0.25 * HESSIAN_ACCURACY * numeric.step * numeric.step);
+
+    const run_opt = displacedOptions(opt, delta);
+
+    try logThreshold(ctx, delta);
 
     const n = @as(usize, std.mem.max(u32, states)) + 1;
 
@@ -119,7 +141,7 @@ pub fn calculateNumericalHessian(comptime T: type, ctx: DerivativeContext(T), ru
     const epp, const epm = .{ energies[3 * n .. 4 * n], energies[4 * n .. 5 * n] };
     const emp, const emm = .{ energies[5 * n .. 6 * n], energies[6 * n .. 7 * n] };
 
-    var res_ref = try runFn(T, ctx.io, electronic_structure.stripSecondaryOptions(opt, .{}), ctx.sys, ctx.Pg, ctx.C_mo, false, ctx.gpa);
+    var res_ref = try runFn(T, ctx.io, run_opt, ctx.sys, ctx.Pg, ctx.C_mo, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
 
     if (res_ref.energy.len < n) return stateUnavailable();
@@ -130,8 +152,8 @@ pub fn calculateNumericalHessian(comptime T: type, ctx: DerivativeContext(T), ru
     @memcpy(er, res_ref.energy[0..er.len]);
 
     for (0..3 * ctx.sys.atoms.len) |a| {
-        try computeDisplacedEnergies(T, ctx, runFn, opt, .{ a, 0 + h }, Pg, ep);
-        try computeDisplacedEnergies(T, ctx, runFn, opt, .{ a, 0 - h }, Pg, em);
+        try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, 0 + h }, Pg, ep);
+        try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, 0 - h }, Pg, em);
 
         for (states, 0..) |s, s_idx| {
             hess[s_idx].ptr(a, a).* = (ep[s] - 2 * er[s] + em[s]) / (h * h);
@@ -142,12 +164,12 @@ pub fn calculateNumericalHessian(comptime T: type, ctx: DerivativeContext(T), ru
         }
 
         for (a + 1..3 * ctx.sys.atoms.len) |b| {
-            try computeDisplacedEnergies(T, ctx, runFn, opt, .{ a, h, b, h }, Pg, epp);
+            try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, h, b, h }, Pg, epp);
 
-            try computeDisplacedEnergies(T, ctx, runFn, opt, .{ a, h, b, -h }, Pg, epm);
-            try computeDisplacedEnergies(T, ctx, runFn, opt, .{ a, -h, b, h }, Pg, emp);
+            try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, h, b, -h }, Pg, epm);
+            try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, -h, b, h }, Pg, emp);
 
-            try computeDisplacedEnergies(T, ctx, runFn, opt, .{ a, -h, b, -h }, Pg, emm);
+            try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, -h, b, -h }, Pg, emm);
 
             for (states, 0..) |s, s_idx| {
                 const val = (epp[s] - epm[s] - emp[s] + emm[s]) / (4 * h * h);
@@ -172,7 +194,7 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
     const nacvs = try initMatrices(T, pairs.len, ctx.sys.atoms.len, 3, ctx.gpa);
     errdefer freeMatrices(T, nacvs, ctx.gpa);
 
-    const h = @as(T, @floatCast(opt.nacv.?.numeric.step));
+    const h, const numeric = .{ @as(T, @floatCast(opt.nacv.?.numeric.step)), opt.nacv.?.numeric };
 
     var max_state: usize = 0;
 
@@ -181,9 +203,11 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
         if (pair[1] > max_state) max_state = pair[1];
     }
 
-    if (ctx.log) try printf(ctx.io, "\n", .{});
+    const delta = automaticThreshold(numeric.threshold, NACV_ACCURACY * numeric.step);
 
-    const modified_opt = electronic_structure.stripSecondaryOptions(opt, .{});
+    const modified_opt = displacedOptions(opt, delta);
+
+    try logThreshold(ctx, delta);
 
     if (comptime electronic_structure.isMultiState(@TypeOf(modified_opt))) {
         const required = @as(u32, @intCast(max_state + 1));
@@ -387,11 +411,16 @@ fn accumulateNacv(comptime T: type, couplings: []T, S_MS: Matrix(T), C_ci: [2]Ma
     };
 }
 
+/// Returns the user convergence threshold of the displaced calculations, or the target accuracy error bound floored at THRESHOLD_MIN.
+fn automaticThreshold(user: ?f64, error_bound: f64) f64 {
+    return user orelse @max(THRESHOLD_MIN, error_bound);
+}
+
 /// Evaluates electronic state energies for a perturbed molecular geometry.
 fn computeDisplacedEnergies(comptime T: type, ctx: DerivativeContext(T), runFn: anytype, opt: anytype, perts: anytype, Pg: ?Matrix(T), out: []T) !void {
     std.debug.assert(@typeInfo(@TypeOf(perts)).@"struct".field_names.len % 2 == 0);
 
-    const modified_opt, const sys = .{ electronic_structure.stripSecondaryOptions(opt, .{}), ctx.sys };
+    const sys = ctx.sys;
 
     var original_coors: [@typeInfo(@TypeOf(perts)).@"struct".field_names.len / 2]T = undefined;
 
@@ -410,12 +439,21 @@ fn computeDisplacedEnergies(comptime T: type, ctx: DerivativeContext(T), runFn: 
         sys.updateCoords();
     }
 
-    var res = try runFn(T, ctx.io, modified_opt, sys, Pg, ctx.C_mo, false, ctx.gpa);
+    var res = try runFn(T, ctx.io, opt, sys, Pg, ctx.C_mo, false, ctx.gpa);
     defer res.deinit(ctx.gpa);
 
     if (res.energy.len < out.len) return stateUnavailable();
 
     @memcpy(out, res.energy[0..out.len]);
+}
+
+/// Returns the options of the reference and displaced calculations: derivatives stripped and every convergence threshold at most delta.
+fn displacedOptions(opt: anytype, delta: f64) @TypeOf(opt) {
+    var clean = electronic_structure.stripSecondaryOptions(opt, .{});
+
+    tightenThresholds(&clean, delta);
+
+    return clean;
 }
 
 /// Prints numerical nuclear gradient components, labelled with the electronic state for multi-state methods.
@@ -438,6 +476,11 @@ fn logHessian(comptime T: type, io: std.Io, opt: anytype, atoms: []const i32, s:
     try printf(io, fmt, .{ state, a / 3, sym_a, axis_labels[a % 3], b / 3, sym_b, axis_labels[b % 3], val });
 }
 
+/// Prints the convergence threshold cap of the reference and displaced calculations before the derivative components.
+fn logThreshold(ctx: anytype, delta: f64) !void {
+    if (ctx.log) try printf(ctx.io, "\nFINITE DIFFERENCE CONVERGENCE THRESHOLD: {e:.1}\n", .{delta});
+}
+
 /// Formats the " STATE s" label of multi-state methods into buf, returning an empty label for single-state methods.
 fn stateLabel(opt: anytype, s: u32, buf: []u8) ![]const u8 {
     if (comptime !electronic_structure.isMultiState(@TypeOf(opt))) return "";
@@ -450,4 +493,19 @@ fn stateUnavailable() error{InvalidInput} {
     std.log.err("STATE REQUESTED FOR NUMERICAL DERIVATIVE IS NOT AVAILABLE IN THE ELECTRONIC STRUCTURE CALCULATION", .{});
 
     return error.InvalidInput;
+}
+
+/// Lowers the energy, density, and orbital gradient thresholds of the method and its Hartree-Fock reference to at most delta.
+fn tightenThresholds(opt: anytype, delta: f64) void {
+    const O = @TypeOf(opt.*);
+
+    if (@typeInfo(O) == .@"union") switch (opt.*) {
+        inline else => |*m| return tightenThresholds(m, delta),
+    };
+
+    inline for (.{ "threshold", "orbital_threshold" }) |field| if (comptime @hasField(O, field)) {
+        @field(opt, field) = @min(@field(opt, field), delta);
+    };
+
+    if (comptime @hasField(O, "hartree_fock")) tightenThresholds(&opt.hartree_fock, delta);
 }

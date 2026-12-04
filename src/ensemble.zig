@@ -28,6 +28,8 @@ pub fn Ensemble(comptime T: type) type {
 
         ndof: usize,
 
+        rigid_free: bool = false,
+
         /// Initializes the ensemble trajectories with allocated memory for positions, momenta, and forces.
         pub fn init(ndim: usize, ntraj: usize, mass: []const T, gpa: Allocator) !@This() {
             var r = try Matrix(T).init(ntraj, ndim, gpa);
@@ -60,59 +62,22 @@ pub fn Ensemble(comptime T: type) type {
             gpa.free(self.m);
         }
 
-        /// Projects out overall angular momentum and rotational velocities from the ensemble.
-        pub fn removeRotation(self: *@This()) void {
-            const natom = self.m.len / 3;
+        /// Removes the rigid translation and rotation of every trajectory and excludes them from the kinetic degrees of freedom.
+        pub fn removeRigidMotion(self: *@This()) void {
+            self.ndof -|= self.projectRigidMotion();
 
-            if (natom < 2) return;
-
-            if (totalMass(T, self.m, natom, 3) <= 0) return;
-
-            var axes_removed: usize = 0;
-
-            for (0..self.r.nrow()) |i| {
-                const r_row = self.r.rowSlice(i);
-                const p_row = self.p.rowSlice(i);
-
-                const r_cm = centerOfMass(T, r_row, self.m, 3);
-
-                const L, const inertia = .{ angularMomentum(T, r_row, p_row, r_cm), inertiaTensor(T, r_row, self.m, 3, r_cm) };
-
-                const ang = computeAngularVelocity(T, L, inertia);
-
-                if (i == 0 or axes_removed == 0) axes_removed = ang.axes_removed;
-
-                removeRotationalVelocity(T, p_row, r_row, self.m, r_cm, ang.omega);
-            }
-
-            self.ndof -|= axes_removed;
+            self.rigid_free = true;
         }
 
-        /// Removes center-of-mass momentum drift from all trajectories in the ensemble.
-        pub fn removeTranslation(self: *@This()) void {
+        /// Projects the center-of-mass and angular momenta out of every trajectory and returns the number of rigid degrees removed.
+        pub fn projectRigidMotion(self: *@This()) usize {
             const natom = self.m.len / 3;
 
-            const m_tot = totalMass(T, self.m, natom, 3);
+            if (natom == 0 or totalMass(T, self.m, natom, 3) <= 0) return 0;
 
-            if (m_tot <= 0) return;
+            self.projectTranslation();
 
-            for (0..self.r.nrow()) |i| {
-                var p_cm = [3]T{ 0, 0, 0 };
-
-                for (0..natom) |k| for (0..3) |c| {
-                    p_cm[c] += self.p.at(i, k * 3 + c);
-                };
-
-                for (0..3) |c| {
-                    p_cm[c] /= m_tot;
-                }
-
-                for (0..natom) |k| for (0..3) |c| {
-                    self.p.ptr(i, k * 3 + c).* -= self.m[k * 3 + c] * p_cm[c];
-                };
-            }
-
-            self.ndof -|= 3;
+            return 3 + if (natom < 2) 0 else self.projectRotation();
         }
 
         /// Returns the classical kinetic energy sum p^2 / 2m of trajectory i.
@@ -158,6 +123,46 @@ pub fn Ensemble(comptime T: type) type {
             sampleGaussianCoordinates(T, &self.r, ic.position, default_pos, gamma, random);
 
             sampleMomenta(T, &self.p, ic.momentum, self.m, temperature, gamma, random);
+        }
+
+        /// Subtracts the center-of-mass momentum m_k P / M from every atom of every trajectory.
+        fn projectTranslation(self: *@This()) void {
+            const natom = self.m.len / 3;
+
+            const m_tot = totalMass(T, self.m, natom, 3);
+
+            for (0..self.r.nrow()) |i| {
+                var v_cm = [3]T{ 0, 0, 0 };
+
+                for (0..natom) |k| for (0..3) |c| {
+                    v_cm[c] += self.p.at(i, k * 3 + c) / m_tot;
+                };
+
+                for (0..natom) |k| for (0..3) |c| {
+                    self.p.ptr(i, k * 3 + c).* -= self.m[k * 3 + c] * v_cm[c];
+                };
+            }
+        }
+
+        /// Subtracts the rigid rotation m_k omega x (r_k - r_cm) with omega = I^-1 L from every trajectory and returns the rotational axes.
+        fn projectRotation(self: *@This()) usize {
+            var axes_removed: usize = 0;
+
+            for (0..self.r.nrow()) |i| {
+                const r_row, const p_row = .{ self.r.rowSlice(i), self.p.rowSlice(i) };
+
+                const r_cm = centerOfMass(T, r_row, self.m, 3);
+
+                const L, const inertia = .{ angularMomentum(T, r_row, p_row, r_cm), inertiaTensor(T, r_row, self.m, 3, r_cm) };
+
+                const ang = computeAngularVelocity(T, L, inertia);
+
+                if (i == 0 or axes_removed == 0) axes_removed = ang.axes_removed;
+
+                removeRotationalVelocity(T, p_row, r_row, self.m, r_cm, ang.omega);
+            }
+
+            return axes_removed;
         }
 
         /// Diagonalizes the inertia tensor and projects angular momentum to obtain angular velocity.

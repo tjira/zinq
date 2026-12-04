@@ -580,6 +580,13 @@ void Geometry::freezeBonds(const BondSettings& settings) {
     bonds_frozen = true;
 }
 
+/// Adopts the frozen bond list of a reference frame with the same atoms, or perceives its own bonds if the atom count differs.
+void Geometry::copyFrozenBonds(const Geometry& reference) {
+    if (atoms.size() != reference.atoms.size()) return thawBonds();
+
+    frozen_bonds = reference.frozen_bonds; bonds_frozen = true;
+}
+
 /// Returns the transform of a unit bond cylinder spanning two points with the given radius.
 mat4 bondModel(const vec3& p0, const vec3& p1, float radius) {
     const vec3 v = p1 - p0; const float len = length(v);
@@ -857,8 +864,18 @@ void Trajectory::adjustSpeed(float factor) {
     wait_ms = std::clamp(wait_ms * factor, 1000.0f / static_cast<float>(kMaxFps), 1000.0f / static_cast<float>(kMinFps));
 }
 
-/// Recomputes covalent bond connectivity models across all trajectory frames using given bonding parameters.
+/// Recomputes covalent bond connectivity models across all frames, locking them to the first frame's bonds if requested.
 void Trajectory::rebind(const BondSettings& settings) {
+    const bool lock = settings.lock_first && geoms.size() > 1;
+
+    if (lock || bonds_locked) for (auto& g : geoms) g.thawBonds();
+
+    if (lock) geoms[0].freezeBonds(settings);
+
+    for (size_t f = 1; lock && f < geoms.size(); ++f) geoms[f].copyFrozenBonds(geoms[0]);
+
+    bonds_locked = lock;
+
     for (auto& g : geoms) {
         g.rebind(settings);
     }

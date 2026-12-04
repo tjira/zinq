@@ -402,7 +402,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     if (guess == null) {
         switch (opt.guess) {
-            .core => try buildCoreGuess(T, &P, &C, &e, ints.H.?, ints.S.?, &B, nocc, opt.generalized),
+            .core => try buildCoreGuess(T, &P, &C, &e, ints, &B, opt, nocc, gpa),
             .sad => try buildSadGuess(T, io, &P, &C, &e, ints, &B, opt, nocc, gpa),
         }
     }
@@ -491,11 +491,37 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     return result;
 }
 
-/// Constructs the initial density matrix and orbitals from the non-interacting one-electron core Hamiltonian.
-fn buildCoreGuess(comptime T: type, P: *Matrix(T), C: *Matrix(T), e: *Vector(T), H: Matrix(T), S: Matrix(T), B: *Matrix(T), nocc: usize, generalized: bool) !void {
-    try solveRoothaanHall(T, e, C, H, S, B);
+/// Constructs the initial density and orbitals from the core Hamiltonian, for GHF filling N_a alpha and N_b beta spatial orbitals.
+fn buildCoreGuess(comptime T: type, P: *Matrix(T), C: *Matrix(T), e: *Vector(T), ints: Integrals(T), B: *Matrix(T), opt: Options, nocc: usize, gpa: Allocator) !void {
+    if (!opt.generalized) {
+        try solveRoothaanHall(T, e, C, ints.H.?, ints.S.?, B);
 
-    buildDensityMatrix(T, P, C.*, nocc, generalized);
+        return buildDensityMatrix(T, P, C.*, nocc, false);
+    }
+
+    const n = ints.sys.nbf;
+
+    var H_s = try spatialBlock(T, ints.H.?, n, gpa);
+    defer H_s.deinit(gpa);
+
+    var S_s = try spatialBlock(T, ints.S.?, n, gpa);
+    defer S_s.deinit(gpa);
+
+    var C_s = try Matrix(T).init(n, n, gpa);
+    defer C_s.deinit(gpa);
+
+    var e_s = try Vector(T).init(n, gpa);
+    defer e_s.deinit(gpa);
+
+    try sygvd(T, &e_s, &C_s, H_s, &S_s);
+
+    @memset(P.data, 0);
+
+    for (spinOccupations(ints.sys.nel, opt.multiplicity), 0..) |count, s| for (0..n) |mu| for (0..n) |nu| {
+        for (0..count) |k| P.ptr(s * n + mu, s * n + nu).* += C_s.at(mu, k) * C_s.at(nu, k);
+    };
+
+    try extractOrbitalsFromDensity(T, C, e, P.*, ints.S.?, B);
 }
 
 /// Constructs the one-particle reduced density matrix in the atomic basis from molecular orbital coefficients.
@@ -575,7 +601,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
 
 /// Constructs the initial density matrix by projecting spherically averaged atomic electron densities onto the molecular basis.
 fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: *Vector(T), ints: Integrals(T), B: *Matrix(T), opt: Options, nocc: usize, gpa: Allocator) !void {
-    if (!libint.libint_soad_supported(ints.sys.ptr)) return buildCoreGuess(T, P, C, e, ints.H.?, ints.S.?, B, nocc, opt.generalized);
+    if (!libint.libint_soad_supported(ints.sys.ptr)) return buildCoreGuess(T, P, C, e, ints, B, opt, nocc, gpa);
 
     var neutral_nel: usize = 0;
 
@@ -586,7 +612,7 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
     const min_mult: u32 = if (neutral_nel % 2 == 0) 1 else 2;
 
     var sys_min = MolecularSystem(T).init(io, opt.system, "builtin:sto-3g", 0, min_mult, gpa) catch {
-        return buildCoreGuess(T, P, C, e, ints.H.?, ints.S.?, B, nocc, opt.generalized);
+        return buildCoreGuess(T, P, C, e, ints, B, opt, nocc, gpa);
     };
 
     defer sys_min.deinit(gpa);
@@ -643,14 +669,12 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
     }
 
     if (opt.generalized) {
+        const n, const nel = .{ ints.sys.nbf, @as(T, @floatFromInt(ints.sys.nel)) };
+
         @memset(P.data, 0);
 
-        for (0..ints.sys.nbf) |mu| for (0..ints.sys.nbf) |nu| {
-            const val = 0.5 * P_target.at(mu, nu);
-
-            P.ptr(mu, nu).* = val;
-
-            P.ptr(mu + ints.sys.nbf, nu + ints.sys.nbf).* = val;
+        for (spinOccupations(ints.sys.nel, opt.multiplicity), 0..) |count, s| for (0..n) |mu| for (0..n) |nu| {
+            P.ptr(s * n + mu, s * n + nu).* = @as(T, @floatFromInt(count)) / nel * P_target.at(mu, nu);
         };
     }
 
@@ -876,4 +900,20 @@ fn solveRoothaanHall(comptime T: type, e: *Vector(T), C: *Matrix(T), F: Matrix(T
     @memcpy(B.data, S.data);
 
     try sygvd(T, e, C, F, B);
+}
+
+/// Returns a copy of the leading n x n spatial alpha block of a spin-blocked one-electron matrix.
+fn spatialBlock(comptime T: type, M: Matrix(T), n: usize, gpa: Allocator) !Matrix(T) {
+    var block = try Matrix(T).init(n, n, gpa);
+
+    for (0..n) |mu| @memcpy(block.rowSlice(mu), M.rowSlice(mu)[0..n]);
+
+    return block;
+}
+
+/// Returns the alpha and beta electron counts N_a = (N + 2S) / 2 and N_b = N - N_a of the spin multiplicity 2S + 1.
+fn spinOccupations(nel: usize, multiplicity: u32) [2]usize {
+    const n_alpha = (nel + multiplicity - 1) / 2;
+
+    return .{ n_alpha, nel - n_alpha };
 }

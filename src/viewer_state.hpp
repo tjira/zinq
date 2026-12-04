@@ -680,9 +680,14 @@ struct ViewerState {
 
     /// Finishes an atom drag by perceiving the covalent topology of the final positions again.
     void endAtomDrag() {
-        if (Geometry* geom = trajectory.currentGeometry()) {
-            geom->thawBonds(); geom->rebind(bonds);
-        }
+        if (Geometry* geom = trajectory.currentGeometry()) refreshBonds(geom);
+    }
+
+    /// Perceives the bonds of an edited frame again, or relocks every frame to the first frame's bonds when they are locked.
+    void refreshBonds(Geometry* geom) {
+        geom->thawBonds();
+
+        if (trajectory.bondsLocked()) trajectory.rebind(bonds); else geom->rebind(bonds);
     }
 
     /// Aborts an atom drag, restoring the positions recorded when it started without leaving a redo entry.
@@ -691,7 +696,7 @@ struct ViewerState {
 
         mouse.dragging_atoms = false; mouse.drag_moved = false; mouse.press_valid = false;
 
-        if (Geometry* geom = trajectory.currentGeometry()) geom->thawBonds();
+        if (Geometry* geom = trajectory.currentGeometry()) refreshBonds(geom);
 
         if (!moved || undo_stack.empty()) return;
 
@@ -1731,7 +1736,7 @@ private:
 
             geom->setAtoms(snap.atoms);
 
-            geom->rebind(bonds);
+            refreshBonds(geom);
         }
 
         selected_atoms = snap.selected_atoms;

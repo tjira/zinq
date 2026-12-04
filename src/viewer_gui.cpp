@@ -763,6 +763,10 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
 
         ImGui::SetItemTooltip("Adjust the extra covalent distance allowed when detecting bonds.");
 
+        if (ImGui::Checkbox("Lock Bonds of First Frame", &state.bonds.lock_first)) state.trajectory.rebind(state.bonds);
+
+        ImGui::SetItemTooltip("Draw the bonds of the first frame in every frame, which stops bonds from flickering during playback.");
+
         if (ImGui::SliderFloat("Bond Radius", &state.bonds.radius, 0.01f, 0.30f, "%.3f")) {
             state.trajectory.rebind(state.bonds);
 

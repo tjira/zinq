@@ -23,6 +23,7 @@ struct BondSettings {
     float radius    = 0.09f;
     float blend     = 0.52f;
     bool  gradient  =  true;
+    bool lock_first = false;
 
     BondStyle style = BondStyle::Multiple;
 
@@ -124,6 +125,9 @@ public:
     /// Releases a frozen bond list so that the next rebind perceives the topology from the interatomic distances again.
     void thawBonds() { frozen_bonds.clear(); bonds_frozen = false; }
 
+    /// Adopts the frozen bond list of a reference frame with the same atoms, or perceives its own bonds if the atom count differs.
+    void copyFrozenBonds(const Geometry& reference);
+
     /// Sets descriptive comment metadata for the geometry frame.
     void setComment(const std::string& c) { comment = c; }
 
@@ -140,7 +144,7 @@ public:
     void render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params) const;
 
 private:
-    /// Atom pair and bond order of a covalent bond kept fixed while atoms are dragged.
+    /// Atom pair and bond order of a covalent bond kept fixed while atoms are dragged or the bonds are locked to the first frame.
     struct FrozenBond {
         size_t i; size_t j; int order;
     };
@@ -242,6 +246,9 @@ public:
     /// Recomputes covalent bond connectivity models across all trajectory frames using given bonding parameters.
     void rebind(const BondSettings& settings);
 
+    /// Checks whether every frame draws the bonds of the first frame instead of perceiving its own.
+    bool bondsLocked() const { return bonds_locked; }
+
     /// Returns a mutable pointer to the active geometry frame or nullptr if empty.
     Geometry* currentGeometry() { return geoms.empty() ? nullptr : &geoms.at(frame); }
 
@@ -270,6 +277,8 @@ private:
     std::chrono::high_resolution_clock::time_point timestamp;
 
     std::vector<Geometry> geoms;
+
+    bool bonds_locked = false;
 
     vec3 center_offset = vec3(0.0f);
 

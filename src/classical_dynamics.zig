@@ -386,6 +386,8 @@ fn Propagator(comptime T: type) type {
         pub fn step(self: *@This(), ens: *Ensemble(T), gb: *GradientBuffer(T), pot: *Potential(T), time: T) !void {
             if (self.thermo) |*thermo| {
                 thermo.apply(&ens.p, ens.m, ens.ndof, 0.5);
+
+                if (ens.rigid_free) _ = ens.projectRigidMotion();
             }
 
             for (0..ens.r.nrow()) |i| for (0..ens.r.ncol()) |j| {
@@ -412,6 +414,8 @@ fn Propagator(comptime T: type) type {
 
             if (self.thermo) |*thermo| {
                 thermo.apply(&ens.p, ens.m, ens.ndof, 0.5);
+
+                if (ens.rigid_free) _ = ens.projectRigidMotion();
             }
 
             if (self.nonadia_dynamic) |*n| if (n.* == .surface_hopping) {
@@ -576,9 +580,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
     }
 
     if (pot == .ab_initio) {
-        ensemble.removeTranslation();
-
-        ensemble.removeRotation();
+        ensemble.removeRigidMotion();
 
         const temp = if (opt.initial_conditions.distribution) |dist| switch (dist) {
             .maxwell_boltzmann => |mb| mb.temperature,

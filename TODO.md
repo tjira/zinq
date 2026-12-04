@@ -28,7 +28,6 @@
 - [x] Implement molecular geometry optimization.
 - [x] Add charge and multiplicity to the input of electronic structure calculations.
 - [x] Allow providing a guess density for electronic structure calculations.
-- [ ] Replace the BFGS backtracking, which halves the step along the same direction after an energy rise, with a line search satisfying the Wolfe conditions.
 - [x] Add an option to specify the export path of the molecule.
 - [x] Fix the allocation issue with the `sys` field in result structs.
 - [x] Implement Ehrenfest dynamics in the classical dynamics code.
@@ -73,7 +72,7 @@
 - [x] Implement Cauchy–Schwarz integral screening and incremental Fock builds from the density difference in direct SCF.
 - [x] Implement the superposition of atomic densities (SAD) initial guess to accelerate SCF convergence.
 - [x] Compute time-derivative couplings with norm-preserving interpolation (NPI) from the logarithm of the overlap matrix.
-- [ ] Add bond hysteresis or an option to lock the bonds of the first frame in the molecular viewer to prevent bond flickering during trajectory playback.
+- [x] Add bond hysteresis or an option to lock the bonds of the first frame in the molecular viewer to prevent bond flickering during trajectory playback.
 - [x] Implement analytic gradients and the CPHF response for RIJCOSX.
 - [x] Fix SA-CASSCF gradients for more than one state by solving the fully coupled orbital–CI Z-vector equations (CP-MCSCF) instead of the orbital-only response.
 - [x] Replace the dense grid-by-grid COSX Coulomb kernel with analytic pointwise potential integrals from the libint nuclear operator with unit charges at the grid points.
@@ -104,11 +103,12 @@
 - [x] Optimize geometries in redundant internal coordinates (bonds, angles, and dihedrals) with iterative back-transformation to Cartesian coordinates.
 - [x] Adapt the BFGS trust radius from the ratio of the actual to the predicted energy change instead of keeping it fixed.
 - [x] Add separate maximum and RMS convergence thresholds for the gradient and the displacement.
-- [ ] Project translations and rotations out of the gradient and the BFGS step to keep zero-curvature modes out of the inverse Hessian.
+- [x] Project translations and rotations out of the gradient and the BFGS step to keep zero-curvature modes out of the inverse Hessian.
 - [ ] Allow initializing the BFGS Hessian with the numerical or future analytic Hessian for difficult optimizations and transition state searches.
 - [ ] Extend dihedrals through linear atom chains in the redundant internal coordinates so that near-linear hydrogen bonds keep their torsion and do not fall back to Cartesian coordinates.
-- [ ] Rebuild the redundant internal coordinates and reset the internal Hessian when a bond angle crosses 175 degrees or the back-transformation falls back to the linear step.
-- [ ] Skip the BFGS trust radius growth after a backtracked step so that the radius does not double back to the rejected step length.
-- [ ] Floor the BFGS trust radius at the smaller of `TRUST_MIN` and the `trust_radius` option so that radii below 0.01 bohr are respected.
-- [ ] Fall back to the linear step when the internal coordinate back-transformation exhausts its iterations, as the documentation describes.
+- [x] Rebuild the redundant internal coordinates and carry the learned Hessian into them through Cartesian coordinates when a bond angle crosses 175 degrees or the back-transformation falls back to the linear step.
+- [x] Skip the BFGS trust radius growth after a backtracked step so that the radius does not double back to the rejected step length.
+- [x] Floor the BFGS trust radius at the smaller of `TRUST_MIN` and the `trust_radius` option so that radii below 0.01 bohr are respected.
+- [x] Fall back to the linear step when the internal coordinate back-transformation exhausts its iterations, as the documentation describes.
 - [ ] Test a larger default BFGS trust radius or a per-atom RMS limit, since the Cartesian norm limit of 0.3 bohr restricts the early steps of larger molecules.
+- [ ] Implement SCF stability analysis and follow the negative eigenvectors of the orbital Hessian, since the core guess converges O₂ (STO-3G) to an excited solution 0.53 Eh above the SAD result even in restricted Hartree–Fock.
