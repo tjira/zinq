@@ -108,15 +108,6 @@ pub fn ensureF64(comptime T: type, comptime op: []const u8) void {
     }
 }
 
-/// Returns the scalar map w -> 1/max(floor, w), the inverse of a model Hessian with its soft and zero curvatures bounded.
-pub fn flooredInv(comptime T: type) fn (T, T) T {
-    return struct {
-        fn f(w: T, floor: T) T {
-            return 1 / @max(floor, w);
-        }
-    }.f;
-}
-
 /// Returns the scalar map w -> 1/sqrt(max(floor, w)) used for Lowdin orthogonalization of a possibly near-singular overlap.
 pub fn flooredInvSqrt(comptime T: type) fn (T, T) T {
     return struct {

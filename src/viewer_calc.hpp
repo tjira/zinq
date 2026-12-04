@@ -62,7 +62,7 @@ struct CalcSettings {
 
     bool frequency = false; float temperature = 298.15f; float pressure = 101325.0f;
 
-    bool optimize = false; int optimizer = 0; int opt_iterations = 100; int opt_threshold_exp = 4;
+    bool optimize = false; int optimizer = 0; int opt_iterations = 100; int opt_convergence = 1;
 
     bool mulliken = false; bool lowdin = false; bool mayer = false; bool wiberg = false;
 

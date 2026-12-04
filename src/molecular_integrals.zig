@@ -20,6 +20,26 @@ const printf = @import("read_write.zig").printf;
 const writeMatrix = @import("read_write.zig").writeMatrix;
 const writeTensor = @import("read_write.zig").writeTensor;
 
+/// Maps each calculate/log/write flag name to its result field, output label, and default file name.
+pub const integral_table = [_]struct { name: [:0]const u8, field: []const u8, label: []const u8, file: []const u8, default: bool = false }{
+    .{ .name = "overlap", .field = "S", .file = "S.mat", .label = "OVERLAP INTEGRALS", .default = true },
+    .{ .name = "kinetic", .field = "K", .file = "T.mat", .label = "KINETIC INTEGRALS", .default = true },
+    .{ .name = "nuclear", .field = "V", .file = "V.mat", .label = "NUCLEAR INTEGRALS", .default = true },
+    .{ .name = "hamiltonian", .field = "H", .file = "H.mat", .label = "HMATRIX INTEGRALS", .default = true },
+    .{ .name = "coulomb", .field = "g", .file = "g.mat", .label = "COULOMB INTEGRALS", .default = true },
+    .{ .name = "coulomb_2c", .field = "J", .file = "J.mat", .label = "COULOMB 2C MATRIX" },
+    .{ .name = "coulomb_3c", .field = "I", .file = "I.mat", .label = "COULOMB 3C TENSOR" },
+    .{ .name = "coulomb_ri", .field = "B", .file = "B.mat", .label = "FITTING INTEGRALS" },
+    .{ .name = "overlap_d1", .field = "dS", .file = "dS.mat", .label = "OVERLAP DERIVATIVE INTEGRALS" },
+    .{ .name = "kinetic_d1", .field = "dK", .file = "dT.mat", .label = "KINETIC DERIVATIVE INTEGRALS" },
+    .{ .name = "nuclear_d1", .field = "dV", .file = "dV.mat", .label = "NUCLEAR DERIVATIVE INTEGRALS" },
+    .{ .name = "hamiltonian_d1", .field = "dH", .file = "dH.mat", .label = "HMATRIX DERIVATIVE INTEGRALS" },
+    .{ .name = "coulomb_d1", .field = "dg", .file = "dg.mat", .label = "COULOMB DERIVATIVE INTEGRALS" },
+    .{ .name = "coulomb_2c_d1", .field = "dJ", .file = "dJ.mat", .label = "COULOMB 2C DERIVATIVE MATRIX" },
+    .{ .name = "coulomb_3c_d1", .field = "dI", .file = "dI.mat", .label = "COULOMB 3C DERIVATIVE TENSOR" },
+    .{ .name = "coulomb_ri_d1", .field = "dB", .file = "dB.mat", .label = "FITTING INTEGRALS DERIVATIVE" },
+};
+
 /// Configuration parameters specifying molecular geometry, basis sets, spin properties, and task selectors for integral calculation.
 pub const Options = struct {
     aux_basis: ?[]const u8 = null,
@@ -96,26 +116,6 @@ pub fn Result(comptime T: type) type {
         }
     };
 }
-
-/// Maps each calculate/log/write flag name to its result field, output label, and default file name.
-pub const integral_table = [_]struct { name: [:0]const u8, field: []const u8, label: []const u8, file: []const u8, default: bool = false }{
-    .{ .name = "overlap", .field = "S", .file = "S.mat", .label = "OVERLAP INTEGRALS", .default = true },
-    .{ .name = "kinetic", .field = "K", .file = "T.mat", .label = "KINETIC INTEGRALS", .default = true },
-    .{ .name = "nuclear", .field = "V", .file = "V.mat", .label = "NUCLEAR INTEGRALS", .default = true },
-    .{ .name = "hamiltonian", .field = "H", .file = "H.mat", .label = "HMATRIX INTEGRALS", .default = true },
-    .{ .name = "coulomb", .field = "g", .file = "g.mat", .label = "COULOMB INTEGRALS", .default = true },
-    .{ .name = "coulomb_2c", .field = "J", .file = "J.mat", .label = "COULOMB 2C MATRIX" },
-    .{ .name = "coulomb_3c", .field = "I", .file = "I.mat", .label = "COULOMB 3C TENSOR" },
-    .{ .name = "coulomb_ri", .field = "B", .file = "B.mat", .label = "FITTING INTEGRALS" },
-    .{ .name = "overlap_d1", .field = "dS", .file = "dS.mat", .label = "OVERLAP DERIVATIVE INTEGRALS" },
-    .{ .name = "kinetic_d1", .field = "dK", .file = "dT.mat", .label = "KINETIC DERIVATIVE INTEGRALS" },
-    .{ .name = "nuclear_d1", .field = "dV", .file = "dV.mat", .label = "NUCLEAR DERIVATIVE INTEGRALS" },
-    .{ .name = "hamiltonian_d1", .field = "dH", .file = "dH.mat", .label = "HMATRIX DERIVATIVE INTEGRALS" },
-    .{ .name = "coulomb_d1", .field = "dg", .file = "dg.mat", .label = "COULOMB DERIVATIVE INTEGRALS" },
-    .{ .name = "coulomb_2c_d1", .field = "dJ", .file = "dJ.mat", .label = "COULOMB 2C DERIVATIVE MATRIX" },
-    .{ .name = "coulomb_3c_d1", .field = "dI", .file = "dI.mat", .label = "COULOMB 3C DERIVATIVE TENSOR" },
-    .{ .name = "coulomb_ri_d1", .field = "dB", .file = "dB.mat", .label = "FITTING INTEGRALS DERIVATIVE" },
-};
 
 /// Computes the overlap, core Hamiltonian, and (without density fitting) two-electron nuclear derivative integrals still missing.
 pub fn ensureDerivativeIntegrals(comptime T: type, ints: *Result(T), nthreads: usize, gpa: Allocator) !void {

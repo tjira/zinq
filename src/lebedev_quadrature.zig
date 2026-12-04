@@ -1,26 +1,5 @@
 //! Precomputed Lebedev angular quadrature grid nodes and weights for spherical integration.
 
-/// Represents an angular quadrature grid on a unit sphere, storing node coordinates and integration weights.
-pub const LebedevGrid = struct {
-    nodes: []const [3]f64,
-    nweights: []const f64,
-};
-
-/// Retrieves the Lebedev quadrature grid containing the requested number of angular points.
-pub fn getLebedevGrid(points: usize) !LebedevGrid {
-    return switch (points) {
-        50 => points_50,
-        74 => points_74,
-
-        110 => points_110,
-        302 => points_302,
-        590 => points_590,
-        974 => points_974,
-
-        else => return error.InvalidLebedevGrid,
-    };
-}
-
 // zig fmt: off
 const points_50 = LebedevGrid{
     .nodes = &[_][3]f64{
@@ -4274,3 +4253,24 @@ const points_974 = LebedevGrid{
     },
 };
 // zig fmt: on
+
+/// Represents an angular quadrature grid on a unit sphere, storing node coordinates and integration weights.
+pub const LebedevGrid = struct {
+    nodes: []const [3]f64,
+    nweights: []const f64,
+};
+
+/// Retrieves the Lebedev quadrature grid containing the requested number of angular points.
+pub fn getLebedevGrid(points: usize) !LebedevGrid {
+    return switch (points) {
+        50 => points_50,
+        74 => points_74,
+
+        110 => points_110,
+        302 => points_302,
+        590 => points_590,
+        974 => points_974,
+
+        else => return error.InvalidLebedevGrid,
+    };
+}

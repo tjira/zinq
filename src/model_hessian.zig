@@ -7,11 +7,9 @@ const Allocator = std.mem.Allocator;
 const Matrix = @import("tensor.zig").Matrix;
 const Primitive = @import("internal_coordinates.zig").Primitive;
 
-const flooredInv = @import("linear_algebra.zig").flooredInv;
 const gemm = @import("linear_algebra.zig").gemm;
-const symmetricMatrixFunction = @import("linear_algebra.zig").symmetricMatrixFunction;
 
-/// Lower bound of the model force constants and Hessian eigenvalues in atomic units, keeping the inverse model bounded.
+/// Lower bound of the model force constants and Cartesian curvatures in atomic units, so that soft and rigid modes stay bounded.
 const K_MIN = 1e-3;
 
 /// Exponents alpha_ij in bohr^-2 of the Lindh decay factor for the periodic table row pairs (H-He, Li-Ne, beyond).
@@ -47,8 +45,8 @@ pub fn lindhForceConstants(comptime T: type, prims: []const Primitive, atoms: []
     }
 }
 
-/// Returns the inverse of the Cartesian model Hessian B^T K B with every eigenvalue floored, so rigid-body modes stay bounded.
-pub fn cartesianInverse(comptime T: type, B: Matrix(T), k: []const T, gpa: Allocator) !Matrix(T) {
+/// Returns the Cartesian model Hessian B^T K B + k_min I, whose shift gives the rigid translations and rotations a small curvature.
+pub fn cartesianHessian(comptime T: type, B: Matrix(T), k: []const T, gpa: Allocator) !Matrix(T) {
     var KB = try B.clone(gpa);
     defer KB.deinit(gpa);
 
@@ -57,11 +55,13 @@ pub fn cartesianInverse(comptime T: type, B: Matrix(T), k: []const T, gpa: Alloc
     };
 
     var H = try Matrix(T).init(B.ncol(), B.ncol(), gpa);
-    defer H.deinit(gpa);
+    errdefer H.deinit(gpa);
 
     gemm(T, &H, B, KB, 1, 0, true, false);
 
-    return symmetricMatrixFunction(T, H, flooredInv(T), K_MIN, gpa);
+    for (0..H.nrow()) |j| H.ptr(j, j).* += K_MIN;
+
+    return H;
 }
 
 /// Returns the Lindh decay factor rho_ij = exp(alpha_ij (r_ref,ij^2 - r_ij^2)) of two atoms.

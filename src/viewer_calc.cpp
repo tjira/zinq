@@ -25,6 +25,11 @@ struct FunctionalPreset {
     const char* label; const char* xc; const char* exchange; const char* correlation;
 };
 
+/// Geometry optimization convergence preset scaling the gradient limits (Eh/bohr) and step limits (bohr) together, as in ORCA.
+struct ConvergencePreset {
+    const char* label; double gradient_max; double gradient_rms; double step_max; double step_rms;
+};
+
 /// Accumulates a pretty-printed JSON document with the four-space indentation of the zinq example inputs.
 class JsonWriter {
 public:
@@ -148,6 +153,15 @@ static constexpr FunctionalPreset kFunctionals[] = {
 };
 
 static constexpr int kLebedevOrders[] = { 50, 74, 110, 302, 590, 974 };
+
+static constexpr ConvergencePreset kConvergencePresets[] = {
+    { "Loose",      2e-3, 5e-4, 1e-2, 7e-3 },
+    { "Normal",     3e-4, 1e-4, 4e-3, 2e-3 },
+    { "Tight",      1e-4, 3e-5, 1e-3, 6e-4 },
+    { "Very Tight", 3e-5, 8e-6, 2e-4, 1e-4 },
+};
+
+static constexpr int kNormalConvergence = 1;
 
 static constexpr int kCustomFunctional = static_cast<int>(std::size(kFunctionals)) - 1;
 
@@ -342,7 +356,7 @@ static void writeReference(JsonWriter& w, const CalcSettings& s, const std::stri
         w.close();
     }
 
-    if (s.density_fitting)      w.string("aux_basis",           aux);
+    if (s.density_fitting) w.string("aux_basis", aux);
 
     if (s.cosx) w.empty("cosx");
 
@@ -424,8 +438,18 @@ static void writeDerivatives(JsonWriter& w, const CalcSettings& s) {
 
         writeDerivativeKind(w, "gradient", s.numeric_derivatives);
 
-        if (s.opt_iterations != 100)  w.integer("iterations",                   s.opt_iterations);
-        if (s.opt_threshold_exp != 4) w.number("threshold", std::pow(10.0, -s.opt_threshold_exp));
+        if (s.opt_iterations != 100)  w.integer("iterations", s.opt_iterations);
+
+        if (s.opt_convergence != kNormalConvergence) {
+            const ConvergencePreset& c = kConvergencePresets[s.opt_convergence];
+
+            w.open("convergence");
+
+            w.number("gradient_max", c.gradient_max); w.number("gradient_rms", c.gradient_rms);
+            w.number("step_max",     c.step_max);     w.number("step_rms",         c.step_rms);
+
+            w.close();
+        }
 
         w.close(); w.close();
     }
@@ -1600,7 +1624,11 @@ void CalculationPanel::renderPropertiesSection() {
 
         if (ImGui::InputInt("Max Steps", &settings.opt_iterations)) clampInt(settings.opt_iterations, 1, 100000);
 
-        ImGui::SliderInt("Gradient Threshold", &settings.opt_threshold_exp, 2, 8, "1e-%d");
+        const auto presetLabel = [](void*, int i) { return kConvergencePresets[i].label; };
+
+        ImGui::Combo("Convergence", &settings.opt_convergence, presetLabel, nullptr, IM_ARRAYSIZE(kConvergencePresets));
+
+        hint("Scales the gradient and step limits together. Use 'Tight' or 'Very Tight' before a frequency calculation.");
     }
 
     ImGui::SeparatorText(settings.method == CalcMethod::HartreeFock ? "Population Analysis" : "Population Analysis (Reference)");

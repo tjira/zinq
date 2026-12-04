@@ -102,7 +102,7 @@
 - [x] Improve BFGS convergence with a self-scaled initial inverse Hessian, trust-radius step clamping, and backtracking that keeps the Hessian.
 - [x] Use the Lindh model Hessian with distance-dependent stretch, bend, and torsion force constants as the initial BFGS Hessian.
 - [x] Optimize geometries in redundant internal coordinates (bonds, angles, and dihedrals) with iterative back-transformation to Cartesian coordinates.
-- [ ] Adapt the BFGS trust radius from the ratio of the actual to the predicted energy change instead of keeping it fixed.
-- [ ] Add separate maximum and RMS convergence thresholds for the gradient and the displacement, optionally with an energy change criterion.
+- [x] Adapt the BFGS trust radius from the ratio of the actual to the predicted energy change instead of keeping it fixed.
+- [x] Add separate maximum and RMS convergence thresholds for the gradient and the displacement.
 - [ ] Project translations and rotations out of the gradient and the BFGS step to keep zero-curvature modes out of the inverse Hessian.
 - [ ] Allow initializing the BFGS Hessian with the numerical or future analytic Hessian for difficult optimizations and transition state searches.

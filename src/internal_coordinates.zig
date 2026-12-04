@@ -1,4 +1,4 @@
-//! Redundant primitive internal coordinates (bonds, angles, linear bends, dihedrals, impropers) with the Wilson B-matrix and back-transformation.
+//! Redundant primitive internal coordinates (bonds, angles, linear bends, torsions) with the Wilson B-matrix and back-transformation.
 
 const std = @import("std");
 
@@ -24,9 +24,6 @@ const LINEAR_ANGLE = 175.0 * std.math.pi / 180.0;
 /// Eigenvalues of G = B B^T below this cutoff belong to redundant combinations and are discarded from the pseudoinverse.
 const G_CUTOFF = 1e-8;
 
-/// Kind of a primitive internal coordinate.
-pub const Kind = enum { bond, angle, linear_bend, dihedral, improper };
-
 /// Primitive internal coordinate on up to four atoms with a fixed reference direction orthogonal to the axis for linear bends.
 pub const Primitive = struct {
     kind: Kind,
@@ -34,25 +31,18 @@ pub const Primitive = struct {
     ref: [3]f64 = .{ 0, 0, 0 },
 };
 
-/// Redundant internal coordinate space holding the Wilson matrix B, the pseudoinverse of G = B B^T, and the values q at one geometry.
+/// Redundant internal coordinate space holding the Wilson matrix B, the pseudoinverse of G = B B^T, its projector, and q at one geometry.
 pub fn Space(comptime T: type) type {
     return struct {
         prims: []Primitive,
 
         B: Matrix(T),
-        dx: Vector(T),
+        P: Matrix(T),
+        q: Vector(T),
 
         Ginv: Matrix(T),
 
-        q: Vector(T),
-        r: Vector(T),
-        t: Vector(T),
-
-        x_lin: Vector(T),
-
-        rank: usize = 0,
-
-        /// Builds the primitives from the connectivity of the starting geometry and evaluates B, G^- and q there.
+        /// Builds the primitives from the connectivity of the starting geometry and evaluates B, G^-, P, and q there.
         pub fn init(atoms: []const i32, coors: []const T, gpa: Allocator) !@This() {
             var self: @This() = undefined;
 
@@ -67,81 +57,94 @@ pub fn Space(comptime T: type) type {
             self.Ginv = try Matrix(T).init(m, m, gpa);
             errdefer self.Ginv.deinit(gpa);
 
-            const names, const sizes = .{ .{ "q", "r", "t", "dx", "x_lin" }, .{ m, m, m, n, n } };
+            self.P = try Matrix(T).init(m, m, gpa);
+            errdefer self.P.deinit(gpa);
 
-            var done: usize = 0;
-
-            errdefer inline for (names, 0..) |name, k| if (k < done) @field(self, name).deinit(gpa);
-
-            inline for (names, sizes) |name, size| {
-                @field(self, name) = try Vector(T).init(size, gpa);
-
-                done += 1;
-            }
+            self.q = try Vector(T).init(m, gpa);
+            errdefer self.q.deinit(gpa);
 
             try self.update(coors, gpa);
 
             return self;
         }
 
-        /// Frees the primitives, the matrices, and the workspace vectors.
+        /// Frees the primitives, the matrices, and the coordinate values.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
             gpa.free(self.prims);
 
             self.B.deinit(gpa);
+            self.P.deinit(gpa);
+            self.q.deinit(gpa);
 
             self.Ginv.deinit(gpa);
-
-            inline for (.{ "q", "r", "t", "dx", "x_lin" }) |name| @field(self, name).deinit(gpa);
         }
 
-        /// Returns true when the rank of G reaches the internal degrees of freedom: 3N-6, 3N-5 for linear molecules, 0 for an atom.
+        /// Returns true when the rank of G, the trace of P, reaches the internal degrees of freedom: 3N-6, 3N-5 if linear, 0 for an atom.
         pub fn complete(self: @This(), coors: []const T) bool {
             const natom = coors.len / 3;
 
             if (natom < 2) return true;
 
-            const rigid: usize = if (isCollinear(T, coors)) 5 else 6;
+            var rank: T = 0;
 
-            return self.rank + rigid >= 3 * natom;
+            for (0..self.prims.len) |j| rank += self.P.at(j, j);
+
+            const rigid: T = if (isCollinear(T, coors)) 5 else 6;
+
+            return @round(rank) + rigid >= @as(T, @floatFromInt(3 * natom));
         }
 
-        /// Pulls a Cartesian displacement back onto the realizable internal space, dq <- B B^T G^- dq = G G^- dq.
-        pub fn project(self: *@This(), dq: *Vector(T)) void {
-            gemv(T, &self.t, self.Ginv, dq.*, 1, 0, false);
+        /// Projects an internal displacement onto the space realizable by Cartesian displacements, dq <- P dq with P = G G^-.
+        pub fn project(self: @This(), dq: *Vector(T), gpa: Allocator) !void {
+            var t = try dq.clone(gpa);
+            defer t.deinit(gpa);
 
-            gemv(T, &self.dx, self.B, self.t, 1, 0, true);
-
-            gemv(T, dq, self.B, self.dx, 1, 0, false);
+            gemv(T, dq, self.P, t, 1, 0, false);
         }
 
         /// Transforms the Cartesian gradient into the internal gradient g_q = G^- B g_x.
-        pub fn gradient(self: *@This(), gx: []const T, gq: *Vector(T)) void {
-            gemv(T, &self.t, self.B, Vector(T).fromSlice(@constCast(gx)), 1, 0, false);
+        pub fn gradient(self: @This(), gx: []const T, gq: *Vector(T), gpa: Allocator) !void {
+            var t = try Vector(T).init(self.prims.len, gpa);
+            defer t.deinit(gpa);
 
-            gemv(T, gq, self.Ginv, self.t, 1, 0, false);
+            gemv(T, &t, self.B, Vector(T).fromSlice(@constCast(gx)), 1, 0, false);
+
+            gemv(T, gq, self.Ginv, t, 1, 0, false);
         }
 
         /// Writes the internal coordinate differences a - b, wrapping dihedral differences into (-pi, pi].
         pub fn difference(self: @This(), d: []T, a: []const T, b: []const T) void {
-            for (self.prims, d, a, b) |p, *dj, aj, bj| dj.* = if (p.kind == .dihedral or p.kind == .improper) wrapAngle(T, aj - bj) else aj - bj;
+            for (self.prims, d, a, b) |p, *dj, aj, bj| {
+                dj.* = if (p.kind == .dihedral or p.kind == .improper) wrapAngle(T, aj - bj) else aj - bj;
+            }
         }
 
         /// Moves the coordinates to realize the internal step dq by iterating x += B^T G^- (q0 + dq - q(x)) with B fixed at x0.
-        pub fn displace(self: *@This(), coors: []T, dq: Vector(T)) void {
-            @memcpy(self.r.data, dq.data);
+        pub fn displace(self: @This(), coors: []T, dq: Vector(T), gpa: Allocator) !void {
+            var r = try dq.clone(gpa);
+            defer r.deinit(gpa);
+
+            var t = try Vector(T).init(self.prims.len, gpa);
+            defer t.deinit(gpa);
+
+            var dx = try Vector(T).init(coors.len, gpa);
+            defer dx.deinit(gpa);
+
+            const x_lin = try gpa.alloc(T, coors.len);
+            defer gpa.free(x_lin);
+
             var rms_old = std.math.inf(T);
 
             for (0..50) |iter| {
-                gemv(T, &self.t, self.Ginv, self.r, 1, 0, false);
+                gemv(T, &t, self.Ginv, r, 1, 0, false);
 
-                gemv(T, &self.dx, self.B, self.t, 1, 0, true);
+                gemv(T, &dx, self.B, t, 1, 0, true);
 
-                for (coors, self.dx.data) |*x, d| x.* += d;
+                for (coors, dx.data) |*x, d| x.* += d;
 
-                const rms = @sqrt(dotSlice(T, self.dx.data, self.dx.data) / @as(T, @floatFromInt(coors.len)));
+                const rms = @sqrt(dotSlice(T, dx.data, dx.data) / @as(T, @floatFromInt(coors.len)));
 
-                if (iter == 0) @memcpy(self.x_lin.data, coors);
+                if (iter == 0) @memcpy(x_lin, coors);
 
                 if (rms < 1e-7) return;
 
@@ -149,17 +152,17 @@ pub fn Space(comptime T: type) type {
 
                 rms_old = rms;
 
-                for (self.prims, self.t.data) |p, *tj| tj.* = value(T, p, coors);
+                for (self.prims, t.data) |p, *tj| tj.* = value(T, p, coors);
 
-                self.difference(self.r.data, self.t.data, self.q.data);
+                self.difference(r.data, t.data, self.q.data);
 
-                for (self.r.data, dq.data) |*rj, dqj| rj.* = dqj - rj.*;
+                for (r.data, dq.data) |*rj, dqj| rj.* = dqj - rj.*;
             } else return;
 
-            @memcpy(coors, self.x_lin.data);
+            @memcpy(coors, x_lin);
         }
 
-        /// Evaluates q, B, and the pseudoinverse G^- with the rank of G at the given geometry.
+        /// Evaluates q, B, the pseudoinverse G^-, and the projector P = G G^- at the given geometry.
         pub fn update(self: *@This(), coors: []const T, gpa: Allocator) !void {
             const m = self.prims.len;
 
@@ -170,8 +173,6 @@ pub fn Space(comptime T: type) type {
             }
 
             try projectRigid(T, coors, self.B, gpa);
-
-            self.rank = 0;
 
             if (m == 0) return;
 
@@ -188,15 +189,18 @@ pub fn Space(comptime T: type) type {
 
             try syevd(T, &W, &U, G);
 
-            for (W.data) |w| self.rank += @intFromBool(w > G_CUTOFF);
-
             try assembleMatrixFunction(T, &self.Ginv, U, W, truncatedInv(T), G_CUTOFF, gpa);
+
+            try assembleMatrixFunction(T, &self.P, U, W, truncatedUnit(T), G_CUTOFF, gpa);
         }
     };
 }
 
-/// Builds bonds from Bragg-Slater radii, links fragments by their closest contacts, and adds angles, linear bends, dihedrals, and impropers.
-pub fn build(comptime T: type, atoms: []const i32, coors: []const T, gpa: Allocator) ![]Primitive {
+/// Kind of a primitive internal coordinate.
+const Kind = enum { bond, angle, linear_bend, dihedral, improper };
+
+/// Builds bonds from Bragg-Slater radii, links fragments by their closest contacts, and adds angles, linear bends, and torsions.
+fn build(comptime T: type, atoms: []const i32, coors: []const T, gpa: Allocator) ![]Primitive {
     const n = atoms.len;
 
     const adj = try gpa.alloc(bool, n * n);
@@ -228,7 +232,7 @@ pub fn build(comptime T: type, atoms: []const i32, coors: []const T, gpa: Alloca
 }
 
 /// Evaluates a primitive: bond length, bond angle, linear bend w.(u + v), or signed dihedral or improper angle in (-pi, pi].
-pub fn value(comptime T: type, p: Primitive, coors: []const T) T {
+fn value(comptime T: type, p: Primitive, coors: []const T) T {
     const a, const b, const c, const d = positions(T, p, coors);
 
     return switch (p.kind) {
@@ -246,7 +250,7 @@ pub fn value(comptime T: type, p: Primitive, coors: []const T) T {
 }
 
 /// Writes the Wilson B-matrix row dq/dx of a primitive, using the Blondel-Karplus dihedral derivatives, and zero at singular geometries.
-pub fn bRow(comptime T: type, p: Primitive, coors: []const T, row: []T) void {
+fn bRow(comptime T: type, p: Primitive, coors: []const T, row: []T) void {
     @memset(row, 0);
 
     const a, const b, const c, const d = positions(T, p, coors);
@@ -348,6 +352,7 @@ fn appendImproper(comptime T: type, prims: *std.ArrayList(Primitive), coors: []c
         if (count == 3) return;
 
         nb[count] = j;
+
         count += 1;
     };
 
@@ -439,6 +444,15 @@ fn projectRigid(comptime T: type, coors: []const T, B: Matrix(T), gpa: Allocator
     }
 
     for (0..B.nrow()) |i| for (0..count) |l| orthogonalize(T, B.rowSlice(i), basis[l * n .. (l + 1) * n]);
+}
+
+/// Returns the scalar map w -> 1 for w above the cutoff and zero otherwise, the eigenvalue kernel of the projector G G^-.
+fn truncatedUnit(comptime T: type) fn (T, T) T {
+    return struct {
+        fn f(w: T, cutoff: T) T {
+            return if (w > cutoff) 1 else 0;
+        }
+    }.f;
 }
 
 /// Removes from a vector its component along a unit vector, v <- v - (v.e) e.

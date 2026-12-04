@@ -572,11 +572,19 @@ fn checkMultiState(comptime method_name: []const u8, opt: anytype) !void {
     }
 }
 
-/// Validates the geometry optimizer settings, requiring a positive BFGS trust radius that bounds the length of every step.
+/// Validates the geometry optimizer settings: a positive BFGS trust radius and positive convergence limits.
 fn checkOptimize(opt: anytype) !void {
     const optopt = opt.optimize orelse return;
 
     if (optopt == .bfgs and !(optopt.bfgs.trust_radius > 0)) return fail("BFGS TRUST RADIUS MUST BE GREATER THAN 0");
+
+    const conv = switch (optopt) {
+        inline else => |o| o.convergence,
+    };
+
+    const limits = [_]f64{ conv.gradient_max, conv.gradient_rms, conv.step_max, conv.step_rms };
+
+    for (limits) |limit| if (!(limit > 0)) return fail("OPTIMIZATION CONVERGENCE LIMITS MUST BE GREATER THAN 0");
 }
 
 /// Validates the evaluation grid of a potential energy surface plot.

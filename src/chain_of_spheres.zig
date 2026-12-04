@@ -16,6 +16,9 @@ const dot = @import("linear_algebra.zig").dot;
 const gemv = @import("linear_algebra.zig").gemv;
 const geru = @import("linear_algebra.zig").geru;
 
+/// Memory budget in bytes of one batch of point-potential matrices or of their density-contracted nuclear derivatives.
+const BATCH_BYTES = 8 * 1024 * 1024;
+
 /// Options for the Chain-of-Spheres (COSX) semi-numerical exchange approximation.
 pub const Options = struct {
     grid: GridOptions = .{},
@@ -26,9 +29,6 @@ pub const GridOptions = struct {
     angular: usize = 110,
     radial: usize = 50,
 };
-
-/// Memory budget in bytes of one batch of point-potential matrices or of their density-contracted nuclear derivatives.
-const BATCH_BYTES = 8 * 1024 * 1024;
 
 /// Holds the outer quadrature and reusable buffers for analytic Gaussian-pair Coulomb potentials.
 pub fn ChainOfSpheres(comptime T: type) type {
