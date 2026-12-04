@@ -100,8 +100,8 @@
 - [x] Use def2-universal-jkfit for the Hartree–Fock reference and the matching -rifit set for MP2 in the automatic auxiliary basis of the molecular viewer.
 - [ ] Animate the orbital relaxation during SCF and CASSCF iterations by streaming the orbitals of each iteration to the isosurface renderer of the molecular viewer.
 - [x] Improve BFGS convergence with a self-scaled initial inverse Hessian, trust-radius step clamping, and backtracking that keeps the Hessian.
-- [ ] Use the Lindh model Hessian with distance-dependent stretch, bend, and torsion force constants as the initial BFGS Hessian.
-- [ ] Optimize geometries in redundant internal coordinates (bonds, angles, and dihedrals) with iterative back-transformation to Cartesian coordinates.
+- [x] Use the Lindh model Hessian with distance-dependent stretch, bend, and torsion force constants as the initial BFGS Hessian.
+- [x] Optimize geometries in redundant internal coordinates (bonds, angles, and dihedrals) with iterative back-transformation to Cartesian coordinates.
 - [ ] Adapt the BFGS trust radius from the ratio of the actual to the predicted energy change instead of keeping it fixed.
 - [ ] Add separate maximum and RMS convergence thresholds for the gradient and the displacement, optionally with an energy change criterion.
 - [ ] Project translations and rotations out of the gradient and the BFGS step to keep zero-curvature modes out of the inverse Hessian.

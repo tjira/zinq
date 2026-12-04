@@ -1,0 +1,529 @@
+//! Redundant primitive internal coordinates (bonds, angles, linear bends, dihedrals, impropers) with the Wilson B-matrix and back-transformation.
+
+const std = @import("std");
+
+const Allocator = std.mem.Allocator;
+
+const Matrix = @import("tensor.zig").Matrix;
+const Vector = @import("tensor.zig").Vector;
+
+const assembleMatrixFunction = @import("linear_algebra.zig").assembleMatrixFunction;
+const dotSlice = @import("linear_algebra.zig").dotSlice;
+const gemm = @import("linear_algebra.zig").gemm;
+const gemv = @import("linear_algebra.zig").gemv;
+const getBraggSlaterRadius = @import("molecular_grid.zig").getBraggSlaterRadius;
+const syevd = @import("linear_algebra.zig").syevd;
+const truncatedInv = @import("linear_algebra.zig").truncatedInv;
+
+/// Atoms closer than this multiple of their summed Bragg-Slater radii are bonded.
+const BOND_SCALE = 1.3;
+
+/// Bond angles above this value (175 degrees) are replaced by two linear bends, since the angle derivative is singular at 180 degrees.
+const LINEAR_ANGLE = 175.0 * std.math.pi / 180.0;
+
+/// Eigenvalues of G = B B^T below this cutoff belong to redundant combinations and are discarded from the pseudoinverse.
+const G_CUTOFF = 1e-8;
+
+/// Kind of a primitive internal coordinate.
+pub const Kind = enum { bond, angle, linear_bend, dihedral, improper };
+
+/// Primitive internal coordinate on up to four atoms with a fixed reference direction orthogonal to the axis for linear bends.
+pub const Primitive = struct {
+    kind: Kind,
+    atoms: [4]usize,
+    ref: [3]f64 = .{ 0, 0, 0 },
+};
+
+/// Redundant internal coordinate space holding the Wilson matrix B, the pseudoinverse of G = B B^T, and the values q at one geometry.
+pub fn Space(comptime T: type) type {
+    return struct {
+        prims: []Primitive,
+
+        B: Matrix(T),
+        dx: Vector(T),
+
+        Ginv: Matrix(T),
+
+        q: Vector(T),
+        r: Vector(T),
+        t: Vector(T),
+
+        x_lin: Vector(T),
+
+        rank: usize = 0,
+
+        /// Builds the primitives from the connectivity of the starting geometry and evaluates B, G^- and q there.
+        pub fn init(atoms: []const i32, coors: []const T, gpa: Allocator) !@This() {
+            var self: @This() = undefined;
+
+            self.prims = try build(T, atoms, coors, gpa);
+            errdefer gpa.free(self.prims);
+
+            const m, const n = .{ self.prims.len, coors.len };
+
+            self.B = try Matrix(T).init(m, n, gpa);
+            errdefer self.B.deinit(gpa);
+
+            self.Ginv = try Matrix(T).init(m, m, gpa);
+            errdefer self.Ginv.deinit(gpa);
+
+            const names, const sizes = .{ .{ "q", "r", "t", "dx", "x_lin" }, .{ m, m, m, n, n } };
+
+            var done: usize = 0;
+
+            errdefer inline for (names, 0..) |name, k| if (k < done) @field(self, name).deinit(gpa);
+
+            inline for (names, sizes) |name, size| {
+                @field(self, name) = try Vector(T).init(size, gpa);
+
+                done += 1;
+            }
+
+            try self.update(coors, gpa);
+
+            return self;
+        }
+
+        /// Frees the primitives, the matrices, and the workspace vectors.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            gpa.free(self.prims);
+
+            self.B.deinit(gpa);
+
+            self.Ginv.deinit(gpa);
+
+            inline for (.{ "q", "r", "t", "dx", "x_lin" }) |name| @field(self, name).deinit(gpa);
+        }
+
+        /// Returns true when the rank of G reaches the internal degrees of freedom: 3N-6, 3N-5 for linear molecules, 0 for an atom.
+        pub fn complete(self: @This(), coors: []const T) bool {
+            const natom = coors.len / 3;
+
+            if (natom < 2) return true;
+
+            const rigid: usize = if (isCollinear(T, coors)) 5 else 6;
+
+            return self.rank + rigid >= 3 * natom;
+        }
+
+        /// Pulls a Cartesian displacement back onto the realizable internal space, dq <- B B^T G^- dq = G G^- dq.
+        pub fn project(self: *@This(), dq: *Vector(T)) void {
+            gemv(T, &self.t, self.Ginv, dq.*, 1, 0, false);
+
+            gemv(T, &self.dx, self.B, self.t, 1, 0, true);
+
+            gemv(T, dq, self.B, self.dx, 1, 0, false);
+        }
+
+        /// Transforms the Cartesian gradient into the internal gradient g_q = G^- B g_x.
+        pub fn gradient(self: *@This(), gx: []const T, gq: *Vector(T)) void {
+            gemv(T, &self.t, self.B, Vector(T).fromSlice(@constCast(gx)), 1, 0, false);
+
+            gemv(T, gq, self.Ginv, self.t, 1, 0, false);
+        }
+
+        /// Writes the internal coordinate differences a - b, wrapping dihedral differences into (-pi, pi].
+        pub fn difference(self: @This(), d: []T, a: []const T, b: []const T) void {
+            for (self.prims, d, a, b) |p, *dj, aj, bj| dj.* = if (p.kind == .dihedral or p.kind == .improper) wrapAngle(T, aj - bj) else aj - bj;
+        }
+
+        /// Moves the coordinates to realize the internal step dq by iterating x += B^T G^- (q0 + dq - q(x)) with B fixed at x0.
+        pub fn displace(self: *@This(), coors: []T, dq: Vector(T)) void {
+            @memcpy(self.r.data, dq.data);
+            var rms_old = std.math.inf(T);
+
+            for (0..50) |iter| {
+                gemv(T, &self.t, self.Ginv, self.r, 1, 0, false);
+
+                gemv(T, &self.dx, self.B, self.t, 1, 0, true);
+
+                for (coors, self.dx.data) |*x, d| x.* += d;
+
+                const rms = @sqrt(dotSlice(T, self.dx.data, self.dx.data) / @as(T, @floatFromInt(coors.len)));
+
+                if (iter == 0) @memcpy(self.x_lin.data, coors);
+
+                if (rms < 1e-7) return;
+
+                if (rms > rms_old) break;
+
+                rms_old = rms;
+
+                for (self.prims, self.t.data) |p, *tj| tj.* = value(T, p, coors);
+
+                self.difference(self.r.data, self.t.data, self.q.data);
+
+                for (self.r.data, dq.data) |*rj, dqj| rj.* = dqj - rj.*;
+            } else return;
+
+            @memcpy(coors, self.x_lin.data);
+        }
+
+        /// Evaluates q, B, and the pseudoinverse G^- with the rank of G at the given geometry.
+        pub fn update(self: *@This(), coors: []const T, gpa: Allocator) !void {
+            const m = self.prims.len;
+
+            for (self.prims, 0..) |p, i| {
+                self.q.data[i] = value(T, p, coors);
+
+                bRow(T, p, coors, self.B.rowSlice(i));
+            }
+
+            try projectRigid(T, coors, self.B, gpa);
+
+            self.rank = 0;
+
+            if (m == 0) return;
+
+            var G = try Matrix(T).init(m, m, gpa);
+            defer G.deinit(gpa);
+
+            var U = try Matrix(T).init(m, m, gpa);
+            defer U.deinit(gpa);
+
+            var W = try Vector(T).init(m, gpa);
+            defer W.deinit(gpa);
+
+            gemm(T, &G, self.B, self.B, 1, 0, false, true);
+
+            try syevd(T, &W, &U, G);
+
+            for (W.data) |w| self.rank += @intFromBool(w > G_CUTOFF);
+
+            try assembleMatrixFunction(T, &self.Ginv, U, W, truncatedInv(T), G_CUTOFF, gpa);
+        }
+    };
+}
+
+/// Builds bonds from Bragg-Slater radii, links fragments by their closest contacts, and adds angles, linear bends, dihedrals, and impropers.
+pub fn build(comptime T: type, atoms: []const i32, coors: []const T, gpa: Allocator) ![]Primitive {
+    const n = atoms.len;
+
+    const adj = try gpa.alloc(bool, n * n);
+    defer gpa.free(adj);
+
+    const frag = try gpa.alloc(usize, n);
+    defer gpa.free(frag);
+
+    for (0..n) |i| for (0..n) |j| {
+        const radii = getBraggSlaterRadius(T, @intCast(atoms[i])) + getBraggSlaterRadius(T, @intCast(atoms[j]));
+
+        adj[i * n + j] = i != j and distance(T, coors, i, j) < BOND_SCALE * radii;
+    };
+
+    while (labelFragments(adj, frag) > 1) linkFragments(T, coors, adj, frag);
+
+    var prims: std.ArrayList(Primitive) = .empty;
+    errdefer prims.deinit(gpa);
+
+    for (0..n) |a| for (a + 1..n) |b| if (adj[a * n + b]) try prims.append(gpa, .{ .kind = .bond, .atoms = .{ a, b, 0, 0 } });
+
+    for (0..n) |b| for (0..n) |a| for (a + 1..n) |c| if (adj[b * n + a] and adj[b * n + c]) try appendAngle(T, &prims, coors, a, b, c, gpa);
+
+    for (0..n) |b| for (b + 1..n) |c| if (adj[b * n + c]) try appendDihedrals(T, &prims, coors, adj, b, c, gpa);
+
+    for (0..n) |b| try appendImproper(T, &prims, coors, adj, b, gpa);
+
+    return prims.toOwnedSlice(gpa);
+}
+
+/// Evaluates a primitive: bond length, bond angle, linear bend w.(u + v), or signed dihedral or improper angle in (-pi, pi].
+pub fn value(comptime T: type, p: Primitive, coors: []const T) T {
+    const a, const b, const c, const d = positions(T, p, coors);
+
+    return switch (p.kind) {
+        .bond => norm(T, sub(T, a, b)),
+        .angle => std.math.acos(std.math.clamp(dot(T, unit(T, sub(T, a, b)), unit(T, sub(T, c, b))), -1, 1)),
+        .linear_bend => dot(T, ref(T, p), add(T, unit(T, sub(T, a, b)), unit(T, sub(T, c, b)))),
+        .dihedral, .improper => blk: {
+            const F, const G, const H = .{ sub(T, a, b), sub(T, b, c), sub(T, d, c) };
+
+            const A, const Bv = .{ cross(T, F, G), cross(T, H, G) };
+
+            break :blk std.math.atan2(dot(T, cross(T, Bv, A), G) / norm(T, G), dot(T, A, Bv));
+        },
+    };
+}
+
+/// Writes the Wilson B-matrix row dq/dx of a primitive, using the Blondel-Karplus dihedral derivatives, and zero at singular geometries.
+pub fn bRow(comptime T: type, p: Primitive, coors: []const T, row: []T) void {
+    @memset(row, 0);
+
+    const a, const b, const c, const d = positions(T, p, coors);
+
+    switch (p.kind) {
+        .bond => {
+            const u = unit(T, sub(T, a, b));
+
+            scatter(T, row, p, .{ u, scale(T, u, -1), .{ 0, 0, 0 }, .{ 0, 0, 0 } }, 2);
+        },
+        .angle => {
+            const Ru, const Rv = .{ norm(T, sub(T, a, b)), norm(T, sub(T, c, b)) };
+
+            const u, const v = .{ scale(T, sub(T, a, b), 1 / Ru), scale(T, sub(T, c, b), 1 / Rv) };
+
+            const cos = dot(T, u, v);
+            const sin = @sqrt(@max(0, 1 - cos * cos));
+
+            if (sin < 1e-8) return;
+
+            const da = scale(T, sub(T, scale(T, u, cos), v), 1 / (Ru * sin));
+            const dc = scale(T, sub(T, scale(T, v, cos), u), 1 / (Rv * sin));
+
+            scatter(T, row, p, .{ da, scale(T, add(T, da, dc), -1), dc, .{ 0, 0, 0 } }, 3);
+        },
+        .linear_bend => {
+            const w = ref(T, p);
+
+            const Ru, const Rv = .{ norm(T, sub(T, a, b)), norm(T, sub(T, c, b)) };
+
+            const u, const v = .{ scale(T, sub(T, a, b), 1 / Ru), scale(T, sub(T, c, b), 1 / Rv) };
+
+            const da = scale(T, sub(T, w, scale(T, u, dot(T, w, u))), 1 / Ru);
+            const dc = scale(T, sub(T, w, scale(T, v, dot(T, w, v))), 1 / Rv);
+
+            scatter(T, row, p, .{ da, scale(T, add(T, da, dc), -1), dc, .{ 0, 0, 0 } }, 3);
+        },
+        .dihedral, .improper => {
+            const F, const G, const H = .{ sub(T, a, b), sub(T, b, c), sub(T, d, c) };
+
+            const A, const Bv, const g = .{ cross(T, F, G), cross(T, H, G), norm(T, G) };
+
+            const A2, const B2 = .{ dot(T, A, A), dot(T, Bv, Bv) };
+
+            if (A2 < 1e-12 or B2 < 1e-12) return;
+
+            const dF, const dH = .{ scale(T, A, -g / A2), scale(T, Bv, g / B2) };
+
+            const dG = sub(T, scale(T, A, dot(T, F, G) / (A2 * g)), scale(T, Bv, dot(T, H, G) / (B2 * g)));
+
+            scatter(T, row, p, .{ dF, sub(T, dG, dF), sub(T, scale(T, dG, -1), dH), dH }, 4);
+        },
+    }
+}
+
+/// Appends the bond angle a-b-c, or two linear bends with orthogonal reference directions when the angle exceeds 175 degrees.
+fn appendAngle(comptime T: type, prims: *std.ArrayList(Primitive), coors: []const T, a: usize, b: usize, c: usize, gpa: Allocator) !void {
+    const angle: Primitive = .{ .kind = .angle, .atoms = .{ a, b, c, 0 } };
+
+    if (value(T, angle, coors) < LINEAR_ANGLE) return prims.append(gpa, angle);
+
+    const axis = unit(T, sub(T, pos(T, coors, c), pos(T, coors, a)));
+
+    var e: [3]T = .{ 0, 0, 0 };
+
+    e[std.mem.indexOfMin(T, &.{ @abs(axis[0]), @abs(axis[1]), @abs(axis[2]) })] = 1;
+
+    const w1 = unit(T, sub(T, e, scale(T, axis, dot(T, e, axis))));
+
+    for ([_][3]T{ w1, cross(T, axis, w1) }) |w| {
+        try prims.append(gpa, .{ .kind = .linear_bend, .atoms = .{ a, b, c, 0 }, .ref = .{ w[0], w[1], w[2] } });
+    }
+}
+
+/// Appends every dihedral a-b-c-d around the bond b-c whose two bond angles are not linear.
+fn appendDihedrals(comptime T: type, prims: *std.ArrayList(Primitive), coors: []const T, adj: []const bool, b: usize, c: usize, gpa: Allocator) !void {
+    const n = coors.len / 3;
+
+    for (0..n) |a| for (0..n) |d| {
+        if (a == c or d == b or a == d or !adj[b * n + a] or !adj[c * n + d]) continue;
+
+        const abc: Primitive = .{ .kind = .angle, .atoms = .{ a, b, c, 0 } };
+        const bcd: Primitive = .{ .kind = .angle, .atoms = .{ b, c, d, 0 } };
+
+        if (value(T, abc, coors) >= LINEAR_ANGLE or value(T, bcd, coors) >= LINEAR_ANGLE) continue;
+
+        try prims.append(gpa, .{ .kind = .dihedral, .atoms = .{ a, b, c, d } });
+    };
+}
+
+/// Appends the improper torsion a-b-c-d of a center b with exactly three neighbors, the out-of-plane motion that angles miss when planar.
+fn appendImproper(comptime T: type, prims: *std.ArrayList(Primitive), coors: []const T, adj: []const bool, b: usize, gpa: Allocator) !void {
+    const n = coors.len / 3;
+
+    var nb: [3]usize = undefined;
+    var count: usize = 0;
+
+    for (0..n) |j| if (adj[b * n + j]) {
+        if (count == 3) return;
+
+        nb[count] = j;
+        count += 1;
+    };
+
+    if (count != 3) return;
+
+    const abc: Primitive = .{ .kind = .angle, .atoms = .{ nb[0], b, nb[1], 0 } };
+    const bcd: Primitive = .{ .kind = .angle, .atoms = .{ b, nb[1], nb[2], 0 } };
+
+    if (value(T, abc, coors) >= LINEAR_ANGLE or value(T, bcd, coors) >= LINEAR_ANGLE) return;
+
+    try prims.append(gpa, .{ .kind = .improper, .atoms = .{ nb[0], b, nb[1], nb[2] } });
+}
+
+/// Labels the connected components of the bond graph by flood fill and returns their number.
+fn labelFragments(adj: []const bool, frag: []usize) usize {
+    const n = frag.len;
+
+    @memset(frag, n);
+
+    var count: usize = 0;
+
+    for (0..n) |seed| if (frag[seed] == n) {
+        frag[seed] = count;
+
+        var changed = true;
+
+        while (changed) {
+            changed = false;
+
+            for (0..n) |i| for (0..n) |j| if (frag[i] == count and adj[i * n + j] and frag[j] != count) {
+                frag[j], changed = .{ count, true };
+            };
+        }
+
+        count += 1;
+    };
+
+    return count;
+}
+
+/// Bonds the closest pair of atoms in different fragments, which joins two fragments through their strongest contact.
+fn linkFragments(comptime T: type, coors: []const T, adj: []bool, frag: []const usize) void {
+    const n = frag.len;
+
+    var rmin, var imin, var jmin = .{ std.math.inf(T), @as(usize, 0), @as(usize, 0) };
+
+    for (0..n) |i| for (0..n) |j| if (frag[i] != frag[j] and distance(T, coors, i, j) < rmin) {
+        rmin, imin, jmin = .{ distance(T, coors, i, j), i, j };
+    };
+
+    adj[imin * n + jmin], adj[jmin * n + imin] = .{ true, true };
+}
+
+/// Removes infinitesimal rigid translations and rotations from every B row, so that all primitives are invariant to rigid motion.
+fn projectRigid(comptime T: type, coors: []const T, B: Matrix(T), gpa: Allocator) !void {
+    const n = coors.len;
+
+    const basis = try gpa.alloc(T, 6 * n);
+    defer gpa.free(basis);
+
+    var center: [3]T = .{ 0, 0, 0 };
+
+    for (0..n / 3) |i| center = add(T, center, scale(T, pos(T, coors, i), 3 / @as(T, @floatFromInt(n))));
+
+    var count: usize = 0;
+
+    for (0..6) |k| {
+        const e = basis[count * n .. (count + 1) * n];
+
+        for (0..n / 3) |i| {
+            var axis: [3]T = .{ 0, 0, 0 };
+
+            axis[k % 3] = 1;
+
+            const v = if (k < 3) axis else cross(T, axis, sub(T, pos(T, coors, i), center));
+
+            @memcpy(e[3 * i .. 3 * i + 3], &v);
+        }
+
+        for (0..count) |l| orthogonalize(T, e, basis[l * n .. (l + 1) * n]);
+
+        const len = @sqrt(dotSlice(T, e, e));
+
+        if (len < 1e-6) continue;
+
+        for (e) |*x| x.* /= len;
+
+        count += 1;
+    }
+
+    for (0..B.nrow()) |i| for (0..count) |l| orthogonalize(T, B.rowSlice(i), basis[l * n .. (l + 1) * n]);
+}
+
+/// Removes from a vector its component along a unit vector, v <- v - (v.e) e.
+fn orthogonalize(comptime T: type, v: []T, e: []const T) void {
+    const c = dotSlice(T, v, e);
+
+    for (v, e) |*x, ej| x.* -= c * ej;
+}
+
+/// Returns true when all atoms lie on one line, which leaves only two rotational degrees of freedom.
+fn isCollinear(comptime T: type, coors: []const T) bool {
+    const axis = unit(T, sub(T, pos(T, coors, 1), pos(T, coors, 0)));
+
+    for (2..coors.len / 3) |i| {
+        const r = sub(T, pos(T, coors, i), pos(T, coors, 0));
+
+        if (norm(T, cross(T, axis, r)) > 1e-4 * norm(T, r)) return false;
+    }
+
+    return true;
+}
+
+/// Adds the per-atom derivative vectors of a primitive into the B-matrix row at the Cartesian components of its atoms.
+fn scatter(comptime T: type, row: []T, p: Primitive, grads: [4][3]T, count: usize) void {
+    for (0..count) |k| for (0..3) |l| {
+        row[3 * p.atoms[k] + l] += grads[k][l];
+    };
+}
+
+/// Wraps an angle difference into the interval (-pi, pi].
+fn wrapAngle(comptime T: type, x: T) T {
+    return x - 2 * std.math.pi * @ceil((x - std.math.pi) / (2 * std.math.pi));
+}
+
+/// Returns the linear bend reference direction in the working precision.
+fn ref(comptime T: type, p: Primitive) [3]T {
+    return .{ @floatCast(p.ref[0]), @floatCast(p.ref[1]), @floatCast(p.ref[2]) };
+}
+
+/// Returns the position vectors of the four atom slots of a primitive.
+fn positions(comptime T: type, p: Primitive, coors: []const T) [4][3]T {
+    return .{ pos(T, coors, p.atoms[0]), pos(T, coors, p.atoms[1]), pos(T, coors, p.atoms[2]), pos(T, coors, p.atoms[3]) };
+}
+
+/// Returns the position vector of an atom from the flat coordinate array.
+fn pos(comptime T: type, coors: []const T, i: usize) [3]T {
+    return .{ coors[3 * i], coors[3 * i + 1], coors[3 * i + 2] };
+}
+
+/// Returns the distance between two atoms.
+fn distance(comptime T: type, coors: []const T, i: usize, j: usize) T {
+    return norm(T, sub(T, pos(T, coors, i), pos(T, coors, j)));
+}
+
+/// Returns the sum of two 3-vectors.
+fn add(comptime T: type, a: [3]T, b: [3]T) [3]T {
+    return .{ a[0] + b[0], a[1] + b[1], a[2] + b[2] };
+}
+
+/// Returns the difference of two 3-vectors.
+fn sub(comptime T: type, a: [3]T, b: [3]T) [3]T {
+    return .{ a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+}
+
+/// Returns a 3-vector multiplied by a scalar.
+fn scale(comptime T: type, a: [3]T, s: T) [3]T {
+    return .{ s * a[0], s * a[1], s * a[2] };
+}
+
+/// Returns the dot product of two 3-vectors.
+fn dot(comptime T: type, a: [3]T, b: [3]T) T {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+/// Returns the cross product of two 3-vectors.
+fn cross(comptime T: type, a: [3]T, b: [3]T) [3]T {
+    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+}
+
+/// Returns the Euclidean norm of a 3-vector.
+fn norm(comptime T: type, a: [3]T) T {
+    return @sqrt(dot(T, a, a));
+}
+
+/// Returns the unit vector along a 3-vector.
+fn unit(comptime T: type, a: [3]T) [3]T {
+    return scale(T, a, 1 / norm(T, a));
+}

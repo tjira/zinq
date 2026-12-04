@@ -108,6 +108,15 @@ pub fn ensureF64(comptime T: type, comptime op: []const u8) void {
     }
 }
 
+/// Returns the scalar map w -> 1/max(floor, w), the inverse of a model Hessian with its soft and zero curvatures bounded.
+pub fn flooredInv(comptime T: type) fn (T, T) T {
+    return struct {
+        fn f(w: T, floor: T) T {
+            return 1 / @max(floor, w);
+        }
+    }.f;
+}
+
 /// Returns the scalar map w -> 1/sqrt(max(floor, w)) used for Lowdin orthogonalization of a possibly near-singular overlap.
 pub fn flooredInvSqrt(comptime T: type) fn (T, T) T {
     return struct {
@@ -271,6 +280,15 @@ pub fn symmetricMatrixFunction(comptime T: type, A: Matrix(T), comptime f: fn (T
     try assembleMatrixFunction(T, &F, U, W, f, c, gpa);
 
     return F;
+}
+
+/// Returns the scalar map w -> 1/w for w above the cutoff and zero otherwise, the pseudoinverse kernel of a singular metric.
+pub fn truncatedInv(comptime T: type) fn (T, T) T {
+    return struct {
+        fn f(w: T, cutoff: T) T {
+            return if (w > cutoff) 1 / w else 0;
+        }
+    }.f;
 }
 
 /// Returns the scalar map w -> 1/sqrt(w) for w above the cutoff and zero otherwise, discarding linearly dependent metric directions.
