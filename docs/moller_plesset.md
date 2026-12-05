@@ -102,6 +102,8 @@ $$
 
 which evaluates the exact correlation correction at any perturbation order from the Hamiltonian matrix and previous-order expansion coefficients.
 
+The Hamiltonian enters only through the sigma vector $\boldsymbol{\sigma}^{(m-1)}=\mathbf{H}\mathbf{c}^{(m-1)}$, which is built directly from the integrals with the same bitstring screening and Slater–Condon evaluation as in Configuration Interaction. In intermediate normalization $c_0^{(m-1)}=\delta_{m1}$, so the energy correction is $E^{(m)}=\sigma_0^{(m-1)}-E_0^{(0)}c_0^{(m-1)}$ and the amplitudes follow as $c_i^{(m)}=(\sigma_i^{(m-1)}-E_i^{(0)}c_i^{(m-1)}-\sum_{j=1}^mE^{(j)}c_i^{(m-j)})/(E_0^{(0)}-E_i^{(0)})$. Because $\Psi^{(k)}$ contains excitations up to level $2k$ and the two-body Hamiltonian connects levels differing by at most two, the energy $E^{(m)}=\langle\Phi_0|\hat{V}|\Psi^{(m-1)}\rangle$ requires $\Psi^{(m-1-j)}$ only up to level $\min(2+2j,2(m-1-j))$, whose maximum over $j$ is $2\lfloor m/2\rfloor$. The determinant space is therefore truncated at excitation level $2\lfloor m/2\rfloor$ without changing any energy, so that MP3 requires only singles and doubles and MP4 and MP5 only up to quadruples.
+
 ### 4. Matrix Elements via Slater–Condon Rules and Correlation Orders
 
 As derived in Configuration Interaction theory, the Hamiltonian matrix elements $H_{ij}=\langle\Phi_i|\hat{H}|\Phi_j\rangle$ are evaluated between determinant pairs using the Slater–Condon rules over the one-electron core Hamiltonian $\mathbf{h}$ and two-electron repulsion tensor $\mathbf{g}$. From the canonical Hartree–Fock reference, the core Hamiltonian elements are constructed from the orbital energies $\epsilon_p$ and antisymmetrized repulsion integrals as

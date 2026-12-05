@@ -42,7 +42,7 @@ $$
 d_{ij,\alpha}=\frac{\sum_{k,l}U_{ki}U_{lj}\frac{\partial V_{kl}}{\partial R_\alpha}}{E_j-E_i}
 $$
 
-which directly yields the exact time-derivative coupling via $\sigma_{ij}(t)=\sum_\alpha\frac{P_\alpha}{M_\alpha}d_{ij,\alpha}$. Alternatively, when using wavefunction overlap coupling, the codebase approximates the time-derivative couplings using the finite-difference wavefunction overlap scheme proposed by Hammes-Schiffer and Tully as
+which directly yields the exact time-derivative coupling via $\sigma_{ij}(t)=\sum_\alpha\frac{P_\alpha}{M_\alpha}d_{ij,\alpha}$. This coupling only captures the change of the electronic states caused by the nuclear motion, so it vanishes for a Hamiltonian that depends explicitly on time but not on the nuclear coordinates, and the NACV coupling is therefore rejected for explicitly time-dependent potentials, where the overlap-based couplings below are used. Alternatively, when using wavefunction overlap coupling, the codebase approximates the time-derivative couplings using the finite-difference wavefunction overlap scheme proposed by Hammes-Schiffer and Tully as
 
 $$
 \sigma_{ij}(t)\approx\frac{S_{ji}-S_{ij}}{2\Delta t}
@@ -90,7 +90,7 @@ $$
 \gamma=\sqrt{\frac{E_{\text{kin}}-\Delta E}{E_{\text{kin}}}}
 $$
 
-where $E_{\text{kin}}$ is the initial kinetic energy of the nuclei. If the hop is uphill and the potential energy change is larger than the available kinetic energy, the term inside the square root is negative. In this case, the hop is rejected, and the trajectory remains on the active state $c$, which constitutes a frustrated hop. When nonadiabatic coupling vectors $\mathbf{d}_{cj}$ are explicitly available, momentum adjustment can equivalently be projected along the direction of $\mathbf{d}_{cj}$ to preserve angular momentum and align kinetic energy redistribution with the nonadiabatic transition coordinate. In the diabatic representation the electronic energy of the active state is the diagonal element $H_{cc}$, so the gap becomes $\Delta E=H_{jj}-H_{cc}$ and, because no coupling direction is defined there, the momentum is always rescaled isotropically and frustrated hops are rejected without momentum reflection. For an explicitly time-dependent diabatic Hamiltonian the energy gap is supplied by the external driving rather than by the nuclei, so diabatic hops are then accepted without momentum rescaling.
+where $E_{\text{kin}}$ is the initial kinetic energy of the nuclei. If the hop is uphill and the potential energy change is larger than the available kinetic energy, the term inside the square root is negative. In this case, the hop is rejected, and the trajectory remains on the active state $c$, which constitutes a frustrated hop. When nonadiabatic coupling vectors $\mathbf{d}_{cj}$ are explicitly available, momentum adjustment can equivalently be projected along the direction of $\mathbf{d}_{cj}$ to preserve angular momentum and align kinetic energy redistribution with the nonadiabatic transition coordinate. In the diabatic representation the electronic energy of the active state is the diagonal element $H_{cc}$, so the gap becomes $\Delta E=H_{jj}-H_{cc}$ and, because no coupling direction is defined there, the momentum is always rescaled isotropically and frustrated hops are rejected without momentum reflection. For an explicitly time-dependent Hamiltonian the energy gap is supplied by the external driving rather than by the nuclei, so hops in both representations are then accepted without momentum rescaling.
 
 ---
 

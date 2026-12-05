@@ -382,19 +382,22 @@ fn appendAngle(comptime T: type, prims: *std.ArrayList(Primitive), coors: []cons
     }
 }
 
-/// Appends every dihedral a-b-c-d around the bond b-c whose two bond angles are not linear.
+/// Appends the dihedrals a-B-C-d around the bond b-c once per axis, where B and C end the linear chain through b-c, so its torsion is kept.
 fn appendDihedrals(comptime T: type, prims: *std.ArrayList(Primitive), coors: []const T, adj: []const bool, b: usize, c: usize, gpa: Allocator) !void {
     const n = coors.len / 3;
 
+    const left, const right = .{ chainEnd(T, coors, adj, c, b), chainEnd(T, coors, adj, b, c) };
+
+    for (prims.items) |p| if (p.kind == .dihedral) {
+        if (p.atoms[1] == left[1] and p.atoms[2] == right[1] or p.atoms[1] == right[1] and p.atoms[2] == left[1]) return;
+    };
+
     for (0..n) |a| for (0..n) |d| {
-        if (a == c or d == b or a == d or !adj[b * n + a] or !adj[c * n + d]) continue;
+        if (a == left[0] or d == right[0] or a == d or a == right[1] or d == left[1]) continue;
 
-        const abc: Primitive = .{ .kind = .angle, .atoms = .{ a, b, c, 0 } };
-        const bcd: Primitive = .{ .kind = .angle, .atoms = .{ b, c, d, 0 } };
+        if (!adj[left[1] * n + a] or !adj[right[1] * n + d]) continue;
 
-        if (value(T, abc, coors) >= LINEAR_ANGLE or value(T, bcd, coors) >= LINEAR_ANGLE) continue;
-
-        try prims.append(gpa, .{ .kind = .dihedral, .atoms = .{ a, b, c, d } });
+        try prims.append(gpa, .{ .kind = .dihedral, .atoms = .{ a, left[1], right[1], d } });
     };
 }
 
@@ -421,6 +424,25 @@ fn appendImproper(comptime T: type, prims: *std.ArrayList(Primitive), coors: []c
     if (value(T, abc, coors) >= LINEAR_ANGLE or value(T, bcd, coors) >= LINEAR_ANGLE) return;
 
     try prims.append(gpa, .{ .kind = .improper, .atoms = .{ nb[0], b, nb[1], nb[2] } });
+}
+
+/// Walks from the bond prev-cur across atoms with a linear bond angle and returns the last chain atom before the end and the end itself.
+fn chainEnd(comptime T: type, coors: []const T, adj: []const bool, prev: usize, cur: usize) [2]usize {
+    const n = coors.len / 3;
+
+    var inner, var end = .{ prev, cur };
+
+    for (0..n) |_| {
+        const next = for (0..n) |x| {
+            if (x == inner or !adj[end * n + x]) continue;
+
+            if (value(T, .{ .kind = .angle, .atoms = .{ inner, end, x, 0 } }, coors) >= LINEAR_ANGLE) break x;
+        } else return .{ inner, end };
+
+        inner, end = .{ end, next };
+    }
+
+    return .{ inner, end };
 }
 
 /// Labels the connected components of the bond graph by flood fill and returns their number.

@@ -28,3 +28,6 @@
 - **Math Blocks:** Ensure `$$` delimiters are on separate lines surrounded by empty lines.
 - **Flow:** Integrate equations grammatically into sentences without introducing them with colons or unnecessary bullet points.
 - **Line Wrapping:** Do not wrap lines in documentation text; write each paragraph as a single continuous line.
+
+## TODO List
+- **Entries:** Each entry in `TODO.md` is a single line of at most 180 characters, starting with `- [ ]` or `- [x]` and ending with a period.

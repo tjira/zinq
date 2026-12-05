@@ -236,6 +236,10 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
                     return fail("TIME-DERIVATIVE COUPLING IS NOT SUPPORTED FOR DIABATIC SIMULATIONS");
                 }
 
+                const nacv_message = "NACV TDC MISSES THE EXPLICIT TIME DEPENDENCE OF THE POTENTIAL, USE 'hst' OR 'npi' COUPLING";
+
+                if (fs.coupling) |c| if (c == .nacv and isTimeDependent(opt.potential)) return fail(nacv_message);
+
                 if (fs.reflect_frustrated and (fs.coupling == null or fs.coupling.? != .nacv)) {
                     return fail("FRUSTRATED HOP REFLECTION REQUIRES NACV TIME-DERIVATIVE COUPLING");
                 }
@@ -258,6 +262,10 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
             }
 
             if (!opt.adiabatic and eh.coupling != null) return fail("TIME-DERIVATIVE COUPLING IS NOT SUPPORTED FOR DIABATIC SIMULATIONS");
+
+            const nacv_message = "NACV TDC MISSES THE EXPLICIT TIME DEPENDENCE OF THE POTENTIAL, USE 'hst' OR 'npi' COUPLING";
+
+            if (eh.coupling) |c| if (c == .nacv and isTimeDependent(opt.potential)) return fail(nacv_message);
 
             if (eh.nstep == 0) return fail("ELECTRONIC SUBSTEP COUNT MUST BE GREATER THAN 0");
 
@@ -366,6 +374,14 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
     if (opt.nthreads == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
 
     if (opt.nstate == 0) return fail("NUMBER OF CI STATES MUST BE GREATER THAN 0");
+
+    if (opt.davidson) |d| {
+        if (d.iterations == 0) return fail("DAVIDSON ITERATION COUNT MUST BE GREATER THAN 0");
+
+        if (d.subspace < 2) return fail("DAVIDSON SUBSPACE SIZE PER ROOT MUST BE AT LEAST 2");
+
+        if (!(d.threshold > 0)) return fail("DAVIDSON THRESHOLD MUST BE POSITIVE");
+    }
 
     try checkMultiState("CI", opt);
 }
@@ -781,6 +797,15 @@ fn checkCubeWrite(cube: anytype) !void {
             for (indices) |idx| if (idx == 0) return fail("CUBE ORBITAL INDICES MUST BE 1-BASED");
         }
     }
+}
+
+/// Returns true if the model potential depends explicitly on time, so its couplings are not captured by the velocity-NACV product.
+fn isTimeDependent(potential: anytype) bool {
+    return switch (potential) {
+        .custom => |custom| custom.time_dependent,
+        .time_linear => true,
+        else => false,
+    };
 }
 
 /// Returns true if the angular point count matches one of the tabulated Lebedev spherical quadrature grids.

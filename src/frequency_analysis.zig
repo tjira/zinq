@@ -277,6 +277,8 @@ pub fn printThermochemistry(comptime T: type, io: std.Io, opt: Options, th: Ther
 
     try printf(io, fmt, .{ opt.temperature, opt.pressure / 1000, th.M_mass });
 
+    try printf(io, "N_SYMM: {d:20}\n", .{@max(1, opt.symmetry_number)});
+
     try printf(io, "\n{s} THERMAL CORRECTIONS\n", .{method_str});
 
     try printf(io, "E_ZPVE: {d:20.14} Eh\n", .{th.E_zpve});

@@ -478,7 +478,7 @@ fn logHessian(comptime T: type, io: std.Io, opt: anytype, atoms: []const i32, s:
 
 /// Prints the convergence threshold cap of the reference and displaced calculations before the derivative components.
 fn logThreshold(ctx: anytype, delta: f64) !void {
-    if (ctx.log) try printf(ctx.io, "\nFINITE DIFFERENCE CONVERGENCE THRESHOLD: {e:.1}\n", .{delta});
+    if (ctx.log) try printf(ctx.io, "\nFINITE DIFFERENCE CONVERGENCE THRESHOLD: {e:.1}\n\n", .{delta});
 }
 
 /// Formats the " STATE s" label of multi-state methods into buf, returning an empty label for single-state methods.
@@ -506,6 +506,8 @@ fn tightenThresholds(opt: anytype, delta: f64) void {
     inline for (.{ "threshold", "orbital_threshold" }) |field| if (comptime @hasField(O, field)) {
         @field(opt, field) = @min(@field(opt, field), delta);
     };
+
+    if (comptime @hasField(O, "davidson")) if (opt.davidson) |*d| tightenThresholds(d, delta);
 
     if (comptime @hasField(O, "hartree_fock")) tightenThresholds(&opt.hartree_fock, delta);
 }

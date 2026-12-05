@@ -126,6 +126,18 @@ $$
 
 where $\mathbf{H}_{\text{CI}}$ is the Hamiltonian matrix representation in the chosen determinant basis, $\mathbf{c}_k$ is the normalized eigenvector of configuration coefficients, and $E_k$ is the corresponding electronic energy eigenvalue. By the Hylleraas–Undheim–MacDonald theorem, each calculated eigenvalue $E_k$ provides a rigorous variational upper bound to the exact $k$-th electronic state energy of the physical Hamiltonian, $E_k\ge E_k^{\text{exact}}$. Diagonalizing $\mathbf{H}_{\text{CI}}$ yields the correlated ground state and all electronically excited states simultaneously as mutually orthogonal eigenvectors.
 
+### 6a. Direct Sigma Build and the Davidson Solver
+
+Storing $\mathbf{H}_{\text{CI}}$ requires $\mathcal{O}(N_{\text{dets}}^2)$ memory and its full diagonalization $\mathcal{O}(N_{\text{dets}}^3)$ operations, while only the lowest $n$ roots are usually required. For excitation-level determinant spaces the Hamiltonian therefore enters only through the sigma vectors $\boldsymbol{\sigma}=\mathbf{H}_{\text{CI}}\mathbf{c}$, which are accumulated directly from the integrals as $\sigma_m=\sum_nH_{mn}c_n$. Each determinant is packed into an occupation bitstring, and since a two-body Hamiltonian couples only determinants that differ by at most two spin-orbitals, a pair is evaluated only if the bitstrings differ in at most four positions. The holes, particles, and fermionic phase of each coupled pair follow from the same bitstrings, and the Slater–Condon rules use the antisymmetrized integrals tabulated as $\langle pk||qk\rangle$ for single excitations and $\langle pq||rs\rangle$ with $p<q$, $r<s$ for double excitations.
+
+The lowest roots are found by the Davidson–Liu method. In an orthonormal subspace basis $\mathbf{V}$ the projected matrix $\mathbf{G}=\mathbf{V}^T\mathbf{H}_{\text{CI}}\mathbf{V}$ is diagonalized to give Ritz values $\theta_k$ and Ritz vectors $\mathbf{x}_k$, with residuals
+
+$$
+\mathbf{r}_k=\mathbf{H}_{\text{CI}}\mathbf{x}_k-\theta_k\mathbf{x}_k
+$$
+
+that are preconditioned by the diagonal as $t_{k,m}=r_{k,m}/(\theta_k-H_{mm})$, orthogonalized against $\mathbf{V}$, and appended to it. Once the subspace exceeds its size limit it collapses to the current Ritz vectors, and the iteration stops when every $\lVert\mathbf{r}_k\rVert$ falls below the threshold. The initial basis consists of unit vectors on the determinants with the lowest penalty-free diagonal elements, two per root plus all degenerate partners, so that every spin and spatial symmetry sector of the low-lying states is represented. The operator is shifted by its lowest diagonal element to preserve the precision of the residuals, and small spaces with $n$ times the subspace size per root at least $N_{\text{dets}}$ are diagonalized directly.
+
 ---
 
 ## IV. Resolution of the Identity and Analytical Gradients

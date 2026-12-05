@@ -105,10 +105,20 @@
 - [x] Add separate maximum and RMS convergence thresholds for the gradient and the displacement.
 - [x] Project translations and rotations out of the gradient and the BFGS step to keep zero-curvature modes out of the inverse Hessian.
 - [ ] Allow initializing the BFGS Hessian with the numerical or future analytic Hessian for difficult optimizations and transition state searches.
-- [ ] Extend dihedrals through linear atom chains in the redundant internal coordinates so that near-linear hydrogen bonds keep their torsion and do not fall back to Cartesian coordinates.
-- [x] Rebuild the redundant internal coordinates and carry the learned Hessian into them through Cartesian coordinates when a bond angle crosses 175 degrees or the back-transformation falls back to the linear step.
+- [x] Extend dihedrals through linear atom chains in the redundant internal coordinates so near-linear hydrogen bonds keep their torsion instead of falling back to Cartesians.
+- [x] Rebuild the redundant internal coordinates and carry the learned Hessian over via Cartesians when an angle crosses 175 degrees or the back-transformation falls back.
 - [x] Skip the BFGS trust radius growth after a backtracked step so that the radius does not double back to the rejected step length.
 - [x] Floor the BFGS trust radius at the smaller of `TRUST_MIN` and the `trust_radius` option so that radii below 0.01 bohr are respected.
 - [x] Fall back to the linear step when the internal coordinate back-transformation exhausts its iterations, as the documentation describes.
 - [ ] Test a larger default BFGS trust radius or a per-atom RMS limit, since the Cartesian norm limit of 0.3 bohr restricts the early steps of larger molecules.
-- [ ] Implement SCF stability analysis and follow the negative eigenvectors of the orbital Hessian, since the core guess converges O₂ (STO-3G) to an excited solution 0.53 Eh above the SAD result even in restricted Hartree–Fock.
+- [ ] Implement SCF stability analysis along negative orbital Hessian eigenvectors, since the core guess converges RHF O₂ (STO-3G) to a solution 0.53 Eh above the SAD one.
+- [x] Replace the dense determinant Hamiltonian of CI and MP3+ by a direct sigma build and a Davidson CI solver, as CISD on water/cc-pVDZ took minutes and MP3 ran out of memory.
+- [ ] Detect the rotational symmetry number automatically by counting the proper rotations that map the molecule onto itself instead of defaulting `symmetry_number` to 1.
+- [ ] Seed the Davidson CI solver with spin- or symmetry-adapted guesses, since unit vectors missing the sector of a lower state converge silently to a higher root.
+- [ ] Keep previous Ritz vectors in the Davidson collapse (thick restart) to cut the iteration count at the tight thresholds of numerical derivatives.
+- [ ] Build the antisymmetrized integral tables of the sigma kernel once per CI or RSPT solve instead of on every sigma call and diagonal evaluation.
+- [ ] Replace the O(N²) bitstring pair screening of the sigma build with excitation-driven generation of connected determinants and a determinant hash lookup.
+- [ ] Evaluate only the reference row of the last RSPT sigma vector, since E^(n) needs only (H c^(n-1))_0 and the full sigma build is wasted there.
+- [ ] Derive the CI spin penalty from the target multiplicity with a default strength and an M_S = S space, so the user does not have to specify `spin_penalty`.
+- [ ] Log the energy correction and sigma build time of every RSPT order in MPn calculations, keeping the dual-number gradient passes silent.
+- [ ] Rescale momenta for hops on custom potentials depending on both x and t, since accepting time-dependent hops unconditionally skips energy conservation of nuclear-driven hops.

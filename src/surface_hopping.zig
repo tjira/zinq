@@ -185,7 +185,7 @@ pub fn SurfaceHopping(comptime T: type) type {
             }
         }
 
-        /// Applies energy-conserving hops: adiabatic along the coupling vector, diabatic isotropically unless explicitly time-dependent.
+        /// Applies energy-conserving hops along the coupling vector or isotropically, and accepts them unconditionally if time-dependent.
         fn applyTargets(self: *@This(), ensemble: *Ensemble(T), V: Matrix(T), W: Matrix(T), grad_V: Matrix(T), is_td: bool) bool {
             var any_hop, const nstate = .{ false, W.ncol() };
 
@@ -196,14 +196,14 @@ pub fn SurfaceHopping(comptime T: type) type {
 
                 var enough_energy: bool = false;
 
-                if (self.adia_alg) {
+                if (is_td) {
+                    enough_energy = true;
+                }
+
+                if (self.adia_alg and !is_td) {
                     const dE = W.at(i, target) - W.at(i, c);
 
                     enough_energy = rescaleMomentum(T, ensemble, i, c, target, dE, grad_V, nstate, self.reflect_frustrated);
-                }
-
-                if (!self.adia_alg and is_td) {
-                    enough_energy = true;
                 }
 
                 if (!self.adia_alg and !is_td) {

@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 
 const CubeWrite = @import("cube.zig").CubeWrite;
 const DerivativeIntegrals = @import("analytic_gradient.zig").DerivativeIntegrals;
+const DeterminantSpace = @import("slater_condon.zig").DeterminantSpace;
 const DualMatrix = @import("dual.zig").DualMatrix;
 const DualVector = @import("dual.zig").DualVector;
 const FrequencyOptions = @import("frequency_analysis.zig").Options;
@@ -23,7 +24,6 @@ const Vector = @import("tensor.zig").Vector;
 const ao2moOovv = @import("integral_transform.zig").ao2moOovv;
 const ao2moOv3c = @import("integral_transform.zig").ao2moOv3c;
 const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegrals;
-const buildHamiltonianMatrix = @import("slater_condon.zig").buildHamiltonianMatrix;
 const freeDeterminants = @import("determinant.zig").freeDeterminants;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
@@ -34,6 +34,7 @@ const isDualMatrix = @import("value.zig").isDualMatrix;
 const isDualTensor = @import("value.zig").isDualTensor;
 const occupiedCount = @import("hartree_fock.zig").occupiedCount;
 const printf = @import("read_write.zig").printf;
+const sigma = @import("slater_condon.zig").sigma;
 const transformInts = @import("integral_transform.zig").transformInts;
 
 /// Parameters governing the Møller-Plesset perturbation theory calculation and its derivatives.
@@ -198,7 +199,7 @@ pub fn calculateCorrelationEnergies(comptime T: type, ord: usize, ints: anytype,
         g_ms.deinit(gpa);
     }
 
-    return try calculateRsptEnergies(T, OutType, ord, nel, nsp, gen, h_ms, g_ms, e, gpa);
+    return try calculateRsptEnergies(T, OutType, ord, .{ nel, nsp, gen }, .{ h_ms, g_ms }, e, gpa);
 }
 
 /// Evaluates the second-order Møller-Plesset correlation energy using resolution-of-the-identity density fitting.
@@ -262,8 +263,12 @@ fn addMpCorrections(comptime T: type, io: std.Io, opt: Options, hfres: HartreeFo
     for (2..opt.order + 1) |i| {
         energy[0] += energies[i];
 
+        if (log and i == 2) {
+            try printf(io, "\n", .{});
+        }
+
         if (log) {
-            try printf(io, "\nMP{d:02} TOTAL ENERGY: {d:.14} Eh\n", .{ i, energy[0] });
+            try printf(io, "MP{d:02} TOTAL ENERGY: {d:.14} Eh\n", .{ i, energy[0] });
         }
 
         if (grads) |g| {
@@ -272,19 +277,6 @@ fn addMpCorrections(comptime T: type, io: std.Io, opt: Options, hfres: HartreeFo
             };
         }
     }
-}
-
-/// Computes the m-th order Rayleigh-Schrödinger correlation energy correction from Hamiltonian couplings.
-fn evaluateEnergyCorrection(comptime T: type, m: usize, H_dets: Matrix(T), c_dets: []const Value(T)) Value(T) {
-    const ndets = H_dets.nrow();
-
-    var sum = Value(T).fromFloat(0);
-
-    for (1..ndets) |j| {
-        sum = sum.add(Value(T).init(H_dets.at(0, j)).mul(c_dets[(m - 1) * ndets + j]));
-    }
-
-    return sum;
 }
 
 /// Sums the MP2 energy of occupied pair ij from its virtual block <ij|ab>, using spin-orbital or restricted spin-adapted numerators.
@@ -308,9 +300,11 @@ fn pairEnergy(comptime OutType: type, block: anytype, e: anytype, i: usize, j: u
     return sum;
 }
 
-/// Solves higher-order Rayleigh-Schrödinger perturbation theory across Slater determinants.
-fn calculateRsptEnergies(comptime T: type, comptime Out: type, order: usize, nel: usize, nsp: usize, gen: bool, h_ms: anytype, g_ms: anytype, e: anytype, gpa: Allocator) ![]Out {
-    var excitations = try gpa.alloc(u32, @min(order, @min(nel, nsp - nel)));
+/// Solves higher-order Rayleigh-Schrödinger perturbation theory in the excitations up to 2 floor(order / 2) that the energy requires.
+fn calculateRsptEnergies(comptime T: type, comptime Out: type, order: usize, occ: anytype, ints: anytype, e: anytype, gpa: Allocator) ![]Out {
+    const nel, const nsp, const gen = occ;
+
+    var excitations = try gpa.alloc(u32, @min(2 * (order / 2), @min(nel, nsp - nel)));
     defer gpa.free(excitations);
 
     for (0..excitations.len) |i| {
@@ -321,7 +315,7 @@ fn calculateRsptEnergies(comptime T: type, comptime Out: type, order: usize, nel
 
     defer freeDeterminants(&dets, gpa);
 
-    const is_dual = comptime isDualMatrix(@TypeOf(h_ms));
+    const is_dual = comptime isDualMatrix(@TypeOf(ints[0]));
 
     const VecType = if (is_dual) DualVector(T) else Vector(T);
 
@@ -337,46 +331,44 @@ fn calculateRsptEnergies(comptime T: type, comptime Out: type, order: usize, nel
         e_ms.set(2 * p + 1, e.at(p));
     };
 
-    var H_dets = try buildHamiltonianMatrix(T, dets.items, h_ms, g_ms, gpa);
-    defer H_dets.deinit(gpa);
+    var space = try DeterminantSpace.init(dets.items, gpa);
+    defer space.deinit(gpa);
 
     const E0 = try gpa.alloc(Value(Out), dets.items.len);
     defer gpa.free(E0);
 
     calculateZerothOrderEnergies(Out, E0, dets.items, e_ms);
 
-    return try solveRayleighSchrodinger(Out, H_dets, E0, order, gpa);
+    return try solveRayleighSchrodinger(Out, space, ints, E0, order, gpa);
 }
 
-/// Solves Rayleigh-Schrödinger perturbation equations iteratively in the Slater determinant basis.
-fn solveRayleighSchrodinger(comptime T: type, H_dets: Matrix(T), E0: []const Value(T), order: usize, gpa: Allocator) ![]T {
-    const ndets = E0.len;
+/// Solves the Rayleigh-Schrödinger recursion with one direct sigma build H c^(m-1) per order, giving E^(m) = (H c^(m-1))_0 for m > 1.
+fn solveRayleighSchrodinger(comptime Out: type, space: DeterminantSpace, ints: anytype, E0: []const Value(Out), order: usize, gpa: Allocator) ![]Out {
+    const ndet = E0.len;
 
-    var c_dets = try gpa.alloc(Value(T), (order + 1) * ndets);
+    var c_dets = try gpa.alloc(Out, (order + 2) * ndet);
     defer gpa.free(c_dets);
 
-    @memset(c_dets, Value(T).fromFloat(0));
+    @memset(c_dets, Value(Out).fromFloat(0).val);
 
-    var E = try gpa.alloc(Value(T), order + 1);
+    var E = try gpa.alloc(Value(Out), order + 1);
     defer gpa.free(E);
 
-    E[0], c_dets[0] = .{ E0[0], Value(T).fromFloat(1) };
+    const s = c_dets[(order + 1) * ndet ..];
+
+    E[0], c_dets[0] = .{ E0[0], Value(Out).fromFloat(1).val };
 
     for (1..order + 1) |m| {
-        if (m == 1) {
-            E[1] = Value(T).init(H_dets.at(0, 0)).sub(E0[0]);
-        }
+        try sigma(s, c_dets[(m - 1) * ndet ..][0..ndet], space, ints[0], ints[1], null, gpa);
 
-        if (m > 1) {
-            E[m] = evaluateEnergyCorrection(T, m, H_dets, c_dets);
-        }
+        E[m] = Value(Out).init(s[0]).sub(E0[0].mul(Value(Out).init(c_dets[(m - 1) * ndet])));
 
         if (m == order) break;
 
-        updateAmplitudes(T, m, H_dets, E0, E, c_dets);
+        updateAmplitudes(Out, m, s, E0, E, c_dets);
     }
 
-    const energies = try gpa.alloc(T, order + 1);
+    const energies = try gpa.alloc(Out, order + 1);
     errdefer gpa.free(energies);
 
     for (0..order + 1) |m| {
@@ -386,25 +378,20 @@ fn solveRayleighSchrodinger(comptime T: type, H_dets: Matrix(T), E0: []const Val
     return energies;
 }
 
-/// Evaluates m-th order configuration mixing amplitudes using Rayleigh-Schrödinger perturbation theory.
-fn updateAmplitudes(comptime T: type, m: usize, H_dets: Matrix(T), E0: []const Value(T), E: []const Value(T), c_dets: []Value(T)) void {
-    const ndets = E0.len;
+/// Evaluates m-th order amplitudes c_i^(m) = ((H c^(m-1))_i - E_i^(0) c_i^(m-1) - sum_j E^(j) c_i^(m-j)) / (E_0^(0) - E_i^(0)).
+fn updateAmplitudes(comptime T: type, m: usize, s: []const T, E0: []const Value(T), E: []const Value(T), c_dets: []T) void {
+    const ndet = E0.len;
 
-    for (1..ndets) |i| {
-        var h_psi = Value(T).fromFloat(0);
+    for (1..ndet) |i| {
         var e_psi = Value(T).fromFloat(0);
 
-        for (0..ndets) |j| {
-            h_psi = h_psi.add(Value(T).init(H_dets.at(i, j)).mul(c_dets[(m - 1) * ndets + j]));
-        }
-
-        const h0_psi = E0[i].mul(c_dets[(m - 1) * ndets + i]);
+        const h0_psi = E0[i].mul(Value(T).init(c_dets[(m - 1) * ndet + i]));
 
         for (1..m + 1) |j| {
-            e_psi = e_psi.add(E[j].mul(c_dets[(m - j) * ndets + i]));
+            e_psi = e_psi.add(E[j].mul(Value(T).init(c_dets[(m - j) * ndet + i])));
         }
 
-        c_dets[m * ndets + i] = h_psi.sub(h0_psi).sub(e_psi).div(E0[0].sub(E0[i]));
+        c_dets[m * ndet + i] = Value(T).init(s[i]).sub(h0_psi).sub(e_psi).div(E0[0].sub(E0[i])).val;
     }
 }
 

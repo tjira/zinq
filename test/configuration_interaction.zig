@@ -12,6 +12,7 @@ test "Restricted CIS on Water with Analytical Gradient (STO-3G)" {
             .basis = "builtin:sto-3g",
         },
         .space = .{ .excitations = .{ .levels = &.{1} } },
+        .nstate = 5,
         .gradient = .{ .analytic = .{} },
     };
 
@@ -43,6 +44,7 @@ test "Generalized CIS on Water with Analytical Gradient (STO-3G)" {
             .generalized = true,
         },
         .space = .{ .excitations = .{ .levels = &.{1} } },
+        .nstate = 5,
         .gradient = .{ .analytic = .{} },
     };
 
@@ -74,6 +76,7 @@ test "Restricted CISD on Water with Analytical Gradient (STO-3G)" {
             .diis = null,
         },
         .space = .{ .excitations = .{ .levels = &.{ 1, 2 } } },
+        .nstate = 5,
         .gradient = .{ .analytic = .{} },
     };
 
@@ -106,6 +109,7 @@ test "Generalized CISD on Water with Analytical Gradient (STO-3G)" {
             .diis = null,
         },
         .space = .{ .excitations = .{ .levels = &.{ 1, 2 } } },
+        .nstate = 5,
         .gradient = .{ .analytic = .{} },
     };
 
@@ -171,6 +175,7 @@ test "Restricted CIS on Water with RI Analytical Gradient (STO-3G)" {
         },
         .aux_basis = "builtin:cc-pvdz-rifit",
         .space = .{ .excitations = .{ .levels = &.{1} } },
+        .nstate = 5,
         .gradient = .{ .analytic = .{} },
     };
 
@@ -204,6 +209,7 @@ test "Generalized CIS on Water with RI Analytical Gradient (STO-3G)" {
         },
         .aux_basis = "builtin:cc-pvdz-rifit",
         .space = .{ .excitations = .{ .levels = &.{1} } },
+        .nstate = 5,
         .gradient = .{ .analytic = .{} },
     };
 
@@ -237,6 +243,7 @@ test "Restricted CISD on Water with RI Analytical Gradient (STO-3G)" {
         },
         .aux_basis = "builtin:cc-pvdz-rifit",
         .space = .{ .excitations = .{ .levels = &.{ 1, 2 } } },
+        .nstate = 5,
         .gradient = .{ .analytic = .{} },
     };
 
@@ -271,6 +278,7 @@ test "Generalized CISD on Water with RI Analytical Gradient (STO-3G)" {
         },
         .aux_basis = "builtin:cc-pvdz-rifit",
         .space = .{ .excitations = .{ .levels = &.{ 1, 2 } } },
+        .nstate = 5,
         .gradient = .{ .analytic = .{} },
     };
 

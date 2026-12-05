@@ -8,6 +8,8 @@ const CasSpace = @import("casscf_orbital.zig").CasSpace;
 const ChainOfSpheres = @import("chain_of_spheres.zig").ChainOfSpheres;
 const CphfSolver = @import("orbital_response.zig").CphfSolver;
 const CubeWrite = @import("cube.zig").CubeWrite;
+const DavidsonOptions = @import("davidson.zig").Options;
+const DeterminantSpace = @import("slater_condon.zig").DeterminantSpace;
 const DualMatrix = @import("dual.zig").DualMatrix;
 const DualCoulomb = @import("analytic_gradient.zig").DualCoulomb;
 const FittingRequest = @import("density_fitting.zig").FittingRequest;
@@ -23,6 +25,7 @@ const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(Gr
 const PrintOptions = @import("determinant.zig").PrintOptions;
 const ReferenceFitting = @import("density_fitting.zig").ReferenceFitting;
 const ResponseOptions = @import("hartree_fock.zig").ResponseOptions;
+const SpinPenalty = @import("slater_condon.zig").SpinPenalty;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 const Tensor = @import("tensor.zig").Tensor;
 const Vector = @import("tensor.zig").Vector;
@@ -38,6 +41,9 @@ const buildHamiltonianMatrix = @import("slater_condon.zig").buildHamiltonianMatr
 const buildOrbitalLagrangian = @import("analytic_gradient.zig").buildOrbitalLagrangian;
 const buildSpinOrbitalRdm = @import("reduced_density_matrix.zig").buildSpinOrbitalRdm;
 const calculateAnalyticGradient = @import("analytic_gradient.zig").calculateAnalyticGradient;
+const davidsonSolve = @import("davidson.zig").solve;
+const diagonal = @import("slater_condon.zig").diagonal;
+const dotSlice = @import("linear_algebra.zig").dotSlice;
 const ensureDerivativeIntegrals = @import("molecular_integrals.zig").ensureDerivativeIntegrals;
 const ensureFittingIntegrals = @import("density_fitting.zig").ensureFittingIntegrals;
 const gemm = @import("linear_algebra.zig").gemm;
@@ -47,6 +53,7 @@ const printDeterminants = @import("determinant.zig").printDeterminants;
 const printf = @import("read_write.zig").printf;
 const scatterSpatialToSpin = @import("integral_transform.zig").scatterSpatialToSpin;
 const scatterSpatialToSpin1e = @import("integral_transform.zig").scatterSpatialToSpin1e;
+const sigma = @import("slater_condon.zig").sigma;
 const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
 const syevd = @import("linear_algebra.zig").syevd;
 const transformInts = @import("integral_transform.zig").transformInts;
@@ -54,6 +61,7 @@ const transformInts = @import("integral_transform.zig").transformInts;
 /// Configurations for CI determinant subspaces, active spaces, optimization, and derivative settings.
 pub const Options = struct {
     aux_basis: ?[]const u8 = null,
+    davidson: ?DavidsonOptions = .{},
     frequency: ?FrequencyOptions = null,
     gradient: ?GradientOptions = null,
     hartree_fock: HartreeFockOptions,
@@ -150,15 +158,48 @@ fn CiContraction(comptime T: type) type {
                         g_ms_d.deinit(gpa);
                     }
 
-                    accumulateCiGradient(T, grads, coord, self.C_ci, self.states, self.dets, h_ms_d.der, g_ms_d.der);
+                    var space = try DeterminantSpace.init(self.dets, gpa);
+                    defer space.deinit(gpa);
+
+                    try accumulateCiGradient(T, grads, coord, self.C_ci, self.states, space, .{ h_ms_d.der, g_ms_d.der }, gpa);
                 },
             }
         }
     };
 }
 
-/// Evaluates Hamiltonian matrix elements in the determinant basis and diagonalizes to get CI state energies.
-pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, dets: anytype, VN: T, gen: bool, sp: ?f64, s2: f64, gpa: Allocator) !CiSolution(T) {
+/// Direct action of the CI Hamiltonian, with optional S^2 penalty and shifted by the lowest diagonal element to keep residuals at full precision.
+fn CiOperator(comptime T: type) type {
+    return struct {
+        space: DeterminantSpace,
+
+        h_ms: Matrix(T),
+        g_ms: Tensor(T, 4),
+
+        penalty: ?SpinPenalty,
+
+        shift: T,
+
+        gpa: Allocator,
+
+        /// Writes the sigma vectors S = (H + P - shift) C of the row vectors C.
+        pub fn apply(self: @This(), S: []T, C: []const T) !void {
+            try sigma(S, C, self.space, self.h_ms, self.g_ms, self.penalty, self.gpa);
+
+            for (S, C) |*s_i, c_i| s_i.* -= self.shift * c_i;
+        }
+    };
+}
+
+/// Root count, optional S^2 penalty, and optional Davidson settings that select how the CI Hamiltonian is diagonalized.
+const CiSolver = struct {
+    nstate: usize,
+    penalty: ?SpinPenalty,
+    davidson: ?DavidsonOptions,
+};
+
+/// Transforms the integrals to spin orbitals and solves the CI eigenproblem in the determinant basis for the CI state energies.
+pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, dets: anytype, VN: T, gen: bool, solver: CiSolver, gpa: Allocator) !CiSolution(T) {
     var sw = if (io) |out| Stopwatch.init(out, true) else null;
 
     var h_ms, var g_ms = if (ints.B) |B| blk: {
@@ -172,11 +213,11 @@ pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, det
 
     if (sw) |*w| try w.lap(" ");
 
-    if (sw) |*w| try w.begin("CI MATRIX ASSEMBLY TIME:");
+    if (sw) |*w| w.reset();
 
-    const res = try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, sp, s2, gpa);
+    const res = try solveHamiltonian(T, io, dets, h_ms, g_ms, VN, solver, gpa);
 
-    if (sw) |*w| try w.lap(" ");
+    if (sw) |*w| try w.lap("CI DIAGONALIZATION TIME: ");
 
     return res;
 }
@@ -197,11 +238,13 @@ pub fn diagonalizeCasHamiltonian(comptime T: type, dets: anytype, h_mo: Matrix(T
 
     if (comptime two_e.shape.len == 4) scatterSpatialToSpin(&g_ms, two_e, nocc);
 
-    return try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, sp, s2, gpa);
+    const penalty: ?SpinPenalty = if (sp) |lambda| .{ .lambda = lambda, .s2 = s2 } else null;
+
+    return try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, penalty, gpa);
 }
 
 /// Builds the determinant Hamiltonian, diagonalizes it with an optional S^2 penalty, and returns penalty-free state energies.
-pub fn diagonalizeHamiltonian(comptime T: type, dets: anytype, h_ms: Matrix(T), g_ms: Tensor(T, 4), VN: T, penalty: ?f64, s2: f64, gpa: Allocator) !CiSolution(T) {
+pub fn diagonalizeHamiltonian(comptime T: type, dets: anytype, h_ms: Matrix(T), g_ms: Tensor(T, 4), VN: T, penalty: ?SpinPenalty, gpa: Allocator) !CiSolution(T) {
     var H_ci = try buildHamiltonianMatrix(T, dets, h_ms, g_ms, gpa);
     defer H_ci.deinit(gpa);
 
@@ -210,7 +253,7 @@ pub fn diagonalizeHamiltonian(comptime T: type, dets: anytype, h_ms: Matrix(T), 
     var H_pen = try H_ci.clone(gpa);
     defer H_pen.deinit(gpa);
 
-    applySpinPenalty(T, &H_pen, dets, pen, s2);
+    applySpinPenalty(T, &H_pen, dets, pen.lambda, pen.s2);
 
     var E, var C_ci = try diagonalizeCiMatrix(T, H_pen, VN, gpa);
 
@@ -229,6 +272,45 @@ pub fn diagonalizeHamiltonian(comptime T: type, dets: anytype, h_ms: Matrix(T), 
     }
 
     return .{ E, C_ci };
+}
+
+/// Finds the lowest CI roots by Davidson iteration on the direct sigma build, ranking guesses by the penalty-free diagonal, or densely without Davidson.
+pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matrix(T), g_ms: Tensor(T, 4), VN: T, solver: CiSolver, gpa: Allocator) !CiSolution(T) {
+    const dav = solver.davidson orelse return try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, solver.penalty, gpa);
+
+    if (solver.nstate * dav.subspace >= dets.len) return try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, solver.penalty, gpa);
+
+    var op: CiOperator(T) = .{ .space = try DeterminantSpace.init(dets, gpa), .h_ms = h_ms, .g_ms = g_ms, .penalty = solver.penalty, .shift = 0, .gpa = gpa };
+    defer op.space.deinit(gpa);
+
+    const work = try gpa.alloc(T, dets.len * @max(solver.nstate, 2));
+    defer gpa.free(work);
+
+    const diag, const rank = .{ work[0..dets.len], work[dets.len .. 2 * dets.len] };
+
+    try diagonal(T, rank, op.space, h_ms, g_ms, null, gpa);
+    try diagonal(T, diag, op.space, h_ms, g_ms, solver.penalty, gpa);
+
+    op.shift = std.mem.min(T, rank);
+
+    for (diag) |*d_i| d_i.* -= op.shift;
+
+    var E, var X = try davidsonSolve(T, io, op, diag, rank, solver.nstate, dav, gpa);
+
+    defer X.deinit(gpa);
+    errdefer E.deinit(gpa);
+
+    op.penalty = null;
+
+    if (solver.penalty != null) try op.apply(work, X.data);
+
+    for (0..E.length()) |k| {
+        if (solver.penalty != null) E.ptr(k).* = dotSlice(T, X.rowSlice(k), work[k * dets.len ..][0..dets.len]);
+
+        E.ptr(k).* += op.shift + VN;
+    }
+
+    return .{ E, try transposeRoots(T, X, gpa) };
 }
 
 /// Solves the Configuration Interaction Hamiltonian eigenvalue problem over the determinant space.
@@ -281,10 +363,14 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         try printf(io, " {f}\n\nNUMBER OF DETERMINANTS: {d}\n\nORBITAL TRANSFORMS TIME:", .{ timer.untilNow(io, .real), dets.items.len });
     }
 
-    const penalty, const s2_target = switch (opt.space) {
+    const lambda, const s2_target = switch (opt.space) {
         .cas => |c| .{ c.spin_penalty, spinEigenvalue(c.multiplicity) },
         .excitations => |ex| .{ ex.spin_penalty, spinEigenvalue(ex.multiplicity orelse opt.hartree_fock.multiplicity) },
     };
+
+    const penalty: ?SpinPenalty = if (lambda) |l| .{ .lambda = l, .s2 = s2_target } else null;
+
+    const solver: CiSolver = .{ .nstate = opt.nstate, .penalty = penalty, .davidson = if (opt.space == .cas) null else opt.davidson };
 
     const nrep = hfres.ints.sys.nrep();
 
@@ -315,7 +401,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         ref_fit = .{};
     }
 
-    var E, var C_ci = try computeCi(T, io_ci, hfres.C_mo, hfres.ints, dets.items, nrep, generalized, penalty, s2_target, gpa);
+    var E, var C_ci = try computeCi(T, io_ci, hfres.C_mo, hfres.ints, dets.items, nrep, generalized, solver, gpa);
 
     errdefer {
         E.deinit(gpa);
@@ -460,4 +546,13 @@ fn solveZVectors(comptime T: type, io: std.Io, Z: []Matrix(T), solver: *CphfSolv
 
         try solver.solveZVector(z, L, io, log, gpa);
     }
+}
+
+/// Returns the eigenvectors stored as rows of X as the columns of a determinant by state coefficient matrix.
+fn transposeRoots(comptime T: type, X: Matrix(T), gpa: Allocator) !Matrix(T) {
+    var C_ci = try Matrix(T).init(X.ncol(), X.nrow(), gpa);
+
+    for (0..X.nrow()) |k| for (0..X.ncol()) |i| C_ci.set(i, k, X.at(k, i));
+
+    return C_ci;
 }
