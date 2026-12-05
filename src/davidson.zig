@@ -182,7 +182,7 @@ fn Subspace(comptime T: type) type {
     };
 }
 
-/// Finds the lowest nroot eigenpairs of the symmetric operator op from its action op.apply(S, C) on row vectors, its diagonal, and a guess ranking.
+/// Finds the lowest nroot eigenpairs of the symmetric operator op from its action op.apply(S, C, gpa) on row vectors, its diagonal, and a guess ranking.
 pub fn solve(comptime T: type, io: ?std.Io, op: anytype, diag: []const T, rank: []const T, nroot: usize, opt: Options, gpa: Allocator) !Solution(T) {
     const n = diag.len;
 
@@ -198,7 +198,7 @@ pub fn solve(comptime T: type, io: ?std.Io, op: anytype, diag: []const T, rank: 
 
     try sub.guess(rank, nroot, gpa);
 
-    try op.apply(sub.W.data[0 .. sub.m * n], sub.V.data[0 .. sub.m * n]);
+    try op.apply(sub.W.data[0 .. sub.m * n], sub.V.data[0 .. sub.m * n], gpa);
 
     for (0..opt.iterations) |i| {
         try sub.rayleighRitz();
@@ -217,7 +217,7 @@ pub fn solve(comptime T: type, io: ?std.Io, op: anytype, diag: []const T, rank: 
 
         if (sub.m == start) break;
 
-        try op.apply(sub.W.data[start * n .. sub.m * n], sub.V.data[start * n .. sub.m * n]);
+        try op.apply(sub.W.data[start * n .. sub.m * n], sub.V.data[start * n .. sub.m * n], gpa);
     }
 
     std.log.err("DAVIDSON SOLVER DID NOT CONVERGE IN '{d}' ITERATIONS", .{opt.iterations});

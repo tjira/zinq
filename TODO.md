@@ -115,7 +115,20 @@
 - [ ] Seed Davidson CI in every requested spin or symmetry sector so convergence in the starting subspace cannot silently miss a lower root in another sector.
 - [ ] Keep extra Ritz vectors during Davidson restart and benchmark convergence at the tight thresholds used for numerical derivatives.
 - [x] Build the antisymmetrized integral tables of the sigma kernel once per CI or RSPT solve instead of on every sigma call and diagonal evaluation.
-- [ ] Generate connected determinants by excitations with a determinant hash lookup and share the pairs and phases across sigma builds, RDMs, and CI and CASSCF gradients.
+- [x] Generate connected determinants in CI and RSPT sigma builds by excitations with a bitstring hash lookup, skipping zero columns and unneeded rows.
+- [ ] Reuse the excitation hash lookup of the sigma build for RDMs and CI and CASSCF gradients instead of screening all determinant pairs.
+- [x] Solve RSPT wavefunctions only to order floor(n / 2) and get the higher MPn energies by the Wigner 2n + 1 rule.
+- [x] Restrict the RSPT determinant space to the reference M_S when every spin orbital is pure alpha or beta and share it across gradient passes.
+- [x] Enumerate only spin-conserving excitations in M_S-fixed sigma sweeps and take the excitation phase from the sweep instead of recomputing it.
+- [x] Hash determinant bitstrings with a splitmix64 mix and evaluate the odd-order RSPT coupling <c|V|c> as a quadratic form over each pair once.
+- [ ] Build the sigma vector of pure-spin references from alpha and beta string excitation lists, as in FCI codes, instead of hashing determinants.
+- [ ] Parallelize the RSPT and CI sigma sweeps over rows, which are independent and need no atomic updates.
+- [ ] Replace the per-coordinate dual-number RSPT reruns of MPn gradients by relaxed densities from a single orbital response solve.
+- [ ] Implement closed-form spin-orbital MP3 and MP4 amplitude equations that scale as o^2 v^4 and o^3 v^4 for larger molecules.
+- [ ] Propagate all 3N nuclear coordinates of MPn gradients in one RSPT pass with multi-component duals so excitation lookups are shared.
+- [ ] Restrict RSPT and CI determinant spaces to the point-group irrep of the reference, which leaves energies unchanged like the M_S filter.
+- [ ] Exploit the alpha-beta exchange symmetry of closed-shell M_S = 0 references to halve the stored RSPT vectors and the sigma work.
+- [ ] Add an opt-in frozen-core approximation to MPn and CI that excludes core spin orbitals from the holes of the determinant space.
 - [x] Evaluate only the reference row of the last RSPT sigma vector, since E^(n) needs only (H c^(n-1))_0 and the full sigma build is wasted there.
 - [ ] Automate CI spin targeting using the existing M_S = S restriction and guard against higher-spin roots outranking the target at finite penalty strength.
 - [x] Log the energy correction and sigma build time of every RSPT order in MPn calculations, keeping the dual-number gradient passes silent.

@@ -179,8 +179,8 @@ fn CiOperator(comptime T: type) type {
         shift: T,
 
         /// Writes the sigma vectors S = (H + P - shift) C of the row vectors C.
-        pub fn apply(self: @This(), S: []T, C: []const T) !void {
-            sigma(S, C, self.space, self.kernel);
+        pub fn apply(self: @This(), S: []T, C: []const T, gpa: Allocator) !void {
+            try sigma(S, C, self.space, self.kernel, gpa);
 
             for (S, C) |*s_i, c_i| s_i.* -= self.shift * c_i;
         }
@@ -289,11 +289,11 @@ pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matr
 
     const diag, const rank = .{ work[0..dets.len], work[dets.len .. 2 * dets.len] };
 
-    diagonal(T, rank, op.space, op.kernel);
+    try diagonal(T, rank, op.space, op.kernel, gpa);
 
     op.kernel.penalty = solver.penalty;
 
-    diagonal(T, diag, op.space, op.kernel);
+    try diagonal(T, diag, op.space, op.kernel, gpa);
 
     op.shift = std.mem.min(T, rank);
 
@@ -306,7 +306,7 @@ pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matr
 
     op.kernel.penalty = null;
 
-    if (solver.penalty != null) try op.apply(work, X.data);
+    if (solver.penalty != null) try op.apply(work, X.data, gpa);
 
     for (0..E.length()) |k| {
         if (solver.penalty != null) E.ptr(k).* = dotSlice(T, X.rowSlice(k), work[k * dets.len ..][0..dets.len]);

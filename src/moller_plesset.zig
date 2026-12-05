@@ -19,16 +19,15 @@ const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(GradientOptions);
 const ScalarDual = @import("dual.zig").ScalarDual;
 const SigmaKernel = @import("slater_condon.zig").SigmaKernel;
+const Tensor = @import("tensor.zig").Tensor;
 const Value = @import("value.zig").Value;
 const Vector = @import("tensor.zig").Vector;
 
 const ao2moOovv = @import("integral_transform.zig").ao2moOovv;
 const ao2moOv3c = @import("integral_transform.zig").ao2moOv3c;
 const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegrals;
-const freeDeterminants = @import("determinant.zig").freeDeterminants;
 const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
-const generateDets = @import("determinant.zig").generateDets;
 const initMatrices = @import("tensor.zig").initMatrices;
 const isDual = @import("value.zig").isDual;
 const isDualMatrix = @import("value.zig").isDualMatrix;
@@ -36,12 +35,15 @@ const isDualTensor = @import("value.zig").isDualTensor;
 const occupiedCount = @import("hartree_fock.zig").occupiedCount;
 const primType = @import("value.zig").primType;
 const printf = @import("read_write.zig").printf;
-const sigma = @import("slater_condon.zig").sigma;
-const sigmaElement = @import("slater_condon.zig").sigmaElement;
+const quadraticForm = @import("slater_condon.zig").quadraticForm;
+const sigmaPrefix = @import("slater_condon.zig").sigmaPrefix;
 const transformInts = @import("integral_transform.zig").transformInts;
 
 /// Smallest admissible |E_0^(0) - E_i^(0)| (Eh) below which the perturbation series divides by a vanishing zeroth-order energy gap.
 const DENOMINATOR_TOL = 1e-8;
+
+/// Fraction of the squared coefficients of a generalized orbital in its minority spin block below which it counts as pure alpha or beta.
+const SPIN_MIXING_TOL = 1e-12;
 
 /// Parameters governing the Møller-Plesset perturbation theory calculation and its derivatives.
 pub const Options = struct {
@@ -86,12 +88,210 @@ const Write = struct {
     hessian: ?[]const u8 = null,
 };
 
+/// Reference and its excitations up to the level RSPT needs, ordered by level and kept at the reference M_S if every S_z is definite.
+const RsptSpace = struct {
+    space: DeterminantSpace,
+
+    offsets: []usize,
+
+    /// Generates the excitations up to level of nel electrons in nsp spin orbitals, only S_z-conserving ones if spin labels are given.
+    pub fn init(nel: usize, nsp: usize, level: usize, spin: ?[]const i8, gpa: Allocator) !RsptSpace {
+        const nword = (nsp + 63) / 64;
+
+        var bits: std.ArrayList(u64) = .empty;
+        defer bits.deinit(gpa);
+
+        const offsets = try gpa.alloc(usize, level + 2);
+        errdefer gpa.free(offsets);
+
+        const idx = try gpa.alloc(usize, 2 * level);
+        defer gpa.free(idx);
+
+        for (0..level + 1) |k| {
+            offsets[k] = bits.items.len / nword;
+
+            try appendExcitations(&bits, .{ nel, nsp }, idx[0..k], idx[level..][0..k], spin, gpa);
+        }
+
+        offsets[level + 1] = bits.items.len / nword;
+
+        const owned = try bits.toOwnedSlice(gpa);
+        errdefer gpa.free(owned);
+
+        const beta = if (spin != null) try gpa.alloc(u64, nword) else null;
+        errdefer if (beta) |b| gpa.free(b);
+
+        if (spin) |sz| {
+            @memset(beta.?, 0);
+
+            for (sz, 0..) |s_p, p| if (s_p < 0) {
+                beta.?[p / 64] |= @as(u64, 1) << @intCast(p % 64);
+            };
+        }
+
+        return .{ .space = try DeterminantSpace.initBits(owned, nword, beta, gpa), .offsets = offsets };
+    }
+
+    /// Builds the space of an RSPT order from the Hartree-Fock orbitals, filtered by M_S unless an orbital or its derivative mixes spin.
+    pub fn fromReference(comptime T: type, io: ?std.Io, order: usize, hfres: HartreeFockResult(T), gpa: Allocator) !RsptSpace {
+        const gen = hfres.isGeneralized();
+
+        const nocc = occupiedCount(gen, hfres.ints.sys.nel);
+
+        const nsp, const nel = if (gen) .{ hfres.C_mo.ncol(), nocc } else .{ 2 * hfres.C_mo.ncol(), 2 * nocc };
+
+        const spin = try spinLabels(T, hfres.C_mo, hfres.dC_mo, gen, gpa);
+        defer if (spin) |sz| gpa.free(sz);
+
+        var rspt = try init(nel, nsp, @min(2 * (order / 2), @min(nel, nsp - nel)), spin, gpa);
+        errdefer rspt.deinit(gpa);
+
+        const out = io orelse return rspt;
+
+        const sz = spin orelse {
+            try printf(out, "\nRSPT SPACE OF '{d}' DETERMINANTS SPANS ALL SPIN-ORBITAL EXCITATIONS\n", .{rspt.space.len()});
+
+            return rspt;
+        };
+
+        var ms: i64 = 0;
+
+        for (sz[0..nel]) |s_p| ms += s_p;
+
+        const fmt = "\nRSPT SPACE OF '{d}' DETERMINANTS CONSERVES M_S '{d:.1}' OF THE REFERENCE\n";
+
+        try printf(out, fmt, .{ rspt.space.len(), @as(f64, @floatFromInt(ms)) / 2 });
+
+        return rspt;
+    }
+
+    /// Frees the determinant space and the level offsets.
+    pub fn deinit(self: *RsptSpace, gpa: Allocator) void {
+        self.space.deinit(gpa);
+
+        gpa.free(self.offsets);
+    }
+
+    /// Returns the number of determinants excited at most level times from the reference, a prefix of the space.
+    pub fn rows(self: RsptSpace, level: usize) usize {
+        return self.offsets[@min(level, self.offsets.len - 2) + 1];
+    }
+};
+
+/// Wavefunction corrections c^(m) on the levels up to 2m and their perturbation couplings (V c^(m))_i = (H c^(m))_i - E_i^(0) c_i^(m).
+fn RsptSeries(comptime Out: type) type {
+    return struct {
+        c: [][]Out,
+
+        Vc: [][]Out,
+
+        /// Allocates c^(m) on rows(2m) for m <= n and V c^(m) on rows(2m + 2) for m < n.
+        fn init(rspt: RsptSpace, n: usize, gpa: Allocator) !@This() {
+            const vecs = try gpa.alloc([]Out, 2 * n + 2);
+            errdefer gpa.free(vecs);
+
+            var len: usize = 0;
+
+            for (0..n + 1) |m| len += rspt.rows(2 * m) + if (m < n) rspt.rows(2 * m + 2) else 0;
+
+            const buf = try gpa.alloc(Out, len);
+
+            @memset(buf, Value(Out).fromFloat(0).val);
+
+            var off: usize = 0;
+
+            for (0..n + 1) |m| {
+                const nc, const nv = .{ rspt.rows(2 * m), if (m < n) rspt.rows(2 * m + 2) else 0 };
+
+                vecs[m], vecs[n + 1 + m], off = .{ buf[off..][0..nc], buf[off + nc ..][0..nv], off + nc + nv };
+            }
+
+            return .{ .c = vecs[0 .. n + 1], .Vc = vecs[n + 1 ..] };
+        }
+
+        /// Frees the wavefunction and coupling vectors.
+        fn deinit(self: *@This(), gpa: Allocator) void {
+            var len: usize = 0;
+
+            for (self.c, self.Vc) |c_m, Vc_m| len += c_m.len + Vc_m.len;
+
+            gpa.free(self.c[0].ptr[0..len]);
+
+            gpa.free(self.c.ptr[0 .. 2 * self.c.len]);
+        }
+
+        /// Builds V c^(m-1), returns E^(m) = (V c^(m-1))_0, and solves (E_0^(0) - H_0) c^(m) = V c^(m-1) - sum_j E^(j) c^(m-j).
+        fn advance(self: @This(), m: usize, space: DeterminantSpace, kernel: anytype, E0: []const Value(Out), E: []Value(Out), gpa: Allocator) !Value(Out) {
+            try self.couple(m - 1, space, kernel, E0, gpa);
+
+            const E_m = Value(Out).init(self.Vc[m - 1][0]);
+
+            for (self.c[m][1..], 1..) |*c_i, i| {
+                var rhs = Value(Out).init(self.Vc[m - 1][i]).sub(E_m.mul(self.at(0, i)));
+
+                for (1..m) |j| rhs = rhs.sub(E[j].mul(self.at(m - j, i)));
+
+                c_i.* = rhs.div(E0[0].sub(E0[i])).val;
+            }
+
+            return E_m;
+        }
+
+        /// Returns E^(n+1) = (H c^(n))_0 from the reference row alone, since the reference amplitude of c^(n) vanishes.
+        fn referenceCoupling(self: @This(), space: DeterminantSpace, kernel: anytype, gpa: Allocator) !Value(Out) {
+            var s_0 = [1]Out{undefined};
+
+            try sigmaPrefix(&s_0, self.c[self.c.len - 1], space, kernel, gpa);
+
+            return Value(Out).init(s_0[0]);
+        }
+
+        /// Returns E^(N) = <c^(p)|V|c^(q)> - sum_(j=1)^(N-2) E^(j) sum_a <c^(a)|c^(N-j-a)> with p + q = N - 1 and the 2n + 1 range of a.
+        fn wigner(self: @This(), N: usize, space: DeterminantSpace, kernel: anytype, E0: []const Value(Out), E: []Value(Out), gpa: Allocator) !Value(Out) {
+            const p = (N - 1) / 2;
+
+            const q = N - 1 - p;
+
+            var E_N = if (p < self.c.len - 1) dot(Out, self.c[q], self.Vc[p]) else try self.coupling(p, space, kernel, E0, gpa);
+
+            for (1..N - 1) |j| for (@max(1, p + 1 -| j)..@min(p, p + q - j) + 1) |a| {
+                E_N = E_N.sub(E[j].mul(dot(Out, self.c[a], self.c[N - j - a])));
+            };
+
+            return E_N;
+        }
+
+        /// Returns <c^(m)|V|c^(m)> = c^(m)T H c^(m) - sum_i E_i^(0) (c_i^(m))^2, visiting every coupled pair of determinants once.
+        fn coupling(self: @This(), m: usize, space: DeterminantSpace, kernel: anytype, E0: []const Value(Out), gpa: Allocator) !Value(Out) {
+            var form = try quadraticForm(self.c[m], space, kernel, gpa);
+
+            for (self.c[m], E0[0..self.c[m].len]) |c_i, E0_i| form = form.sub(E0_i.mul(Value(Out).init(c_i).mul(Value(Out).init(c_i))));
+
+            return form;
+        }
+
+        /// Returns c_i^(m), zero beyond the levels up to 2m that c^(m) spans.
+        fn at(self: @This(), m: usize, i: usize) Value(Out) {
+            return if (i < self.c[m].len) Value(Out).init(self.c[m][i]) else Value(Out).fromFloat(0);
+        }
+
+        /// Writes (V c^(m))_i = (H c^(m))_i - E_i^(0) c_i^(m) on the levels up to 2m + 2 that V couples to c^(m).
+        fn couple(self: @This(), m: usize, space: DeterminantSpace, kernel: anytype, E0: []const Value(Out), gpa: Allocator) !void {
+            try sigmaPrefix(self.Vc[m], self.c[m], space, kernel, gpa);
+
+            for (self.Vc[m][0..self.c[m].len], self.c[m], E0[0..self.c[m].len]) |*v_i, c_i, E0_i| {
+                v_i.* = Value(Out).init(v_i.*).sub(E0_i.mul(Value(Out).init(c_i))).val;
+            }
+        }
+    };
+}
+
 /// Computes the nuclear gradient of Møller-Plesset correlation energies using dual number differentiation.
-pub fn calculateCorrelationGradients(comptime T: type, order: usize, hfres: HartreeFockResult(T), gpa: Allocator) ![]Matrix(T) {
+pub fn calculateCorrelationGradients(comptime T: type, order: usize, hfres: HartreeFockResult(T), rspt: ?RsptSpace, gpa: Allocator) ![]Matrix(T) {
     const grads = try initMatrices(T, order + 1, hfres.ints.sys.atoms.len, 3, gpa);
     errdefer freeMatrices(T, grads, gpa);
 
-    try calculateMpGradient(T, grads, order, hfres, gpa);
+    try calculateMpGradient(T, grads, order, hfres, rspt, gpa);
 
     return grads;
 }
@@ -116,6 +316,10 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     const analytic_grad = if (opt.gradient) |g| g == .analytic else false;
 
+    var rspt = if (opt.order > 2) try RsptSpace.fromReference(T, if (log) io else null, opt.order, hfres, gpa) else null;
+
+    defer if (rspt) |*r| r.deinit(gpa);
+
     if (opt.order == 2) try checkPairDenominators(T, hfres.e_mo, occupiedCount(opt.hartree_fock.generalized, hfres.ints.sys.nel), gpa);
 
     if (opt.aux_basis) |aux| {
@@ -132,7 +336,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
             const g_arr = try gpa.alloc(Matrix(T), 1);
             errdefer gpa.free(g_arr);
 
-            grads = try calculateCorrelationGradients(T, opt.order, hfres, gpa);
+            grads = try calculateCorrelationGradients(T, opt.order, hfres, rspt, gpa);
 
             g_arr[0] = g0;
 
@@ -143,7 +347,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     energy[0] = hfres.energy[0];
 
-    try addMpCorrections(T, io, opt, hfres, energy, grad, grads, log, gpa);
+    try addMpCorrections(T, io, opt, .{ hfres, rspt }, energy, .{ grad, grads }, log, gpa);
 
     return .{ .hartree_fock = hfres, .energy = energy, .grad = grad, .hess = &.{} };
 }
@@ -172,8 +376,8 @@ pub fn calculateCanonicalMp2Energy(comptime T: type, g: anytype, C: anytype, e: 
     return e_corr.val;
 }
 
-/// Computes Møller-Plesset correlation energy corrections up to the requested perturbation order.
-pub fn calculateCorrelationEnergies(comptime T: type, io: ?std.Io, ord: usize, ints: anytype, mo: anytype, gpa: Allocator) !CorrectionSlice(T, @TypeOf(ints[1])) {
+/// Computes Møller-Plesset corrections up to order ord, beyond MP2 by RSPT in the determinant space rspt.
+pub fn calculateCorrelationEnergies(comptime T: type, io: ?std.Io, ord: usize, ints: anytype, mo: anytype, rspt: ?RsptSpace, gpa: Allocator) !CorrectionSlice(T, @TypeOf(ints[1])) {
     const H, const g = ints;
 
     const C, const e, const nocc, const gen = mo;
@@ -198,8 +402,6 @@ pub fn calculateCorrelationEnergies(comptime T: type, io: ?std.Io, ord: usize, i
         return energies;
     }
 
-    const nsp, const nel = if (gen) .{ C.shape[0], nocc } else .{ 2 * C.shape[0], 2 * nocc };
-
     var h_ms, var g_ms = try transformInts(T, .{ C, gen }, H, g, gpa);
 
     defer {
@@ -207,7 +409,7 @@ pub fn calculateCorrelationEnergies(comptime T: type, io: ?std.Io, ord: usize, i
         g_ms.deinit(gpa);
     }
 
-    return try calculateRsptEnergies(T, OutType, io, ord, .{ nel, nsp, gen }, .{ h_ms, g_ms }, e, gpa);
+    return try calculateRsptEnergies(T, OutType, io, ord, rspt.?, .{ h_ms, g_ms }, .{ e, gen }, gpa);
 }
 
 /// Evaluates the second-order Møller-Plesset correlation energy using resolution-of-the-identity density fitting.
@@ -304,21 +506,24 @@ fn checkRsptDenominators(comptime T: type, E0: []const Value(T)) !void {
     }
 }
 
-/// Evaluates unperturbed zeroth-order energies of Slater determinants under the unperturbed Fock Hamiltonian.
-fn calculateZerothOrderEnergies(comptime OutType: type, E0: []Value(OutType), dets: []const []const usize, e_ms: anytype) void {
-    for (0..dets.len) |i| {
-        var sum = Value(OutType).fromFloat(0);
+/// Evaluates the zeroth-order energies E_i^(0) = sum_(p in i) e_p of the determinants as sums of their occupied spin-orbital energies.
+fn calculateZerothOrderEnergies(comptime OutType: type, E0: []Value(OutType), space: DeterminantSpace, e_ms: anytype, gpa: Allocator) !void {
+    const occ = try gpa.alloc(usize, space.electrons());
+    defer gpa.free(occ);
 
-        for (dets[i]) |p| {
-            sum = sum.add(Value(OutType).init(e_ms.at(p)));
-        }
+    for (E0, 0..) |*E0_i, i| {
+        E0_i.* = Value(OutType).fromFloat(0);
 
-        E0[i] = sum;
+        for (space.occupied(i, occ)) |p| E0_i.* = E0_i.add(Value(OutType).init(e_ms.at(p)));
     }
 }
 
 /// Evaluates Møller-Plesset correlation energies and nuclear gradients across perturbation orders.
-fn addMpCorrections(comptime T: type, io: std.Io, opt: Options, hfres: HartreeFockResult(T), energy: []T, grad: []Matrix(T), grads: ?[]Matrix(T), log: bool, gpa: Allocator) !void {
+fn addMpCorrections(comptime T: type, io: std.Io, opt: Options, ref: anytype, energy: []T, derivs: anytype, log: bool, gpa: Allocator) !void {
+    const hfres, const rspt = ref;
+
+    const grad, const grads = derivs;
+
     const generalized = opt.hartree_fock.generalized;
 
     const nocc = occupiedCount(generalized, hfres.ints.sys.nel);
@@ -326,8 +531,8 @@ fn addMpCorrections(comptime T: type, io: std.Io, opt: Options, hfres: HartreeFo
     const mo_ctx, const H, const out: ?std.Io = .{ .{ hfres.C_mo, hfres.e_mo, nocc, generalized }, hfres.ints.H.?, if (log) io else null };
 
     const energies = if (hfres.ints.B) |B| blk: {
-        break :blk try calculateCorrelationEnergies(T, out, opt.order, .{ H, B }, mo_ctx, gpa);
-    } else try calculateCorrelationEnergies(T, out, opt.order, .{ H, hfres.ints.g.? }, mo_ctx, gpa);
+        break :blk try calculateCorrelationEnergies(T, out, opt.order, .{ H, B }, mo_ctx, rspt, gpa);
+    } else try calculateCorrelationEnergies(T, out, opt.order, .{ H, hfres.ints.g.? }, mo_ctx, rspt, gpa);
 
     defer gpa.free(energies);
 
@@ -371,93 +576,176 @@ fn pairEnergy(comptime OutType: type, block: anytype, e: anytype, i: usize, j: u
     return sum;
 }
 
-/// Solves higher-order Rayleigh-Schrödinger perturbation theory in the excitations up to 2 floor(order / 2) that the energy requires.
-fn calculateRsptEnergies(comptime T: type, comptime Out: type, io: ?std.Io, order: usize, occ: anytype, ints: anytype, e: anytype, gpa: Allocator) ![]Out {
-    const nel, const nsp, const gen = occ;
+/// Solves Rayleigh-Schrödinger perturbation theory up to order in the excitation-ordered RSPT space with the canonical orbital energies e.
+fn calculateRsptEnergies(comptime T: type, comptime Out: type, io: ?std.Io, order: usize, rspt: RsptSpace, ints: anytype, orbs: anytype, gpa: Allocator) ![]Out {
+    const e, const gen = orbs;
 
-    var excitations = try gpa.alloc(u32, @min(2 * (order / 2), @min(nel, nsp - nel)));
-    defer gpa.free(excitations);
+    const nsp, const is_dual = .{ ints[0].nrow(), comptime isDualMatrix(@TypeOf(ints[0])) };
 
-    for (0..excitations.len) |i| {
-        excitations[i] = @intCast(i + 1);
-    }
-
-    var dets = try generateDets(nel, nsp, excitations, gpa);
-
-    defer freeDeterminants(&dets, gpa);
-
-    const is_dual = comptime isDualMatrix(@TypeOf(ints[0]));
-
-    const VecType = if (is_dual) DualVector(T) else Vector(T);
-
-    var e_ms = try VecType.init(nsp, gpa);
+    var e_ms = try (if (is_dual) DualVector(T) else Vector(T)).init(nsp, gpa);
     defer e_ms.deinit(gpa);
 
-    if (gen) for (0..nsp) |p| {
-        e_ms.set(p, e.at(p));
-    };
+    for (0..nsp) |p| e_ms.set(p, e.at(if (gen) p else p / 2));
 
-    if (!gen) for (0..nsp / 2) |p| {
-        e_ms.set(2 * p + 0, e.at(p));
-        e_ms.set(2 * p + 1, e.at(p));
-    };
-
-    var space = try DeterminantSpace.init(dets.items, gpa);
-    defer space.deinit(gpa);
-
-    const E0 = try gpa.alloc(Value(Out), dets.items.len);
+    const E0 = try gpa.alloc(Value(Out), rspt.space.len());
     defer gpa.free(E0);
 
-    calculateZerothOrderEnergies(Out, E0, dets.items, e_ms);
+    try calculateZerothOrderEnergies(Out, E0, rspt.space, e_ms, gpa);
 
     try checkRsptDenominators(Out, E0);
 
     var kernel = try SigmaKernel(Out, @TypeOf(ints[0]), @TypeOf(ints[1])).init(ints[0], ints[1], null, gpa);
     defer kernel.deinit(gpa);
 
-    return try solveRayleighSchrodinger(Out, io, space, kernel, E0, order, gpa);
+    return try solveRayleighSchrodinger(Out, io, rspt, kernel, E0, order, gpa);
 }
 
-/// Solves the Rayleigh-Schrödinger recursion E^(m) = (H c^(m-1))_0 - E_0^(0) c_0^(m-1), building only the reference row at the last order.
-fn solveRayleighSchrodinger(comptime Out: type, io: ?std.Io, space: DeterminantSpace, kernel: anytype, E0: []const Value(Out), order: usize, gpa: Allocator) ![]Out {
-    const ndet = E0.len;
+/// Solves RSPT for the wavefunctions up to n = floor(order / 2) and their energies, then the higher energies by the Wigner 2n + 1 rule.
+fn solveRayleighSchrodinger(comptime Out: type, io: ?std.Io, rspt: RsptSpace, kernel: anytype, E0: []const Value(Out), order: usize, gpa: Allocator) ![]Out {
+    const n = order / 2;
 
-    var c_dets = try gpa.alloc(Out, (order + 2) * ndet);
-    defer gpa.free(c_dets);
+    var series = try RsptSeries(Out).init(rspt, n, gpa);
+    defer series.deinit(gpa);
 
-    @memset(c_dets, Value(Out).fromFloat(0).val);
-
-    var E = try gpa.alloc(Value(Out), order + 1);
+    const E = try gpa.alloc(Value(Out), order + 1);
     defer gpa.free(E);
 
-    const s = c_dets[(order + 1) * ndet ..];
-
-    E[0], c_dets[0] = .{ E0[0], Value(Out).fromFloat(1).val };
+    E[0], series.c[0][0] = .{ E0[0], Value(Out).fromFloat(1).val };
 
     if (io) |out| try printf(out, "\nRSPT ORDER {s:20} {s:9}\n", .{ "CORRECTION (Eh)", "TIME" });
 
     for (1..order + 1) |m| {
-        const c_prev, const timer = .{ c_dets[(m - 1) * ndet ..][0..ndet], if (io) |out| std.Io.Timestamp.now(out, .real) else null };
+        const timer = if (io) |out| std.Io.Timestamp.now(out, .real) else null;
 
-        if (m < order) sigma(s, c_prev, space, kernel);
+        const space = rspt.space;
 
-        const s_0 = if (m < order) Value(Out).init(s[0]) else sigmaElement(Out, c_prev, space, kernel, 0);
-
-        E[m] = s_0.sub(E0[0].mul(Value(Out).init(c_prev[0])));
+        E[m] = if (m <= n) try series.advance(m, space, kernel, E0, E[0..m], gpa) else if (m == n + 1)
+            try series.referenceCoupling(space, kernel, gpa)
+        else
+            try series.wigner(m, space, kernel, E0, E[0..m], gpa);
 
         if (io) |out| try printf(out, "{d:10} {d:20.14} {f}\n", .{ m, primal(Out, E[m].val), timer.?.untilNow(out, .real) });
-
-        if (m < order) updateAmplitudes(Out, m, s, E0, E, c_dets);
     }
 
     const energies = try gpa.alloc(Out, order + 1);
-    errdefer gpa.free(energies);
 
-    for (0..order + 1) |m| {
-        energies[m] = E[m].val;
-    }
+    for (energies, E) |*E_m, E_v| E_m.* = E_v.val;
 
     return energies;
+}
+
+/// Appends the determinants that excite holes.len electrons from the first nel spin orbitals and conserve S_z if spin labels are given.
+fn appendExcitations(bits: *std.ArrayList(u64), dims: [2]usize, holes: []usize, parts: []usize, spin: ?[]const i8, gpa: Allocator) !void {
+    const nel, const nsp = dims;
+
+    const nword = (nsp + 63) / 64;
+
+    if (holes.len > nel or parts.len > nsp - nel) return;
+
+    for (holes, 0..) |*h, i| h.* = i;
+
+    while (true) {
+        for (parts, 0..) |*r, i| r.* = nel + i;
+
+        while (true) {
+            if (conservesSpin(holes, parts, spin)) {
+                const det = try bits.addManyAsSlice(gpa, nword);
+
+                @memset(det, 0);
+
+                for (0..nel) |k| det[k / 64] |= @as(u64, 1) << @intCast(k % 64);
+
+                for (holes) |k| det[k / 64] ^= @as(u64, 1) << @intCast(k % 64);
+                for (parts) |k| det[k / 64] ^= @as(u64, 1) << @intCast(k % 64);
+            }
+
+            if (!nextCombination(parts, nsp)) break;
+        }
+
+        if (!nextCombination(holes, nel)) break;
+    }
+}
+
+/// Returns true if the excitation of holes into parts leaves M_S unchanged, always if the orbitals carry no spin labels.
+fn conservesSpin(holes: []const usize, parts: []const usize, spin: ?[]const i8) bool {
+    const sz = spin orelse return true;
+
+    var dms: i64 = 0;
+
+    for (holes, parts) |h, r| dms += @as(i64, sz[r]) - sz[h];
+
+    return dms == 0;
+}
+
+/// Returns the overlap sum_i a_i b_i of two RSPT vectors over the excitation-level prefix they share.
+fn dot(comptime T: type, a: []const T, b: []const T) Value(T) {
+    var sum = Value(T).fromFloat(0);
+
+    for (a[0..@min(a.len, b.len)], b[0..@min(a.len, b.len)]) |a_i, b_i| sum = sum.add(Value(T).init(a_i).mul(Value(T).init(b_i)));
+
+    return sum;
+}
+
+/// Advances the ascending index combination idx to the next one with entries below hi, returning false after the last one.
+fn nextCombination(idx: []usize, hi: usize) bool {
+    var i = idx.len;
+
+    while (i > 0) {
+        i -= 1;
+
+        if (idx[i] + idx.len - i < hi) {
+            idx[i] += 1;
+
+            for (i + 1..idx.len) |k| idx[k] = idx[k - 1] + 1;
+
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/// Returns the labels 2 m_s of the spin orbitals, or null if a generalized orbital or its nuclear derivative mixes alpha and beta.
+fn spinLabels(comptime T: type, C: Matrix(T), dC: ?Tensor(T, 3), gen: bool, gpa: Allocator) !?[]i8 {
+    const nsp = if (gen) C.ncol() else 2 * C.ncol();
+
+    const spin = try gpa.alloc(i8, nsp);
+    errdefer gpa.free(spin);
+
+    for (spin, 0..) |*s_p, p| s_p.* = if (p % 2 == 0) 1 else -1;
+
+    if (!gen) return spin;
+
+    for (spin, 0..) |*s_p, p| s_p.* = orbitalSpin(T, C, dC, p) orelse {
+        gpa.free(spin);
+
+        return null;
+    };
+
+    return spin;
+}
+
+/// Returns 2 m_s of generalized orbital p if its weight and that of its nuclear derivatives lie in one spin block, otherwise null.
+fn orbitalSpin(comptime T: type, C: Matrix(T), dC: ?Tensor(T, 3), p: usize) ?i8 {
+    const nbf = C.nrow() / 2;
+
+    var w = [2]T{ 0, 0 };
+
+    for (0..C.nrow()) |mu| w[mu / nbf] += C.at(mu, p) * C.at(mu, p);
+
+    const tol = SPIN_MIXING_TOL * (w[0] + w[1]);
+
+    const minor: usize = if (w[1] <= tol) 1 else if (w[0] <= tol) 0 else return null;
+
+    if (dC) |d| for (0..d.shape[0]) |coord| {
+        var w_d: T = 0;
+
+        for (minor * nbf..(minor + 1) * nbf) |mu| w_d += d.at(.{ coord, mu, p }) * d.at(.{ coord, mu, p });
+
+        if (w_d > SPIN_MIXING_TOL * (w[0] + w[1])) return null;
+    };
+
+    return if (minor == 1) 1 else -1;
 }
 
 /// Writes the sums e_p + e_q of all orbital pairs p <= q, the occupied or virtual halves of the MP2 energy denominators.
@@ -474,25 +762,8 @@ fn primal(comptime T: type, x: T) primType(T) {
     return if (comptime isDual(T)) x.val else x;
 }
 
-/// Evaluates m-th order amplitudes c_i^(m) = ((H c^(m-1))_i - E_i^(0) c_i^(m-1) - sum_j E^(j) c_i^(m-j)) / (E_0^(0) - E_i^(0)).
-fn updateAmplitudes(comptime T: type, m: usize, s: []const T, E0: []const Value(T), E: []const Value(T), c_dets: []T) void {
-    const ndet = E0.len;
-
-    for (1..ndet) |i| {
-        var e_psi = Value(T).fromFloat(0);
-
-        const h0_psi = E0[i].mul(Value(T).init(c_dets[(m - 1) * ndet + i]));
-
-        for (1..m + 1) |j| {
-            e_psi = e_psi.add(E[j].mul(Value(T).init(c_dets[(m - j) * ndet + i])));
-        }
-
-        c_dets[m * ndet + i] = Value(T).init(s[i]).sub(h0_psi).sub(e_psi).div(E0[0].sub(E0[i])).val;
-    }
-}
-
 /// Evaluates Møller-Plesset analytical nuclear gradients across perturbation orders using dual numbers.
-fn calculateMpGradient(comptime T: type, grads: []Matrix(T), order: usize, hfres: HartreeFockResult(T), gpa: Allocator) !void {
+fn calculateMpGradient(comptime T: type, grads: []Matrix(T), order: usize, hfres: HartreeFockResult(T), rspt: ?RsptSpace, gpa: Allocator) !void {
     const generalized = hfres.isGeneralized();
 
     const nocc = occupiedCount(generalized, hfres.ints.sys.nel);
@@ -508,14 +779,14 @@ fn calculateMpGradient(comptime T: type, grads: []Matrix(T), order: usize, hfres
         const mo = .{ C_d, e_d, nocc, generalized };
 
         switch (try dints.coulomb(coord, gpa)) {
-            inline else => |g_d| try storeCorrelationDerivatives(T, grads, coord, order, .{ dints.hamiltonian(coord), g_d }, mo, gpa),
+            inline else => |g_d| try storeCorrelationDerivatives(T, grads, coord, order, .{ dints.hamiltonian(coord), g_d }, mo, rspt, gpa),
         }
     }
 }
 
 /// Writes the nuclear derivative of every MP correction from order 2 up to order into the gradient matrices at coordinate coord.
-fn storeCorrelationDerivatives(comptime T: type, grads: []Matrix(T), coord: usize, order: usize, ints: anytype, mo: anytype, gpa: Allocator) !void {
-    const corr = try calculateCorrelationEnergies(T, null, order, ints, mo, gpa);
+fn storeCorrelationDerivatives(comptime T: type, grads: []Matrix(T), coord: usize, order: usize, ints: anytype, mo: anytype, rspt: ?RsptSpace, gpa: Allocator) !void {
+    const corr = try calculateCorrelationEnergies(T, null, order, ints, mo, rspt, gpa);
     defer gpa.free(corr);
 
     for (2..order + 1) |k| grads[k].ptr(coord / 3, coord % 3).* = corr[k].der;

@@ -12,20 +12,25 @@ const Value = @import("value.zig").Value;
 const determinantSpinSquared = @import("determinant.zig").determinantSpinSquared;
 const dotSlice = @import("linear_algebra.zig").dotSlice;
 const findDeterminantDifferences = @import("determinant.zig").findDeterminantDifferences;
+const isDual = @import("value.zig").isDual;
 const isDualMatrix = @import("value.zig").isDualMatrix;
 const primType = @import("value.zig").primType;
 const signOfExcitations = @import("determinant.zig").signOfExcitations;
 const spinFlipPhase = @import("determinant.zig").spinFlipPhase;
 
-/// Occupation bitstrings of a determinant list that screen out pairs differing by more than two spin orbitals, which never couple.
-pub const DeterminantSpace = struct {
-    dets: []const []const usize,
+/// Cost of hashing and looking up one excited determinant relative to screening one determinant pair by popcounts.
+const LOOKUP_COST = 4;
 
+/// Occupation bitstrings of a determinant list with a hash index that screens pairs and locates the determinants reached by an excitation.
+pub const DeterminantSpace = struct {
     bits: []u64,
 
     nword: usize,
+    beta: ?[]u64,
 
-    /// Packs the sorted spin-orbital occupations of every determinant into 64-bit words.
+    index: std.HashMapUnmanaged(u32, void, Lookup, std.hash_map.default_max_load_percentage),
+
+    /// Packs the sorted spin-orbital occupations of every determinant into 64-bit words and indexes them.
     pub fn init(dets: []const []const usize, gpa: Allocator) !DeterminantSpace {
         var nsp: usize = 1;
 
@@ -36,6 +41,7 @@ pub const DeterminantSpace = struct {
         const nword = (nsp + 63) / 64;
 
         const bits = try gpa.alloc(u64, dets.len * nword);
+        errdefer gpa.free(bits);
 
         @memset(bits, 0);
 
@@ -43,50 +49,65 @@ pub const DeterminantSpace = struct {
             bits[i * nword + p / 64] |= @as(u64, 1) << @intCast(p % 64);
         };
 
-        return .{ .dets = dets, .bits = bits, .nword = nword };
+        return try initBits(bits, nword, null, gpa);
     }
 
-    /// Frees the occupation bitstrings.
+    /// Takes ownership of the bitstrings of bits.len / nword determinants and the beta mask of a space with one M_S, and indexes them.
+    pub fn initBits(bits: []u64, nword: usize, beta: ?[]u64, gpa: Allocator) !DeterminantSpace {
+        var self: DeterminantSpace = .{ .bits = bits, .nword = nword, .beta = beta, .index = .empty };
+
+        try self.index.ensureTotalCapacityContext(gpa, @intCast(self.len()), self.lookup());
+
+        for (0..self.len()) |i| self.index.putAssumeCapacityNoClobberContext(@intCast(i), {}, self.lookup());
+
+        return self;
+    }
+
+    /// Frees the occupation bitstrings, the beta-orbital mask, and the hash index.
     pub fn deinit(self: *DeterminantSpace, gpa: Allocator) void {
+        self.index.deinit(gpa);
+
+        if (self.beta) |b| gpa.free(b);
+
         gpa.free(self.bits);
     }
 
-    /// Returns true if determinants i and j differ by at most two spin orbitals, the only pairs a two-body Hamiltonian couples.
-    pub fn connected(self: DeterminantSpace, i: usize, j: usize) bool {
-        const a, const b = .{ self.bits[i * self.nword ..][0..self.nword], self.bits[j * self.nword ..][0..self.nword] };
+    /// Returns the number of electrons, equal in every determinant of the space.
+    pub fn electrons(self: DeterminantSpace) usize {
+        var nel: usize = 0;
 
-        var ndiff: usize = @popCount(a[0] ^ b[0]);
+        if (self.len() > 0) for (self.word(0)) |w| {
+            nel += @popCount(w);
+        };
 
-        if (ndiff > 4) return false;
-
-        for (a[1..], b[1..]) |a_w, b_w| ndiff += @popCount(a_w ^ b_w);
-
-        return ndiff <= 4;
+        return nel;
     }
 
     /// Returns the holes, particles, and phase of the excitation from determinant i to j, or null if they differ by more than two.
     pub fn excitation(self: DeterminantSpace, i: usize, j: usize) ?Excitation {
-        if (!self.connected(i, j)) return null;
+        var ndiff: usize = 0;
+
+        for (self.word(i), self.word(j)) |a, b| ndiff += @popCount(a ^ b);
+
+        if (ndiff > 4) return null;
 
         var exc: Excitation = .{};
 
         var parity, var npart = .{ @as(usize, 0), @as(usize, 0) };
 
-        for (0..self.nword) |w| {
-            const a, const b = .{ self.bits[i * self.nword + w], self.bits[j * self.nword + w] };
-
+        for (self.word(i), self.word(j), 0..) |a, b, w| {
             var holes, var parts = .{ a & ~b, b & ~a };
 
             while (holes != 0) : (holes &= holes - 1) {
                 exc.holes[exc.degree] = 64 * w + @ctz(holes);
 
-                parity, exc.degree = .{ parity + self.rank(i, exc.holes[exc.degree]) - exc.degree, exc.degree + 1 };
+                parity, exc.degree = .{ parity + rank(self.word(i), exc.holes[exc.degree]) - exc.degree, exc.degree + 1 };
             }
 
             while (parts != 0) : (parts &= parts - 1) {
                 exc.parts[npart] = 64 * w + @ctz(parts);
 
-                parity, npart = .{ parity + self.rank(j, exc.parts[npart]) - npart, npart + 1 };
+                parity, npart = .{ parity + rank(self.word(j), exc.parts[npart]) - npart, npart + 1 };
             }
         }
 
@@ -95,15 +116,41 @@ pub const DeterminantSpace = struct {
         return exc;
     }
 
-    /// Counts the spin orbitals below p occupied in determinant i, the number of fermionic transpositions that move p to the front.
-    fn rank(self: DeterminantSpace, i: usize, p: usize) usize {
-        const words = self.bits[i * self.nword ..][0..self.nword];
+    /// Returns the index of the determinant with occupation bitstring key, or null if it is not in the space.
+    pub fn find(self: DeterminantSpace, key: []const u64) ?usize {
+        const i = self.index.getKeyAdapted(key, self.lookup()) orelse return null;
 
-        var count: usize = @popCount(words[p / 64] & ((@as(u64, 1) << @intCast(p % 64)) - 1));
+        return i;
+    }
 
-        for (words[0 .. p / 64]) |word| count += @popCount(word);
+    /// Returns the number of determinants.
+    pub fn len(self: DeterminantSpace) usize {
+        return self.bits.len / self.nword;
+    }
 
-        return count;
+    /// Writes the occupied spin orbitals of determinant i in ascending order to buf and returns them.
+    pub fn occupied(self: DeterminantSpace, i: usize, buf: []usize) []usize {
+        var n: usize = 0;
+
+        for (self.word(i), 0..) |w, k| {
+            var bits = w;
+
+            while (bits != 0) : (bits &= bits - 1) {
+                buf[n], n = .{ 64 * k + @ctz(bits), n + 1 };
+            }
+        }
+
+        return buf[0..n];
+    }
+
+    /// Returns the occupation words of determinant i.
+    pub fn word(self: DeterminantSpace, i: usize) []const u64 {
+        return self.bits[i * self.nword ..][0..self.nword];
+    }
+
+    /// Returns the hash context that compares determinants and keys by their occupation words.
+    fn lookup(self: DeterminantSpace) Lookup {
+        return .{ .bits = self.bits, .nword = self.nword };
     }
 };
 
@@ -120,6 +167,165 @@ pub const SpinPenalty = struct {
     lambda: f64,
     s2: f64,
 };
+
+/// Hashes and compares stored determinants, given by index, and excited keys, given as occupation words, by their occupations.
+const Lookup = struct {
+    bits: []const u64,
+
+    nword: usize,
+
+    /// Hashes the occupation words of a determinant index or key.
+    pub fn hash(self: Lookup, key: anytype) u64 {
+        var h: u64 = 0;
+
+        for (self.words(key)) |w| h = mix(h ^ w);
+
+        return h;
+    }
+
+    /// Returns true if the determinant index or key a has the occupations of stored determinant b.
+    pub fn eql(self: Lookup, a: anytype, b: u32) bool {
+        return std.mem.eql(u64, self.words(a), self.words(b));
+    }
+
+    /// Returns the occupation words of a stored determinant index or the key itself.
+    fn words(self: Lookup, key: anytype) []const u64 {
+        return if (@TypeOf(key) == u32) self.bits[key * self.nword ..][0..self.nword] else key;
+    }
+};
+
+/// Role of a swept determinant: row gathering from its excitations, column scattering into them, or row gathering from higher ones.
+const Sweep = enum { row, column, upper };
+
+/// Accumulates S_i += H_ij C_j for nvec row vectors whose rows S.len / nvec and columns C.len / nvec are prefixes of the space.
+fn SigmaBuild(comptime Out: type, comptime K: type) type {
+    return struct {
+        space: DeterminantSpace,
+
+        S: []Out,
+
+        C: []const Out,
+
+        orbs: []usize,
+
+        words: []u64,
+
+        nvec: usize,
+
+        kernel: K,
+
+        /// Adds H_ij C_j to row i of every vector if i and j lie within the rows and columns of the block.
+        fn add(self: @This(), i: usize, j: usize, H_ij: Value(Out)) void {
+            const nrow, const ncol = .{ self.S.len / self.nvec, self.C.len / self.nvec };
+
+            if (i >= nrow or j >= ncol) return;
+
+            for (0..self.nvec) |v| {
+                const S_i = &self.S[v * nrow + i];
+
+                S_i.* = Value(Out).init(S_i.*).add(H_ij.mul(Value(Out).init(self.C[v * ncol + j]))).val;
+            }
+        }
+
+        /// Returns true if column j is nonzero in any vector, the only columns that contribute to the sigma vectors.
+        fn nonzero(self: @This(), j: usize) bool {
+            const ncol = self.C.len / self.nvec;
+
+            for (0..self.nvec) |v| if (!isZero(Out, self.C[v * ncol + j])) return true;
+
+            return false;
+        }
+
+        /// Adds every coupled pair i <= j of a square block once to both of its rows, since H_ij = H_ji halves the screening and couplings.
+        fn symmetricPairs(self: @This()) void {
+            const n = self.S.len / self.nvec;
+
+            for (0..n) |i| {
+                const occ = self.space.occupied(i, self.orbs);
+
+                for (i..n) |j| if (self.space.excitation(i, j)) |exc| {
+                    const H_ij = self.kernel.coupling(occ, exc);
+
+                    self.add(i, j, H_ij);
+
+                    if (i != j) self.add(j, i, H_ij);
+                };
+            }
+        }
+
+        /// Adds the pairs of determinant k and its stored single and double excitations in the varying orbitals, spin-blocked at fixed M_S.
+        fn sweep(self: @This(), k: usize, comptime mode: Sweep) void {
+            const nword = self.space.nword;
+
+            const occ = self.space.occupied(k, self.orbs);
+
+            var ends: [4]usize, var n = .{ undefined, occ.len };
+
+            for (0..4) |c| {
+                for (0..64 * nword) |p| {
+                    const class = isSet(self.space.word(k), p) == (c < 2) and self.isBeta(p) == (c % 2 == 1);
+
+                    if (class and isSet(self.words[0..nword], p)) self.orbs[n], n = .{ p, n + 1 };
+                }
+
+                ends[c] = n;
+            }
+
+            const h = [2][]usize{ self.orbs[occ.len..ends[0]], self.orbs[ends[0]..ends[1]] };
+            const r = [2][]usize{ self.orbs[ends[1]..ends[2]], self.orbs[ends[2]..ends[3]] };
+
+            @memcpy(self.words[nword..], self.space.word(k));
+
+            self.add(k, k, self.kernel.coupling(occ, .{}).muls(if (mode == .upper) 0.5 else 1));
+
+            for (h, r) |h_c, r_c| {
+                for (h_c) |a| for (r_c) |t| self.visit(k, occ, .{ .holes = .{ a, 0 }, .parts = .{ t, 0 }, .degree = 1 }, mode);
+
+                for (0..h_c.len) |a| for (a + 1..h_c.len) |b| for (0..r_c.len) |t| for (t + 1..r_c.len) |u| {
+                    self.visit(k, occ, .{ .holes = .{ h_c[a], h_c[b] }, .parts = .{ r_c[t], r_c[u] }, .degree = 2 }, mode);
+                };
+            }
+
+            for (h[0]) |a| for (h[1]) |b| for (r[0]) |t| for (r[1]) |u| {
+                self.visit(k, occ, .{ .holes = .{ @min(a, b), @max(a, b) }, .parts = .{ @min(t, u), @max(t, u) }, .degree = 2 }, mode);
+            };
+        }
+
+        /// Returns true if spin orbital p is a beta orbital of a space with fixed M_S, always false otherwise.
+        fn isBeta(self: @This(), p: usize) bool {
+            return if (self.space.beta) |b| isSet(b, p) else false;
+        }
+
+        /// Applies the ascending holes and particles of exc to the key of determinant k and adds the pair if the result is stored.
+        fn visit(self: @This(), k: usize, occ: []const usize, exc: Excitation, comptime mode: Sweep) void {
+            const key = self.words[self.space.nword..];
+
+            for (exc.holes[0..exc.degree], exc.parts[0..exc.degree]) |a, t| {
+                key[a / 64] ^= @as(u64, 1) << @intCast(a % 64);
+                key[t / 64] ^= @as(u64, 1) << @intCast(t % 64);
+            }
+
+            defer for (exc.holes[0..exc.degree], exc.parts[0..exc.degree]) |a, t| {
+                key[a / 64] ^= @as(u64, 1) << @intCast(a % 64);
+                key[t / 64] ^= @as(u64, 1) << @intCast(t % 64);
+            };
+
+            const l = self.space.find(key) orelse return;
+
+            if (mode == .upper and l <= k) return;
+
+            var parity: usize, var phased = .{ 0, exc };
+
+            for (0..exc.degree) |d| parity += rank(self.space.word(k), exc.holes[d]) + rank(key, exc.parts[d]) - 2 * d;
+
+            phased.phase = if (parity % 2 == 0) 1 else -1;
+
+            const H_kl = self.kernel.coupling(occ, phased);
+
+            if (mode == .column) self.add(l, k, H_kl) else self.add(k, l, H_kl);
+        }
+    };
+}
 
 /// Slater-Condon couplings of the sigma build from antisymmetrized integrals tabulated as F[p][q][k] = <pk||qk> and D[p<q][r<s] = <pq||rs>.
 pub fn SigmaKernel(comptime Out: type, comptime H: type, comptime G: type) type {
@@ -245,7 +451,7 @@ pub fn buildHamiltonianMatrix(comptime T: type, dets: anytype, h: anytype, g: an
 
 /// Adds the CI energy derivative c^T dH c of each state to component coord of its gradient matrix through one direct sigma build.
 pub fn accumulateCiGradient(comptime T: type, grads: []Matrix(T), coord: usize, ci: Matrix(T), states: []const u32, space: DeterminantSpace, dint: anytype, gpa: Allocator) !void {
-    const ndet = space.dets.len;
+    const ndet = space.len();
 
     const C = try gpa.alloc(T, 2 * states.len * ndet);
     defer gpa.free(C);
@@ -259,7 +465,7 @@ pub fn accumulateCiGradient(comptime T: type, grads: []Matrix(T), coord: usize, 
     var kernel = try SigmaKernel(T, Matrix(T), Tensor(T, 4)).init(dint[0], dint[1], null, gpa);
     defer kernel.deinit(gpa);
 
-    sigma(S, C[0 .. states.len * ndet], space, kernel);
+    try sigma(S, C[0 .. states.len * ndet], space, kernel, gpa);
 
     for (grads, 0..) |*g, v| g.ptr(coord / 3, coord % 3).* += dotSlice(T, C[v * ndet ..][0..ndet], S[v * ndet ..][0..ndet]);
 }
@@ -288,42 +494,41 @@ pub fn slater(comptime T: type, A: []const usize, B: []const usize, h_ms: Matrix
 }
 
 /// Fills d with the diagonal elements H_ii, penalized if the kernel carries a penalty, that precondition the Davidson iteration.
-pub fn diagonal(comptime T: type, d: []T, space: DeterminantSpace, kernel: anytype) void {
-    for (d, space.dets) |*d_i, det| d_i.* = kernel.coupling(det, .{}).val;
+pub fn diagonal(comptime T: type, d: []T, space: DeterminantSpace, kernel: anytype, gpa: Allocator) !void {
+    const occ = try gpa.alloc(usize, space.electrons());
+    defer gpa.free(occ);
+
+    for (d, 0..) |*d_i, i| d_i.* = kernel.coupling(space.occupied(i, occ), .{}).val;
 }
 
-/// Accumulates S = (H + P) C for row vectors C of determinant coefficients from the kernel's tabulated integrals without storing H.
-pub fn sigma(S: anytype, C: anytype, space: DeterminantSpace, kernel: anytype) void {
-    const Out = std.meta.Elem(@TypeOf(S));
+/// Accumulates S = (H + P) C for row vectors C over the whole determinant space directly from the kernel's tabulated integrals.
+pub fn sigma(S: anytype, C: anytype, space: DeterminantSpace, kernel: anytype, gpa: Allocator) !void {
+    try sigmaBlock(S, C, space, kernel, C.len / space.len(), gpa);
+}
 
-    const ndet = space.dets.len;
+/// Accumulates S = H C for one vector C on the leading C.len determinants into the leading S.len rows, the level prefixes of RSPT.
+pub fn sigmaPrefix(S: anytype, C: anytype, space: DeterminantSpace, kernel: anytype, gpa: Allocator) !void {
+    try sigmaBlock(S, C, space, kernel, 1, gpa);
+}
 
-    const nvec = C.len / ndet;
+/// Returns C^T H C for one vector C on the leading C.len determinants, visiting each pair once by upper-triangle sweeps or pair screening.
+pub fn quadraticForm(C: anytype, space: DeterminantSpace, kernel: anytype, gpa: Allocator) !Value(std.meta.Elem(@TypeOf(C))) {
+    const Out = std.meta.Elem(@TypeOf(C));
+
+    const S = try gpa.alloc(Out, C.len);
+    defer gpa.free(S);
 
     @memset(S, Value(Out).fromFloat(0).val);
 
-    for (0..ndet) |i| for (i..ndet) |j| if (space.excitation(i, j)) |exc| {
-        const H_ij = kernel.coupling(space.dets[i], exc);
+    const sweeps = nonzeroCount(C, 1) * (1 + excitationCount(space, null)) * LOOKUP_COST < C.len * (C.len + 1) / 2;
 
-        for (0..nvec) |v| {
-            const S_i, const S_j = .{ &S[v * ndet + i], &S[v * ndet + j] };
+    if (sweeps) try sweepColumns(S, C, space, kernel, 1, .upper, gpa) else try sigmaBlock(S, C, space, kernel, 1, gpa);
 
-            S_i.* = Value(Out).init(S_i.*).add(H_ij.mul(Value(Out).init(C[v * ndet + j]))).val;
+    var form = Value(Out).fromFloat(0);
 
-            if (i != j) S_j.* = Value(Out).init(S_j.*).add(H_ij.mul(Value(Out).init(C[v * ndet + i]))).val;
-        }
-    };
-}
+    for (S, C) |S_k, C_k| form = form.add(Value(Out).init(S_k).mul(Value(Out).init(C_k)));
 
-/// Returns the single sigma element (H C)_i = sum_j H_ij C_j over the determinants j connected to i, without the full O(N^2) build.
-pub fn sigmaElement(comptime Out: type, C: []const Out, space: DeterminantSpace, kernel: anytype, i: usize) Value(Out) {
-    var sum = Value(Out).fromFloat(0);
-
-    for (0..space.dets.len) |j| if (space.excitation(i, j)) |exc| {
-        sum = sum.add(kernel.coupling(space.dets[i], exc).mul(Value(Out).init(C[j])));
-    };
-
-    return sum;
+    return if (sweeps) form.muls(2) else form;
 }
 
 /// Evaluates the Hamiltonian coupling of determinants A and B, carrying its nuclear derivative when the integrals are dual.
@@ -413,4 +618,133 @@ fn antisymmetrized(g_ms: anytype, pqrs: [4]usize) @TypeOf(g_ms.at(pqrs)) {
 /// Returns the packed index q (q - 1) / 2 + p of the ordered spin-orbital pair p < q.
 fn pairIndex(p: usize, q: usize) usize {
     return q * (q - 1) / 2 + p;
+}
+
+/// Builds the sigma prefix S = H C by row or column excitation lookup or by pair screening, symmetric if square, whichever is cheapest.
+fn sigmaBlock(S: anytype, C: anytype, space: DeterminantSpace, kernel: anytype, nvec: usize, gpa: Allocator) !void {
+    const Out = std.meta.Elem(@TypeOf(S));
+
+    @memset(S, Value(Out).fromFloat(0).val);
+
+    if (S.len == 0 or C.len == 0) return;
+
+    const nrow, const ncol = .{ S.len / nvec, C.len / nvec };
+
+    const nnz = nonzeroCount(C, nvec);
+
+    const lookup_cost = (1 + excitationCount(space, null)) * LOOKUP_COST;
+
+    const pair_cost = if (nrow == ncol) nrow * (nrow + 1) / 2 else nnz * nrow;
+
+    if (nrow * lookup_cost < @min(nnz * lookup_cost, pair_cost)) return try sweepColumns(S, C, space, kernel, nvec, .row, gpa);
+
+    if (nnz * lookup_cost < pair_cost) return try sweepColumns(S, C, space, kernel, nvec, .column, gpa);
+
+    const orbs = try gpa.alloc(usize, space.electrons());
+    defer gpa.free(orbs);
+
+    const Build = SigmaBuild(Out, @TypeOf(kernel));
+
+    const build: Build = .{ .S = S, .C = C, .nvec = nvec, .space = space, .kernel = kernel, .orbs = orbs, .words = &.{} };
+
+    if (nrow == ncol) return build.symmetricPairs();
+
+    for (0..ncol) |j| if (build.nonzero(j)) {
+        const occ = space.occupied(j, orbs);
+
+        for (0..nrow) |i| if (space.excitation(j, i)) |exc| build.add(i, j, kernel.coupling(occ, exc));
+    };
+}
+
+/// Sweeps the excitations of every row, or of every nonzero column, for the row, column, or upper-triangle sigma contributions.
+fn sweepColumns(S: anytype, C: anytype, space: DeterminantSpace, kernel: anytype, nvec: usize, comptime mode: Sweep, gpa: Allocator) !void {
+    const Out = std.meta.Elem(@TypeOf(S));
+
+    const orbs = try gpa.alloc(usize, 2 * space.electrons() + 64 * space.nword);
+    defer gpa.free(orbs);
+
+    const words = try gpa.alloc(u64, 2 * space.nword);
+    defer gpa.free(words);
+
+    _ = excitationCount(space, words[0..space.nword]);
+
+    const Build = SigmaBuild(Out, @TypeOf(kernel));
+
+    const build: Build = .{ .S = S, .C = C, .nvec = nvec, .space = space, .kernel = kernel, .orbs = orbs, .words = words };
+
+    if (mode == .row) {
+        for (0..S.len / nvec) |i| build.sweep(i, .row);
+    } else for (0..C.len / nvec) |j| if (build.nonzero(j)) build.sweep(j, mode);
+}
+
+/// Returns the number of spin-conserving if M_S is fixed, otherwise all, single and double excitations within the orbitals that vary.
+fn excitationCount(space: DeterminantSpace, varying: ?[]u64) usize {
+    var nvary = [2]usize{ 0, 0 };
+    var nhole = [2]usize{ 0, 0 };
+
+    for (0..space.nword) |w| {
+        var any: u64, var all: u64 = .{ 0, ~@as(u64, 0) };
+
+        for (0..space.len()) |i| {
+            any, all = .{ any | space.word(i)[w], all & space.word(i)[w] };
+        }
+
+        const vary, const beta = .{ any & ~all, if (space.beta) |b| b[w] else 0 };
+
+        if (varying) |v| v[w] = vary;
+
+        nvary = .{ nvary[0] + @popCount(vary & ~beta), nvary[1] + @popCount(vary & beta) };
+
+        nhole = .{ nhole[0] + @popCount(space.word(0)[w] & vary & ~beta), nhole[1] + @popCount(space.word(0)[w] & vary & beta) };
+    }
+
+    const h, const p = .{ nhole, [2]usize{ nvary[0] - nhole[0], nvary[1] - nhole[1] } };
+
+    var count = h[0] * h[1] * p[0] * p[1];
+
+    for (h, p) |h_c, p_c| count += h_c * p_c + (h_c * (h_c -| 1) / 2) * (p_c * (p_c -| 1) / 2);
+
+    return count;
+}
+
+/// Returns the number of columns j of the nvec row vectors C that are nonzero in at least one vector.
+fn nonzeroCount(C: anytype, nvec: usize) usize {
+    const ncol, var nnz = .{ C.len / nvec, @as(usize, 0) };
+
+    for (0..ncol) |j| for (0..nvec) |v| if (!isZero(std.meta.Elem(@TypeOf(C)), C[v * ncol + j])) {
+        nnz += 1;
+
+        break;
+    };
+
+    return nnz;
+}
+
+/// Returns true if spin orbital p is set in the occupation words.
+fn isSet(words: []const u64, p: usize) bool {
+    return (words[p / 64] >> @intCast(p % 64)) & 1 == 1;
+}
+
+/// Returns true if x and, for a dual number, its derivative vanish exactly.
+fn isZero(comptime T: type, x: T) bool {
+    return if (comptime isDual(T)) x.val == 0 and x.der == 0 else x == 0;
+}
+
+/// Returns the splitmix64 finalizer of z, a bijective avalanche mix for hashing occupation words.
+fn mix(z: u64) u64 {
+    var x = z;
+
+    x = (x ^ (x >> 30)) *% 0xbf58476d1ce4e5b9;
+    x = (x ^ (x >> 27)) *% 0x94d049bb133111eb;
+
+    return x ^ (x >> 31);
+}
+
+/// Counts the spin orbitals below p occupied in the occupation words, the fermionic transpositions that move p to the front.
+fn rank(words: []const u64, p: usize) usize {
+    var count: usize = @popCount(words[p / 64] & ((@as(u64, 1) << @intCast(p % 64)) - 1));
+
+    for (words[0 .. p / 64]) |w| count += @popCount(w);
+
+    return count;
 }
