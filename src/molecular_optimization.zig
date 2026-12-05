@@ -578,7 +578,7 @@ fn optimizeLoop(comptime T: type, io: std.Io, calc: anytype, stepper: anytype, s
 
         if (res.grad.len == 0) return error.GradientNotAvailable;
 
-        const grad, const energy = .{ res.grad[0], getOptimizedEnergy(run_opt, res.energy) };
+        const grad, const energy = .{ res.grad[0], getOptimizedEnergy(algo.gradient, res.energy) };
 
         const change: ?T = if (energy_accepted) |e| energy - e else null;
 
@@ -754,25 +754,22 @@ fn resetIdentity(comptime T: type, H: *Matrix(T)) void {
     for (0..H.nrow()) |j| H.ptr(j, j).* = 1;
 }
 
-/// Retrieves the target electronic state energy for geometry optimization logging.
-fn getOptimizedEnergy(opt: anytype, energies: anytype) @TypeOf(energies[0]) {
-    const state: usize = blk: {
-        if (!comptime @hasField(@TypeOf(opt), "gradient")) break :blk 0;
-
-        const gradopt = opt.gradient orelse break :blk 0;
-
-        switch (gradopt) {
-            inline else => |g| {
-                if (!comptime @hasField(@TypeOf(g), "states")) break :blk 0;
-
-                const states = g.states orelse break :blk 0;
-
-                if (states.len > 0) break :blk states[0];
-
-                break :blk 0;
-            },
-        }
-    };
+/// Returns the energy of the optimized state, the first state of the optimizer gradient option, or of the ground state.
+pub fn getOptimizedEnergy(gradient: anytype, energies: anytype) @TypeOf(energies[0]) {
+    const state = getOptimizedState(gradient);
 
     return if (state < energies.len) energies[state] else energies[0];
+}
+
+/// Returns the electronic state whose gradient drives the optimization: the first requested gradient state, or the ground state.
+pub fn getOptimizedState(gradient: anytype) usize {
+    return switch (gradient) {
+        inline else => |g| blk: {
+            if (comptime !@hasField(@TypeOf(g), "states")) break :blk 0;
+
+            const states = g.states orelse break :blk 0;
+
+            break :blk if (states.len > 0) states[0] else 0;
+        },
+    };
 }

@@ -306,14 +306,14 @@ pub fn writeTensor(comptime T: type, comptime N: usize, io: std.Io, fname: []con
     try writeTensorTo(T, N, &out.writer.interface, A);
 }
 
-/// Writes atomic symbols and 3D nuclear coordinates to a file in standard XYZ format.
-pub fn writeXyzFile(comptime T: type, io: std.Io, fname: []const u8, atoms: []const i32, coors: []const T) !void {
+/// Writes atomic symbols and 3D nuclear coordinates to a file in standard XYZ format with the comment line.
+pub fn writeXyzFile(comptime T: type, io: std.Io, fname: []const u8, comment: []const u8, atoms: []const i32, coors: []const T) !void {
     var out: FileOutput = undefined;
 
     try out.open(io, fname);
     defer out.close();
 
-    try out.writer.interface.print("{d}\n\n", .{atoms.len});
+    try out.writer.interface.print("{d}\n{s}\n", .{ atoms.len, comment });
 
     try writeXyzAtoms(T, &out.writer.interface, atoms, coors, .position);
 

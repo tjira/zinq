@@ -26,6 +26,8 @@ const freeMatrices = @import("tensor.zig").freeMatrices;
 const generateCasDets = @import("determinant.zig").generateCasDets;
 const generateDets = @import("determinant.zig").generateDets;
 const keepSpinProjection = @import("determinant.zig").keepSpinProjection;
+const getOptimizedEnergy = @import("molecular_optimization.zig").getOptimizedEnergy;
+const getOptimizedState = @import("molecular_optimization.zig").getOptimizedState;
 const optimizeGeometry = @import("molecular_optimization.zig").optimizeGeometry;
 const printGeometry = @import("read_write.zig").printGeometry;
 const printHarmonicFrequencies = @import("frequency_analysis.zig").printHarmonicFrequencies;
@@ -440,10 +442,37 @@ fn evaluateNacvs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
     result.nacv = nacv;
 }
 
+/// Allocates the XYZ comment of an optimized geometry: the uppercase method and basis, the optimized state, and its energy.
+fn optimizedComment(opt: anytype, optimize: anytype, energies: anytype, gpa: Allocator) ![]u8 {
+    var a: std.Io.Writer.Allocating = .init(gpa);
+    errdefer a.deinit();
+
+    const w = &a.writer;
+
+    try w.writeAll("ZINQ OPTIMIZED GEOMETRY - ");
+
+    try writeMethodLabel(w, opt);
+
+    for (a.written()) |*c| c.* = std.ascii.toUpper(c.*);
+
+    switch (optimize) {
+        inline else => |o| {
+            if (comptime isMultiState(@TypeOf(opt))) try w.print(", STATE = {d}", .{getOptimizedState(o.gradient)});
+
+            try w.print(", E = {d:.8} Eh", .{getOptimizedEnergy(o.gradient, energies)});
+        },
+    }
+
+    return try a.toOwnedSlice();
+}
+
 /// Exports computed molecular geometries, energy gradients, Hessians, nonadiabatic couplings, and cubes to disk.
 fn exportOutputs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSystem(T), result: anytype, log: bool, gpa: Allocator) !void {
     if (opt.write.geometry) |fname| {
-        try writeXyzFile(T, io, fname, sys.atoms, sys.coors);
+        const comment = if (opt.optimize) |o| try optimizedComment(opt, o, result.energy, gpa) else try gpa.dupe(u8, "");
+        defer gpa.free(comment);
+
+        try writeXyzFile(T, io, fname, comment, sys.atoms, sys.coors);
     }
 
     if (opt.write.gradient) |fname| try writeStateMatrices(T, io, fname, result.grad, getGradientStates(opt), gpa);
@@ -504,6 +533,13 @@ fn getMethodLabel(opt: anytype, state: u32, gpa: Allocator) ![]const u8 {
     };
 }
 
+/// Returns the libxc functional name without its family prefix, such as b3lyp from hyb_gga_xc_b3lyp.
+fn functionalName(name: []const u8) []const u8 {
+    inline for (.{ "_xc_", "_x_", "_c_" }) |marker| if (std.mem.indexOf(u8, name, marker)) |i| return name[i + marker.len ..];
+
+    return name;
+}
+
 /// Extracts the electronic state indices targeted for nuclear Hessian evaluation.
 fn getHessianStates(opt: anytype) []const u32 {
     return getDerivativeStates(opt, "hessian");
@@ -551,4 +587,40 @@ fn writeStateMatrices(comptime T: type, io: std.Io, fname: []const u8, mats: []c
 
         try writeMatrix(T, io, path, m);
     }
+}
+
+/// Writes the method and basis of a calculation, such as CISD/sto-3g or b3lyp/def2-svp, taking the basis file stem of a custom basis.
+fn writeMethodLabel(w: *std.Io.Writer, opt: anytype) !void {
+    switch (comptime getMethodKind(@TypeOf(opt))) {
+        .casscf => try w.print("CASSCF({d},{d})", .{ opt.active_electrons, opt.active_orbitals }),
+        .configuration_interaction => switch (opt.space) {
+            .cas => |c| try w.print("CASCI({d},{d})", .{ c.active_electrons, c.active_orbitals }),
+            .excitations => |ex| {
+                try w.writeAll("CI");
+
+                for (ex.levels) |l| if (l >= 1 and l <= 4) try w.writeByte("SDTQ"[l - 1]) else try w.print("({d})", .{l});
+            },
+        },
+        .hartree_fock => try writeScfLabel(w, opt),
+        .moller_plesset => try w.print("MP{d}", .{opt.order}),
+    }
+
+    const basis = getSystemParams(opt).basis;
+
+    const builtin = std.mem.startsWith(u8, basis, "builtin:");
+
+    try w.print("/{s}", .{if (builtin) basis["builtin:".len..] else std.fs.path.stem(basis)});
+}
+
+/// Writes the SCF method: the libxc exchange-correlation functional names of DFT, otherwise HF or GHF for generalized orbitals.
+fn writeScfLabel(w: *std.Io.Writer, opt: anytype) !void {
+    const dft = opt.dft orelse return try w.writeAll(if (opt.generalized) "GHF" else "HF");
+
+    if (dft.exchange_correlation) |xc| return try w.writeAll(functionalName(xc));
+
+    if (dft.exchange) |x| try w.writeAll(functionalName(x));
+
+    if (dft.exchange != null and dft.correlation != null) try w.writeByte('+');
+
+    if (dft.correlation) |c| try w.writeAll(functionalName(c));
 }
