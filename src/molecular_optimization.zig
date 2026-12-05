@@ -518,11 +518,11 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
 
     run_opt.gradient = algo.gradient;
 
-    if (algo.iterations > 0 and log) {
-        const fmt = "\n" ++ @TypeOf(stepper.*).title ++ " OPTIMIZATION\n{s:4} {s:20} {s:9} {s:9} {s:9} {s:9} {s:9} {s:9}\n";
+    const retries = comptime @TypeOf(stepper.*) == Bfgs(T);
 
-        try printf(io, fmt, .{ "ITER", "TOTAL ENERGY", "|DE|", "RMS(G)", "MAX(G)", "RMS(D)", "MAX(D)", "TIME" });
-    }
+    var attempt: usize = 1;
+
+    if (algo.iterations > 0 and log) try printHeader(io, @TypeOf(stepper.*).title, if (retries) attempt else null);
 
     var guess_density: ?Matrix(T) = if (Pg) |guess| try guess.clone(gpa) else null;
     errdefer if (guess_density) |*p| p.deinit(gpa);
@@ -545,10 +545,16 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
         var timer = std.Io.Timestamp.now(io, .real);
 
         var res = runFn(T, io, run_opt, sys, guess_density, guess_orbitals, false, gpa) catch |err| {
-            if (comptime @TypeOf(stepper.*) == Bfgs(T)) {
+            if (retries) {
                 if (energy_accepted != null) switch (err) {
                     error.ScfDidNotConverge, error.CasscfDidNotConverge, error.DavidsonNotConverged, error.CphfDidNotConverge => {
-                        if (log) try printf(io, "TRIAL STEP '{d}' REJECTED AFTER '{s}' FAILURE\n", .{ i + 1, @errorName(err) });
+                        attempt += 1;
+
+                        if (log) {
+                            try printf(io, "\nTRIAL STEP '{d}' REJECTED AFTER '{s}' FAILURE\n", .{ i + 1, @errorName(err) });
+
+                            try printHeader(io, @TypeOf(stepper.*).title, attempt);
+                        }
 
                         stepper.backtrack(sys.coors);
 
@@ -605,6 +611,17 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
     } else return error.OptimizationDidNotConverge;
 
     return guess_density.?;
+}
+
+/// Prints the optimization table header, numbering the BFGS attempts that restart after an electronic solver failure.
+fn printHeader(io: std.Io, comptime title: []const u8, attempt: ?usize) !void {
+    const columns = .{ "ITER", "TOTAL ENERGY", "|DE|", "RMS(G)", "MAX(G)", "RMS(D)", "MAX(D)", "TIME" };
+
+    const table = "{s:4} {s:20} {s:9} {s:9} {s:9} {s:9} {s:9} {s:9}\n";
+
+    if (attempt) |n| return try printf(io, "\n" ++ title ++ " OPTIMIZATION ATTEMPT {d}\n" ++ table, .{n} ++ columns);
+
+    try printf(io, "\n" ++ title ++ " OPTIMIZATION\n" ++ table, columns);
 }
 
 /// Tests convergence: all limits on the gradient and the last step hold, or the gradient is 100 times below its limits.
