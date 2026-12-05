@@ -11,6 +11,7 @@ const initial_conditions_mod = @import("initial_conditions.zig");
 
 const Ehrenfest = @import("ehrenfest_dynamics.zig").Ehrenfest;
 const EhrenfestOptions = @import("ehrenfest_dynamics.zig").Options;
+const ElectronicPropagator = @import("electronic_propagation.zig").ElectronicPropagator;
 const Matrix = @import("tensor.zig").Matrix;
 const Potential = @import("potential.zig").Potential;
 const PotentialOptions = @import("potential.zig").Options;
@@ -22,6 +23,7 @@ const Vector = @import("tensor.zig").Vector;
 const validation = @import("validation.zig");
 
 const getMass = @import("constants.zig").getMass;
+const buildModelNacvs = @import("electronic_propagation.zig").buildModelNacvs;
 const getTrajectoryPath = @import("read_write.zig").getTrajectoryPath;
 const printf = @import("read_write.zig").printf;
 const resolveSeed = @import("random.zig").resolveSeed;
@@ -328,11 +330,16 @@ fn Propagator(comptime T: type) type {
         nonadia_dynamic: ?Namd = null,
         thermo: ?Thermostat(T) = null,
 
+        nacv: Matrix(T),
+
         dt: T,
 
         /// Initializes the time propagator and optional surface hopping solver.
-        pub fn init(opt: Options, nstate: usize, gpa: Allocator) !@This() {
+        pub fn init(opt: Options, ndim: usize, nstate: usize, gpa: Allocator) !@This() {
             const istate = opt.initial_conditions.state;
+
+            var nacv = try Matrix(T).init(opt.trajectories, ndim * nstate * nstate, gpa);
+            errdefer nacv.deinit(gpa);
 
             var nonadia_dynamic: ?Namd = null;
 
@@ -352,11 +359,13 @@ fn Propagator(comptime T: type) type {
 
             const thermo = if (opt.thermostat) |topt| Thermostat(T).init(topt, @floatCast(opt.time_step)) else null;
 
-            return .{ .dt = @floatCast(opt.time_step), .nonadia_dynamic = nonadia_dynamic, .thermo = thermo };
+            return .{ .dt = @floatCast(opt.time_step), .nonadia_dynamic = nonadia_dynamic, .thermo = thermo, .nacv = nacv };
         }
 
         /// Deallocates surface hopping resources.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
+            self.nacv.deinit(gpa);
+
             if (self.nonadia_dynamic) |*namd| switch (namd.*) {
                 inline else => |*n| n.deinit(gpa),
             };
@@ -396,12 +405,10 @@ fn Propagator(comptime T: type) type {
                 ens.r.ptr(i, j).* += (ens.p.at(i, j) / ens.m[j]) * self.dt;
             };
 
-            const is_ehrenfest = if (self.nonadia_dynamic) |nd| nd == .ehrenfest else false;
-
-            try gb.update(ens.r, pot, time, if (is_ehrenfest) null else ens.s.data);
+            try self.updateGradients(ens, gb, pot, time);
 
             if (self.nonadia_dynamic) |*n| if (n.* == .ehrenfest) {
-                try n.ehrenfest.step(ens, gb.V, gb.W, gb.U, gb.grad_V, pot.isTd(), self.dt);
+                try n.ehrenfest.step(ens, gb.V, gb.W, gb.U, self.nacv, pot.isTd(), self.dt);
             };
 
             const coefics = self.ehrenfestCoefs();
@@ -419,23 +426,49 @@ fn Propagator(comptime T: type) type {
             }
 
             if (self.nonadia_dynamic) |*n| if (n.* == .surface_hopping) {
-                if (try n.surface_hopping.hop(ens, gb.V, gb.W, gb.U, gb.grad_V, pot.isTd(), self.dt)) {
-                    for (0..ens.s.length()) |i| if (ens.s.at(i) != n.surface_hopping.targets[i]) {
-                        switch (pot.*) {
-                            .ab_initio => |*ab| {
-                                try ab.updateTrajectoryGradient(&gb.V, &gb.grad_V, ens.r, i, ens.s.at(i));
+                if (try n.surface_hopping.hop(ens, gb.V, gb.W, gb.U, self.nacv, pot.isTd(), self.dt)) {
+                    if (pot.* == .ab_initio) for (0..ens.s.length()) |i| {
+                        const state = ens.s.at(i);
 
-                                for (0..pot.nstate()) |k| {
-                                    gb.W.ptr(i, k).* = gb.V.at(i, k * pot.nstate() + k);
-                                }
-                            },
-
-                            inline else => {},
-                        }
+                        if (state != n.surface_hopping.targets[i]) try gb.updateAbInitioAfterHop(ens.r, pot, i, state);
                     };
 
                     gb.setAccelerations(ens, pot.*, null);
                 }
+            };
+        }
+
+        /// Evaluates forces and, when needed, derivative couplings in the basis selected by electronic propagation.
+        fn updateGradients(self: *@This(), ens: *const Ensemble(T), gb: *GradientBuffer(T), pot: *Potential(T), time: T) !void {
+            if (pot.* == .ab_initio) {
+                const mean_field = if (self.nonadia_dynamic) |n| n == .ehrenfest else false;
+
+                return gb.updateAbInitio(ens.r, pot, if (mean_field) null else ens.s.data, &self.nacv);
+            }
+
+            const electronic = self.electronicPropagator();
+
+            try gb.evaluateModelPotential(ens.r, pot.*, time);
+
+            if (gb.adia) if (electronic) |el| el.alignBasis(&gb.U, pot.nstate());
+
+            try gb.evaluateModelGradients(ens.r, pot.*, time);
+
+            const uses_nacv = if (electronic) |el| el.coupling != null and el.coupling.? == .nacv else false;
+
+            if (gb.adia and (uses_nacv or self.isSurfaceHopping())) buildModelNacvs(T, &self.nacv, gb.grad_H, gb.W);
+        }
+
+        /// Retrieves the electronic amplitude propagator that owns the wavefunction basis history.
+        fn electronicPropagator(self: *@This()) ?*ElectronicPropagator(T) {
+            const n = if (self.nonadia_dynamic) |*n| n else return null;
+
+            return switch (n.*) {
+                .ehrenfest => |*eh| &eh.prop,
+                .surface_hopping => |*sh| switch (sh.method) {
+                    .fewest_switches => |*fs| &fs.prop,
+                    .landau_zener => null,
+                },
             };
         }
     };
@@ -557,7 +590,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
     var gb = try GradientBuffer(T).init(pot.ndim(), pot.nstate(), opt.trajectories, opt.adiabatic, gpa);
     errdefer gb.deinit(gpa);
 
-    var prop = try Propagator(T).init(opt, pot.nstate(), gpa);
+    var prop = try Propagator(T).init(opt, pot.ndim(), pot.nstate(), gpa);
     errdefer prop.deinit(gpa);
 
     const default_pos = switch (pot) {
@@ -572,7 +605,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
     } else false;
 
     if (is_ab_initio_wigner) {
-        try sampleWignerAbInitio(T, io, &ensemble, opt, gpa);
+        try sampleWignerAbInitio(T, io, &ensemble, opt, pot.ab_initio.msys.atoms, gpa);
     }
 
     if (!is_ab_initio_wigner) {
@@ -592,9 +625,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
         }
     }
 
-    const is_ehrenfest = if (opt.nonadiabatic) |na| na == .ehrenfest else false;
-
-    try gb.update(ensemble.r, &pot, 0, if (is_ehrenfest) null else ensemble.s.data);
+    try prop.updateGradients(&ensemble, &gb, &pot, 0);
 
     if (prop.nonadia_dynamic) |*n| if (n.* == .surface_hopping) {
         n.surface_hopping.update(if (opt.adiabatic) gb.W else gb.V, gb.U);

@@ -78,7 +78,9 @@ $$
 \exp\left(-\frac{\hat{H}\Delta\tau}{\hbar}\right)
 $$
 
-which decays the amplitudes of the different energy states. Because higher-energy excited states decay exponentially faster than the lowest-energy ground state, repeatedly applying this propagator and re-normalizing the total probability of the wavefunction back to one will cause all the excited states to disappear, leaving only the exact numerical ground state.
+which decays amplitudes faster at higher energies. Repeated propagation and normalization select the lowest-energy component present in the starting wavefunction. Subsequent searches project out all previous states before normalization. The Gaussian seed receives reproducible noise with a norm of $10^{-3}$ relative to the normalized packet, which supplies components in every symmetry sector and electronic channel. On cylindrical grids the seed is projected onto odd radial parity to preserve the physical boundary condition at the axis. A state seeded only by the noise needs an additional imaginary time of about $\ln(10^3)/\Delta E$ to dominate, so short propagation times can still prevent access to a lower state.
+
+Each result is checked against $\lVert(\hat{H}-\langle\hat{H}\rangle)\psi\rVert\leq\texttt{imaginary.tolerance}$ on the simulation grid, and a warning is printed when the residual exceeds the tolerance while the outputs are still written. The default tolerance is $10^{-3}$ Hartree. The residual vanishes for any eigenstate, so it does not verify the energy ordering, and it has a floor set by the split-operator error of the imaginary time step. Searches for more than one state insert a zero-based, zero-padded state index such as `_00`, `_01`, and `_02` before each output extension. The Hamiltonian must be time-independent. Real-time absorbing potentials, flux analysis, and spectra are rejected in this mode. Boundary confinement can be included as a real term in the potential.
 
 ---
 

@@ -885,7 +885,11 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
         e_old = e_new;
 
         if (i > 0 and delta_energy < opt.threshold and p_rm < opt.threshold) {
-            break;
+            const direct_fock = ws.direct orelse break;
+
+            if (direct_fock.builds % FOCK_REBUILD_PERIOD == 1) break;
+
+            direct_fock.builds = 0;
         }
     } else return error.ScfDidNotConverge;
 

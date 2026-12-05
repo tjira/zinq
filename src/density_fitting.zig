@@ -75,6 +75,11 @@ pub fn MetricDecomposition(comptime T: type) type {
             self.U.deinit(gpa);
             self.W.deinit(gpa);
         }
+
+        /// Returns true if the spectral cutoff discards a linearly dependent auxiliary direction of the Coulomb metric.
+        pub fn truncated(self: @This()) bool {
+            return std.mem.min(T, self.W.data) <= metricCutoff(T, self.W);
+        }
     };
 }
 
@@ -272,14 +277,10 @@ pub fn RiWorkspace(comptime T: type) type {
 
             const nbf_sq = nbf * nbf;
 
-            var local_inv: ?Matrix(T) = null;
-            defer if (local_inv) |*it| it.deinit(gpa);
+            var decomp = try MetricDecomposition(T).init(ints.J.?, gpa);
+            defer decomp.deinit(gpa);
 
-            const J_inv_half = ints.J_inv_half orelse blk: {
-                local_inv = try inverseSqrtMetric(T, ints.J.?, gpa);
-
-                break :blk local_inv.?;
-            };
+            const J_inv_half = decomp.J_inv_half;
 
             const B_mat = ints.B.?.asMatrix();
 
@@ -301,6 +302,11 @@ pub fn RiWorkspace(comptime T: type) type {
             defer Z.deinit(gpa);
 
             geru(T, &Z, w_aux, w_aux, -0.5);
+
+            var Y_fitted = if (decomp.truncated()) try Matrix(T).initZero(nbf_sq, naux, gpa) else null;
+            defer if (Y_fitted) |*y| y.deinit(gpa);
+
+            if (Y_fitted) |*y| geru(T, y, P_vec, self.q_aux.?, 1);
 
             if (exch_factor > 0) {
                 self.updateExchange(ints.B.?, C);
@@ -346,7 +352,13 @@ pub fn RiWorkspace(comptime T: type) type {
                 }
 
                 gemm(T, &Y, D_exc, J_inv_half, -1.0, 1.0, false, false);
+
+                if (Y_fitted) |y| for (y.data, D_exc.data) |*v, d| {
+                    v.* -= d;
+                };
             }
+
+            if (Y_fitted) |y| try contractTruncatedMetricAdjoint(T, &Z, decomp, ints.I.?.asMatrix(), y, gpa);
 
             const Y_vec = Y.asVector();
             const Z_vec = Z.asVector();
@@ -473,19 +485,20 @@ pub fn ensureFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []cons
     if (req.three_center_d1 and ints.dI == null) ints.dI = try ints.sys.coulomb3cD1(aux_basis, nthreads, gpa);
 }
 
-/// Evaluates Daleckii-Krein kernel matrix for the matrix inverse square root derivative.
+/// Evaluates the Daleckii-Krein divided differences (f(w_p) - f(w_q))/(w_p - w_q) of the truncated inverse square root f.
 pub fn buildMetricDerivKernel(comptime T: type, W: Vector(T), gpa: Allocator) !Matrix(T) {
-    const naux, const cutoff = .{ W.shape[0], metricCutoff(T, W) };
+    const naux, const cutoff, const f = .{ W.shape[0], metricCutoff(T, W), truncatedInvSqrt(T) };
 
     var M = try Matrix(T).init(naux, naux, gpa);
-    errdefer M.deinit(gpa);
 
-    for (0..naux) |p| for (0..naux) |q| {
+    for (0..naux) |p| for (p..naux) |q| {
         const wp, const wq = .{ W.at(p), W.at(q) };
 
-        const keep = wp > cutoff and wq > cutoff;
+        const fp, const fq = .{ f(wp, cutoff), f(wq, cutoff) };
 
-        M.ptr(p, q).* = if (keep) -1.0 / (@sqrt(wp) * @sqrt(wq) * (@sqrt(wp) + @sqrt(wq))) else 0;
+        const kernel = if (fp > 0 and fq > 0) -fp * fq / (@sqrt(wp) + @sqrt(wq)) else if (fp == fq) 0 else (fp - fq) / (wp - wq);
+
+        M.ptr(p, q).*, M.ptr(q, p).* = .{ kernel, kernel };
     };
 
     return M;
@@ -543,6 +556,21 @@ pub fn inverseSqrtMetric(comptime T: type, J: Matrix(T), gpa: Allocator) !Matrix
     }
 
     return decomp.J_inv_half;
+}
+
+/// Pulls the fitted energy derivative back through the self-adjoint Fréchet derivative of the truncated metric inverse square root.
+fn contractTruncatedMetricAdjoint(comptime T: type, Z: *Matrix(T), decomp: MetricDecomposition(T), I: Matrix(T), Y: Matrix(T), gpa: Allocator) !void {
+    var kernel = try buildMetricDerivKernel(T, decomp.W, gpa);
+    defer kernel.deinit(gpa);
+
+    var adjoint = try Matrix(T).init(Z.nrow(), Z.ncol(), gpa);
+    defer adjoint.deinit(gpa);
+
+    gemm(T, &adjoint, I, Y, 1, 0, true, false);
+
+    adjoint.symmetrize();
+
+    try evaluateMetricDeriv(T, Z, adjoint, decomp.U, kernel, gpa);
 }
 
 /// Half-transforms the fitting tensor into W[(s mu), (i P)] = sum_nu C[(s nu), i] B[mu, nu, P] for every spin block s of C.

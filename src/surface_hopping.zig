@@ -149,11 +149,11 @@ pub fn SurfaceHopping(comptime T: type) type {
         }
 
         /// Executes a surface hopping step, calculating transition probabilities and updating states.
-        pub fn hop(self: *@This(), ensemble: *Ensemble(T), V: Matrix(T), W: Matrix(T), U: Matrix(T), grad_V: Matrix(T), is_td: bool, dt: T) !bool {
+        pub fn hop(self: *@This(), ensemble: *Ensemble(T), V: Matrix(T), W: Matrix(T), U: Matrix(T), nacv: Matrix(T), is_td: bool, dt: T) !bool {
             self.update(if (self.adia_alg) W else V, U);
 
             if (self.adia_alg) {
-                try self.computeCouplings(ensemble, grad_V, dt);
+                try self.computeCouplings(ensemble, nacv, dt);
             }
 
             const subdt = dt / @as(T, @floatFromInt(self.nosteps));
@@ -168,7 +168,7 @@ pub fn SurfaceHopping(comptime T: type) type {
                 self.sampleTargetStates(ensemble);
             }
 
-            const any_hop = self.applyTargets(ensemble, V, W, grad_V, is_td);
+            const any_hop = self.applyTargets(ensemble, V, W, nacv, is_td);
 
             if (self.adia_alg) {
                 self.applyDecoherence(ensemble, dt);
@@ -185,9 +185,9 @@ pub fn SurfaceHopping(comptime T: type) type {
         }
 
         /// Evaluates nonadiabatic couplings before electronic substepping if supported by the method.
-        fn computeCouplings(self: *@This(), ensemble: *Ensemble(T), grad_V: Matrix(T), dt: T) !void {
+        fn computeCouplings(self: *@This(), ensemble: *Ensemble(T), nacv: Matrix(T), dt: T) !void {
             switch (self.method) {
-                .fewest_switches => |*fs| try fs.prop.computeCouplings(ensemble, grad_V, dt),
+                .fewest_switches => |*fs| try fs.prop.computeCouplings(ensemble, nacv, dt),
                 inline else => {},
             }
         }
@@ -201,7 +201,7 @@ pub fn SurfaceHopping(comptime T: type) type {
         }
 
         /// Applies energy-conserving hops along the coupling vector or isotropically, and accepts them unconditionally if time-dependent.
-        fn applyTargets(self: *@This(), ensemble: *Ensemble(T), V: Matrix(T), W: Matrix(T), grad_V: Matrix(T), is_td: bool) bool {
+        fn applyTargets(self: *@This(), ensemble: *Ensemble(T), V: Matrix(T), W: Matrix(T), nacv: Matrix(T), is_td: bool) bool {
             var any_hop, const nstate = .{ false, W.ncol() };
 
             for (0..ensemble.s.length()) |i| {
@@ -218,7 +218,7 @@ pub fn SurfaceHopping(comptime T: type) type {
                 if (self.adia_alg and !is_td) {
                     const dE = W.at(i, target) - W.at(i, c);
 
-                    enough_energy = rescaleMomentum(T, ensemble, i, c, target, dE, grad_V, nstate, self.reflect_frustrated);
+                    enough_energy = rescaleMomentum(T, ensemble, i, c, target, dE, nacv, nstate, self.reflect_frustrated);
                 }
 
                 if (!self.adia_alg and !is_td) {
@@ -546,75 +546,85 @@ fn dampStateAmplitudes(comptime T: type, coefs: []Complex(T), ham: []const T, c:
 }
 
 /// Rescales nuclear momentum along nonadiabatic coupling vectors or isotropically to conserve total energy.
-fn rescaleMomentum(comptime T: type, ensemble: *Ensemble(T), traj: usize, c: usize, k: usize, dE: T, grad_V: Matrix(T), nstate: usize, reflect: bool) bool {
+fn rescaleMomentum(comptime T: type, ensemble: *Ensemble(T), traj: usize, c: usize, k: usize, dE: T, nacv: Matrix(T), nstate: usize, reflect: bool) bool {
+    if (dE == 0) return true;
+
     var a: T = 0;
     var b: T = 0;
 
+    var pivot: T = 0;
+
     for (0..ensemble.p.ncol()) |j| {
-        const d_j, const m_j = .{ grad_V.at(traj, j * nstate * nstate + c * nstate + k), ensemble.m[j] };
+        const d_j, const m_j = .{ nacv.at(traj, j * nstate * nstate + c * nstate + k), ensemble.m[j] };
 
         a += 0.5 * d_j * d_j / m_j;
 
         b += (ensemble.p.at(traj, j) / m_j) * d_j;
+
+        if (@abs(d_j) > @abs(pivot)) pivot = d_j;
     }
+
+    if (!std.math.isFinite(a) or !std.math.isFinite(b) or !std.math.isFinite(dE)) return false;
 
     if (a < RESCALING_MIN) {
         return rescaleMomentumIsotropic(T, ensemble, traj, dE);
     }
 
-    return rescaleMomentumDirectional(T, ensemble, traj, c, k, a, b, dE, grad_V, nstate, reflect);
+    return rescaleMomentumDirectional(T, ensemble, traj, c, k, .{ a, b, pivot }, dE, nacv, nstate, reflect);
 }
 
 /// Applies directional momentum rescaling along nonadiabatic coupling vector or reflects on frustrated hops.
-fn rescaleMomentumDirectional(comptime T: type, ensemble: *Ensemble(T), traj: usize, c: usize, k: usize, a: T, b: T, dE: T, grad_V: Matrix(T), nstate: usize, reflect: bool) bool {
-    const discriminant = b * b - 4 * a * dE;
+fn rescaleMomentumDirectional(comptime T: type, ens: *Ensemble(T), i: usize, c: usize, k: usize, projection: [3]T, dE: T, nacv: Matrix(T), n: usize, reflect: bool) bool {
+    const a, const b, const pivot = projection;
 
-    if (discriminant >= 0) {
-        const sgn_b: T = (if (b < 0) -1 else 1);
+    const projected = b / @sqrt(a);
 
-        const gamma = (-b + sgn_b * std.math.sqrt(discriminant)) / (2 * a);
+    const discriminant = @mulAdd(T, projected, projected, -4 * dE);
 
-        for (0..ensemble.p.ncol()) |j| {
-            const d_j = grad_V.at(traj, j * nstate * nstate + c * nstate + k);
+    if (!std.math.isFinite(discriminant)) return false;
 
-            ensemble.p.ptr(traj, j).* += gamma * d_j;
-        }
+    const roundoff = 4 * std.math.floatEps(T) * @abs(4 * dE);
 
-        return true;
+    const allowed = discriminant >= -roundoff;
+
+    if (!allowed and !reflect) return false;
+
+    const copysign = std.math.copysign(@sqrt(@max(0, discriminant)), if (b == 0) pivot else b);
+
+    const shift = if (allowed) -2 * (dE / (projected + copysign)) else -projected;
+
+    const gamma = shift / @sqrt(a);
+
+    if (!std.math.isFinite(gamma)) return false;
+
+    for (0..ens.p.ncol()) |j| {
+        const d = nacv.at(i, j * n * n + c * n + k);
+
+        const p = ens.p.ptr(i, j);
+
+        p.* = @mulAdd(T, gamma, d, p.*);
     }
 
-    if (reflect) {
-        const factor = b / a;
-
-        for (0..ensemble.p.ncol()) |j| {
-            const d_j = grad_V.at(traj, j * nstate * nstate + c * nstate + k);
-
-            ensemble.p.ptr(traj, j).* -= factor * d_j;
-        }
-    }
-
-    return false;
+    return allowed;
 }
 
 /// Rescales nuclear momentum isotropically to conserve total energy after hopping.
 fn rescaleMomentumIsotropic(comptime T: type, ensemble: *Ensemble(T), i: usize, dE: T) bool {
+    if (dE == 0) return true;
+
     const ekin_old = ensemble.kineticEnergy(i);
 
-    if (std.math.isNan(ekin_old) or ekin_old < RESCALING_MIN or std.math.isNan(dE)) {
+    if (!std.math.isFinite(ekin_old) or ekin_old < RESCALING_MIN or !std.math.isFinite(dE)) {
         return false;
     }
 
     const ekin_new = ekin_old - dE;
 
-    if (std.math.isNan(ekin_new) or ekin_new < RESCALING_MIN) {
+    if (!std.math.isFinite(ekin_new) or ekin_new < 0) {
         return false;
     }
 
-    const factor = std.math.sqrt(ekin_new / ekin_old);
-
-    if (std.math.isNan(factor)) {
-        return false;
-    }
+    const factor = @sqrt(ekin_new) / @sqrt(ekin_old);
 
     for (0..ensemble.p.ncol()) |j| {
         ensemble.p.ptr(i, j).* *= factor;

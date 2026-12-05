@@ -600,7 +600,7 @@ void Geometry::rebind(const BondSettings& settings) {
 
     bonds.clear();
 
-    markDirty();
+    bonds_dirty = true;
 
     if (atoms.size() < 2) return;
 

@@ -29,6 +29,12 @@ const EV2AU = @import("constants.zig").EV2AU;
 const SYMMETRY_RTOL = 1e-10;
 const SYMMETRY_ATOL = 1e-14;
 
+/// Relative asymmetry allowed between custom potential derivatives from ExprTk's finite-difference step of 1e-8.
+const DERIVATIVE_RTOL = 1e-7;
+
+/// Roundoff of ExprTk's finite-difference derivative relative to the potential value per unit dual seed.
+const DERIVATIVE_VALUE_RTOL = 2e-7;
+
 /// Relative deviation allowed between a tabulated coordinate and the coordinate of its grid index on the same axis.
 const GRID_RTOL = 1e-12;
 
@@ -277,18 +283,24 @@ fn AbInitio(comptime T: type) type {
             return error.InvalidInput;
         }
 
-        /// Evaluates the electronic energy and Cartesian nuclear gradients at coordinates r.
-        pub fn evaluateGradient(self: *@This(), V: []T, grad_V: []T, r: []const T, active_state: ?usize, traj: usize, eval_nacv: bool) !void {
+        /// Evaluates electronic energies, nuclear gradients, and optional nonadiabatic coupling vectors at coordinates r.
+        pub fn evaluateGradient(self: *@This(), V: []T, grad: []T, nacv: ?[]T, r: []const T, active_state: ?usize, traj: usize) !void {
             @memcpy(self.msys.coors, r);
 
             self.msys.updateCoords();
 
+            if (nacv) |d| {
+                @memset(d, 0);
+
+                @memset(grad, 0);
+            }
+
             switch (self.options) {
                 inline .casscf, .configuration_interaction => |opt| {
-                    try self.evaluateGradientMulti(V, grad_V, opt, active_state, traj, eval_nacv);
+                    try self.evaluateGradientMulti(V, grad, nacv, opt, active_state, traj);
                 },
 
-                inline .hartree_fock, .moller_plesset => |opt| try self.evaluateGradientSingle(V, grad_V, opt, traj),
+                inline .hartree_fock, .moller_plesset => |opt| try self.evaluateGradientSingle(V, grad, opt, traj),
             }
         }
 
@@ -312,25 +324,25 @@ fn AbInitio(comptime T: type) type {
             };
         }
 
-        /// Updates potential values and gradients for all batch trajectory coordinate rows.
-        pub fn updateGradients(self: *@This(), V: *Matrix(T), grad_V: *Matrix(T), r: Matrix(T), states: ?[]const usize) !void {
+        /// Updates potential values, gradients, and couplings for all batch trajectory coordinate rows.
+        pub fn updateGradients(self: *@This(), V: *Matrix(T), grad: *Matrix(T), nacv: *Matrix(T), r: Matrix(T), states: ?[]const usize) !void {
             for (0..r.nrow()) |i| {
                 const s = if (states) |st| st[i] else null;
 
-                try self.evaluateGradient(V.rowSlice(i), grad_V.rowSlice(i), r.rowSlice(i), s, i, true);
+                try self.evaluateGradient(V.rowSlice(i), grad.rowSlice(i), nacv.rowSlice(i), r.rowSlice(i), s, i);
             }
         }
 
         /// Updates potential value and gradient for a specific trajectory row and active electronic state.
         pub fn updateTrajectoryGradient(self: *@This(), V: *Matrix(T), grad_V: *Matrix(T), r: Matrix(T), i: usize, active_state: usize) !void {
-            try self.evaluateGradient(V.rowSlice(i), grad_V.rowSlice(i), r.rowSlice(i), active_state, i, false);
+            try self.evaluateGradient(V.rowSlice(i), grad_V.rowSlice(i), null, r.rowSlice(i), active_state, i);
         }
 
         /// Evaluates multi-state electronic energies, state nuclear gradients, and nonadiabatic couplings.
-        fn evaluateGradientMulti(self: *@This(), V: []T, grad_V: []T, opt: anytype, active_state: ?usize, traj: usize, eval_nacv: bool) !void {
+        fn evaluateGradientMulti(self: *@This(), V: []T, grad: []T, nacv: ?[]T, opt: anytype, active_state: ?usize, traj: usize) !void {
             var run_opt = opt;
 
-            if (!eval_nacv) {
+            if (nacv == null) {
                 run_opt.nacv = null;
             }
 
@@ -382,10 +394,6 @@ fn AbInitio(comptime T: type) type {
 
             @memset(V[0 .. n * n], 0);
 
-            if (eval_nacv) {
-                @memset(grad_V[0 .. self.ndim() * n * n], 0);
-            }
-
             for (0..n) |k| {
                 V[k * n + k] = res.energy[k];
             }
@@ -393,13 +401,13 @@ fn AbInitio(comptime T: type) type {
             if (res.grad.len > 0) {
                 if (active_state) |s| {
                     for (0..self.ndim()) |j| {
-                        grad_V[j * n * n + s * n + s] = res.grad[0].data[j];
+                        grad[j * n * n + s * n + s] = res.grad[0].data[j];
                     }
                 }
 
                 if (active_state == null) {
                     for (0..n) |k| for (0..self.ndim()) |j| {
-                        grad_V[j * n * n + k * n + k] = res.grad[k].data[j];
+                        grad[j * n * n + k * n + k] = res.grad[k].data[j];
                     };
                 }
             }
@@ -413,8 +421,8 @@ fn AbInitio(comptime T: type) type {
                     for (0..self.ndim()) |j| {
                         const val = sign * res.nacv[idx].data[j];
 
-                        grad_V[j * n * n + p0 * n + p1] = val;
-                        grad_V[j * n * n + p1 * n + p0] = -val;
+                        nacv.?[j * n * n + p0 * n + p1] = 0 + val;
+                        nacv.?[j * n * n + p1 * n + p0] = 0 - val;
                     }
                 }
             }
@@ -544,13 +552,15 @@ fn Custom(comptime T: type) type {
                 @compileError("UNSUPPORTED NUMBER TYPE FOR CUSTOM POTENTIAL");
             }
 
-            if (asymmetricPair(T, U, V, self.nstate(), 0)) |ij| {
-                const fmt = "CUSTOM POTENTIAL ELEMENTS '({d}, {d})' AND '({d}, {d})' ARE NOT FINITE OR NOT SYMMETRIC";
+            var seed_norm: T = 0;
 
-                std.log.err(fmt, .{ ij[0], ij[1], ij[1], ij[0] });
+            if (comptime isDual(U)) {
+                seed_norm = @abs(t.der);
 
-                return error.InvalidInput;
+                for (r) |x| seed_norm += @abs(x.der);
             }
+
+            try symmetrizeCustomPotential(T, U, V, self.nstate(), seed_norm);
         }
 
         /// Returns true if the custom potential expression explicitly depends on time.
@@ -606,7 +616,7 @@ fn File(comptime T: type) type {
                 return error.InvalidInput;
             }
 
-            for (0..U.nrow()) |i| if (asymmetricPair(T, T, U.rowSlice(i), nst, ndims)) |ij| {
+            for (0..U.nrow()) |i| if (asymmetricPair(T, U.rowSlice(i), nst, ndims)) |ij| {
                 const fmt = "POTENTIAL FILE '{s}' HAS NONFINITE OR ASYMMETRIC ELEMENTS '({d}, {d})' AT ROW '{d}' OF THE GRID";
 
                 std.log.err(fmt, .{ path, ij[0], ij[1], i + 1 });
@@ -1105,17 +1115,58 @@ fn Tully3(comptime T: type) type {
 }
 
 /// Returns the first state pair (i, j) whose elements V_ij and V_ji, stored after offset, are not finite or differ beyond roundoff.
-fn asymmetricPair(comptime T: type, comptime U: type, V: []const U, nstate: usize, offset: usize) ?[2]usize {
+fn asymmetricPair(comptime T: type, V: []const T, nstate: usize, offset: usize) ?[2]usize {
     for (0..nstate) |i| for (i..nstate) |j| {
-        const v_ij: T = if (comptime isDual(U)) V[offset + i * nstate + j].val else V[offset + i * nstate + j];
-        const v_ji: T = if (comptime isDual(U)) V[offset + j * nstate + i].val else V[offset + j * nstate + i];
+        const v_ij, const v_ji = .{ V[offset + i * nstate + j], V[offset + j * nstate + i] };
 
-        if (!std.math.isFinite(v_ij) or !std.math.isFinite(v_ji)) return .{ i, j };
-
-        if (@abs(v_ij - v_ji) > SYMMETRY_RTOL * @max(@abs(v_ij), @abs(v_ji)) + SYMMETRY_ATOL) return .{ i, j };
+        if (!symmetricPair(T, v_ij, v_ji, SYMMETRY_ATOL, SYMMETRY_RTOL)) return .{ i, j };
     };
 
     return null;
+}
+
+/// Checks a real matrix pair for finiteness and equality within an absolute and relative allowance.
+fn symmetricPair(comptime T: type, a: T, b: T, atol: T, rtol: T) bool {
+    return std.math.isFinite(a) and std.math.isFinite(b) and @abs(a - b) <= atol + rtol * @max(@abs(a), @abs(b));
+}
+
+/// Checks custom derivatives and projects values and derivatives within roundoff onto a symmetric Hamiltonian.
+fn symmetrizeCustomPotential(comptime T: type, comptime U: type, V: []U, nstate: usize, seed_norm: T) !void {
+    for (0..nstate) |i| for (i..nstate) |j| {
+        const a, const b = .{ &V[i * nstate + j], &V[j * nstate + i] };
+
+        const av, const bv = if (comptime isDual(U)) .{ a.val, b.val } else .{ a.*, b.* };
+
+        if (!symmetricPair(T, av, bv, SYMMETRY_ATOL, SYMMETRY_RTOL)) {
+            const fmt = "CUSTOM POTENTIAL ELEMENTS '({d}, {d})' AND '({d}, {d})' ARE NOT FINITE OR NOT SYMMETRIC";
+
+            std.log.err(fmt, .{ i, j, j, i });
+
+            return error.InvalidInput;
+        }
+
+        if (comptime isDual(U)) {
+            const value_scale = @max(@abs(av), @abs(bv));
+
+            const atol = (SYMMETRY_ATOL + DERIVATIVE_VALUE_RTOL * value_scale) * seed_norm;
+
+            if (!symmetricPair(T, a.der, b.der, atol, DERIVATIVE_RTOL)) {
+                const fmt = "CUSTOM POTENTIAL DERIVATIVES '({d}, {d})' AND '({d}, {d})' ARE NOT FINITE OR NOT SYMMETRIC";
+
+                std.log.err(fmt, .{ i, j, j, i });
+
+                return error.InvalidInput;
+            }
+        }
+
+        const differs = if (comptime isDual(U)) av != bv or a.der != b.der else av != bv;
+
+        if (differs) {
+            const mean = Value(U).init(a.*).muls(0.5).add(Value(U).init(b.*).muls(0.5)).val;
+
+            a.*, b.* = .{ mean, mean };
+        }
+    };
 }
 
 /// Returns the constant branch sign of an odd piecewise potential, keeping the one-sided derivative finite at the origin.

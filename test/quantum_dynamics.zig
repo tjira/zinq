@@ -247,7 +247,7 @@ test "ITP on 1D HO Potential" {
     // zig fmt: on
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(output.observables.items[1].pos.?.at(0), -0.0000226986259616, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(output.observables.items[1].pos.?.at(0), -0.0000226655868372, TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(output.observables.items[1].mom.?.at(0),  0.0000000000000019, TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(output.observables.items[1].pop.?.at(0),  1.0000000000000004, TEST_TOLERANCE);
     try std.testing.expectApproxEqAbs(output.observables.items[1].epot.?,       0.7499906237514761, TEST_TOLERANCE);

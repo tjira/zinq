@@ -319,6 +319,8 @@ struct ViewerState {
 
     const ViewerHost* host = nullptr;
 
+    uint64_t trajectory_generation = 0;
+
     int   last_reported_frame =    -1;
     float last_reported_wait  =  0.0f;
 
@@ -1689,6 +1691,8 @@ private:
 
     /// Resets camera framing, filename, and editing history after loading a molecular structure or cube file.
     void resetViewportForTrajectory(const std::string& new_path) {
+        ++trajectory_generation;
+
         if (gui.isDialogOpen(FileDialogKind::SaveGeometry) || gui.isDialogOpen(FileDialogKind::SaveTrajectory)) gui.closeDialog();
 
         filename = new_path;
@@ -1724,7 +1728,7 @@ private:
     /// Restores geometry atoms, covalent connectivity, and selection state from a history snapshot.
     void applySnapshot(const HistorySnapshot& snap) {
         if (snap.frame_index < 0) {
-            trajectory.clear();
+            trajectory.clear(); ++trajectory_generation;
         }
 
         else {

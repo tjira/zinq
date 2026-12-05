@@ -5,10 +5,10 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Complex = std.math.Complex;
 
-const partial_wave = @import("partial_wave.zig");
-const quantum_observables = @import("quantum_observables.zig");
-const split_operator = @import("split_operator.zig");
-
+const Observables = @import("quantum_observables.zig").Observables;
+const PartialWaveContext = @import("partial_wave.zig").PartialWaveContext;
+const PartialWaveOptions = @import("partial_wave.zig").PartialWaveOptions;
+const Propagator = @import("split_operator.zig").SplitOperator;
 const FluxAnalysis = @import("flux_analysis.zig").FluxAnalysis;
 const Grid = @import("spatial_grid.zig").Grid;
 const Hamiltonian = @import("wavepacket.zig").Hamiltonian;
@@ -18,19 +18,19 @@ const Potential = @import("potential.zig").Potential;
 const PotentialOptions = @import("potential.zig").Options;
 const Vector = @import("tensor.zig").Vector;
 const Wavefunction = @import("wavepacket.zig").Wavefunction;
-const validation = @import("validation.zig");
 
+const checkInvalidInput = @import("validation.zig").checkInvalidInput;
 const computeSpectrum = @import("spectral_analysis.zig").computeSpectrum;
+const estimateMaxJ = @import("partial_wave.zig").estimateMaxJ;
 const geru = @import("linear_algebra.zig").geru;
 const printf = @import("read_write.zig").printf;
+const seededPrng = @import("random.zig").seededPrng;
+const suffixPath = @import("read_write.zig").suffixPath;
 const writeMatrixHjoin = @import("read_write.zig").writeMatrixHjoin;
 const writeMatrixGrid = @import("read_write.zig").writeMatrixGrid;
 
-pub const estimateMaxJ = partial_wave.estimateMaxJ;
-pub const Observables = quantum_observables.Observables;
-pub const PartialWaveContext = partial_wave.PartialWaveContext;
-pub const PartialWaveOptions = partial_wave.PartialWaveOptions;
-pub const Propagator = split_operator.SplitOperator;
+/// Norm of the reproducible noise, relative to the normalized packet, that supplies every symmetry sector and channel in ITP.
+const ITP_SEED = 1e-3;
 
 /// Configuration options for split-operator quantum dynamics wavepacket propagation on a grid.
 pub const Options = struct {
@@ -112,9 +112,10 @@ const FluxAnalysisWrite = struct {
     cross_section: ?[]const u8 = null,
 };
 
-/// Settings for imaginary time propagation to find the lowest energy eigenstates.
+/// Settings for imaginary-time eigenstate propagation and its Hamiltonian residual tolerance in Eh.
 const Imaginary = struct {
     nstate: u32 = 1,
+    tolerance: f64 = 1e-3,
 };
 
 /// Memory caching toggles for grid coordinates, potential surfaces, and propagators.
@@ -419,7 +420,7 @@ fn SolveContext(comptime T: type) type {
 
 /// Executes the grid-based split-operator wavepacket propagation simulation.
 pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator) !Result(T) {
-    try validation.checkInvalidInput(opt);
+    try checkInvalidInput(opt);
 
     if (opt.partial_waves != null) {
         return try runPartialWaves(T, io, opt, log, gpa);
@@ -437,11 +438,24 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
 
     if (log) try printf(io, "{f}\n", .{timer.untilNow(io, .real)});
 
-    for (0..if (opt.imaginary) |imag| imag.nstate else 1) |i| {
-        var res = try solve(T, io, .{ .opt = opt, .sim = &sim, .eigs = i, .log = log }, gpa);
+    const nroots = if (opt.imaginary) |imag| imag.nstate else 1;
+
+    for (0..nroots) |i| {
+        var paths = std.heap.ArenaAllocator.init(gpa);
+        defer paths.deinit();
+
+        var root_opt = opt;
+
+        if (nroots > 1) inline for (@typeInfo(Write).@"struct".field_names) |field| {
+            if (@field(opt.write, field)) |path| {
+                @field(root_opt.write, field) = try suffixPath(paths.allocator(), path, "{d:0>2}", .{i});
+            }
+        };
+
+        var res = try solve(T, io, .{ .opt = root_opt, .sim = &sim, .eigs = i, .log = log }, gpa);
         errdefer res.deinit(gpa);
 
-        if (i + 1 < if (opt.imaginary) |imag| imag.nstate else 0) {
+        if (i + 1 < nroots) {
             var cloned = try sim.wfn.clone(gpa);
             errdefer cloned.deinit(gpa);
 
@@ -579,13 +593,13 @@ fn printFinalPopulations(comptime T: type, io: std.Io, obs: Observables(T)) !voi
     }
 }
 
-/// Prints column headers for real-time quantum dynamics logging.
-fn printHeader(io: std.Io, eigs: usize, ndim: usize, nstate: usize, neig: usize) !void {
-    if (neig > 1) {
-        try printf(io, "\nITP OF STATE {d}/{d}", .{ eigs + 1, neig });
+/// Prints column headers for real-time propagation or an imaginary-time eigenstate search.
+fn printHeader(io: std.Io, eigs: usize, ndim: usize, nstate: usize, imag: ?Imaginary) !void {
+    if (imag) |itp| {
+        try printf(io, "\nITP OF STATE {d}/{d}", .{ eigs + 1, itp.nstate });
     }
 
-    if (neig == 1) {
+    if (imag == null) {
         try printf(io, "\nREAL-TIME PROPAGATION", .{});
     }
 
@@ -738,9 +752,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
 
     const ndim, const nstate, const npoint = .{ ctx.sim.epoten.ndim(), ctx.sim.epoten.nstate(), opt.grid.npoint };
 
-    const neig = if (opt.imaginary) |imag| imag.nstate else 1;
-
-    if (ctx.log) try printHeader(io, ctx.eigs, ndim, nstate, neig);
+    if (ctx.log) try printHeader(io, ctx.eigs, ndim, nstate, opt.imaginary);
 
     try ctx.sim.wfn.setGaussian(opt.initial_conditions, ctx.sim.wfn_kpgrids);
 
@@ -748,7 +760,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
 
     const c_acf = opt.spectrum != null or opt.write.acf != null;
 
-    var hist = try History(T).init(ndim, nstate, npoint, opt.iterations + 1, opt.write, c_acf, opt, gpa);
+    var hist = try History(T).init(ndim, nstate, npoint, @as(usize, opt.iterations) + 1, opt.write, c_acf, opt, gpa);
     defer hist.deinit(gpa);
 
     hist.e_thrs = e_thrs;
@@ -759,6 +771,8 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
         try ctx.sim.wfn.toDiabaticAligned(ctx.sim.hams, ctx.sim.wfn_kpgrids, ctx.sim.epoten, 0, ref, gpa);
     }
 
+    if (opt.imaginary != null) try seedImaginaryState(T, ctx.sim, ctx.eigs);
+
     const track_cap_pop = if (opt.absorbing_potential) |ap| ap.track_population else false;
 
     var wfn0 = if (c_acf) try ctx.sim.wfn.clone(gpa) else null;
@@ -768,7 +782,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
 
     var last_time: T = @as(T, @floatFromInt(opt.iterations)) * opt.time_step;
 
-    for (0..opt.iterations + 1) |i| {
+    for (0..@as(usize, opt.iterations) + 1) |i| {
         const time = (@as(T, @floatFromInt(i)) - 0.5) * opt.time_step;
 
         const ap, const obst = .{ opt.absorbing_potential, @as(T, @floatFromInt(i)) * opt.time_step };
@@ -781,15 +795,11 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
 
         if (i > 0) try ctx.sim.propg.step(ctx.sim, ap, opt.adiabatic, track_cap_pop, time, gpa);
 
-        if (opt.imaginary != null) for (0..ctx.sim.orthw.items.len) |j| {
-            const overlap = ctx.sim.orthw.items[j].overlap(ctx.sim.wfn, ctx.sim.wfn_kpgrids);
+        if (opt.imaginary != null and i > 0) {
+            projectImaginaryState(T, ctx.sim);
 
-            for (0..ctx.sim.wfn.W.data.len) |k| {
-                ctx.sim.wfn.W.data[k] = ctx.sim.wfn.W.data[k].sub(overlap.mul(ctx.sim.orthw.items[j].W.data[k]));
-            }
-        };
-
-        if (opt.imaginary != null) ctx.sim.wfn.normalize(ctx.sim.wfn_kpgrids);
+            try normalizeImaginaryState(T, ctx.sim);
+        }
 
         const is_log_step = ctx.log and ((i % opt.log_interval == 0) or (i == opt.iterations));
 
@@ -834,6 +844,8 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
         };
     }
 
+    if (opt.imaginary != null) try checkImaginaryResidual(T, ctx, io, gpa);
+
     const maybe_sigma = try hist.writeFiles(io, ctx.sim.wfn_kpgrids, opt, ctx.sim.hams, ctx.sim.epoten, gpa);
 
     var result: Result(T) = .{ .observables = .empty, .cross_section = maybe_sigma };
@@ -845,4 +857,101 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
     try result.observables.append(gpa, obs);
 
     return result;
+}
+
+/// Adds reproducible noise to every channel, keeps the odd radial parity of a cylindrical grid, and deflates the lower roots.
+fn seedImaginaryState(comptime T: type, sim: *SimulationState(T), seed: usize) !void {
+    var prng = seededPrng(seed);
+
+    const random = prng.random();
+
+    const scale = ITP_SEED / @sqrt(sim.wfn_kpgrids.dr * @as(T, @floatFromInt(sim.wfn.W.data.len)));
+
+    for (sim.wfn.W.data) |*z| z.re += scale * random.floatNorm(T);
+
+    if (sim.wfn_kpgrids.cylindrical) {
+        const n = sim.wfn_kpgrids.npoint;
+
+        for (0..sim.wfn.W.data.len / n) |j| {
+            const row = sim.wfn.W.data[j * n ..][0..n];
+
+            row[0], row[n / 2] = .{ Complex(T).init(0, 0), Complex(T).init(0, 0) };
+
+            for (1..n / 2) |k| {
+                const odd = row[k].sub(row[n - k]).mul(Complex(T).init(0.5, 0));
+
+                row[k], row[n - k] = .{ odd, Complex(T).init(-odd.re, -odd.im) };
+            }
+        }
+    }
+
+    projectImaginaryState(T, sim);
+
+    try normalizeImaginaryState(T, sim);
+}
+
+/// Deflates previously obtained eigenvectors from the current imaginary-time state.
+fn projectImaginaryState(comptime T: type, sim: *SimulationState(T)) void {
+    for (sim.orthw.items) |lower| {
+        const overlap = lower.overlap(sim.wfn, sim.wfn_kpgrids);
+
+        for (sim.wfn.W.data, lower.W.data) |*z, v| z.* = z.sub(overlap.mul(v));
+    }
+}
+
+/// Normalizes the projected state, rejecting a collapsed or nonfinite wavefunction.
+fn normalizeImaginaryState(comptime T: type, sim: *SimulationState(T)) !void {
+    const norm = sim.wfn.norm(sim.wfn_kpgrids);
+
+    if (!(norm > 0) or !std.math.isFinite(norm)) {
+        std.log.err("IMAGINARY-TIME WAVEFUNCTION NORM MUST BE FINITE AND POSITIVE AFTER PROJECTION", .{});
+
+        return error.InvalidWavefunctionNorm;
+    }
+
+    sim.wfn.W.divs(Complex(T).init(@sqrt(norm), 0));
+}
+
+/// Reports the norm of the Hamiltonian residual (H - <H>) psi on the grid and warns when it exceeds the tolerance.
+fn checkImaginaryResidual(comptime T: type, ctx: SolveContext(T), io: std.Io, gpa: Allocator) !void {
+    const sim = ctx.sim;
+
+    const grid, const nstate = .{ sim.wfn_kpgrids, sim.wfn.W.nrow() };
+
+    var Hpsi = try sim.wfn.clone(gpa);
+    defer Hpsi.deinit(gpa);
+
+    Hpsi.fft(-1);
+
+    for (0..grid.nrow()) |i| {
+        const kinetic = Complex(T).init(sim.hams.kineticEnergyAt(grid, i), 0);
+
+        for (0..nstate) |k| Hpsi.W.ptr(k, i).* = Hpsi.W.at(k, i).mul(kinetic);
+    }
+
+    Hpsi.fft(1);
+
+    for (0..grid.nrow()) |i| {
+        const V = try sim.hams.getV(grid, sim.epoten, 0, i);
+
+        for (0..nstate) |k| for (0..nstate) |l| {
+            Hpsi.W.ptr(k, i).* = Hpsi.W.at(k, i).add(Complex(T).init(V[k * nstate + l], 0).mul(sim.wfn.W.at(l, i)));
+        };
+    }
+
+    const energy = Complex(T).init(sim.wfn.overlap(Hpsi, grid).re, 0);
+
+    var residual_sq: T = 0;
+
+    for (sim.wfn.W.data, Hpsi.W.data) |psi, hpsi| residual_sq += hpsi.sub(energy.mul(psi)).squaredMagnitude();
+
+    const residual = @sqrt(residual_sq * grid.dr);
+
+    if (!(residual <= ctx.opt.imaginary.?.tolerance)) {
+        const fmt = "\nIMAGINARY-TIME STATE '{d}' HAS HAMILTONIAN RESIDUAL '{e:.2}' Eh ABOVE THE '{e:.2}' Eh TOLERANCE AND MAY NOT BE CONVERGED\n";
+
+        return std.log.warn(fmt, .{ ctx.eigs, residual, ctx.opt.imaginary.?.tolerance });
+    }
+
+    if (ctx.log) try printf(io, "\nIMAGINARY-TIME STATE '{d}' CONVERGED WITH '{e:.2}' Eh HAMILTONIAN RESIDUAL\n", .{ ctx.eigs, residual });
 }

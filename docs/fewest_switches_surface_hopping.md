@@ -60,7 +60,7 @@ $$
 \mathbf{\sigma}(t)=\frac{1}{\Delta t}\ln\mathbf{P}
 $$
 
-where $\ln\mathbf{P}$ is evaluated via real Schur decomposition to yield a strictly skew-symmetric coupling matrix.
+where $\ln\mathbf{P}$ is evaluated via real Schur decomposition to yield a strictly skew-symmetric coupling matrix. The eigenvector phases maximize the diagonal state overlaps subject to a common orientation. If making every diagonal overlap nonnegative gives $\det\mathbf{P}=-1$, the column with the weakest diagonal overlap is flipped. This choice is made before the gradients are transformed, so the forces, couplings, and coefficient propagation share the same electronic basis.
 
 ---
 
@@ -91,6 +91,8 @@ $$
 $$
 
 where $E_{\text{kin}}$ is the initial kinetic energy of the nuclei. If the hop is uphill and the potential energy change is larger than the available kinetic energy, the term inside the square root is negative. In this case, the hop is rejected, and the trajectory remains on the active state $c$, which constitutes a frustrated hop. When nonadiabatic coupling vectors $\mathbf{d}_{cj}$ are explicitly available, momentum adjustment can equivalently be projected along the direction of $\mathbf{d}_{cj}$ to preserve angular momentum and align kinetic energy redistribution with the nonadiabatic transition coordinate. In the diabatic representation the electronic energy of the active state is the diagonal element $H_{cc}$, so the gap becomes $\Delta E=H_{jj}-H_{cc}$ and, because no coupling direction is defined there, the momentum is always rescaled isotropically and frustrated hops are rejected without momentum reflection. For an explicitly time-dependent Hamiltonian the energy gap is supplied by the external driving rather than by the nuclei, so hops in both representations are then accepted without momentum rescaling.
+
+For directional rescaling, writing $\mathbf{p}'=\mathbf{p}+\gamma\mathbf{d}_{cj}$ gives $a\gamma^2+b\gamma+\Delta E=0$, where $a=\mathbf{d}_{cj}^T\mathbf{M}^{-1}\mathbf{d}_{cj}/2$ and $b=\mathbf{p}^T\mathbf{M}^{-1}\mathbf{d}_{cj}$. The smaller-magnitude root is evaluated in rationalized form to retain precision at small gaps. A zero gap leaves the momentum unchanged. At zero projected momentum, downhill hops use the sign of the largest-magnitude coupling component to choose the direction, which keeps the momentum change invariant under an eigenvector sign flip.
 
 ---
 

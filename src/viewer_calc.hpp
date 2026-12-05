@@ -181,6 +181,8 @@ private:
 
     bool pending_load = false; bool stopping = false; int run_charge = 0; bool run_generalized = false; int run_frame = 0;
 
+    uint64_t run_generation = 0; uint64_t run_geometry_revision = 0;
+
     bool advanced = false; bool resize_window = false; bool optimize_job = false;
 
     /// Refreshes the basis names, basis function count, exported orbital indices, and validated input of the displayed system.

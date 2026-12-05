@@ -152,14 +152,17 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
                     if (ci.nacv != null) return fail("NACV MUST NOT BE SPECIFIED IN CONFIGURATION INTERACTION FOR WIGNER SAMPLING");
 
                     if (ci.hartree_fock.gradient != null) return fail("GRADIENT MUST NOT BE SPECIFIED IN HARTREE-FOCK FOR WIGNER SAMPLING");
+                }
 
-                    if (ci.hessian) |hess| {
-                        const hess_states = switch (hess) {
-                            inline else => |h| h.states,
-                        };
+                switch (mopt) {
+                    inline .configuration_interaction, .casscf => |m| {
+                        const states = m.hessian.?.numeric.states orelse &[_]u32{0};
 
-                        if (hess_states != null) return fail("HESSIAN STATE MUST NOT BE SPECIFIED FOR WIGNER SAMPLING");
-                    }
+                        if (states.len != 1 or states[0] >= m.nstate) {
+                            return fail("WIGNER SAMPLING REQUIRES EXACTLY ONE AVAILABLE HESSIAN STATE");
+                        }
+                    },
+                    else => {},
                 }
             }
         },
@@ -380,7 +383,7 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
 
         if (d.subspace < 2) return fail("DAVIDSON SUBSPACE SIZE PER ROOT MUST BE AT LEAST 2");
 
-        if (!(d.threshold > 0)) return fail("DAVIDSON THRESHOLD MUST BE POSITIVE");
+        if (!(d.threshold > 0) or !std.math.isFinite(d.threshold)) return fail("DAVIDSON THRESHOLD MUST BE FINITE AND POSITIVE");
     }
 
     try checkMultiState("CI", opt);
@@ -654,7 +657,7 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
 
     if (opt.potential == .ab_initio) return fail("AB INITIO POTENTIAL IS NOT SUPPORTED FOR QUANTUM DYNAMICS");
 
-    if (!(opt.time_step > 0)) return fail("TIME STEP MUST BE GREATER THAN 0");
+    if (!(opt.time_step > 0) or !std.math.isFinite(opt.time_step)) return fail("TIME STEP MUST BE FINITE AND GREATER THAN 0");
 
     for (opt.mass) |m| if (m <= 0) return fail("MASS MUST BE GREATER THAN 0");
 
@@ -702,7 +705,17 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
         if (cap.stop_norm) |sn| if (sn <= 0 or sn >= 1) return fail("ABSORBING POTENTIAL STOP_NORM MUST BE BETWEEN 0 AND 1");
     }
 
-    if (opt.imaginary) |imag| if (imag.nstate == 0) return fail("ITP TARGET STATE COUNT MUST BE GREATER THAN 0");
+    if (opt.imaginary) |imag| {
+        if (imag.nstate == 0 or opt.iterations == 0) return fail("ITP STATE AND ITERATION COUNTS MUST BE GREATER THAN 0");
+
+        if (!(imag.tolerance > 0) or !std.math.isFinite(imag.tolerance)) return fail("ITP TOLERANCE MUST BE FINITE AND POSITIVE");
+
+        if (isTimeDependent(opt.potential)) return fail("ITP EIGENSTATE SEARCH REQUIRES A TIME-INDEPENDENT POTENTIAL");
+
+        if (opt.absorbing_potential != null) return fail("ABSORBING POTENTIAL IS ONLY SUPPORTED FOR REAL-TIME PROPAGATION");
+
+        if (opt.flux_analysis != null or opt.spectrum != null) return fail("FLUX AND SPECTRUM ANALYSIS REQUIRE REAL-TIME PROPAGATION");
+    }
 
     if (opt.spectrum) |spec| if (!(spec.threshold > 0 and spec.threshold < 1)) return fail("SPECTRUM THRESHOLD MUST BE BETWEEN 0 AND 1");
 

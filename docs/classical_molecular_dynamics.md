@@ -40,6 +40,10 @@ $$
 
 for nuclear coordinates $\mathbf{r}_i$ of atom $i$, directing the nuclei towards regions of lower potential energy.
 
+For custom expression potentials, Zinq checks both the real Hamiltonian and each evaluated directional derivative for finite, symmetric entries. Accepted off-diagonal pairs are averaged to define a single symmetric matrix. The derivative check allows for the roundoff of ExprTk's numerical derivative, which can be larger than the roundoff of the potential value.
+
+For adiabatic model dynamics, each diabatic Hamiltonian derivative is transformed as $\mathbf{U}^T(\partial\mathbf{H}/\partial r_i)\mathbf{U}$ in the phase-aligned eigenvector basis.
+
 ---
 
 ## II. Initial Condition Sampling
@@ -106,7 +110,7 @@ $$
 \mathbf{P}=\mathbf{M}^{1/2}\mathbf{L}\mathbf{P}_Q
 $$
 
-where $\mathbf{M}$ is the diagonal nuclear mass matrix. Center-of-mass linear and angular momenta are subsequently projected out to preserve rigid-body conservation laws during propagation.
+where $\mathbf{M}$ is the diagonal nuclear mass matrix. Center-of-mass linear and angular momenta are subsequently projected out to preserve rigid-body conservation laws during propagation. An explicit reference method must use the same atoms in the same order as the dynamics potential. For CI and CASSCF, the reference method can select one state in `hessian.numeric.states`, which defaults to state 0 independently of the starting trajectory state.
 
 ---
 

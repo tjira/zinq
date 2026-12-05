@@ -53,6 +53,9 @@ public:
         std::string symbol = "X";
     };
 
+    /// Returns the revision of the ordered elements and Cartesian positions.
+    uint64_t geometryRevision() const { return revision; }
+
     /// Represents a rendered covalent bond cylinder transform with endpoint atom colors.
     struct Bond {
         mat4 model; vec3 color_a; vec3 color_b;

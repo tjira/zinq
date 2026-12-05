@@ -216,7 +216,7 @@ fn Bfgs(comptime T: type) type {
 
         /// Accepts a lower energy and adapts the trust radius, or backtracks along the last Cartesian displacement with half the step.
         fn reject(self: *@This(), coors: []T, energy: T) !bool {
-            if (energy <= self.energy_old) {
+            if (std.math.isFinite(energy) and energy <= self.energy_old) {
                 if (self.has_history) self.adaptTrustRadius(energy - self.energy_old);
 
                 self.energy_old = energy;
@@ -226,13 +226,18 @@ fn Bfgs(comptime T: type) type {
 
             if (!self.has_history) return error.EnergyNotANumber;
 
+            self.backtrack(coors);
+
+            return true;
+        }
+
+        /// Halves a rejected Cartesian trial displacement about the last accepted geometry.
+        fn backtrack(self: *@This(), coors: []T) void {
             self.alpha *= 0.5;
 
             self.trust_radius = @max(self.trust_min, self.alpha * self.step_norm);
 
             for (coors, self.x_old.data, self.dx.data) |*x, x0, d| x.* = x0 + self.alpha * d;
-
-            return true;
         }
 
         /// Updates H with the last curvature pair and takes the RFO step of the projected model, clamped to the trust radius.
@@ -528,12 +533,36 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
     const x_accepted = try gpa.dupe(T, sys.coors);
     defer gpa.free(x_accepted);
 
+    errdefer {
+        @memcpy(sys.coors, x_accepted);
+
+        sys.updateCoords();
+    }
+
     var energy_accepted: ?T = null;
 
     for (0..algo.iterations) |i| {
         var timer = std.Io.Timestamp.now(io, .real);
 
-        var res = try runFn(T, io, run_opt, sys, guess_density, guess_orbitals, false, gpa);
+        var res = runFn(T, io, run_opt, sys, guess_density, guess_orbitals, false, gpa) catch |err| {
+            if (comptime @TypeOf(stepper.*) == Bfgs(T)) {
+                if (energy_accepted != null) switch (err) {
+                    error.ScfDidNotConverge, error.CasscfDidNotConverge, error.DavidsonNotConverged, error.CphfDidNotConverge => {
+                        if (log) try printf(io, "TRIAL STEP '{d}' REJECTED AFTER '{s}' FAILURE\n", .{ i + 1, @errorName(err) });
+
+                        stepper.backtrack(sys.coors);
+
+                        sys.updateCoords();
+
+                        continue;
+                    },
+                    else => {},
+                };
+            }
+
+            return err;
+        };
+
         defer res.deinit(gpa);
 
         if (res.grad.len == 0) return error.GradientNotAvailable;

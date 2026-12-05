@@ -859,13 +859,15 @@ void CalculationPanel::optimize(ViewerState& state) {
 
 /// Writes the geometry and an input text into a fresh run directory and launches zinq, marking geometry optimization runs.
 void CalculationPanel::launch(ViewerState& state, const std::string& text, bool optimize) {
-    if (!prepareRunDirectory(state)) return;
+    const Geometry* geometry = currentAtoms(state);
+
+    if (!geometry || !prepareRunDirectory(state)) return;
 
     const fs::path dir(run_dir); std::error_code ec;
 
     for (const char* stale : { kOrbitalsName, kDensityName, kOptimizedName }) fs::remove(dir / stale, ec);
 
-    if (!currentAtoms(state)->save((dir / kSystemName).string(), -state.trajectory.getCenterOffset())) {
+    if (!geometry->save((dir / kSystemName).string(), -state.trajectory.getCenterOffset())) {
         state.last_error = "The geometry file '" + (dir / kSystemName).string() + "' could not be written for the calculation."; return;
     }
 
@@ -880,6 +882,8 @@ void CalculationPanel::launch(ViewerState& state, const std::string& text, bool 
     }
 
     state.trajectory.setPaused(true); run_frame = state.trajectory.currentFrame();
+
+    run_generation = state.trajectory_generation; run_geometry_revision = geometry->geometryRevision();
 
     status = JobStatus::Running; start_time = glfwGetTime(); pending_load = settings.auto_load && !optimize; stopping = false;
 
@@ -1160,10 +1164,18 @@ void CalculationPanel::finish(ViewerState& state, int code) {
 
     const std::string energy = short_energy.empty() ? "" : " with '" + short_energy + "' energy";
 
-    if ((optimize_job || (pending_load && fs::exists(orbitals))) && state.trajectory.frameCount() > 1) {
-        if (run_frame >= 0 && run_frame < state.trajectory.frameCount()) {
-            state.trajectory.setPaused(true); state.trajectory.setFrame(run_frame);
-        }
+    const Geometry* geometry = currentAtoms(state);
+
+    const bool same_frame = geometry && state.trajectory.currentFrame() == run_frame;
+
+    const bool same_generation = state.trajectory_generation == run_generation;
+
+    const bool same_geometry = same_generation && same_frame && geometry->geometryRevision() == run_geometry_revision;
+
+    if ((optimize_job || pending_load) && !same_geometry) {
+        state.gui.notify("The calculation results are available in '" + run_dir + "' for the original geometry.");
+
+        return;
     }
 
     if (optimize_job) {

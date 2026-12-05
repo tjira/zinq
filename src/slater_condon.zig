@@ -23,10 +23,14 @@ const LOOKUP_COST = 4;
 
 /// Occupation bitstrings of a determinant list with a hash index that screens pairs and locates the determinants reached by an excitation.
 pub const DeterminantSpace = struct {
+    excitation_count: usize,
+
     bits: []u64,
 
     nword: usize,
     beta: ?[]u64,
+
+    varying: []const u64,
 
     index: std.HashMapUnmanaged(u32, void, Lookup, std.hash_map.default_max_load_percentage),
 
@@ -52,9 +56,21 @@ pub const DeterminantSpace = struct {
         return try initBits(bits, nword, null, gpa);
     }
 
-    /// Takes ownership of the bitstrings of bits.len / nword determinants and the beta mask of a space with one M_S, and indexes them.
+    /// Indexes the determinants and takes ownership of the bitstrings and optional M_S beta mask on success.
     pub fn initBits(bits: []u64, nword: usize, beta: ?[]u64, gpa: Allocator) !DeterminantSpace {
-        var self: DeterminantSpace = .{ .bits = bits, .nword = nword, .beta = beta, .index = .empty };
+        const varying = try gpa.alloc(u64, nword);
+        errdefer gpa.free(varying);
+
+        var self: DeterminantSpace = .{
+            .bits = bits,
+            .nword = nword,
+            .beta = beta,
+            .varying = varying,
+            .excitation_count = 0,
+            .index = .empty,
+        };
+
+        self.excitation_count = excitationMetadata(self, varying);
 
         try self.index.ensureTotalCapacityContext(gpa, @intCast(self.len()), self.lookup());
 
@@ -63,11 +79,13 @@ pub const DeterminantSpace = struct {
         return self;
     }
 
-    /// Frees the occupation bitstrings, the beta-orbital mask, and the hash index.
+    /// Frees the occupation bitstrings, the orbital masks, and the hash index.
     pub fn deinit(self: *DeterminantSpace, gpa: Allocator) void {
         self.index.deinit(gpa);
 
         if (self.beta) |b| gpa.free(b);
+
+        gpa.free(self.varying);
 
         gpa.free(self.bits);
     }
@@ -208,7 +226,7 @@ fn SigmaBuild(comptime Out: type, comptime K: type) type {
 
         orbs: []usize,
 
-        words: []u64,
+        key: []u64,
 
         nvec: usize,
 
@@ -255,17 +273,26 @@ fn SigmaBuild(comptime Out: type, comptime K: type) type {
 
         /// Adds the pairs of determinant k and its stored single and double excitations in the varying orbitals, spin-blocked at fixed M_S.
         fn sweep(self: @This(), k: usize, comptime mode: Sweep) void {
-            const nword = self.space.nword;
-
             const occ = self.space.occupied(k, self.orbs);
+
+            const occupied_words = self.space.word(k);
 
             var ends: [4]usize, var n = .{ undefined, occ.len };
 
             for (0..4) |c| {
-                for (0..64 * nword) |p| {
-                    const class = isSet(self.space.word(k), p) == (c < 2) and self.isBeta(p) == (c % 2 == 1);
+                for (self.space.varying, 0..) |mask, w| {
+                    const beta = if (self.space.beta) |b| b[w] else 0;
+                    const spin_mask = if (c % 2 == 1) beta else ~beta;
 
-                    if (class and isSet(self.words[0..nword], p)) self.orbs[n], n = .{ p, n + 1 };
+                    const occupancy_mask = if (c < 2) occupied_words[w] else ~occupied_words[w];
+
+                    var bits = mask & spin_mask & occupancy_mask;
+
+                    while (bits != 0) : (bits &= bits - 1) {
+                        const p = 64 * w + @ctz(bits);
+
+                        self.orbs[n], n = .{ p, n + 1 };
+                    }
                 }
 
                 ends[c] = n;
@@ -274,7 +301,7 @@ fn SigmaBuild(comptime Out: type, comptime K: type) type {
             const h = [2][]usize{ self.orbs[occ.len..ends[0]], self.orbs[ends[0]..ends[1]] };
             const r = [2][]usize{ self.orbs[ends[1]..ends[2]], self.orbs[ends[2]..ends[3]] };
 
-            @memcpy(self.words[nword..], self.space.word(k));
+            @memcpy(self.key, occupied_words);
 
             self.add(k, k, self.kernel.coupling(occ, .{}).muls(if (mode == .upper) 0.5 else 1));
 
@@ -291,14 +318,9 @@ fn SigmaBuild(comptime Out: type, comptime K: type) type {
             };
         }
 
-        /// Returns true if spin orbital p is a beta orbital of a space with fixed M_S, always false otherwise.
-        fn isBeta(self: @This(), p: usize) bool {
-            return if (self.space.beta) |b| isSet(b, p) else false;
-        }
-
         /// Applies the ascending holes and particles of exc to the key of determinant k and adds the pair if the result is stored.
         fn visit(self: @This(), k: usize, occ: []const usize, exc: Excitation, comptime mode: Sweep) void {
-            const key = self.words[self.space.nword..];
+            const key = self.key;
 
             for (exc.holes[0..exc.degree], exc.parts[0..exc.degree]) |a, t| {
                 key[a / 64] ^= @as(u64, 1) << @intCast(a % 64);
@@ -520,7 +542,7 @@ pub fn quadraticForm(C: anytype, space: DeterminantSpace, kernel: anytype, gpa: 
 
     @memset(S, Value(Out).fromFloat(0).val);
 
-    const sweeps = nonzeroCount(C, 1) * (1 + excitationCount(space, null)) * LOOKUP_COST < C.len * (C.len + 1) / 2;
+    const sweeps = nonzeroCount(C, 1) * (1 + space.excitation_count) * LOOKUP_COST < C.len * (C.len + 1) / 2;
 
     if (sweeps) try sweepColumns(S, C, space, kernel, 1, .upper, gpa) else try sigmaBlock(S, C, space, kernel, 1, gpa);
 
@@ -632,7 +654,7 @@ fn sigmaBlock(S: anytype, C: anytype, space: DeterminantSpace, kernel: anytype, 
 
     const nnz = nonzeroCount(C, nvec);
 
-    const lookup_cost = (1 + excitationCount(space, null)) * LOOKUP_COST;
+    const lookup_cost = (1 + space.excitation_count) * LOOKUP_COST;
 
     const pair_cost = if (nrow == ncol) nrow * (nrow + 1) / 2 else nnz * nrow;
 
@@ -645,7 +667,7 @@ fn sigmaBlock(S: anytype, C: anytype, space: DeterminantSpace, kernel: anytype, 
 
     const Build = SigmaBuild(Out, @TypeOf(kernel));
 
-    const build: Build = .{ .S = S, .C = C, .nvec = nvec, .space = space, .kernel = kernel, .orbs = orbs, .words = &.{} };
+    const build: Build = .{ .S = S, .C = C, .nvec = nvec, .space = space, .kernel = kernel, .orbs = orbs, .key = &.{} };
 
     if (nrow == ncol) return build.symmetricPairs();
 
@@ -663,22 +685,26 @@ fn sweepColumns(S: anytype, C: anytype, space: DeterminantSpace, kernel: anytype
     const orbs = try gpa.alloc(usize, 2 * space.electrons() + 64 * space.nword);
     defer gpa.free(orbs);
 
-    const words = try gpa.alloc(u64, 2 * space.nword);
-    defer gpa.free(words);
-
-    _ = excitationCount(space, words[0..space.nword]);
+    const key = try gpa.alloc(u64, space.nword);
+    defer gpa.free(key);
 
     const Build = SigmaBuild(Out, @TypeOf(kernel));
 
-    const build: Build = .{ .S = S, .C = C, .nvec = nvec, .space = space, .kernel = kernel, .orbs = orbs, .words = words };
+    const build: Build = .{ .S = S, .C = C, .nvec = nvec, .space = space, .kernel = kernel, .orbs = orbs, .key = key };
 
     if (mode == .row) {
         for (0..S.len / nvec) |i| build.sweep(i, .row);
     } else for (0..C.len / nvec) |j| if (build.nonzero(j)) build.sweep(j, mode);
 }
 
-/// Returns the number of spin-conserving if M_S is fixed, otherwise all, single and double excitations within the orbitals that vary.
-fn excitationCount(space: DeterminantSpace, varying: ?[]u64) usize {
+/// Caches orbital occupation variability and counts candidate singles and doubles, conserving spin when M_S is fixed.
+fn excitationMetadata(space: DeterminantSpace, varying: []u64) usize {
+    if (space.len() == 0) {
+        @memset(varying, 0);
+
+        return 0;
+    }
+
     var nvary = [2]usize{ 0, 0 };
     var nhole = [2]usize{ 0, 0 };
 
@@ -691,7 +717,7 @@ fn excitationCount(space: DeterminantSpace, varying: ?[]u64) usize {
 
         const vary, const beta = .{ any & ~all, if (space.beta) |b| b[w] else 0 };
 
-        if (varying) |v| v[w] = vary;
+        varying[w] = vary;
 
         nvary = .{ nvary[0] + @popCount(vary & ~beta), nvary[1] + @popCount(vary & beta) };
 
@@ -718,11 +744,6 @@ fn nonzeroCount(C: anytype, nvec: usize) usize {
     };
 
     return nnz;
-}
-
-/// Returns true if spin orbital p is set in the occupation words.
-fn isSet(words: []const u64, p: usize) bool {
-    return (words[p / 64] >> @intCast(p % 64)) & 1 == 1;
 }
 
 /// Returns true if x and, for a dual number, its derivative vanish exactly.

@@ -9,9 +9,13 @@ const Ensemble = @import("ensemble.zig").Ensemble;
 const Integrator = @import("integrator.zig").Integrator;
 const Matrix = @import("tensor.zig").Matrix;
 
+const alignColumnSign = @import("linear_algebra.zig").alignColumnSign;
 const det = @import("linear_algebra.zig").det;
 const logmOrthogonalWithWorkspace = @import("matrix_logarithm.zig").logmOrthogonalWithWorkspace;
 const logmWorkspaceSize = @import("matrix_logarithm.zig").logmWorkspaceSize;
+
+/// Gap in Eh below which the model Hamiltonian derivative cannot resolve an individual adiabatic coupling.
+const NACV_GAP_MIN = 1e-14;
 
 /// Tagged union selecting the time-derivative nonadiabatic coupling scheme.
 pub const CouplingOptions = union(enum) {
@@ -134,14 +138,14 @@ pub fn ElectronicPropagator(comptime T: type) type {
         }
 
         /// Evaluates time-derivative nonadiabatic couplings for a single trajectory.
-        pub fn computeCoupling(self: *@This(), traj: usize, grad_V_row: []const T, p: []const T, m: []const T, dt: T) !void {
+        pub fn computeCoupling(self: *@This(), traj: usize, nacv_row: []const T, p: []const T, m: []const T, dt: T) !void {
             const row_sigma = self.sigmatdc.rowSlice(traj);
             const row_u_new = self.uhist[1].rowSlice(traj);
             const row_u_old = self.uhist[0].rowSlice(traj);
 
             switch (self.coupling.?) {
                 .hst => hstCouplings(T, row_sigma, row_u_new, row_u_old, dt),
-                .nacv => nacvCouplings(T, row_sigma, grad_V_row, p, m),
+                .nacv => nacvCouplings(T, row_sigma, nacv_row, p, m),
                 .npi => try npiCouplings(T, row_sigma, row_u_new, row_u_old, dt, self.npi_work.?),
             }
         }
@@ -156,11 +160,11 @@ pub fn ElectronicPropagator(comptime T: type) type {
         }
 
         /// Evaluates time-derivative nonadiabatic couplings for all trajectories.
-        pub fn computeCouplings(self: *@This(), ensemble: *Ensemble(T), grad_V: Matrix(T), dt: T) !void {
+        pub fn computeCouplings(self: *@This(), ensemble: *Ensemble(T), nacv: Matrix(T), dt: T) !void {
             if (!self.hasHistory()) return;
 
             for (0..ensemble.s.length()) |i| {
-                try self.computeCoupling(i, grad_V.rowSlice(i), ensemble.p.rowSlice(i), ensemble.m, dt);
+                try self.computeCoupling(i, nacv.rowSlice(i), ensemble.p.rowSlice(i), ensemble.m, dt);
             }
         }
 
@@ -183,10 +187,10 @@ pub fn ElectronicPropagator(comptime T: type) type {
         }
 
         /// Integrates electronic coefficients in the adiabatic basis using time-derivative couplings.
-        pub fn stepAdiabatic(self: *@This(), ensemble: *Ensemble(T), grad_V: Matrix(T), is_td: bool, dt: T) !void {
+        pub fn stepAdiabatic(self: *@This(), ensemble: *Ensemble(T), nacv: Matrix(T), is_td: bool, dt: T) !void {
             if (!self.hasHistory()) return;
 
-            try self.computeCouplings(ensemble, grad_V, dt);
+            try self.computeCouplings(ensemble, nacv, dt);
 
             const subdt = dt / @as(T, @floatFromInt(self.nosteps));
 
@@ -208,6 +212,31 @@ pub fn ElectronicPropagator(comptime T: type) type {
             };
         }
 
+        /// Selects phases against the last stored basis and enforces a proper overlap for norm-preserving interpolation.
+        pub fn alignBasis(self: *@This(), U: *Matrix(T), nstate: usize) void {
+            const coupling = self.coupling orelse return;
+
+            const prev = self.uhist[1];
+
+            const has_history = !std.math.isNan(prev.at(0, 0));
+
+            for (0..U.nrow()) |i| {
+                var basis = U.rowMatrix(i, nstate, nstate);
+
+                const ref = prev.rowMatrix(i, nstate, nstate);
+
+                if (coupling == .npi) {
+                    var scratch = Matrix(T).fromSlice(nstate, nstate, self.npi_work.?[0 .. nstate * nstate]);
+
+                    orientNpiBasis(T, &basis, if (has_history) ref else null, &scratch);
+                }
+
+                if (coupling != .npi and has_history) {
+                    for (0..nstate) |k| _ = alignColumnSign(T, &basis, ref, k);
+                }
+            }
+        }
+
         /// Updates Hamiltonian history and eigenvector history for coupling evaluation.
         pub fn update(self: *@This(), H: Matrix(T), U: Matrix(T)) void {
             for (0..H.nrow()) |i| for (0..H.ncol()) |j| {
@@ -216,12 +245,21 @@ pub fn ElectronicPropagator(comptime T: type) type {
 
             if (self.coupling == null) return;
 
-            for (0..self.uhist[0].nrow()) |i| for (0..self.uhist[0].ncol()) |j| {
-                self.uhist[0].ptr(i, j).* = self.uhist[1].at(i, j);
+            std.mem.swap(Matrix(T), &self.uhist[0], &self.uhist[1]);
 
-                self.uhist[1].ptr(i, j).* = U.at(i, j);
-            };
+            @memcpy(self.uhist[1].data, U.data);
         }
+    };
+}
+
+/// Builds model-potential coupling vectors from off-diagonal Hamiltonian derivatives divided by the adiabatic energy gaps.
+pub fn buildModelNacvs(comptime T: type, out: *Matrix(T), grad: Matrix(T), energies: Matrix(T)) void {
+    const n = energies.ncol();
+
+    for (0..grad.nrow()) |i| for (0..grad.ncol() / (n * n)) |j| for (0..n) |k| for (0..n) |l| {
+        const idx, const gap = .{ j * n * n + k * n + l, energies.at(i, l) - energies.at(i, k) };
+
+        out.ptr(i, idx).* = if (@abs(gap) < NACV_GAP_MIN) 0 else grad.at(i, idx) / gap;
     };
 }
 
@@ -302,7 +340,7 @@ pub fn hstCouplings(comptime T: type, sigma: []T, U_new: []const T, U_old: []con
 }
 
 /// Computes time-derivative nonadiabatic couplings from nonadiabatic coupling vectors and nuclear velocities.
-pub fn nacvCouplings(comptime T: type, sigma: []T, grad_V: []const T, p: []const T, m: []const T) void {
+pub fn nacvCouplings(comptime T: type, sigma: []T, nacv: []const T, p: []const T, m: []const T) void {
     const nstate = std.math.sqrt(sigma.len);
 
     for (0..nstate) |i| for (0..nstate) |j| {
@@ -317,7 +355,7 @@ pub fn nacvCouplings(comptime T: type, sigma: []T, grad_V: []const T, p: []const
         for (0..p.len) |alpha| {
             const v_alpha = p[alpha] / m[alpha];
 
-            v_dot_grad += v_alpha * grad_V[alpha * nstate * nstate + i * nstate + j];
+            v_dot_grad += v_alpha * nacv[alpha * nstate * nstate + i * nstate + j];
         }
 
         sigma[i * nstate + j] = v_dot_grad;
@@ -326,51 +364,18 @@ pub fn nacvCouplings(comptime T: type, sigma: []T, grad_V: []const T, p: []const
 
 /// Computes the required workspace slice length for norm-preserving interpolation.
 pub fn npiWorkspaceSize(nstate: usize) usize {
-    return logmWorkspaceSize(nstate) + 2 * nstate * nstate;
+    return logmWorkspaceSize(nstate) + nstate * nstate;
 }
 
-/// Computes time-derivative couplings via norm-preserving interpolation using the overlap matrix logarithm.
+/// Computes norm-preserving time-derivative couplings from the logarithm of the phase-aligned overlap.
 pub fn npiCouplings(comptime T: type, sigma: []T, U_new: []const T, U_old: []const T, dt: T, work: []T) !void {
     const nstate = std.math.sqrt(sigma.len);
-
-    if (nstate == 1) {
-        sigma[0] = 0;
-
-        return;
-    }
-
-    if (nstate == 2) {
-        var p01 = U_old[0] * U_new[1] + U_old[2] * U_new[3];
-        var p11 = U_old[1] * U_new[1] + U_old[3] * U_new[3];
-
-        var p00 = U_old[0] * U_new[0] + U_old[2] * U_new[2];
-        var p10 = U_old[1] * U_new[0] + U_old[3] * U_new[2];
-
-        if (@abs(p01) > 0.5 and @abs(p10) > 0.5 and p01 * p10 > 0) {
-            p01 = -p01;
-            p11 = -p11;
-        }
-
-        if (p00 * p11 - p01 * p10 < 0) {
-            if (@abs(p00) < @abs(p11)) p00, p10 = .{ -p00, -p10 } else p01, p11 = .{ -p01, -p11 };
-        }
-
-        const theta = std.math.atan2(p10 - p01, p00 + p11);
-
-        sigma[1] = (0 - theta) / dt;
-        sigma[2] = (0 + theta) / dt;
-
-        sigma[0] = 0;
-        sigma[3] = 0;
-
-        return;
-    }
 
     std.debug.assert(work.len >= npiWorkspaceSize(nstate));
 
     const nn = nstate * nstate;
 
-    const P, const lu, const logm_work = .{ work[0..nn], work[nn .. 2 * nn], work[2 * nn ..] };
+    const P = work[0..nn];
 
     for (0..nstate) |i| for (0..nstate) |j| {
         var sum: T = 0;
@@ -382,40 +387,44 @@ pub fn npiCouplings(comptime T: type, sigma: []T, U_new: []const T, U_old: []con
         P[i * nstate + j] = sum;
     };
 
-    for (0..nstate) |i| for (i + 1..nstate) |j| {
-        const pij = P[i * nstate + j];
-        const pji = P[j * nstate + i];
-
-        if (@abs(pij) > 0.5 and @abs(pji) > 0.5 and pij * pji > 0) {
-            for (0..nstate) |row| {
-                P[row * nstate + j] = -P[row * nstate + j];
-            }
-        }
-    };
-
-    @memcpy(lu, P);
-
-    var lu_mat = Matrix(T).fromSlice(nstate, nstate, lu);
-
-    if (det(T, &lu_mat) < 0) {
-        var j_min: usize = 0;
-
-        for (1..nstate) |j| if (@abs(P[j * nstate + j]) < @abs(P[j_min * nstate + j_min])) {
-            j_min = j;
-        };
-
-        for (0..nstate) |row| P[row * nstate + j_min] = -P[row * nstate + j_min];
-    }
-
     var L_mat = Matrix(T){ .data = sigma, .shape = .{ nstate, nstate } };
 
     const P_matrix = Matrix(T){ .data = P, .shape = .{ nstate, nstate } };
 
-    try logmOrthogonalWithWorkspace(T, &L_mat, P_matrix, logm_work);
+    try logmOrthogonalWithWorkspace(T, &L_mat, P_matrix, work[nn..]);
 
     const inv_dt = 1 / dt;
 
     for (sigma) |*elem| {
         elem.* *= inv_dt;
+    }
+}
+
+/// Maximizes the diagonal overlap subject to a proper rotation, using NPI workspace for the determinant.
+fn orientNpiBasis(comptime T: type, U: *Matrix(T), prev: ?Matrix(T), scratch: *Matrix(T)) void {
+    var weakest: usize, var min_overlap: T = .{ 0, std.math.inf(T) };
+
+    for (0..U.ncol()) |k| {
+        var overlap: T, var pivot: T = .{ 0, 0 };
+
+        for (0..U.nrow()) |i| {
+            const value = U.at(i, k);
+
+            if (prev) |ref| overlap += ref.at(i, k) * value;
+
+            if (@abs(value) > @abs(pivot)) pivot = value;
+        }
+
+        if (@abs(overlap) < min_overlap) weakest, min_overlap = .{ k, @abs(overlap) };
+
+        if (overlap < 0 or (overlap == 0 and pivot < 0)) {
+            for (0..U.nrow()) |i| U.ptr(i, k).* = -U.at(i, k);
+        }
+    }
+
+    @memcpy(scratch.data, U.data);
+
+    if (det(T, scratch) < 0) {
+        for (0..U.nrow()) |i| U.ptr(i, weakest).* = -U.at(i, weakest);
     }
 }

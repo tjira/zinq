@@ -66,13 +66,22 @@ pub fn getWignerMethod(opt: anytype) MethodOptions {
 }
 
 /// Executes ab initio electronic structure calculation to obtain Hessian and samples Wigner distribution.
-pub fn sampleWignerAbInitio(comptime T: type, io: std.Io, ensemble: *Ensemble(T), opt: anytype, gpa: Allocator) !void {
+pub fn sampleWignerAbInitio(comptime T: type, io: std.Io, ensemble: *Ensemble(T), opt: anytype, atoms: []const i32, gpa: Allocator) !void {
     switch (getWignerMethod(opt)) {
         inline else => |m_opt| {
-            var res = try electronic_structure.run(T, io, m_opt, true, gpa);
-            defer res.deinit(gpa);
+            const params = electronic_structure.getSystemParams(m_opt);
 
-            const sys = electronic_structure.getSystem(T, res);
+            var sys = try MolecularSystem(T).init(io, params.system, params.basis, params.charge, params.multiplicity, gpa);
+            defer sys.deinit(gpa);
+
+            if (!std.mem.eql(i32, sys.atoms, atoms)) {
+                std.log.err("WIGNER REFERENCE ATOMS MUST MATCH THE DYNAMICS POTENTIAL IN NUMBER, ELEMENT, AND ORDER", .{});
+
+                return error.InvalidInput;
+            }
+
+            var res = try electronic_structure.runFromSystem(T, io, m_opt, &sys, null, null, true, gpa);
+            defer res.deinit(gpa);
 
             try sampleWignerFromHessian(T, ensemble, res.hess[0], sys, opt, gpa);
         },

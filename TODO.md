@@ -133,16 +133,17 @@
 - [ ] Automate CI spin targeting using the existing M_S = S restriction and guard against higher-spin roots outranking the target at finite penalty strength.
 - [x] Log the energy correction and sigma build time of every RSPT order in MPn calculations, keeping the dual-number gradient passes silent.
 - [ ] Separate nuclear and explicit-time driving in surface hopping so spatially driven transitions on time-dependent potentials can rescale or frustrate hops.
-- [ ] Keep NPI overlap sign corrections consistent with the adiabatic basis used by electronic coefficients, forces, and eigenvector history.
-- [ ] Honor one explicit reference Hessian state in CI and CASSCF Wigner sampling independently of the trajectory's starting electronic state.
+- [x] Keep NPI overlap sign corrections consistent with the adiabatic basis used by electronic coefficients, forces, and eigenvector history.
+- [x] Honor one explicit reference Hessian state in CI and CASSCF Wigner sampling independently of the trajectory's starting electronic state.
 - [x] Document the rigid-motion projection and the ensemble-wide temperature rescaling of ab initio Maxwell–Boltzmann sampling.
 - [x] Describe Berendsen coupling as temperature relaxation and document the suppression of canonical kinetic-energy fluctuations.
-- [ ] Include retained–discarded eigenvector mixing in derivatives of the truncated RI Coulomb metric inverse square root.
+- [x] Include retained–discarded eigenvector mixing in derivatives of the truncated RI Coulomb metric inverse square root.
 - [x] Diagnose vanishing MP energy denominators before division and identify when the reference requires degenerate perturbation theory.
 - [x] Require finite positive quantum wavepacket `gamma` values and reject an initial wavepacket whose grid norm cannot be normalized.
 - [x] Require at least two points per quantum FFT grid axis so the zero mode has zero momentum and flux spacing is defined.
-- [ ] Separate real-time absorption from imaginary-time boundary confinement and prevent absorbed-population tracking during renormalized eigenstate searches.
-- [ ] Seed imaginary-time eigenstate searches across relevant symmetry sectors and check convergence so results do not depend on roundoff to access lower roots.
+- [x] Restrict absorbing potentials and absorbed-population tracking to real-time propagation.
+- [x] Add deterministic imaginary-time seeding and warn when the Hamiltonian residual of an eigenstate exceeds its tolerance.
+- [ ] Resolve imaginary-time roots across symmetry sectors to verify their energy ordering.
 - [x] Reject energy-resolved scattering flux for explicitly time-dependent Hamiltonians until a driven scattering formulation is supported.
 - [x] Reject materially asymmetric custom and tabulated potential matrices so propagation, forces, and observables use the same Hermitian Hamiltonian.
 - [x] Validate that tabulated potential coordinates form a finite, strictly increasing tensor-product grid in interpolation order.

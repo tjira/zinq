@@ -436,4 +436,4 @@ $$
 \mathbf{V}^{\text{HF}}[\mathbf{P}_n]=\mathbf{V}^{\text{HF}}[\mathbf{P}_{n-1}]+\mathbf{V}^{\text{HF}}[\mathbf{P}_n-\mathbf{P}_{n-1}]
 $$
 
-so that only the density change between consecutive iterations is contracted. This change shrinks as the iterations converge, which lets the density-weighted bound discard a growing fraction of the quartets, and the accumulation restarts from the full density every twenty builds so that the screening errors cannot add up.
+so that only the density change between consecutive iterations is contracted. This change shrinks as the iterations converge, which lets the density-weighted bound discard a growing fraction of the quartets. The accumulation restarts from the full density every twenty builds to limit accumulated screening error. At apparent convergence, the Fock matrix is rebuilt from the full density and the energy and density convergence criteria are checked again.

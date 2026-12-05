@@ -43,11 +43,11 @@ pub fn Ehrenfest(comptime T: type) type {
         }
 
         /// Propagates electronic coefficients over nuclear time step dt in adiabatic or diabatic representation.
-        pub fn step(self: *@This(), ensemble: *Ensemble(T), V: Matrix(T), W: Matrix(T), U: Matrix(T), grad_V: Matrix(T), is_td: bool, dt: T) !void {
+        pub fn step(self: *@This(), ensemble: *Ensemble(T), V: Matrix(T), W: Matrix(T), U: Matrix(T), nacv: Matrix(T), is_td: bool, dt: T) !void {
             if (self.prop.coupling != null) {
                 self.prop.update(W, U);
 
-                try self.prop.stepAdiabatic(ensemble, grad_V, is_td, dt);
+                try self.prop.stepAdiabatic(ensemble, nacv, is_td, dt);
             }
 
             if (self.prop.coupling == null) {

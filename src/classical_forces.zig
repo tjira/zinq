@@ -10,7 +10,6 @@ const Matrix = @import("tensor.zig").Matrix;
 const Potential = @import("potential.zig").Potential;
 const ScalarDual = @import("dual.zig").ScalarDual;
 
-const alignColumnSign = @import("linear_algebra.zig").alignColumnSign;
 const syevdBatch = @import("linear_algebra.zig").syevdBatch;
 
 /// Helper struct managing memory for potential energy gradients and wavefunctions.
@@ -25,8 +24,6 @@ pub fn GradientBuffer(comptime T: type) type {
         W: Matrix(T),
         U: Matrix(T),
 
-        U_prev: Matrix(T),
-        grad_V: Matrix(T),
         grad_H: Matrix(T),
 
         /// Allocates memory for dual numbers and gradients needed in force evaluations.
@@ -46,21 +43,11 @@ pub fn GradientBuffer(comptime T: type) type {
             var U = try Matrix(T).init(ntraj, nstate * nstate, gpa);
             errdefer U.deinit(gpa);
 
-            var U_prev = try Matrix(T).init(ntraj, nstate * nstate, gpa);
-            errdefer U_prev.deinit(gpa);
-
-            U_prev.fill(std.math.nan(T));
-
-            var grad_V = try Matrix(T).init(ntraj, ndim * nstate * nstate, gpa);
-            errdefer grad_V.deinit(gpa);
-
             const grad_H = try Matrix(T).initZero(ntraj, ndim * nstate * nstate, gpa);
 
             return .{
                 .r_dual = r_dual,
                 .V_dual = V_dual,
-                .U_prev = U_prev,
-                .grad_V = grad_V,
                 .grad_H = grad_H,
 
                 .V = V,
@@ -80,8 +67,6 @@ pub fn GradientBuffer(comptime T: type) type {
             self.W.deinit(gpa);
             self.U.deinit(gpa);
 
-            self.U_prev.deinit(gpa);
-            self.grad_V.deinit(gpa);
             self.grad_H.deinit(gpa);
         }
 
@@ -97,52 +82,54 @@ pub fn GradientBuffer(comptime T: type) type {
                 if (coefs) |coef| for (0..n) |k| for (0..n) |l| {
                     const rho_kl = coef.at(i, k).conjugate().mul(coef.at(i, l)).re;
 
-                    der += rho_kl * (if (self.adia and k != l) self.grad_H.at(i, off + k * n + l) else self.grad_V.at(i, off + k * n + l));
+                    der += rho_kl * self.grad_H.at(i, off + k * n + l);
                 };
 
-                if (coefs == null) der = self.grad_V.at(i, off + ensemble.s.at(i) * (n + 1));
+                if (coefs == null) der = self.grad_H.at(i, off + ensemble.s.at(i) * (n + 1));
 
                 ensemble.a.ptr(i, j).* = -der / ensemble.m[j];
             };
         }
 
-        /// Evaluates the potential and its gradients using automatic differentiation or direct ab initio evaluation.
-        pub fn update(self: *@This(), r: Matrix(T), pot: *Potential(T), time: T, states: ?[]const usize) !void {
-            switch (pot.*) {
-                .ab_initio => |*ab| {
-                    try ab.updateGradients(&self.V, &self.grad_V, r, states);
+        /// Evaluates the model Hamiltonian and diagonalizes it when an adiabatic basis is required.
+        pub fn evaluateModelPotential(self: *@This(), r: Matrix(T), pot: Potential(T), time: T) !void {
+            try pot.evaluateBatch(T, &self.V, r, time);
 
-                    const n = pot.nstate();
+            if (self.adia) try syevdBatch(T, &self.W, &self.U, self.V);
+        }
 
-                    if (self.adia) for (0..self.V.nrow()) |i| for (0..n) |k| {
-                        self.W.ptr(i, k).* = self.V.at(i, k * n + k);
+        /// Evaluates energies, gradients, and couplings in the adiabatic electronic structure basis.
+        pub fn updateAbInitio(self: *@This(), r: Matrix(T), pot: *Potential(T), states: ?[]const usize, nacv: *Matrix(T)) !void {
+            try pot.ab_initio.updateGradients(&self.V, &self.grad_H, nacv, r, states);
 
-                        for (0..n) |l| self.U.ptr(i, k * n + l).* = if (k == l) 1 else 0;
-                    };
+            const n = pot.nstate();
 
-                    if (self.adia) for (0..self.V.nrow()) |i| for (0..r.ncol()) |j| for (0..n) |k| for (0..n) |l| {
-                        const idx = j * n * n + k * n + l;
+            for (0..r.nrow()) |i| {
+                self.copyAbInitioEnergies(i, n);
 
-                        self.grad_H.ptr(i, idx).* = (self.V.at(i, l * n + l) - self.V.at(i, k * n + k)) * self.grad_V.at(i, idx);
-                    };
-                },
+                for (0..n) |k| for (0..n) |l| {
+                    self.U.ptr(i, k * n + l).* = if (k == l) 1 else 0;
+                };
 
-                inline else => {
-                    try pot.evaluateBatch(T, &self.V, r, time);
+                for (0..r.ncol()) |j| for (0..n) |k| for (k + 1..n) |l| {
+                    const off = j * n * n;
 
-                    if (self.adia) {
-                        try syevdBatch(T, &self.W, &self.U, self.V);
+                    const value = (self.W.at(i, l) - self.W.at(i, k)) * nacv.at(i, off + k * n + l);
 
-                        alignEigenvectorPhases(T, &self.U, &self.U_prev, pot.nstate());
-                    }
-
-                    try self.evaluateDualGradients(r, pot.*, time);
-                },
+                    self.grad_H.ptr(i, off + k * n + l).*, self.grad_H.ptr(i, off + l * n + k).* = .{ value, value };
+                };
             }
         }
 
-        /// Evaluates potential gradients across all coordinates using automatic differentiation.
-        fn evaluateDualGradients(self: *@This(), r: Matrix(T), pot: Potential(T), time: T) !void {
+        /// Refreshes the active-state force after an ab initio surface hop.
+        pub fn updateAbInitioAfterHop(self: *@This(), r: Matrix(T), pot: *Potential(T), i: usize, state: usize) !void {
+            try pot.ab_initio.updateTrajectoryGradient(&self.V, &self.grad_H, r, i, state);
+
+            self.copyAbInitioEnergies(i, pot.nstate());
+        }
+
+        /// Evaluates Hamiltonian derivatives by automatic differentiation in the already selected electronic basis.
+        pub fn evaluateModelGradients(self: *@This(), r: Matrix(T), pot: Potential(T), time: T) !void {
             const nstate = pot.nstate();
 
             for (0..r.nrow()) |i| for (0..r.ncol()) |j| {
@@ -160,44 +147,34 @@ pub fn GradientBuffer(comptime T: type) type {
 
                 if (!self.adia) {
                     for (0..nstate * nstate) |k| {
-                        self.grad_V.ptr(i, j * nstate * nstate + k).* = self.V_dual.at(i, k).der;
+                        self.grad_H.ptr(i, j * nstate * nstate + k).* = self.V_dual.at(i, k).der;
                     }
                 }
             };
         }
+
+        /// Extracts the energies from the diagonal Hamiltonian returned by electronic structure.
+        fn copyAbInitioEnergies(self: *@This(), i: usize, n: usize) void {
+            for (0..n) |k| self.W.ptr(i, k).* = self.V.at(i, k * (n + 1));
+        }
     };
 }
 
-/// Aligns eigenvector column signs between consecutive steps to ensure phase continuity.
-fn alignEigenvectorPhases(comptime T: type, U: *Matrix(T), U_prev: *Matrix(T), nstate: usize) void {
-    if (std.math.isNan(U_prev.at(0, 0))) {
-        @memcpy(U_prev.data, U.data);
-
-        return;
-    }
-
-    for (0..U.nrow()) |i| {
-        var U_i = U.rowMatrix(i, nstate, nstate);
-
-        for (0..nstate) |k| _ = alignColumnSign(T, &U_i, U_prev.rowMatrix(i, nstate, nstate), k);
-    }
-
-    @memcpy(U_prev.data, U.data);
-}
-
-/// Transforms diabatic dual gradients to the adiabatic basis, storing <k|grad H|l> and the couplings d_kl = <k|grad H|l>/(E_l - E_k).
+/// Transforms the diabatic Hamiltonian derivative into the adiabatic basis as U^T (grad H) U.
 fn transformAdiabaticGradients(comptime T: type, gb: *GradientBuffer(T), i: usize, j: usize, nstate: usize) void {
+    const U = gb.U.rowMatrix(i, nstate, nstate);
+
+    const derivatives = gb.V_dual.rowSlice(i);
+
+    var out = Matrix(T).fromSlice(nstate, nstate, gb.grad_H.rowSlice(i)[j * nstate * nstate ..][0 .. nstate * nstate]);
+
     for (0..nstate) |k| for (0..nstate) |l| {
         var sum: T = 0;
 
         for (0..nstate) |a| for (0..nstate) |b| {
-            sum += gb.U.at(i, a * nstate + k) * gb.U.at(i, b * nstate + l) * gb.V_dual.at(i, a * nstate + b).der;
+            sum += U.at(a, k) * U.at(b, l) * derivatives[a * nstate + b].der;
         };
 
-        const idx, const dE = .{ j * nstate * nstate + k * nstate + l, gb.W.at(i, l) - gb.W.at(i, k) };
-
-        gb.grad_H.ptr(i, idx).* = sum;
-
-        gb.grad_V.ptr(i, idx).* = if (k == l) sum else if (@abs(dE) < 1e-14) 0 else sum / dE;
+        out.ptr(k, l).* = sum;
     };
 }
