@@ -11,7 +11,7 @@
 - [x] Add a complex absorbing potential to the quantum dynamics code.
 - [x] Implement Møller–Plesset perturbation theory of arbitrary order.
 - [x] Implement gradients for the CI methods.
-- [x] Print the versions of all linked libraries at the beginning of the output.
+- [x] Print the OpenBLAS, Libint, and Libxc versions at the beginning of the output.
 - [x] Add the docs build target.
 - [x] Track the population absorbed by the complex absorbing potential so it is not lost from the wavefunction population.
 - [x] Add a `stop_norm` option that stops quantum dynamics propagation once the wavefunction norm drops below a threshold.
@@ -22,8 +22,8 @@
 - [x] Support numerical gradients and Hessians for all electronic structure methods.
 - [x] Implement vibrational frequency analysis for the electronic structure methods.
 - [x] Implement Mulliken population analysis for the electronic structure methods.
-- [ ] Expose relaxed and unrelaxed MPn one-particle density matrices and natural orbitals, as the CI and CASSCF reduced density matrices already are.
-- [x] Support more elements in `constant.zig`.
+- [ ] Expose relaxed and unrelaxed MPn one-particle density matrices and their natural orbitals.
+- [x] Support more elements in `constants.zig`.
 - [x] Add tests for numerical gradients.
 - [x] Implement molecular geometry optimization.
 - [x] Add charge and multiplicity to the input of electronic structure calculations.
@@ -31,7 +31,7 @@
 - [x] Add an option to specify the export path of the molecule.
 - [x] Fix the allocation issue with the `sys` field in result structs.
 - [x] Implement Ehrenfest dynamics in the classical dynamics code.
-- [ ] Implement Newton–Raphson geometry optimization using the existing numerical Hessians, without requiring analytic Hessians.
+- [ ] Start BFGS from a numerical or analytic Hessian and optionally recompute it every N steps to provide Newton–Raphson optimization without analytic Hessians.
 - [ ] Implement second derivatives of the atomic orbital integrals and use them for the analytic Hartree–Fock Hessian.
 - [x] Fix the partial wave simulation sometimes failing to initialize due to a parallelism issue.
 - [x] Check that Hartree–Fock is parallelized correctly when run from the CI module.
@@ -39,7 +39,7 @@
 - [x] Evaluate nuclear gradients of the active state dynamically in `AbInitio` and `GradientBuffer` to prevent zero acceleration after surface hops.
 - [x] Implement nonadiabatic coupling vectors or time-step CI wavefunction overlaps to support ab initio FSSH and Ehrenfest dynamics.
 - [x] Prevent redundant diagonalization of already adiabatic potentials in the gradient buffer to avoid state flipping at crossings.
-- [x] Rescale momentum along the coupling or gradient difference vector in surface hopping and reflect it for frustrated hops.
+- [x] Rescale momentum along the nonadiabatic coupling vector when available and support reflection on frustrated directional hops.
 - [x] Add electronic decoherence corrections to surface hopping.
 - [x] Prevent the ab initio potential from accepting a gradient state when the active state is set in the NAMD input.
 - [x] Remove the `#define long` workaround in `src/fftw.h` once Zig translate-c handles the x86_64 long double array alignment.
@@ -85,14 +85,13 @@
 - [x] Catch C++ exceptions at the `extern "C"` boundary in `libint.cpp` and `exprtk.cpp`.
 - [x] Make `coulomb_ri_d1` return the fitted derivative and let Hartree–Fock request the raw 2-center and 3-center derivatives explicitly.
 - [x] Avoid materializing the full rotated nmo⁴ integral tensor per orbital pair in `buildOrbitalHessian`.
-- [ ] Precompute determinant pair differences and phases once for the RDMs of all states, the CI gradients, and the CASSCF gradients.
 - [x] Use per-slice GEMMs instead of full N⁴ permutations in `ao2mo_2e` and `ao2mo_oovv`.
 - [x] Fix cache-hostile loop orders in `contractFockDerivative`, `contractGradient`, and `contractResponseHessian`.
 - [x] Hoist loop invariants and the forward FFT out of the per-dimension loop in flux analysis and per-dimension work out of the lerp corner loop.
 - [x] Deduplicate CASSCF active space contractions, spin-orbital integral scattering, CAS validation, PRNG seeding, and matrix powers into shared helpers.
 - [x] Factor the repeated option parsing in `parser.zig` into helpers and generate the molecular integral flags from the `Calculate` fields.
 - [x] Add a spin penalty to the `casscf.json`, `casci.json`, and `configuration-interaction.json` examples so their NACV requests couple S0 and S1.
-- [ ] Implement non-collinear GHF-DFT from all four spin blocks, reusing the unreachable spin-polarized branches of `DftPotential` and `xc_functional` or removing them.
+- [ ] Implement noncollinear GHF-DFT using all four spin-density blocks and their consistent exchange-correlation potential.
 - [x] Relax the geometry in the molecular viewer clean-up with the Universal Force Field (UFF) and atom typing instead of HF/STO-3G.
 - [ ] Animate every step of the force field clean-up and of the electronic structure geometry optimization in the molecular viewer.
 - [x] Support analytic RI gradients of MP2, CI, and CASSCF with separate JK-fit and RI-C auxiliary bases for the reference and correlation terms.
@@ -104,21 +103,34 @@
 - [x] Adapt the BFGS trust radius from the ratio of the actual to the predicted energy change instead of keeping it fixed.
 - [x] Add separate maximum and RMS convergence thresholds for the gradient and the displacement.
 - [x] Project translations and rotations out of the gradient and the BFGS step to keep zero-curvature modes out of the inverse Hessian.
-- [ ] Allow initializing the BFGS Hessian with the numerical or future analytic Hessian for difficult optimizations and transition state searches.
 - [x] Extend dihedrals through linear atom chains in the redundant internal coordinates so near-linear hydrogen bonds keep their torsion instead of falling back to Cartesians.
 - [x] Rebuild the redundant internal coordinates and carry the learned Hessian over via Cartesians when an angle crosses 175 degrees or the back-transformation falls back.
 - [x] Skip the BFGS trust radius growth after a backtracked step so that the radius does not double back to the rejected step length.
 - [x] Floor the BFGS trust radius at the smaller of `TRUST_MIN` and the `trust_radius` option so that radii below 0.01 bohr are respected.
 - [x] Fall back to the linear step when the internal coordinate back-transformation exhausts its iterations, as the documentation describes.
-- [ ] Test a larger default BFGS trust radius or a per-atom RMS limit, since the Cartesian norm limit of 0.3 bohr restricts the early steps of larger molecules.
-- [ ] Implement SCF stability analysis along negative orbital Hessian eigenvectors, since the core guess converges RHF O₂ (STO-3G) to a solution 0.53 Eh above the SAD one.
+- [ ] Benchmark larger BFGS trust radii and per-atom RMS limits on larger molecules before changing the 0.3 bohr default.
+- [ ] Implement SCF stability analysis using orbital Hessian eigenvalues and check whether the higher-energy RHF O₂ solution from the core guess is unstable.
 - [x] Replace the dense determinant Hamiltonian of CI and MP3+ by a direct sigma build and a Davidson CI solver, as CISD on water/cc-pVDZ took minutes and MP3 ran out of memory.
 - [ ] Detect the rotational symmetry number automatically by counting the proper rotations that map the molecule onto itself instead of defaulting `symmetry_number` to 1.
-- [ ] Seed the Davidson CI solver with spin- or symmetry-adapted guesses, since unit vectors missing the sector of a lower state converge silently to a higher root.
-- [ ] Keep previous Ritz vectors in the Davidson collapse (thick restart) to cut the iteration count at the tight thresholds of numerical derivatives.
-- [ ] Build the antisymmetrized integral tables of the sigma kernel once per CI or RSPT solve instead of on every sigma call and diagonal evaluation.
-- [ ] Replace the O(N²) bitstring pair screening of the sigma build with excitation-driven generation of connected determinants and a determinant hash lookup.
-- [ ] Evaluate only the reference row of the last RSPT sigma vector, since E^(n) needs only (H c^(n-1))_0 and the full sigma build is wasted there.
-- [ ] Derive the CI spin penalty from the target multiplicity with a default strength and an M_S = S space, so the user does not have to specify `spin_penalty`.
-- [ ] Log the energy correction and sigma build time of every RSPT order in MPn calculations, keeping the dual-number gradient passes silent.
-- [ ] Rescale momenta for hops on custom potentials depending on both x and t, since accepting time-dependent hops unconditionally skips energy conservation of nuclear-driven hops.
+- [ ] Seed Davidson CI in every requested spin or symmetry sector so convergence in the starting subspace cannot silently miss a lower root in another sector.
+- [ ] Keep extra Ritz vectors during Davidson restart and benchmark convergence at the tight thresholds used for numerical derivatives.
+- [x] Build the antisymmetrized integral tables of the sigma kernel once per CI or RSPT solve instead of on every sigma call and diagonal evaluation.
+- [ ] Generate connected determinants by excitations with a determinant hash lookup and share the pairs and phases across sigma builds, RDMs, and CI and CASSCF gradients.
+- [x] Evaluate only the reference row of the last RSPT sigma vector, since E^(n) needs only (H c^(n-1))_0 and the full sigma build is wasted there.
+- [ ] Automate CI spin targeting using the existing M_S = S restriction and guard against higher-spin roots outranking the target at finite penalty strength.
+- [x] Log the energy correction and sigma build time of every RSPT order in MPn calculations, keeping the dual-number gradient passes silent.
+- [ ] Separate nuclear and explicit-time driving in surface hopping so spatially driven transitions on time-dependent potentials can rescale or frustrate hops.
+- [ ] Keep NPI overlap sign corrections consistent with the adiabatic basis used by electronic coefficients, forces, and eigenvector history.
+- [ ] Honor one explicit reference Hessian state in CI and CASSCF Wigner sampling independently of the trajectory's starting electronic state.
+- [x] Document the rigid-motion projection and the ensemble-wide temperature rescaling of ab initio Maxwell–Boltzmann sampling.
+- [x] Describe Berendsen coupling as temperature relaxation and document the suppression of canonical kinetic-energy fluctuations.
+- [ ] Include retained–discarded eigenvector mixing in derivatives of the truncated RI Coulomb metric inverse square root.
+- [x] Diagnose vanishing MP energy denominators before division and identify when the reference requires degenerate perturbation theory.
+- [x] Require finite positive quantum wavepacket `gamma` values and reject an initial wavepacket whose grid norm cannot be normalized.
+- [x] Require at least two points per quantum FFT grid axis so the zero mode has zero momentum and flux spacing is defined.
+- [ ] Separate real-time absorption from imaginary-time boundary confinement and prevent absorbed-population tracking during renormalized eigenstate searches.
+- [ ] Seed imaginary-time eigenstate searches across relevant symmetry sectors and check convergence so results do not depend on roundoff to access lower roots.
+- [x] Reject energy-resolved scattering flux for explicitly time-dependent Hamiltonians until a driven scattering formulation is supported.
+- [x] Reject materially asymmetric custom and tabulated potential matrices so propagation, forces, and observables use the same Hermitian Hamiltonian.
+- [x] Validate that tabulated potential coordinates form a finite, strictly increasing tensor-product grid in interpolation order.
+- [x] Require finite positive thermochemistry temperature and pressure and reject a zero rotational symmetry number.

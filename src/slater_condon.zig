@@ -122,7 +122,7 @@ pub const SpinPenalty = struct {
 };
 
 /// Slater-Condon couplings of the sigma build from antisymmetrized integrals tabulated as F[p][q][k] = <pk||qk> and D[p<q][r<s] = <pq||rs>.
-fn SigmaKernel(comptime Out: type, comptime H: type, comptime G: type) type {
+pub fn SigmaKernel(comptime Out: type, comptime H: type, comptime G: type) type {
     return struct {
         h_ms: H,
 
@@ -256,7 +256,10 @@ pub fn accumulateCiGradient(comptime T: type, grads: []Matrix(T), coord: usize, 
         C[v * ndet + m] = ci.at(m, s);
     };
 
-    try sigma(S, C[0 .. states.len * ndet], space, dint[0], dint[1], null, gpa);
+    var kernel = try SigmaKernel(T, Matrix(T), Tensor(T, 4)).init(dint[0], dint[1], null, gpa);
+    defer kernel.deinit(gpa);
+
+    sigma(S, C[0 .. states.len * ndet], space, kernel);
 
     for (grads, 0..) |*g, v| g.ptr(coord / 3, coord % 3).* += dotSlice(T, C[v * ndet ..][0..ndet], S[v * ndet ..][0..ndet]);
 }
@@ -284,20 +287,14 @@ pub fn slater(comptime T: type, A: []const usize, B: []const usize, h_ms: Matrix
     return evaluateSlaterCondon(T, A, diff.a, diff.b, diff.len, phase, h_ms, g_ms);
 }
 
-/// Fills d with the penalized diagonal Hamiltonian elements H_ii that precondition the Davidson iteration.
-pub fn diagonal(comptime T: type, d: []T, space: DeterminantSpace, h_ms: Matrix(T), g_ms: Tensor(T, 4), penalty: ?SpinPenalty, gpa: Allocator) !void {
-    var kernel = try SigmaKernel(T, Matrix(T), Tensor(T, 4)).init(h_ms, g_ms, penalty, gpa);
-    defer kernel.deinit(gpa);
-
+/// Fills d with the diagonal elements H_ii, penalized if the kernel carries a penalty, that precondition the Davidson iteration.
+pub fn diagonal(comptime T: type, d: []T, space: DeterminantSpace, kernel: anytype) void {
     for (d, space.dets) |*d_i, det| d_i.* = kernel.coupling(det, .{}).val;
 }
 
-/// Accumulates S = (H + P) C for row vectors C of determinant coefficients directly from the integrals without storing H.
-pub fn sigma(S: anytype, C: anytype, space: DeterminantSpace, h_ms: anytype, g_ms: anytype, penalty: ?SpinPenalty, gpa: Allocator) !void {
+/// Accumulates S = (H + P) C for row vectors C of determinant coefficients from the kernel's tabulated integrals without storing H.
+pub fn sigma(S: anytype, C: anytype, space: DeterminantSpace, kernel: anytype) void {
     const Out = std.meta.Elem(@TypeOf(S));
-
-    var kernel = try SigmaKernel(Out, @TypeOf(h_ms), @TypeOf(g_ms)).init(h_ms, g_ms, penalty, gpa);
-    defer kernel.deinit(gpa);
 
     const ndet = space.dets.len;
 
@@ -316,6 +313,17 @@ pub fn sigma(S: anytype, C: anytype, space: DeterminantSpace, h_ms: anytype, g_m
             if (i != j) S_j.* = Value(Out).init(S_j.*).add(H_ij.mul(Value(Out).init(C[v * ndet + i]))).val;
         }
     };
+}
+
+/// Returns the single sigma element (H C)_i = sum_j H_ij C_j over the determinants j connected to i, without the full O(N^2) build.
+pub fn sigmaElement(comptime Out: type, C: []const Out, space: DeterminantSpace, kernel: anytype, i: usize) Value(Out) {
+    var sum = Value(Out).fromFloat(0);
+
+    for (0..space.dets.len) |j| if (space.excitation(i, j)) |exc| {
+        sum = sum.add(kernel.coupling(space.dets[i], exc).mul(Value(Out).init(C[j])));
+    };
+
+    return sum;
 }
 
 /// Evaluates the Hamiltonian coupling of determinants A and B, carrying its nuclear derivative when the integrals are dual.

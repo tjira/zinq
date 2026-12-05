@@ -10,6 +10,7 @@ const Vector = @import("tensor.zig").Vector;
 const angularMomentum = @import("rigid_body.zig").angularMomentum;
 const centerOfMass = @import("rigid_body.zig").centerOfMass;
 const inertiaTensor = @import("rigid_body.zig").inertiaTensor;
+const isRotationalAxis = @import("rigid_body.zig").isRotationalAxis;
 const seededPrng = @import("random.zig").seededPrng;
 const syevd = @import("linear_algebra.zig").syevd;
 const totalMass = @import("rigid_body.zig").totalMass;
@@ -181,7 +182,7 @@ pub fn Ensemble(comptime T: type) type {
 
             var omega, var cur_axes: usize = .{ [3]U{ 0, 0, 0 }, 0 };
 
-            for (0..3) |axis| if (ev[axis] > 1e-8) {
+            for (0..3) |axis| if (isRotationalAxis(U, ev, axis)) {
                 cur_axes += 1;
 
                 const l_proj = evec[axis] * L[0] + evec[3 + axis] * L[1] + evec[6 + axis] * L[2];

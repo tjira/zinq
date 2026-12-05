@@ -18,6 +18,18 @@ const getrf = @import("linear_algebra.zig").getrf;
 const getrs = @import("linear_algebra.zig").getrs;
 const syevd = @import("linear_algebra.zig").syevd;
 
+/// Smallest reference component of an augmented Hessian eigenvector, below which the root is not the intrinsic step.
+const AH_REFERENCE_MIN = 0.1;
+
+/// Largest norm of an augmented Hessian orbital rotation step, which keeps the exponential parametrization accurate.
+const MAX_ROTATION = 0.3;
+
+/// Floor of the diagonal orbital Hessian, which keeps near-degenerate orbital pairs from producing huge rotations.
+const HESSIAN_DIAGONAL_FLOOR = 0.1;
+
+/// Largest single rotation angle of a diagonal Hessian orbital step.
+const MAX_DIAGONAL_STEP = 0.2;
+
 /// Defines orbital subspace dimensions partitioned into core, active, and molecular orbital counts.
 pub const CasSpace = struct {
     ncore: usize,
@@ -490,7 +502,7 @@ pub fn buildAugmentedRotation(comptime T: type, kappa: *Matrix(T), mo: anytype, 
     for (0..nrot + 1) |root| {
         const reference = vectors.at(nrot, root);
 
-        if (!std.math.isFinite(reference) or @abs(reference) < 0.1) continue;
+        if (!std.math.isFinite(reference) or @abs(reference) < AH_REFERENCE_MIN) continue;
 
         var norm_squared: T = 0;
 
@@ -502,7 +514,7 @@ pub fn buildAugmentedRotation(comptime T: type, kappa: *Matrix(T), mo: anytype, 
 
         if (!std.math.isFinite(norm_squared) or norm_squared == 0) return false;
 
-        const scale = @min(1, 0.3 * @abs(reference) / @sqrt(norm_squared)) / reference;
+        const scale = @min(1, MAX_ROTATION * @abs(reference) / @sqrt(norm_squared)) / reference;
 
         for (pairs, 0..) |pair, i| {
             const step = scale * vectors.at(i, root);
@@ -520,9 +532,9 @@ pub fn buildAugmentedRotation(comptime T: type, kappa: *Matrix(T), mo: anytype, 
 /// Evaluates the anti-symmetric orbital rotation generator matrix kappa using a diagonal Hessian approximation.
 pub fn buildOrbitalRotationGenerator(comptime T: type, kappa: *Matrix(T), g_orb: Matrix(T), F_diag: Vector(T), D_act: Matrix(T), space: CasSpace) void {
     for (0..space.ncore) |j| for (space.nocc()..space.nmo) |b| {
-        const denom = @max(0.1, @abs(4 * (F_diag.at(b) - F_diag.at(j))));
+        const denom = @max(HESSIAN_DIAGONAL_FLOOR, @abs(4 * (F_diag.at(b) - F_diag.at(j))));
 
-        const step = std.math.clamp(-g_orb.at(b, j) / denom, -0.2, 0.2);
+        const step = std.math.clamp(-g_orb.at(b, j) / denom, -MAX_DIAGONAL_STEP, MAX_DIAGONAL_STEP);
 
         kappa.ptr(b, j).* = 0 + step;
         kappa.ptr(j, b).* = 0 - step;
@@ -534,18 +546,18 @@ pub fn buildOrbitalRotationGenerator(comptime T: type, kappa: *Matrix(T), g_orb:
         const Duu = D_act.at(u_idx, u_idx);
 
         for (space.nocc()..space.nmo) |b| {
-            const denom = @max(0.1, @abs(2 * Duu * (F_diag.at(b) - F_diag.at(u))));
+            const denom = @max(HESSIAN_DIAGONAL_FLOOR, @abs(2 * Duu * (F_diag.at(b) - F_diag.at(u))));
 
-            const step = std.math.clamp(-g_orb.at(b, u) / denom, -0.2, 0.2);
+            const step = std.math.clamp(-g_orb.at(b, u) / denom, -MAX_DIAGONAL_STEP, MAX_DIAGONAL_STEP);
 
             kappa.ptr(b, u).* = 0 + step;
             kappa.ptr(u, b).* = 0 - step;
         }
 
         for (0..space.ncore) |j| {
-            const denom = @max(0.1, @abs(2 * (2 - Duu) * (F_diag.at(u) - F_diag.at(j))));
+            const denom = @max(HESSIAN_DIAGONAL_FLOOR, @abs(2 * (2 - Duu) * (F_diag.at(u) - F_diag.at(j))));
 
-            const step = std.math.clamp(-g_orb.at(u, j) / denom, -0.2, 0.2);
+            const step = std.math.clamp(-g_orb.at(u, j) / denom, -MAX_DIAGONAL_STEP, MAX_DIAGONAL_STEP);
 
             kappa.ptr(u, j).* = 0 + step;
             kappa.ptr(j, u).* = 0 - step;

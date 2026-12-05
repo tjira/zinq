@@ -34,7 +34,7 @@ which forces the translational and rotational frequencies to be exactly zero.
 
 ### 3. Implementation Tricks and Projector Construction
 
-To construct the projection matrix $\mathbf{P}$ in our codebase, we perform a step-by-step geometric calculation. First, we find the center of mass of the molecule and translate all the coordinates so that the center of mass lies exactly at the origin. Second, we construct the three translational basis vectors $\sqrt{m_i}\mathbf{e}_k$ and the three infinitesimal rotation vectors $\sqrt{m_i}(\mathbf{e}_k\times\mathbf{r}_i)$ about the Cartesian axes in the $3N$-dimensional mass-weighted coordinate space, which span the same rigid-body subspace as rotations about the principal axes. We then orthonormalize these vectors using a Gram–Schmidt procedure to build a transformation matrix $\mathbf{U}_{\text{tr}}$ containing the translation-rotation basis. Finally, the projection matrix is evaluated as
+To construct the projection matrix $\mathbf{P}$ in our codebase, we perform a step-by-step geometric calculation. First, we find the center of mass of the molecule and translate all the coordinates so that the center of mass lies exactly at the origin. Second, we diagonalize the inertia tensor to obtain the principal moments $I_k$ and principal axes $\mathbf{a}_k$, and we construct the three translational basis vectors $\sqrt{m_i}\mathbf{e}_k$ and the infinitesimal rotation vectors $\sqrt{m_i}(\mathbf{a}_k\times\mathbf{r}_i)$ about the principal axes in the $3N$-dimensional mass-weighted coordinate space. The squared norm of a rotation vector is $\sum_im_i|\mathbf{a}_k\times\mathbf{r}_i|^2=I_k$ and rotation vectors about different principal axes are mutually orthogonal, so an axis is included only if $I_k>10^{-4}I_{\text{max}}$. The same relative criterion decides linearity in the thermochemistry and the number of rotational degrees of freedom removed in molecular dynamics, so a molecule is treated as linear or nonlinear consistently everywhere. We then orthonormalize these vectors using a Gram–Schmidt procedure to build a transformation matrix $\mathbf{U}_{\text{tr}}$ containing the translation-rotation basis. Finally, the projection matrix is evaluated as
 
 $$
 P_{ij}=\delta_{ij}-\sum_kU_{\text{tr},ik}U_{\text{tr},jk}
@@ -88,7 +88,7 @@ $$
 
 where $k_B$ is the Boltzmann constant and $h$ is Planck's constant.
 
-For molecular rotations, the principal moments of inertia $I_A\le I_B\le I_C$ are obtained by diagonalizing the molecular inertia tensor with respect to the center of mass. For a single atom, rotational contributions vanish identically. For a linear molecule with average moment of inertia $I_{\text{lin}}=\frac{I_B+I_C}{2}$, the rotational thermal energy is $E_{\text{rot}}=k_BT$ and the rotational entropy is
+For molecular rotations, the principal moments of inertia $I_A\le I_B\le I_C$ are obtained by diagonalizing the molecular inertia tensor with respect to the center of mass. For a single atom, rotational contributions vanish identically. A molecule is linear if its smallest moment satisfies $I_A\le10^{-4}I_C$, the criterion also used for the projection of rotations. For a linear molecule with average moment of inertia $I_{\text{lin}}=\frac{I_B+I_C}{2}$, the rotational thermal energy is $E_{\text{rot}}=k_BT$ and the rotational entropy is
 
 $$
 S_{\text{rota}}=k_B(\ln q_{\text{rot}}+1)
@@ -116,7 +116,7 @@ incorporating all three principal moments of inertia, where the rotational symme
 
 ### 7. Vibrational and Electronic Contributions
 
-Every real harmonic vibrational normal mode with wavenumber $\tilde{\nu}_k>1\text{ cm}^{-1}$ has energy $\varepsilon_k=hc\tilde{\nu}_k$. The quantum zero-point vibrational energy (ZPVE) representing the persistent vibrational ground-state energy at absolute zero is
+Every real harmonic vibrational normal mode with wavenumber $\tilde{\nu}_k>1\text{ cm}^{-1}$, the cutoff that separates the projected rigid-body modes from vibrations and that Wigner sampling shares, has energy $\varepsilon_k=hc\tilde{\nu}_k$. The quantum zero-point vibrational energy (ZPVE) representing the persistent vibrational ground-state energy at absolute zero is
 
 $$
 E_{\text{zpve}}=\sum_k\frac{1}{2}\varepsilon_k

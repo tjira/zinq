@@ -11,6 +11,12 @@ const Potential = @import("potential.zig").Potential;
 const printf = @import("read_write.zig").printf;
 const suffixPath = @import("read_write.zig").suffixPath;
 
+/// Factor on the maximum flux energy that sets the wavenumber bounding the angular momenta needed for convergence.
+const ENERGY_MARGIN = 1.1;
+
+/// Partial waves added beyond the classical estimate k r_peak to converge the tunneling tail of the cross section.
+const EXTRA_PARTIAL_WAVES = 4;
+
 /// Configuration options for quantum partial wave scattering calculations.
 pub const PartialWaveOptions = struct {
     log_interval: u32 = 1,
@@ -240,9 +246,9 @@ pub fn estimateMaxJ(comptime T: type, io: std.Io, opt: anytype, gpa: Allocator) 
         v_peak, r_peak = .{ @floatCast(v_buf[s_idx]), @max(@abs(r_0), dr) };
     }
 
-    const k_eff = std.math.sqrt(2 * opt.mass[0] * @max(1.1 * fa.e_max - v_peak, 0));
+    const k_eff = std.math.sqrt(2 * opt.mass[0] * @max(ENERGY_MARGIN * fa.e_max - v_peak, 0));
 
-    return @max(@as(u32, @intFromFloat(@ceil(k_eff * r_peak))) + 4, 1);
+    return @max(@as(u32, @intFromFloat(@ceil(k_eff * r_peak))) + EXTRA_PARTIAL_WAVES, 1);
 }
 
 /// Injects the J partial wave index into output filenames.

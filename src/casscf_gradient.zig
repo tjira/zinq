@@ -38,6 +38,12 @@ const initMatrices = @import("tensor.zig").initMatrices;
 const scatterSpatialToSpin = @import("integral_transform.zig").scatterSpatialToSpin;
 const scatterSpatialToSpin1e = @import("integral_transform.zig").scatterSpatialToSpin1e;
 
+/// Largest element of the transition orbital gradient of a state pair below which the pair does not enter the SA-CASSCF response.
+const COUPLING_MIN = 1e-12;
+
+/// CI energy gap (Eh) below which coupled states are degenerate and their rotation in the SA-CASSCF response is undefined.
+const DEGENERACY_THRESHOLD = 1e-8;
+
 /// Converged SA-CASSCF orbitals, MO integrals, and full CI eigenpairs defining the coupled-perturbed MCSCF response problem.
 fn ResponseContext(comptime T: type) type {
     return struct {
@@ -194,7 +200,7 @@ fn CpMcscf(comptime T: type) type {
                     gmax = @max(gmax, @abs(x.*));
                 }
 
-                if (gmax < 1e-12) {
+                if (gmax < COUPLING_MIN) {
                     g.deinit(gpa);
 
                     continue;
@@ -202,7 +208,7 @@ fn CpMcscf(comptime T: type) type {
 
                 const dE = ctx.E_ci.at(J) - ctx.E_ci.at(I);
 
-                if (@abs(dE) < 1e-8) {
+                if (@abs(dE) < DEGENERACY_THRESHOLD) {
                     std.log.err("DEGENERATE CI STATES '{d}' AND '{d}' COUPLE TO THE ORBITALS IN THE SA-CASSCF RESPONSE", .{ I, J });
 
                     return error.InvalidInput;

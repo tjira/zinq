@@ -25,6 +25,13 @@ const stripSecondaryOptions = @import("electronic_structure.zig").stripSecondary
 const CM2EV = @import("constants.zig").CM2EV;
 const EV2AU = @import("constants.zig").EV2AU;
 
+/// Relative and absolute roundoff allowances (Eh) beyond which V_ij and V_ji make the user potential matrix non-Hermitian.
+const SYMMETRY_RTOL = 1e-10;
+const SYMMETRY_ATOL = 1e-14;
+
+/// Relative deviation allowed between a tabulated coordinate and the coordinate of its grid index on the same axis.
+const GRID_RTOL = 1e-12;
+
 /// Parameter union for potential energy surfaces supporting ab initio, harmonic, coupling, and Tully models.
 pub const Options = union(enum) {
     ab_initio: AbInitioOptions,
@@ -536,6 +543,14 @@ fn Custom(comptime T: type) type {
             if (comptime U != T and !isDual(U)) {
                 @compileError("UNSUPPORTED NUMBER TYPE FOR CUSTOM POTENTIAL");
             }
+
+            if (asymmetricPair(T, U, V, self.nstate(), 0)) |ij| {
+                const fmt = "CUSTOM POTENTIAL ELEMENTS '({d}, {d})' AND '({d}, {d})' ARE NOT FINITE OR NOT SYMMETRIC";
+
+                std.log.err(fmt, .{ ij[0], ij[1], ij[1], ij[0] });
+
+                return error.InvalidInput;
+            }
         }
 
         /// Returns true if the custom potential expression explicitly depends on time.
@@ -584,6 +599,20 @@ fn File(comptime T: type) type {
 
                 return error.InvalidInput;
             }
+
+            if (!isTensorProductGrid(T, U, ndims, size)) {
+                std.log.err("POTENTIAL FILE '{s}' COORDINATES DO NOT FORM A FINITE STRICTLY INCREASING TENSOR-PRODUCT GRID", .{path});
+
+                return error.InvalidInput;
+            }
+
+            for (0..U.nrow()) |i| if (asymmetricPair(T, T, U.rowSlice(i), nst, ndims)) |ij| {
+                const fmt = "POTENTIAL FILE '{s}' HAS NONFINITE OR ASYMMETRIC ELEMENTS '({d}, {d})' AT ROW '{d}' OF THE GRID";
+
+                std.log.err(fmt, .{ path, ij[0], ij[1], i + 1 });
+
+                return error.InvalidInput;
+            };
 
             return .{ .U = U, .ndims = ndims };
         }
@@ -1075,6 +1104,20 @@ fn Tully3(comptime T: type) type {
     };
 }
 
+/// Returns the first state pair (i, j) whose elements V_ij and V_ji, stored after offset, are not finite or differ beyond roundoff.
+fn asymmetricPair(comptime T: type, comptime U: type, V: []const U, nstate: usize, offset: usize) ?[2]usize {
+    for (0..nstate) |i| for (i..nstate) |j| {
+        const v_ij: T = if (comptime isDual(U)) V[offset + i * nstate + j].val else V[offset + i * nstate + j];
+        const v_ji: T = if (comptime isDual(U)) V[offset + j * nstate + i].val else V[offset + j * nstate + i];
+
+        if (!std.math.isFinite(v_ij) or !std.math.isFinite(v_ji)) return .{ i, j };
+
+        if (@abs(v_ij - v_ji) > SYMMETRY_RTOL * @max(@abs(v_ij), @abs(v_ji)) + SYMMETRY_ATOL) return .{ i, j };
+    };
+
+    return null;
+}
+
 /// Returns the constant branch sign of an odd piecewise potential, keeping the one-sided derivative finite at the origin.
 fn branchSign(comptime U: type, x: U) Value(U) {
     const primal = if (comptime isDual(U)) x.val else x;
@@ -1089,6 +1132,23 @@ fn gridSize(npoint: usize, ndim: usize) usize {
     if (ndim == 0) return 0;
 
     return @intFromFloat(@round(std.math.pow(f64, @floatFromInt(npoint), 1 / @as(f64, @floatFromInt(ndim)))));
+}
+
+/// Returns true if coordinate k of every row is finite, equals the coordinate of its axis index, and strictly increases along axis k.
+fn isTensorProductGrid(comptime T: type, U: Matrix(T), ndim: usize, size: usize) bool {
+    for (0..U.nrow()) |j| for (0..ndim) |k| {
+        const stride = std.math.pow(usize, size, ndim - k - 1);
+
+        const idx = (j / stride) % size;
+
+        const x, const x_ref = .{ U.at(j, k), U.at(idx * stride, k) };
+
+        if (!std.math.isFinite(x) or @abs(x - x_ref) > GRID_RTOL * @max(1, @abs(x_ref))) return false;
+
+        if (idx > 0 and !(x_ref > U.at((idx - 1) * stride, k))) return false;
+    };
+
+    return true;
 }
 
 /// Performs multilinear interpolation on a rectangular coordinate grid, bracketing each coordinate once before summing the 2^n corners.

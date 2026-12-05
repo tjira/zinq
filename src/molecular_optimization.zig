@@ -39,6 +39,30 @@ const STEP_SCALINGS = 10;
 /// Relative excess of the Cartesian displacement over the trust radius tolerated after rescaling a curvilinear step.
 const TRUST_EXCESS = 1.01;
 
+/// Fraction of the trust radius a step must reach to count as a full step that may expand the radius.
+const TRUST_FULL_STEP = 0.8;
+
+/// Ratio of actual to predicted energy change above which the quadratic model is trusted and the radius grows.
+const RATIO_EXPAND = 0.75;
+
+/// Ratio of actual to predicted energy change below which the quadratic model is poor and the radius shrinks.
+const RATIO_SHRINK = 0.25;
+
+/// Factor by which an accurate full step expands the trust radius.
+const TRUST_GROWTH = 2.0;
+
+/// Fraction of the last step length that becomes the trust radius after a poor model prediction.
+const TRUST_SHRINK = 0.25;
+
+/// Smallest curvature y^T s or s^T H s accepted in a BFGS update, keeping the inverse Hessian positive definite.
+const CURVATURE_MIN = 1e-12;
+
+/// Smallest cosine between the step and the gradient change for a BFGS update, rejecting nearly orthogonal pairs.
+const CURVATURE_COS_MIN = 0.05;
+
+/// Fraction of the maximum gradient limit below which the geometry is converged regardless of the step size.
+const GRADIENT_SHORTCUT = 1e-2;
+
 /// Configuration options for BFGS quasi-Newton molecular geometry optimization.
 fn BfgsOptions(comptime GradOpt: type) type {
     return struct {
@@ -365,11 +389,11 @@ fn Bfgs(comptime T: type) type {
 
             const ratio, const length = .{ actual / predicted, self.alpha * self.step_norm };
 
-            const full = self.alpha == 1 and length > 0.8 * self.trust_radius;
+            const full = self.alpha == 1 and length > TRUST_FULL_STEP * self.trust_radius;
 
-            if (ratio > 0.75 and full) self.trust_radius = @min(2 * self.trust_radius, self.trust_max);
+            if (ratio > RATIO_EXPAND and full) self.trust_radius = @min(TRUST_GROWTH * self.trust_radius, self.trust_max);
 
-            if (ratio < 0.25) self.trust_radius = @max(self.trust_min, 0.25 * length);
+            if (ratio < RATIO_SHRINK) self.trust_radius = @max(self.trust_min, TRUST_SHRINK * length);
         }
 
         /// Returns the optimization coordinates and writes their gradient to gq, in internals or as the Cartesian one without rigid motion.
@@ -437,9 +461,9 @@ fn Bfgs(comptime T: type) type {
 
             const y_dot_s, const s_sq, const y_sq = .{ dotSlice(T, y, s), dotSlice(T, s, s), dotSlice(T, y, y) };
 
-            const cos_theta = if (s_sq * y_sq > 1e-24) y_dot_s / @sqrt(s_sq * y_sq) else 0;
+            const cos_theta = if (s_sq * y_sq > 0) y_dot_s / @sqrt(s_sq * y_sq) else 0;
 
-            if (y_dot_s <= 1e-12 or cos_theta <= 0.05) return;
+            if (y_dot_s <= CURVATURE_MIN or cos_theta <= CURVATURE_COS_MIN) return;
 
             if (!self.scaled) {
                 resetIdentity(T, &self.H);
@@ -455,7 +479,7 @@ fn Bfgs(comptime T: type) type {
 
             const s_H_s = dotSlice(T, s, u);
 
-            if (!(s_H_s > 1e-12)) return;
+            if (!(s_H_s > CURVATURE_MIN)) return;
 
             for (0..m) |j| for (0..m) |k| {
                 self.H.ptr(j, k).* += y[j] * y[k] / y_dot_s - u[j] * u[k] / s_H_s;
@@ -558,7 +582,7 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
 fn isConverged(comptime T: type, conv: Convergence, grad_rms: T, grad_max: T, displacement: ?[2]T) bool {
     const gradient = grad_rms < conv.gradient_rms and grad_max < conv.gradient_max;
 
-    if (gradient and grad_max < 1e-2 * conv.gradient_max) return true;
+    if (gradient and grad_max < GRADIENT_SHORTCUT * conv.gradient_max) return true;
 
     const step = if (displacement) |d| d[0] < conv.step_rms and d[1] < conv.step_max else false;
 

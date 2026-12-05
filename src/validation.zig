@@ -662,7 +662,7 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
 
     if (opt.log_interval == 0) return fail("LOG INTERVAL MUST BE GREATER THAN 0");
 
-    if (opt.grid.npoint == 0) return fail("GRID POINT COUNT MUST BE GREATER THAN 0");
+    if (opt.grid.npoint < 2) return fail("GRID POINT COUNT MUST BE AT LEAST 2 SO THE ZERO MODE HAS ZERO MOMENTUM");
 
     if (!std.math.isPowerOfTwo(opt.grid.npoint)) {
         return failFmt("GRID POINT COUNT '{d}' MUST BE A POWER OF TWO FOR THE FOURIER TRANSFORM", .{opt.grid.npoint});
@@ -681,6 +681,10 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
     if (opt.initial_conditions.gamma.len != opt.initial_conditions.position.len) {
         return fail("INITIAL GAMMA VECTOR MUST HAVE THE SAME LENGTH AS POSITION VECTOR");
     }
+
+    for (opt.initial_conditions.gamma) |g| if (!std.math.isFinite(g) or !(g > 0)) {
+        return fail("INITIAL GAMMA VALUES MUST BE FINITE AND GREATER THAN 0");
+    };
 
     if (opt.initial_conditions.position.len != opt.grid.bounds.len) {
         return fail("INITIAL CONDITIONS DIMENSION DOES NOT MATCH GRID DIMENSION");
@@ -703,6 +707,8 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
     if (opt.spectrum) |spec| if (!(spec.threshold > 0 and spec.threshold < 1)) return fail("SPECTRUM THRESHOLD MUST BE BETWEEN 0 AND 1");
 
     if (opt.flux_analysis) |flux| {
+        if (isTimeDependent(opt.potential)) return fail("ENERGY-RESOLVED FLUX ANALYSIS IS NOT SUPPORTED FOR TIME-DEPENDENT POTENTIALS");
+
         for (opt.initial_conditions.momentum[1..]) |m| if (m != 0) {
             return fail("FLUX ANALYSIS REQUIRES ONLY THE FIRST MOMENTUM COORDINATE TO BE NON-ZERO");
         };
@@ -773,6 +779,8 @@ fn checkWriteCalculated(opt: anytype) !void {
 
     if (comptime @hasField(@TypeOf(opt), "frequency") and @hasField(@TypeOf(opt), "hessian")) {
         if (opt.frequency != null and opt.hessian == null) return fail("FREQUENCY CALCULATION REQUESTED BUT HESSIAN IS NOT CALCULATED");
+
+        if (opt.frequency) |freq| try checkThermochemistry(freq);
     }
 
     if (comptime @hasField(@TypeOf(opt.write), "cube")) {
@@ -797,6 +805,19 @@ fn checkCubeWrite(cube: anytype) !void {
             for (indices) |idx| if (idx == 0) return fail("CUBE ORBITAL INDICES MUST BE 1-BASED");
         }
     }
+}
+
+/// Requires a finite positive temperature and pressure for the ideal gas partition functions and a nonzero rotational symmetry number.
+fn checkThermochemistry(freq: anytype) !void {
+    if (!std.math.isFinite(freq.temperature) or !(freq.temperature > 0)) {
+        return fail("THERMOCHEMISTRY TEMPERATURE MUST BE FINITE AND GREATER THAN 0");
+    }
+
+    if (!std.math.isFinite(freq.pressure) or !(freq.pressure > 0)) {
+        return fail("THERMOCHEMISTRY PRESSURE MUST BE FINITE AND GREATER THAN 0");
+    }
+
+    if (freq.symmetry_number == 0) return fail("ROTATIONAL SYMMETRY NUMBER MUST BE GREATER THAN 0");
 }
 
 /// Returns true if the model potential depends explicitly on time, so its couplings are not captured by the velocity-NACV product.

@@ -25,6 +25,7 @@ const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(Gr
 const PrintOptions = @import("determinant.zig").PrintOptions;
 const ReferenceFitting = @import("density_fitting.zig").ReferenceFitting;
 const ResponseOptions = @import("hartree_fock.zig").ResponseOptions;
+const SigmaKernel = @import("slater_condon.zig").SigmaKernel;
 const SpinPenalty = @import("slater_condon.zig").SpinPenalty;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 const Tensor = @import("tensor.zig").Tensor;
@@ -173,18 +174,13 @@ fn CiOperator(comptime T: type) type {
     return struct {
         space: DeterminantSpace,
 
-        h_ms: Matrix(T),
-        g_ms: Tensor(T, 4),
-
-        penalty: ?SpinPenalty,
+        kernel: SigmaKernel(T, Matrix(T), Tensor(T, 4)),
 
         shift: T,
 
-        gpa: Allocator,
-
         /// Writes the sigma vectors S = (H + P - shift) C of the row vectors C.
         pub fn apply(self: @This(), S: []T, C: []const T) !void {
-            try sigma(S, C, self.space, self.h_ms, self.g_ms, self.penalty, self.gpa);
+            sigma(S, C, self.space, self.kernel);
 
             for (S, C) |*s_i, c_i| s_i.* -= self.shift * c_i;
         }
@@ -280,16 +276,24 @@ pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matr
 
     if (solver.nstate * dav.subspace >= dets.len) return try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, solver.penalty, gpa);
 
-    var op: CiOperator(T) = .{ .space = try DeterminantSpace.init(dets, gpa), .h_ms = h_ms, .g_ms = g_ms, .penalty = solver.penalty, .shift = 0, .gpa = gpa };
-    defer op.space.deinit(gpa);
+    var space = try DeterminantSpace.init(dets, gpa);
+    defer space.deinit(gpa);
+
+    var kernel = try SigmaKernel(T, Matrix(T), Tensor(T, 4)).init(h_ms, g_ms, null, gpa);
+    defer kernel.deinit(gpa);
+
+    var op: CiOperator(T) = .{ .space = space, .kernel = kernel, .shift = 0 };
 
     const work = try gpa.alloc(T, dets.len * @max(solver.nstate, 2));
     defer gpa.free(work);
 
     const diag, const rank = .{ work[0..dets.len], work[dets.len .. 2 * dets.len] };
 
-    try diagonal(T, rank, op.space, h_ms, g_ms, null, gpa);
-    try diagonal(T, diag, op.space, h_ms, g_ms, solver.penalty, gpa);
+    diagonal(T, rank, op.space, op.kernel);
+
+    op.kernel.penalty = solver.penalty;
+
+    diagonal(T, diag, op.space, op.kernel);
 
     op.shift = std.mem.min(T, rank);
 
@@ -300,7 +304,7 @@ pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matr
     defer X.deinit(gpa);
     errdefer E.deinit(gpa);
 
-    op.penalty = null;
+    op.kernel.penalty = null;
 
     if (solver.penalty != null) try op.apply(work, X.data);
 

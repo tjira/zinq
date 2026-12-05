@@ -54,7 +54,15 @@ $$
 P(\mathbf{P}_A)=\left(\frac{1}{2\pi M_A k_{\text{B}}T}\right)^{3/2}\exp\left(-\frac{\mathbf{P}_A^2}{2M_A k_{\text{B}}T}\right)
 $$
 
-where $M_A$ is the atomic mass of nucleus $A$ and $k_{\text{B}}$ is the Boltzmann constant. Each Cartesian momentum component is independently drawn from a univariate normal distribution with zero mean and variance $\sigma_{P,A}^2=M_A k_{\text{B}}T$. Following momentum sampling, the net linear momentum of the center of mass is subtracted to eliminate unphysical overall translational drift through space.
+where $M_A$ is the atomic mass of nucleus $A$ and $k_{\text{B}}$ is the Boltzmann constant. Each Cartesian momentum component is independently drawn from a univariate normal distribution with zero mean and variance $\sigma_{P,A}^2=M_A k_{\text{B}}T$. For model potentials the coordinates are generalized rather than atomic Cartesian ones, so the sampled momenta are used as drawn and every coordinate counts as a kinetic degree of freedom.
+
+For ab initio potentials the center-of-mass momentum and the rigid rotation $M_A\boldsymbol{\omega}\times(\mathbf{R}_A-\mathbf{R}_{\text{CM}})$ with $\boldsymbol{\omega}=\mathbf{I}^{-1}\mathbf{L}$ are then projected out of every trajectory, which removes the unphysical overall drift and tumbling and leaves $N_{\text{dof}}=3N-6$ kinetic degrees of freedom ($3N-5$ for a linear molecule). Both projections are orthogonal in the mass-weighted metric in which the sampled momenta are isotropic, so the remaining internal momenta still follow the Maxwell–Boltzmann distribution and the expected kinetic energy is $\langle E_{\text{kin}}\rangle=N_{\text{dof}}k_{\text{B}}T/2$. To remove the finite-sample deviation of the ensemble from this expectation value, all momenta of all $N_{\text{traj}}$ trajectories are finally multiplied by the single factor
+
+$$
+\lambda=\sqrt{\frac{N_{\text{dof}}k_{\text{B}}T}{2\bar{E}_{\text{kin}}}},\quad\bar{E}_{\text{kin}}=\frac{1}{N_{\text{traj}}}\sum_{k=1}^{N_{\text{traj}}}E_{\text{kin},k}
+$$
+
+which makes the ensemble-averaged kinetic temperature exactly equal to $T$. Since the factor is common to all trajectories, the trajectory-to-trajectory fluctuations of the kinetic energy are kept with their canonical relative width $\sqrt{2/N_{\text{dof}}}$, and only the deviation of the sample mean, which decays as $(N_{\text{traj}}N_{\text{dof}})^{-1/2}$, is removed. A single trajectory is therefore started at exactly the target temperature, while a large ensemble is changed only marginally.
 
 ### 4. Wigner Distribution Sampling
 
@@ -86,7 +94,7 @@ $$
 H_{ia,jb}^{\text{MW}}=\frac{1}{\sqrt{M_a M_b}}\frac{\partial^2 V}{\partial R_{ia}\partial R_{jb}}
 $$
 
-and diagonalized to obtain normal mode frequencies $\omega_k=\sqrt{\lambda_k}$ and the orthonormal transformation matrix $\mathbf{L}$. Non-physical degrees of freedom corresponding to overall translation and rotation are discarded. Normal mode displacements $Q_k$ and momenta $P_k$ are independently sampled from Gaussian distributions with variances $\sigma_{Q,k}^2$ and $\sigma_{P,k}^2$, and transformed to Cartesian coordinates and momenta via
+and diagonalized to obtain normal mode frequencies $\omega_k=\sqrt{\lambda_k}$ and the orthonormal transformation matrix $\mathbf{L}$. Non-physical degrees of freedom corresponding to overall translation and rotation, together with imaginary modes, are discarded as all modes with wavenumbers at or below $1\text{ cm}^{-1}$, the same vibration cutoff as in the thermochemistry. Normal mode displacements $Q_k$ and momenta $P_k$ are independently sampled from Gaussian distributions with variances $\sigma_{Q,k}^2$ and $\sigma_{P,k}^2$, and transformed to Cartesian coordinates and momenta via
 
 $$
 \mathbf{R}=\mathbf{R}_0+\mathbf{M}^{-1/2}\mathbf{L}\mathbf{Q}
@@ -134,7 +142,13 @@ $$
 \lambda=\sqrt{\max\left(0,1+\frac{\Delta t}{\tau}\left(\frac{T_{\text{target}}}{T_{\text{inst}}}-1\right)\right)}
 $$
 
-where $\tau$ is the characteristic coupling relaxation time and $T_{\text{target}}$ is the target bath temperature.
+where $\tau$ is the characteristic coupling relaxation time and $T_{\text{target}}$ is the target bath temperature. Since the kinetic energy scales with $\lambda^2$, one application changes the instantaneous temperature by $\Delta T_{\text{inst}}=\frac{\Delta t}{\tau}(T_{\text{target}}-T_{\text{inst}})$. The thermostat acts in two half steps of $\Delta t/2$ around the velocity Verlet update, so apart from the dynamics in between, one full step multiplies the deviation $T_{\text{target}}-T_{\text{inst}}$ by $(1-\frac{\Delta t}{2\tau})^2\approx1-\frac{\Delta t}{\tau}$, the discretization of the first-order relaxation
+
+$$
+\frac{dT_{\text{inst}}}{dt}=\frac{T_{\text{target}}-T_{\text{inst}}}{\tau}
+$$
+
+so the Berendsen thermostat relaxes the temperature exponentially toward the target with the time constant $\tau$, recovering microcanonical dynamics for $\tau\to\infty$ and approaching isokinetic velocity rescaling, which fixes the kinetic energy at every step, as $\tau$ decreases toward $\Delta t/2$. Because it damps every deviation of the kinetic energy from its target value deterministically, it suppresses the canonical kinetic energy fluctuations $\langle\delta E_{\text{kin}}^2\rangle=N_{\text{dof}}(k_{\text{B}}T_{\text{target}})^2/2$ and does not sample the canonical ensemble. It is suited to equilibration and to holding an average temperature, whereas canonical averages and fluctuation properties require the Langevin thermostat.
 
 The Langevin thermostat incorporates thermal fluctuations and viscous damping by supplementing the physical forces with a friction force proportional to velocity and a stochastic Gaussian random force as
 

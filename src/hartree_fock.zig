@@ -49,6 +49,9 @@ const sygvd = @import("linear_algebra.zig").sygvd;
 const wiberg = @import("population_analysis.zig").wiberg;
 const writeMatrix = @import("read_write.zig").writeMatrix;
 
+/// Number of incremental Fock builds from the density difference after which the Fock matrix is rebuilt to purge accumulated error.
+const FOCK_REBUILD_PERIOD = 20;
+
 /// Parameters governing the self-consistent field (SCF) calculation convergence and method options.
 pub const Options = struct {
     aux_basis: ?[]const u8 = null,
@@ -194,8 +197,6 @@ fn DirectFock(comptime T: type) type {
 
         builds: usize = 0,
 
-        const rebuild_period = 20;
-
         /// Allocates the zeroed contribution, reference density, and density difference matrices for a screening threshold.
         fn init(n: usize, screening: f64, gpa: Allocator) !@This() {
             var fock_G = try Matrix(T).initZero(n, n, gpa);
@@ -216,7 +217,7 @@ fn DirectFock(comptime T: type) type {
 
         /// Adds G[P] to the Fock matrix by contracting only P - P_prev, restarting from zero every few builds to bound the round-off.
         fn addTo(self: *@This(), F: *Matrix(T), P: Matrix(T), sys: anytype, exch_factor: T, generalized: bool, nthreads: usize) void {
-            if (self.builds % rebuild_period == 0) {
+            if (self.builds % FOCK_REBUILD_PERIOD == 0) {
                 @memset(self.fock_G.data, 0);
                 @memset(self.P_prev.data, 0);
             }

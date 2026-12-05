@@ -1,5 +1,8 @@
 //! Rigid-body properties of atomic point masses: total mass, center of mass, inertia tensor, and angular momentum.
 
+/// Principal moment, relative to the largest, below which an axis carries no rotation, so I_min < INERTIA_RTOL I_max is linear.
+pub const INERTIA_RTOL = 1e-4;
+
 /// Returns the total mass of point masses whose mass of atom k is stored at m[k * stride].
 pub fn totalMass(comptime T: type, m: []const T, natom: usize, stride: usize) T {
     var total: T = 0;
@@ -63,4 +66,18 @@ pub fn angularMomentum(comptime T: type, r: []const T, p: []const T, c: [3]T) [3
     }
 
     return L;
+}
+
+/// Returns true if principal axis k has a moment above INERTIA_RTOL times the largest, the test shared by all rigid-body projections.
+pub fn isRotationalAxis(comptime T: type, moments: [3]T, k: usize) bool {
+    return moments[k] > INERTIA_RTOL * @max(moments[0], @max(moments[1], moments[2]));
+}
+
+/// Returns the number of rotational degrees of freedom, 3 for a nonlinear molecule, 2 for a linear one, and 0 for an atom.
+pub fn rotationalAxes(comptime T: type, moments: [3]T) usize {
+    var count: usize = 0;
+
+    for (0..3) |k| count += @intFromBool(isRotationalAxis(T, moments, k));
+
+    return count;
 }

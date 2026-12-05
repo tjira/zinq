@@ -7,10 +7,10 @@ const libxc = @import("cimport.zig").libxc;
 const primType = @import("value.zig").primType;
 
 /// Number of grid points passed to libxc per batch.
-const xc_chunk = 512;
+const XC_CHUNK = 512;
 
 /// Length of the scratch slice required by evaluateXCFunctional for one batch of energies and potentials.
-pub const xc_scratch_len = 10 * xc_chunk;
+pub const XC_SCRATCH_LEN = 10 * XC_CHUNK;
 
 /// Holds input variables (density, gradient, kinetic energy density) for exchange-correlation evaluation.
 pub fn XCInput(comptime T: type) type {
@@ -59,9 +59,9 @@ pub fn evaluateXCFunctional(comptime T: type, out: XCOutput(T), func: libxc.xc_f
 
     const ns: usize, const nsig: usize, const rung = .{ if (polarized) 2 else 1, if (polarized) 3 else 1, Rung.of(func) };
 
-    std.debug.assert(scratch.len >= xc_scratch_len);
+    std.debug.assert(scratch.len >= XC_SCRATCH_LEN);
 
-    const CHUNK = xc_chunk;
+    const CHUNK = XC_CHUNK;
 
     const e_buf, const r_buf, const s_buf = .{ scratch[0..CHUNK], scratch[CHUNK .. 3 * CHUNK], scratch[3 * CHUNK .. 6 * CHUNK] };
 

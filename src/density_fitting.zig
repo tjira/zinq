@@ -20,6 +20,10 @@ const assembleMatrixFunction = @import("linear_algebra.zig").assembleMatrixFunct
 const syevd = @import("linear_algebra.zig").syevd;
 const truncatedInvSqrt = @import("linear_algebra.zig").truncatedInvSqrt;
 
+/// Relative and absolute cutoffs below which eigenvalues of the Coulomb metric are discarded as linearly dependent.
+const METRIC_RTOL = 1e-10;
+const METRIC_ATOL = 1e-14;
+
 /// Configuration flags selecting memory allocation for density fitting workspace buffers.
 pub const RiFlags = struct {
     exchange: bool = false,
@@ -562,5 +566,5 @@ fn metricCutoff(comptime T: type, W: Vector(T)) T {
 
     for (W.data) |w| w_max = @max(w_max, w);
 
-    return @max(1e-14, 1e-10 * w_max);
+    return @max(METRIC_ATOL, METRIC_RTOL * w_max);
 }

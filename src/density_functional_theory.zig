@@ -16,9 +16,10 @@ const XCInput = @import("xc_functional.zig").XCInput;
 const XCOutput = @import("xc_functional.zig").XCOutput;
 
 const evaluateXCFunctional = @import("xc_functional.zig").evaluateXCFunctional;
-const xc_scratch_len = @import("xc_functional.zig").xc_scratch_len;
 const dotSlice = @import("linear_algebra.zig").dotSlice;
 const gemm = @import("linear_algebra.zig").gemm;
+
+const XC_SCRATCH_LEN = @import("xc_functional.zig").XC_SCRATCH_LEN;
 
 /// Constructs a struct representing the DFT exchange-correlation potential, its integration grid, and cached basis values.
 pub fn DftPotential(comptime T: type) type {
@@ -359,7 +360,7 @@ fn GridFields(comptime T: type) type {
 
             const rho, const exc, const vrho = .{ try zeros(alloc, ng * ns), try zeros(alloc, ng), try zeros(alloc, ng * ns) };
 
-            var self: @This() = .{ .rho = rho, .exc = exc, .vrho = vrho, .scratch = try alloc.alloc(T, xc_scratch_len) };
+            var self: @This() = .{ .rho = rho, .exc = exc, .vrho = vrho, .scratch = try alloc.alloc(T, XC_SCRATCH_LEN) };
 
             if (gga) {
                 self.grad = try zeros(alloc, 3 * ng * ns);

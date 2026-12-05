@@ -445,8 +445,8 @@ pub fn Wavefunction(comptime T: type) type {
             return value;
         }
 
-        /// Sets the wavefunction to a Gaussian wavepacket with specified phase.
-        pub fn setGaussian(self: *@This(), ic: InitialConditions, grid: Grid(T)) void {
+        /// Sets the wavefunction to a normalized Gaussian wavepacket, failing if its sampled grid norm is zero or not finite.
+        pub fn setGaussian(self: *@This(), ic: InitialConditions, grid: Grid(T)) !void {
             self.W.fill(Complex(T).init(0, 0));
 
             for (0..grid.nrow()) |i| {
@@ -467,6 +467,14 @@ pub fn Wavefunction(comptime T: type) type {
                 }
 
                 self.W.ptr(ic.state, i).* = val;
+            }
+
+            const nrm = self.norm(grid);
+
+            if (!std.math.isFinite(nrm) or !(nrm > 0)) {
+                std.log.err("INITIAL WAVEPACKET WITH GRID NORM '{e}' CANNOT BE NORMALIZED", .{nrm});
+
+                return error.InvalidInput;
             }
 
             self.normalize(grid);

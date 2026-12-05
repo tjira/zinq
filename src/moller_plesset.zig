@@ -18,6 +18,7 @@ const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(GradientOptions);
 const ScalarDual = @import("dual.zig").ScalarDual;
+const SigmaKernel = @import("slater_condon.zig").SigmaKernel;
 const Value = @import("value.zig").Value;
 const Vector = @import("tensor.zig").Vector;
 
@@ -33,9 +34,14 @@ const isDual = @import("value.zig").isDual;
 const isDualMatrix = @import("value.zig").isDualMatrix;
 const isDualTensor = @import("value.zig").isDualTensor;
 const occupiedCount = @import("hartree_fock.zig").occupiedCount;
+const primType = @import("value.zig").primType;
 const printf = @import("read_write.zig").printf;
 const sigma = @import("slater_condon.zig").sigma;
+const sigmaElement = @import("slater_condon.zig").sigmaElement;
 const transformInts = @import("integral_transform.zig").transformInts;
+
+/// Smallest admissible |E_0^(0) - E_i^(0)| (Eh) below which the perturbation series divides by a vanishing zeroth-order energy gap.
+const DENOMINATOR_TOL = 1e-8;
 
 /// Parameters governing the Møller-Plesset perturbation theory calculation and its derivatives.
 pub const Options = struct {
@@ -110,6 +116,8 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     const analytic_grad = if (opt.gradient) |g| g == .analytic else false;
 
+    if (opt.order == 2) try checkPairDenominators(T, hfres.e_mo, occupiedCount(opt.hartree_fock.generalized, hfres.ints.sys.nel), gpa);
+
     if (opt.aux_basis) |aux| {
         var ref_fit = try buildFittingIntegrals(T, &hfres.ints, aux, opt.hartree_fock.aux_basis, analytic_grad, opt.nthreads, gpa);
 
@@ -165,7 +173,7 @@ pub fn calculateCanonicalMp2Energy(comptime T: type, g: anytype, C: anytype, e: 
 }
 
 /// Computes Møller-Plesset correlation energy corrections up to the requested perturbation order.
-pub fn calculateCorrelationEnergies(comptime T: type, ord: usize, ints: anytype, mo: anytype, gpa: Allocator) !if (isDualTensor(@TypeOf(ints[1]))) []ScalarDual(T) else []T {
+pub fn calculateCorrelationEnergies(comptime T: type, io: ?std.Io, ord: usize, ints: anytype, mo: anytype, gpa: Allocator) !CorrectionSlice(T, @TypeOf(ints[1])) {
     const H, const g = ints;
 
     const C, const e, const nocc, const gen = mo;
@@ -199,7 +207,7 @@ pub fn calculateCorrelationEnergies(comptime T: type, ord: usize, ints: anytype,
         g_ms.deinit(gpa);
     }
 
-    return try calculateRsptEnergies(T, OutType, ord, .{ nel, nsp, gen }, .{ h_ms, g_ms }, e, gpa);
+    return try calculateRsptEnergies(T, OutType, io, ord, .{ nel, nsp, gen }, .{ h_ms, g_ms }, e, gpa);
 }
 
 /// Evaluates the second-order Møller-Plesset correlation energy using resolution-of-the-identity density fitting.
@@ -233,6 +241,69 @@ pub fn calculateRiMp2Energy(comptime T: type, B_ao: anytype, C: anytype, e: anyt
     return e_corr.val;
 }
 
+/// Returns the slice type of the MP energy corrections, dual if the two-electron tensor G carries nuclear derivatives.
+fn CorrectionSlice(comptime T: type, comptime G: type) type {
+    return if (isDualTensor(G)) []ScalarDual(T) else []T;
+}
+
+/// Fails if an MP2 denominator e_i + e_j - e_a - e_b vanishes, the smallest being 2 (e_LUMO - e_HOMO) under aufbau occupation.
+fn checkPairDenominators(comptime T: type, e: Vector(T), nocc: usize, gpa: Allocator) !void {
+    if (nocc == 0 or nocc == e.length()) return;
+
+    const e_homo, const e_lumo = .{ std.mem.max(T, e.data[0..nocc]), std.mem.min(T, e.data[nocc..]) };
+
+    const gap = if (e_homo < e_lumo) 2 * (e_lumo - e_homo) else try closestPairSums(T, e, nocc, gpa);
+
+    if (!(gap > DENOMINATOR_TOL)) {
+        std.log.err("MP2 ENERGY DENOMINATOR '{e}' EH VANISHES AND THE REFERENCE REQUIRES DEGENERATE PERTURBATION THEORY", .{gap});
+
+        return error.InvalidInput;
+    }
+}
+
+/// Returns min |(e_i + e_j) - (e_a + e_b)| over occupied pairs i <= j and virtual pairs a <= b by sorting and merging both sum lists.
+fn closestPairSums(comptime T: type, e: Vector(T), nocc: usize, gpa: Allocator) !T {
+    const nvir = e.length() - nocc;
+
+    const nocc_pair, const nvir_pair = .{ nocc * (nocc + 1) / 2, nvir * (nvir + 1) / 2 };
+
+    const sums = try gpa.alloc(T, nocc_pair + nvir_pair);
+    defer gpa.free(sums);
+
+    const occ, const vir = .{ sums[0..nocc_pair], sums[nocc_pair..] };
+
+    fillPairSums(T, occ, e.data[0..nocc]);
+    fillPairSums(T, vir, e.data[nocc..]);
+
+    std.mem.sort(T, occ, {}, std.sort.asc(T));
+    std.mem.sort(T, vir, {}, std.sort.asc(T));
+
+    var i: usize, var j: usize, var gap = .{ 0, 0, std.math.inf(T) };
+
+    while (i < occ.len and j < vir.len) {
+        gap = @min(gap, @abs(occ[i] - vir[j]));
+
+        if (occ[i] < vir[j]) i += 1 else j += 1;
+    }
+
+    return gap;
+}
+
+/// Fails if a zeroth-order energy gap E_0^(0) - E_i^(0) of the RSPT determinant space vanishes, which would divide the amplitudes by zero.
+fn checkRsptDenominators(comptime T: type, E0: []const Value(T)) !void {
+    for (E0[1..], 1..) |E0_i, i| {
+        const gap = @abs(primal(T, E0[0].sub(E0_i).val));
+
+        if (!(gap > DENOMINATOR_TOL)) {
+            const fmt = "RSPT ENERGY DENOMINATOR '{e}' EH OF DETERMINANT '{d}' VANISHES AND REQUIRES DEGENERATE PERTURBATION THEORY";
+
+            std.log.err(fmt, .{ gap, i });
+
+            return error.InvalidInput;
+        }
+    }
+}
+
 /// Evaluates unperturbed zeroth-order energies of Slater determinants under the unperturbed Fock Hamiltonian.
 fn calculateZerothOrderEnergies(comptime OutType: type, E0: []Value(OutType), dets: []const []const usize, e_ms: anytype) void {
     for (0..dets.len) |i| {
@@ -252,11 +323,11 @@ fn addMpCorrections(comptime T: type, io: std.Io, opt: Options, hfres: HartreeFo
 
     const nocc = occupiedCount(generalized, hfres.ints.sys.nel);
 
-    const mo_ctx, const H = .{ .{ hfres.C_mo, hfres.e_mo, nocc, generalized }, hfres.ints.H.? };
+    const mo_ctx, const H, const out: ?std.Io = .{ .{ hfres.C_mo, hfres.e_mo, nocc, generalized }, hfres.ints.H.?, if (log) io else null };
 
     const energies = if (hfres.ints.B) |B| blk: {
-        break :blk try calculateCorrelationEnergies(T, opt.order, .{ H, B }, mo_ctx, gpa);
-    } else try calculateCorrelationEnergies(T, opt.order, .{ H, hfres.ints.g.? }, mo_ctx, gpa);
+        break :blk try calculateCorrelationEnergies(T, out, opt.order, .{ H, B }, mo_ctx, gpa);
+    } else try calculateCorrelationEnergies(T, out, opt.order, .{ H, hfres.ints.g.? }, mo_ctx, gpa);
 
     defer gpa.free(energies);
 
@@ -301,7 +372,7 @@ fn pairEnergy(comptime OutType: type, block: anytype, e: anytype, i: usize, j: u
 }
 
 /// Solves higher-order Rayleigh-Schrödinger perturbation theory in the excitations up to 2 floor(order / 2) that the energy requires.
-fn calculateRsptEnergies(comptime T: type, comptime Out: type, order: usize, occ: anytype, ints: anytype, e: anytype, gpa: Allocator) ![]Out {
+fn calculateRsptEnergies(comptime T: type, comptime Out: type, io: ?std.Io, order: usize, occ: anytype, ints: anytype, e: anytype, gpa: Allocator) ![]Out {
     const nel, const nsp, const gen = occ;
 
     var excitations = try gpa.alloc(u32, @min(2 * (order / 2), @min(nel, nsp - nel)));
@@ -339,11 +410,16 @@ fn calculateRsptEnergies(comptime T: type, comptime Out: type, order: usize, occ
 
     calculateZerothOrderEnergies(Out, E0, dets.items, e_ms);
 
-    return try solveRayleighSchrodinger(Out, space, ints, E0, order, gpa);
+    try checkRsptDenominators(Out, E0);
+
+    var kernel = try SigmaKernel(Out, @TypeOf(ints[0]), @TypeOf(ints[1])).init(ints[0], ints[1], null, gpa);
+    defer kernel.deinit(gpa);
+
+    return try solveRayleighSchrodinger(Out, io, space, kernel, E0, order, gpa);
 }
 
-/// Solves the Rayleigh-Schrödinger recursion with one direct sigma build H c^(m-1) per order, giving E^(m) = (H c^(m-1))_0 for m > 1.
-fn solveRayleighSchrodinger(comptime Out: type, space: DeterminantSpace, ints: anytype, E0: []const Value(Out), order: usize, gpa: Allocator) ![]Out {
+/// Solves the Rayleigh-Schrödinger recursion E^(m) = (H c^(m-1))_0 - E_0^(0) c_0^(m-1), building only the reference row at the last order.
+fn solveRayleighSchrodinger(comptime Out: type, io: ?std.Io, space: DeterminantSpace, kernel: anytype, E0: []const Value(Out), order: usize, gpa: Allocator) ![]Out {
     const ndet = E0.len;
 
     var c_dets = try gpa.alloc(Out, (order + 2) * ndet);
@@ -358,14 +434,20 @@ fn solveRayleighSchrodinger(comptime Out: type, space: DeterminantSpace, ints: a
 
     E[0], c_dets[0] = .{ E0[0], Value(Out).fromFloat(1).val };
 
+    if (io) |out| try printf(out, "\nRSPT ORDER {s:20} {s:9}\n", .{ "CORRECTION (Eh)", "TIME" });
+
     for (1..order + 1) |m| {
-        try sigma(s, c_dets[(m - 1) * ndet ..][0..ndet], space, ints[0], ints[1], null, gpa);
+        const c_prev, const timer = .{ c_dets[(m - 1) * ndet ..][0..ndet], if (io) |out| std.Io.Timestamp.now(out, .real) else null };
 
-        E[m] = Value(Out).init(s[0]).sub(E0[0].mul(Value(Out).init(c_dets[(m - 1) * ndet])));
+        if (m < order) sigma(s, c_prev, space, kernel);
 
-        if (m == order) break;
+        const s_0 = if (m < order) Value(Out).init(s[0]) else sigmaElement(Out, c_prev, space, kernel, 0);
 
-        updateAmplitudes(Out, m, s, E0, E, c_dets);
+        E[m] = s_0.sub(E0[0].mul(Value(Out).init(c_prev[0])));
+
+        if (io) |out| try printf(out, "{d:10} {d:20.14} {f}\n", .{ m, primal(Out, E[m].val), timer.?.untilNow(out, .real) });
+
+        if (m < order) updateAmplitudes(Out, m, s, E0, E, c_dets);
     }
 
     const energies = try gpa.alloc(Out, order + 1);
@@ -376,6 +458,20 @@ fn solveRayleighSchrodinger(comptime Out: type, space: DeterminantSpace, ints: a
     }
 
     return energies;
+}
+
+/// Writes the sums e_p + e_q of all orbital pairs p <= q, the occupied or virtual halves of the MP2 energy denominators.
+fn fillPairSums(comptime T: type, sums: []T, e: []const T) void {
+    var k: usize = 0;
+
+    for (0..e.len) |p| for (p..e.len) |q| {
+        sums[k], k = .{ e[p] + e[q], k + 1 };
+    };
+}
+
+/// Returns the primal value of x, dropping the nuclear derivative if x is a dual number.
+fn primal(comptime T: type, x: T) primType(T) {
+    return if (comptime isDual(T)) x.val else x;
 }
 
 /// Evaluates m-th order amplitudes c_i^(m) = ((H c^(m-1))_i - E_i^(0) c_i^(m-1) - sum_j E^(j) c_i^(m-j)) / (E_0^(0) - E_i^(0)).
@@ -419,7 +515,7 @@ fn calculateMpGradient(comptime T: type, grads: []Matrix(T), order: usize, hfres
 
 /// Writes the nuclear derivative of every MP correction from order 2 up to order into the gradient matrices at coordinate coord.
 fn storeCorrelationDerivatives(comptime T: type, grads: []Matrix(T), coord: usize, order: usize, ints: anytype, mo: anytype, gpa: Allocator) !void {
-    const corr = try calculateCorrelationEnergies(T, order, ints, mo, gpa);
+    const corr = try calculateCorrelationEnergies(T, null, order, ints, mo, gpa);
     defer gpa.free(corr);
 
     for (2..order + 1) |k| grads[k].ptr(coord / 3, coord % 3).* = corr[k].der;

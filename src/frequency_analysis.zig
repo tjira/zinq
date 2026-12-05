@@ -12,7 +12,9 @@ const centerOfMass = @import("rigid_body.zig").centerOfMass;
 const gemm = @import("linear_algebra.zig").gemm;
 const getMass = @import("constants.zig").getMass;
 const inertiaTensor = @import("rigid_body.zig").inertiaTensor;
+const isRotationalAxis = @import("rigid_body.zig").isRotationalAxis;
 const printf = @import("read_write.zig").printf;
+const rotationalAxes = @import("rigid_body.zig").rotationalAxes;
 const syevd = @import("linear_algebra.zig").syevd;
 const totalMass = @import("rigid_body.zig").totalMass;
 
@@ -26,6 +28,15 @@ const CAL2J = @import("constants.zig").CAL2J;
 const AU2CM = @import("constants.zig").AU2CM;
 const AU2K = @import("constants.zig").AU2K;
 const CM2AU = @import("constants.zig").CM2AU;
+
+/// Smallest harmonic wavenumber (cm^-1) counted as a vibration, separating the projected rigid-body modes from real vibrations.
+pub const VIBRATION_MIN_CM = 1.0;
+
+/// Largest reduced vibrational energy hbar omega / kT for which a mode is thermally populated, beyond which exp(-x) underflows.
+const BOLTZMANN_EXPONENT_MAX = 100.0;
+
+/// Norm below which a Gram-Schmidt orthogonalized rigid-body column is linearly dependent on the previous ones.
+const COLUMN_NORM_MIN = 1e-6;
 
 /// Options for thermochemical analysis specifying the thermodynamic temperature and pressure.
 pub const Options = struct {
@@ -93,6 +104,35 @@ fn MassInertia(comptime T: type) type {
     };
 }
 
+/// Principal moments of inertia in ascending order and the principal axes as the columns of a row-major 3x3 matrix.
+fn PrincipalAxes(comptime T: type) type {
+    return struct {
+        moments: [3]T,
+
+        axes: [9]T,
+
+        /// Diagonalizes the inertia tensor about the center of mass.
+        fn init(inertia: [9]T) !@This() {
+            var self: @This() = undefined;
+
+            var I_copy = inertia;
+
+            var moments, var axes = .{ Vector(T).fromSlice(&self.moments), Matrix(T).fromSlice(3, 3, &self.axes) };
+
+            try syevd(T, &moments, &axes, Matrix(T).fromSlice(3, 3, &I_copy));
+
+            return self;
+        }
+
+        /// Returns the velocity e_k x r of the point r under a unit angular velocity about principal axis k.
+        fn rotation(self: @This(), k: usize, r: [3]T) [3]T {
+            const e = [3]T{ self.axes[k], self.axes[3 + k], self.axes[6 + k] };
+
+            return .{ e[1] * r[2] - e[2] * r[1], e[2] * r[0] - e[0] * r[2], e[0] * r[1] - e[1] * r[0] };
+        }
+    };
+}
+
 /// Calculates mass-weighted harmonic vibrational frequencies and projects out translations and rotations.
 pub fn calculateHarmonicFrequencies(comptime T: type, hessian: Matrix(T), sys: MolecularSystem(T), gpa: Allocator) !Vector(T) {
     var nm = try calculateNormalModes(T, hessian, sys, gpa);
@@ -120,24 +160,21 @@ pub fn calculateNormalModes(comptime T: type, hessian: Matrix(T), sys: Molecular
     var U_tr = try Matrix(T).initZero(n, 6, gpa);
     defer U_tr.deinit(gpa);
 
+    const pa = try PrincipalAxes(T).init(mi.inertia);
+
     var num_tr: usize = 0;
 
-    for (0..6) |k| {
+    for (0..6) |k| if (k < 3 or isRotationalAxis(T, pa.moments, k - 3)) {
         for (0..sys.atoms.len) |a| {
             const r, const sqm = .{ mi.relative(sys, a), @sqrt(mi.masses[a]) };
 
-            const dir: [3]T = switch (k) {
-                0, 1, 2 => .{ if (k == 0) 1 else 0, if (k == 1) 1 else 0, if (k == 2) 1 else 0 },
-                3 => .{ 0, -r[2], r[1] },
-                4 => .{ r[2], 0, -r[0] },
-                else => .{ -r[1], r[0], 0 },
-            };
+            const dir: [3]T = if (k < 3) .{ if (k == 0) 1 else 0, if (k == 1) 1 else 0, if (k == 2) 1 else 0 } else pa.rotation(k - 3, r);
 
             for (0..3) |c| U_tr.ptr(3 * a + c, num_tr).* = sqm * dir[c];
         }
 
         if (orthonormalizeColumn(T, &U_tr, num_tr)) num_tr += 1;
-    }
+    };
 
     var P_mat = try Matrix(T).init(n, n, gpa);
     defer P_mat.deinit(gpa);
@@ -190,10 +227,10 @@ pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSy
     const I1 = inertia_ev[1] * conv_I;
     const I2 = inertia_ev[2] * conv_I;
 
-    var E_rot: T, var S_rota_over_kB: T, const sigma_rot: T = .{ 0, 0, @floatFromInt(@max(1, opt.symmetry_number)) };
+    var E_rot: T, var S_rota_over_kB: T, const sigma_rot: T = .{ 0, 0, @floatFromInt(opt.symmetry_number) };
 
     if (sys.atoms.len > 1) {
-        const is_linear = inertia_ev[0] < 1e-4 * inertia_ev[2] or inertia_ev[0] < 1e-6;
+        const is_linear = rotationalAxes(T, inertia_ev) < 3;
 
         if (is_linear) {
             E_rot, const I_lin = .{ temp / AU2K, (I1 + I2) / 2 };
@@ -219,16 +256,14 @@ pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSy
     const S_tran_over_kB = @log(std.math.pow(T, lambda_term, 1.5) * (kB * temp / pres)) + 2.5;
 
     for (0..freqs.length()) |i| {
-        const wn = AU2CM * freqs.at(i);
-
-        if (wn > 1) {
-            const eps = wn * CM2AU;
+        if (isVibration(T, freqs.at(i))) {
+            const eps = AU2CM * freqs.at(i) * CM2AU;
 
             E_zpve += 0.5 * eps;
 
             const x = (eps * AU2K) / temp;
 
-            if (x < 100) {
+            if (x < BOLTZMANN_EXPONENT_MAX) {
                 E_vib += eps / (@exp(x) - 1);
 
                 S_vibr_over_kB += x / (@exp(x) - 1) - @log(1 - @exp(-x));
@@ -260,6 +295,11 @@ pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSy
     };
 }
 
+/// Returns true if a mass-weighted harmonic frequency in sqrt(Eh/(amu a0^2)) is a real vibration above VIBRATION_MIN_CM.
+pub fn isVibration(comptime T: type, freq: T) bool {
+    return AU2CM * freq > VIBRATION_MIN_CM;
+}
+
 /// Formats and prints harmonic frequencies in wavenumbers (cm^-1) to the output stream.
 pub fn printHarmonicFrequencies(comptime T: type, io: std.Io, freqs: Vector(T), method_str: []const u8) !void {
     try printf(io, "\n{s} HARMONIC VIBRATIONAL FREQUENCIES (cm^-1)\n", .{method_str});
@@ -277,7 +317,7 @@ pub fn printThermochemistry(comptime T: type, io: std.Io, opt: Options, th: Ther
 
     try printf(io, fmt, .{ opt.temperature, opt.pressure / 1000, th.M_mass });
 
-    try printf(io, "N_SYMM: {d:20}\n", .{@max(1, opt.symmetry_number)});
+    try printf(io, "N_SYMM: {d:20}\n", .{opt.symmetry_number});
 
     try printf(io, "\n{s} THERMAL CORRECTIONS\n", .{method_str});
 
@@ -320,7 +360,7 @@ fn orthonormalizeColumn(comptime T: type, U: *Matrix(T), k: usize) bool {
 
     norm = @sqrt(norm);
 
-    for (0..U.nrow()) |r| U.ptr(r, k).* = if (norm > 1e-6) U.at(r, k) / norm else 0;
+    for (0..U.nrow()) |r| U.ptr(r, k).* = if (norm > COLUMN_NORM_MIN) U.at(r, k) / norm else 0;
 
-    return norm > 1e-6;
+    return norm > COLUMN_NORM_MIN;
 }

@@ -11,6 +11,9 @@ const spinSquaredFromDensity = @import("spin_analysis.zig").spinSquaredFromDensi
 const mo2msCoef = @import("integral_transform.zig").mo2msCoef;
 const printf = @import("read_write.zig").printf;
 
+/// Smallest weight |C|^2 of a determinant printed among the leading contributions of a CI state.
+const LEADING_WEIGHT_MIN = 0.01;
+
 /// Options configuring leading determinant printing and active space partitioning.
 pub const PrintOptions = struct {
     nstates: usize,
@@ -374,8 +377,6 @@ pub fn generateDets(nel: usize, nsp: usize, excitations: []const u32, gpa: Alloc
 pub fn printDeterminants(comptime T: type, io: std.Io, C_ci: Matrix(T), C_mo: Matrix(T), S_ao: Matrix(T), dets: []const []const usize, opt: PrintOptions, gpa: Allocator) !void {
     const nstates, const ncore, const norbs, const gen = .{ opt.nstates, opt.ncore, opt.norbs, opt.gen };
 
-    const threshold: f64 = 0.01;
-
     const nsp = if (gen) C_mo.shape[0] else 2 * C_mo.shape[0];
 
     var C_ms = if (gen) C_mo else try Matrix(T).initZero(nsp, nsp, gpa);
@@ -403,7 +404,7 @@ pub fn printDeterminants(comptime T: type, io: std.Io, C_ci: Matrix(T), C_mo: Ma
                 max_w, max_c, max_i = .{ weight, c_val, d };
             }
 
-            if (weight >= threshold) {
+            if (weight >= LEADING_WEIGHT_MIN) {
                 try list.append(gpa, .{ .d_idx = d, .coeff = c_val, .weight = weight });
             }
         }
@@ -421,11 +422,11 @@ pub fn printDeterminants(comptime T: type, io: std.Io, C_ci: Matrix(T), C_mo: Ma
         const occ_width = @max(10, norbs + 2);
 
         if (nstates == 1) {
-            try printf(io, "\nLEADING DETERMINANT CONTRIBUTIONS (|C|^2 >= 0.0100)\n", .{});
+            try printf(io, "\nLEADING DETERMINANT CONTRIBUTIONS (|C|^2 >= {d:.4})\n", .{LEADING_WEIGHT_MIN});
         }
 
         if (nstates > 1) {
-            try printf(io, "\nSTATE {d:2} LEADING DETERMINANT CONTRIBUTIONS (|C|^2 >= 0.0100)\n", .{s});
+            try printf(io, "\nSTATE {d:2} LEADING DETERMINANT CONTRIBUTIONS (|C|^2 >= {d:.4})\n", .{ s, LEADING_WEIGHT_MIN });
         }
 
         const hdr_fmt = "{[0]s:6} {[1]s:[2]} {[3]s:14} {[4]s:14} {[5]s:8}\n";

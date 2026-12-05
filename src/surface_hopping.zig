@@ -15,6 +15,21 @@ const CouplingOptions = @import("electronic_propagation.zig").CouplingOptions;
 
 const seededPrng = @import("random.zig").seededPrng;
 
+/// Kinetic energy (Eh) below which Granucci-Persico damping is skipped, its decoherence time growing without bound as E_kin -> 0.
+const DECOHERENCE_EKIN_MIN = 1e-4;
+
+/// Active state population below which hopping probabilities, divided by it, are not evaluated.
+const POPULATION_MIN = 1e-14;
+
+/// Energy gap (Eh) below which two states are degenerate and their decoherence time is not defined.
+const ENERGY_GAP_MIN = 1e-14;
+
+/// Smallest rate of change of the gap or its derivative for which a Landau-Zener crossing is resolved.
+const LZ_RATE_MIN = 1e-14;
+
+/// Smallest kinetic energy or directional mass-weighted norm for which the momentum can be rescaled.
+const RESCALING_MIN = 1e-14;
+
 /// Options for selecting Fewest Switches Tully hopping or Landau-Zener hopping models.
 pub const Options = union(enum) {
     fewest_switches: FewestSwitchesOptions,
@@ -289,7 +304,7 @@ fn FewestSwitches(comptime T: type) type {
             for (0..ensemble.s.length()) |traj| {
                 const ekin = ensemble.kineticEnergy(traj);
 
-                if (ekin <= 1e-4) continue;
+                if (ekin <= DECOHERENCE_EKIN_MIN) continue;
 
                 const c_row, const h_row = .{ self.prop.coefics.rowSlice(traj), self.prop.ham.rowSlice(traj) };
 
@@ -310,7 +325,7 @@ fn FewestSwitches(comptime T: type) type {
 
                 const rho_cc = coef_c.squaredMagnitude();
 
-                if (rho_cc < 1e-14) continue;
+                if (rho_cc < POPULATION_MIN) continue;
 
                 for (0..probs.ncol()) |j| {
                     if (c == j) continue;
@@ -333,7 +348,7 @@ fn FewestSwitches(comptime T: type) type {
 
                 const rho_cc = coef_c.squaredMagnitude();
 
-                if (rho_cc < 1e-14) continue;
+                if (rho_cc < POPULATION_MIN) continue;
 
                 for (0..probs.ncol()) |j| {
                     if (c == j) continue;
@@ -414,7 +429,7 @@ fn LandauZener(comptime T: type) type {
                     if (dz1 < 0 and dz2 >= 0) {
                         const d2z = (dz2 - dz1) / dt;
 
-                        if (d2z > 1e-14) {
+                        if (d2z > LZ_RATE_MIN) {
                             const b = (z2 - z0) / (2 * dt);
 
                             var z_min = z1 - (b * b) / (2 * d2z);
@@ -474,7 +489,7 @@ fn LandauZener(comptime T: type) type {
                     if ((gap_old > 0 and gap_new <= 0) or (gap_old < 0 and gap_new >= 0)) {
                         const d_gap = @abs(gap_new - gap_old) / dt;
 
-                        if (d_gap > 1e-14) {
+                        if (d_gap > LZ_RATE_MIN) {
                             const v_cj = @abs(self.history[2].at(i, c * probs.ncol() + j));
 
                             probs.ptr(i, j).* = 1 - std.math.exp(-2 * std.math.pi * v_cj * v_cj / d_gap);
@@ -503,18 +518,18 @@ fn computeDecoherenceTime(comptime T: type, delta_e: T, ekin: T, alpha: T) T {
 
 /// Damps inactive amplitudes by exp(-dt/2tau_j) and rescales the active one so that the total electronic population is exactly one.
 fn dampStateAmplitudes(comptime T: type, coefs: []Complex(T), ham: []const T, c: usize, ekin: T, alpha: T, dt: T) void {
-    if (ekin <= 1e-4) return;
+    if (ekin <= DECOHERENCE_EKIN_MIN) return;
 
     const rho_cc = coefs[c].squaredMagnitude();
 
-    if (rho_cc < 1e-14) return;
+    if (rho_cc < POPULATION_MIN) return;
 
     var rho_inactive: T = 0;
 
     for (0..coefs.len) |j| if (j != c) {
         const delta_e = @abs(ham[j] - ham[c]);
 
-        if (delta_e >= 1e-14) {
+        if (delta_e >= ENERGY_GAP_MIN) {
             const d = std.math.exp(-0.5 * dt / computeDecoherenceTime(T, delta_e, ekin, alpha));
 
             coefs[j].re *= d;
@@ -543,7 +558,7 @@ fn rescaleMomentum(comptime T: type, ensemble: *Ensemble(T), traj: usize, c: usi
         b += (ensemble.p.at(traj, j) / m_j) * d_j;
     }
 
-    if (a < 1e-14) {
+    if (a < RESCALING_MIN) {
         return rescaleMomentumIsotropic(T, ensemble, traj, dE);
     }
 
@@ -585,13 +600,13 @@ fn rescaleMomentumDirectional(comptime T: type, ensemble: *Ensemble(T), traj: us
 fn rescaleMomentumIsotropic(comptime T: type, ensemble: *Ensemble(T), i: usize, dE: T) bool {
     const ekin_old = ensemble.kineticEnergy(i);
 
-    if (std.math.isNan(ekin_old) or ekin_old < 1e-14 or std.math.isNan(dE)) {
+    if (std.math.isNan(ekin_old) or ekin_old < RESCALING_MIN or std.math.isNan(dE)) {
         return false;
     }
 
     const ekin_new = ekin_old - dE;
 
-    if (std.math.isNan(ekin_new) or ekin_new < 1e-14) {
+    if (std.math.isNan(ekin_new) or ekin_new < RESCALING_MIN) {
         return false;
     }
 

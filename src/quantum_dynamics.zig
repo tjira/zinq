@@ -742,7 +742,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
 
     if (ctx.log) try printHeader(io, ctx.eigs, ndim, nstate, neig);
 
-    ctx.sim.wfn.setGaussian(opt.initial_conditions, ctx.sim.wfn_kpgrids);
+    try ctx.sim.wfn.setGaussian(opt.initial_conditions, ctx.sim.wfn_kpgrids);
 
     ctx.sim.pop_apabs.zero();
 

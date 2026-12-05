@@ -13,11 +13,15 @@ const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Vector = @import("tensor.zig").Vector;
 
 const calculateNormalModes = @import("frequency_analysis.zig").calculateNormalModes;
+const isVibration = @import("frequency_analysis.zig").isVibration;
 const seededPrng = @import("random.zig").seededPrng;
 const stripSecondaryOptions = @import("electronic_structure.zig").stripSecondaryOptions;
 
 const AMU2AU = @import("constants.zig").AMU2AU;
 const AU2K = @import("constants.zig").AU2K;
+
+/// Temperature (K) at or below which Wigner sampling uses the zero-temperature ground-state widths, avoiding division by T.
+const ZERO_TEMPERATURE = 1e-6;
 
 /// Tagged union selecting thermal Maxwell-Boltzmann or quantum harmonic Wigner distributions.
 pub const DistributionOptions = union(enum) {
@@ -116,21 +120,21 @@ fn computeModeWidths(comptime T: type, sigma_Q: []T, sigma_P: []T, freqs: Vector
     for (0..freqs.length()) |k| {
         const omega_au = freqs.at(k) / @sqrt(AMU2AU);
 
-        if (omega_au <= 1e-5) {
+        if (!isVibration(T, freqs.at(k))) {
             sigma_Q[k] = 0;
             sigma_P[k] = 0;
 
             continue;
         }
 
-        if (temp > 1e-6) {
+        if (temp > ZERO_TEMPERATURE) {
             const coth = 1.0 / std.math.tanh(0.5 * (AU2K / @as(T, @floatCast(temp))) * omega_au);
 
             sigma_Q[k] = std.math.sqrt(0.5 / omega_au * coth);
             sigma_P[k] = std.math.sqrt(0.5 * omega_au * coth);
         }
 
-        if (temp <= 1e-6) {
+        if (temp <= ZERO_TEMPERATURE) {
             sigma_Q[k] = std.math.sqrt(0.5 / omega_au);
             sigma_P[k] = std.math.sqrt(0.5 * omega_au);
         }
