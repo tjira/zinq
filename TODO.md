@@ -112,7 +112,7 @@
 - [ ] Implement SCF stability analysis using orbital Hessian eigenvalues and check whether the higher-energy RHF O₂ solution from the core guess is unstable.
 - [x] Replace the dense determinant Hamiltonian of CI and MP3+ by a direct sigma build and a Davidson CI solver, as CISD on water/cc-pVDZ took minutes and MP3 ran out of memory.
 - [ ] Detect the rotational symmetry number automatically by counting the proper rotations that map the molecule onto itself instead of defaulting `symmetry_number` to 1.
-- [ ] Seed Davidson CI in every requested spin or symmetry sector so convergence in the starting subspace cannot silently miss a lower root in another sector.
+- [x] Seed Davidson CI in every requested spin or symmetry sector so convergence in the starting subspace cannot silently miss a lower root in another sector.
 - [ ] Keep extra Ritz vectors during Davidson restart and benchmark convergence at the tight thresholds used for numerical derivatives.
 - [x] Build the antisymmetrized integral tables of the sigma kernel once per CI or RSPT solve instead of on every sigma call and diagonal evaluation.
 - [x] Generate connected determinants in CI and RSPT sigma builds by excitations with a bitstring hash lookup, skipping zero columns and unneeded rows.
@@ -148,3 +148,4 @@
 - [x] Reject materially asymmetric custom and tabulated potential matrices so propagation, forces, and observables use the same Hermitian Hamiltonian.
 - [x] Validate that tabulated potential coordinates form a finite, strictly increasing tensor-product grid in interpolation order.
 - [x] Require finite positive thermochemistry temperature and pressure and reject a zero rotational symmetry number.
+- [ ] Label CI determinants by Abelian point-group irreps so Davidson seeds every sector of nearly symmetric molecules whose weakly coupled blocks merge.

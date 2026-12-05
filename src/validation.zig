@@ -597,11 +597,19 @@ fn checkMultiState(comptime method_name: []const u8, opt: anytype) !void {
     }
 }
 
-/// Validates the geometry optimizer settings: a positive BFGS trust radius and positive convergence limits.
+/// Validates the geometry optimizer settings: a positive iteration count, BFGS trust radius, steepest descent step, and convergence limits.
 fn checkOptimize(opt: anytype) !void {
     const optopt = opt.optimize orelse return;
 
+    const iterations = switch (optopt) {
+        inline else => |o| o.iterations,
+    };
+
+    if (iterations == 0) return fail("OPTIMIZATION ITERATIONS MUST BE GREATER THAN 0");
+
     if (optopt == .bfgs and !(optopt.bfgs.trust_radius > 0)) return fail("BFGS TRUST RADIUS MUST BE GREATER THAN 0");
+
+    if (optopt == .steepest_descent and !(optopt.steepest_descent.step > 0)) return fail("STEEPEST DESCENT STEP MUST BE GREATER THAN 0");
 
     const conv = switch (optopt) {
         inline else => |o| o.convergence,

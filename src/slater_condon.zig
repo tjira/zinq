@@ -212,13 +212,15 @@ const Lookup = struct {
     }
 };
 
-/// Role of a swept determinant: row gathering from its excitations, column scattering into them, or row gathering from higher ones.
-const Sweep = enum { row, column, upper };
+/// Role of a swept determinant: row gathering, column scattering, upper row gathering, or linking the blocks of coupled pairs.
+const Sweep = enum { row, column, upper, link };
 
 /// Accumulates S_i += H_ij C_j for nvec row vectors whose rows S.len / nvec and columns C.len / nvec are prefixes of the space.
 fn SigmaBuild(comptime Out: type, comptime K: type) type {
     return struct {
         space: DeterminantSpace,
+
+        parent: []u32 = &.{},
 
         S: []Out,
 
@@ -231,6 +233,8 @@ fn SigmaBuild(comptime Out: type, comptime K: type) type {
         nvec: usize,
 
         kernel: K,
+
+        tol: f64 = 0,
 
         /// Adds H_ij C_j to row i of every vector if i and j lie within the rows and columns of the block.
         fn add(self: @This(), i: usize, j: usize, H_ij: Value(Out)) void {
@@ -303,7 +307,7 @@ fn SigmaBuild(comptime Out: type, comptime K: type) type {
 
             @memcpy(self.key, occupied_words);
 
-            self.add(k, k, self.kernel.coupling(occ, .{}).muls(if (mode == .upper) 0.5 else 1));
+            if (mode != .link) self.add(k, k, self.kernel.coupling(occ, .{}).muls(if (mode == .upper) 0.5 else 1));
 
             for (h, r) |h_c, r_c| {
                 for (h_c) |a| for (r_c) |t| self.visit(k, occ, .{ .holes = .{ a, 0 }, .parts = .{ t, 0 }, .degree = 1 }, mode);
@@ -334,7 +338,7 @@ fn SigmaBuild(comptime Out: type, comptime K: type) type {
 
             const l = self.space.find(key) orelse return;
 
-            if (mode == .upper and l <= k) return;
+            if ((mode == .upper or mode == .link) and l <= k) return;
 
             var parity: usize, var phased = .{ 0, exc };
 
@@ -344,7 +348,18 @@ fn SigmaBuild(comptime Out: type, comptime K: type) type {
 
             const H_kl = self.kernel.coupling(occ, phased);
 
-            if (mode == .column) self.add(l, k, H_kl) else self.add(k, l, H_kl);
+            switch (mode) {
+                .column => self.add(l, k, H_kl),
+                .link => if (@abs(H_kl.val) > self.tol) self.link(k, l),
+                else => self.add(k, l, H_kl),
+            }
+        }
+
+        /// Merges the blocks of determinants k and l, pointing the larger root at the smaller one so that roots stay block minima.
+        fn link(self: @This(), k: usize, l: usize) void {
+            const a, const b = .{ blockRoot(self.parent, @intCast(k)), blockRoot(self.parent, @intCast(l)) };
+
+            self.parent[@max(a, b)] = @min(a, b);
         }
     };
 }
@@ -386,7 +401,7 @@ pub fn SigmaKernel(comptime Out: type, comptime H: type, comptime G: type) type 
             gpa.free(self.F.ptr[0 .. self.F.len + self.D.len]);
         }
 
-        /// Returns the Hamiltonian coupling of bra determinant A with the excitation exc, plus the S^2 penalty, diagonal or spin flip, if any.
+        /// Returns the Hamiltonian coupling of bra determinant A with the excitation exc, plus the S^2 penalty (diagonal or spin flip).
         pub fn coupling(self: @This(), A: []const usize, exc: Excitation) Value(Out) {
             const H_ij = switch (exc.degree) {
                 0 => self.diagonalElement(A),
@@ -515,6 +530,27 @@ pub fn slater(comptime T: type, A: []const usize, B: []const usize, h_ms: Matrix
     return evaluateSlaterCondon(T, A, diff.a, diff.b, diff.len, phase, h_ms, g_ms);
 }
 
+/// Labels every determinant with the lowest index of its block, the connected component of the couplings |H_ij| > tol of the kernel.
+pub fn coupledBlocks(comptime T: type, labels: []u32, space: DeterminantSpace, kernel: anytype, tol: f64, gpa: Allocator) !void {
+    const orbs = try gpa.alloc(usize, 2 * space.electrons() + 64 * space.nword);
+    defer gpa.free(orbs);
+
+    const key = try gpa.alloc(u64, space.nword);
+    defer gpa.free(key);
+
+    for (labels, 0..) |*l_i, i| l_i.* = @intCast(i);
+
+    const Build = SigmaBuild(T, @TypeOf(kernel));
+
+    var build: Build = .{ .S = &.{}, .C = &.{}, .nvec = 1, .space = space, .kernel = kernel, .orbs = orbs, .key = key };
+
+    build.parent, build.tol = .{ labels, tol };
+
+    for (0..labels.len) |k| build.sweep(k, .link);
+
+    for (0..labels.len) |i| labels[i] = blockRoot(labels, @intCast(i));
+}
+
 /// Fills d with the diagonal elements H_ii, penalized if the kernel carries a penalty, that precondition the Davidson iteration.
 pub fn diagonal(comptime T: type, d: []T, space: DeterminantSpace, kernel: anytype, gpa: Allocator) !void {
     const occ = try gpa.alloc(usize, space.electrons());
@@ -634,7 +670,9 @@ fn spinFlipSign(exc: Excitation) ?f64 {
 fn antisymmetrized(g_ms: anytype, pqrs: [4]usize) @TypeOf(g_ms.at(pqrs)) {
     const p, const q, const r, const s = pqrs;
 
-    return Value(@TypeOf(g_ms.at(pqrs))).init(g_ms.at(.{ p, q, r, s })).sub(Value(@TypeOf(g_ms.at(pqrs))).init(g_ms.at(.{ p, q, s, r }))).val;
+    const V = Value(@TypeOf(g_ms.at(pqrs)));
+
+    return V.init(g_ms.at(.{ p, q, r, s })).sub(V.init(g_ms.at(.{ p, q, s, r }))).val;
 }
 
 /// Returns the packed index q (q - 1) / 2 + p of the ordered spin-orbital pair p < q.
@@ -749,6 +787,15 @@ fn nonzeroCount(C: anytype, nvec: usize) usize {
 /// Returns true if x and, for a dual number, its derivative vanish exactly.
 fn isZero(comptime T: type, x: T) bool {
     return if (comptime isDual(T)) x.val == 0 and x.der == 0 else x == 0;
+}
+
+/// Returns the root of determinant i in the union-find forest parent, halving the path to it on the way.
+fn blockRoot(parent: []u32, i: u32) u32 {
+    var x = i;
+
+    while (parent[x] != x) : (x = parent[x]) parent[x] = parent[parent[x]];
+
+    return x;
 }
 
 /// Returns the splitmix64 finalizer of z, a bijective avalanche mix for hashing occupation words.

@@ -4,6 +4,7 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
+const InitialGuess = @import("electronic_structure.zig").InitialGuess;
 const Matrix = @import("tensor.zig").Matrix;
 const Vector = @import("tensor.zig").Vector;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
@@ -14,8 +15,7 @@ const dotSlice = @import("linear_algebra.zig").dotSlice;
 const formatElapsed = @import("read_write.zig").formatElapsed;
 const gemm = @import("linear_algebra.zig").gemm;
 const gemv = @import("linear_algebra.zig").gemv;
-const getDensity = @import("electronic_structure.zig").getDensity;
-const getOrbitals = @import("electronic_structure.zig").getOrbitals;
+const getGuess = @import("electronic_structure.zig").getGuess;
 const cartesianHessian = @import("model_hessian.zig").cartesianHessian;
 const lindhForceConstants = @import("model_hessian.zig").lindhForceConstants;
 const printf = @import("read_write.zig").printf;
@@ -29,6 +29,9 @@ const TRUST_MIN = 1e-2;
 
 /// Energy decrease predicted by the quadratic model below which the trust radius is not adapted, being dominated by SCF noise.
 const PREDICTION_MIN = 1e-8;
+
+/// Energy rise in Eh of a trial geometry still accepted as SCF noise, matching the default SCF energy convergence threshold.
+const ENERGY_NOISE = 1e-8;
 
 /// Curvature assigned to the redundant combinations of internal coordinates, 1 - P, which keeps the RFO step out of them.
 const REDUNDANT_CURVATURE = 1000.0;
@@ -107,8 +110,10 @@ fn SteepestDescentOptions(comptime GradOpt: type) type {
     };
 }
 
-/// Optimizes the molecular geometry in place with the configured algorithm and returns the density of the final accepted geometry.
-pub fn optimizeGeometry(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, sys: *MolecularSystem(T), Pg: ?Matrix(T), log: bool, gpa: Allocator) anyerror!Matrix(T) {
+/// Optimizes the geometry in place with the calculation (runFn, opt) from the guess and returns the guess of the final geometry.
+pub fn optimizeGeometry(comptime T: type, io: std.Io, calc: anytype, sys: *MolecularSystem(T), guess: InitialGuess(T), log: bool, gpa: Allocator) anyerror!InitialGuess(T) {
+    const runFn, const opt = calc;
+
     return switch (opt.optimize.?) {
         .bfgs => |o| {
             var stepper = try Bfgs(T).init(sys.atoms, sys.coors, o.coordinates, o.hessian, o.trust_radius, gpa);
@@ -122,16 +127,17 @@ pub fn optimizeGeometry(comptime T: type, io: std.Io, runFn: anytype, opt: anyty
                 try printf(io, "\nNUMBER OF REDUNDANT INTERNAL COORDINATES: {d}\n", .{stepper.space.?.prims.len});
             }
 
-            const density = try optimizeLoop(T, io, runFn, opt, o, &stepper, sys, Pg, log, gpa);
+            var accepted = try optimizeLoop(T, io, .{ runFn, opt, o }, &stepper, sys, guess, log, gpa);
+            errdefer accepted.deinit(gpa);
 
             if (log and stepper.rebuilds > 0) try printf(io, "\nNUMBER OF INTERNAL COORDINATE REBUILDS: {d}\n", .{stepper.rebuilds});
 
-            return density;
+            return accepted;
         },
         .steepest_descent => |o| {
             var stepper: SteepestDescent(T) = .{ .step_size = @floatCast(o.step) };
 
-            return optimizeLoop(T, io, runFn, opt, o, &stepper, sys, Pg, log, gpa);
+            return optimizeLoop(T, io, .{ runFn, opt, o }, &stepper, sys, guess, log, gpa);
         },
     };
 }
@@ -214,9 +220,9 @@ fn Bfgs(comptime T: type) type {
             gpa.free(self.rigid);
         }
 
-        /// Accepts a lower energy and adapts the trust radius, or backtracks along the last Cartesian displacement with half the step.
+        /// Accepts an energy not above the last one beyond SCF noise and adapts the trust radius, or backtracks with half the step.
         fn reject(self: *@This(), coors: []T, energy: T) !bool {
-            if (std.math.isFinite(energy) and energy <= self.energy_old) {
+            if (std.math.isFinite(energy) and energy - self.energy_old <= ENERGY_NOISE) {
                 if (self.has_history) self.adaptTrustRadius(energy - self.energy_old);
 
                 self.energy_old = energy;
@@ -337,7 +343,7 @@ fn Bfgs(comptime T: type) type {
             return rebuilt;
         }
 
-        /// Rebuilds the primitives at the current geometry and carries the learned Hessian into them, unless the primitive set is unchanged.
+        /// Rebuilds the primitives at the current geometry and carries the learned Hessian over, unless the primitive set is unchanged.
         fn rebuildSpace(self: *@This(), coors: []const T, gpa: Allocator) !bool {
             self.rebuild = false;
 
@@ -512,8 +518,10 @@ fn SteepestDescent(comptime T: type) type {
     };
 }
 
-/// Runs the shared optimization loop: evaluate, log, let the stepper reject or accept, reuse the guess, test convergence, step.
-fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo: anytype, stepper: anytype, sys: *MolecularSystem(T), Pg: ?Matrix(T), log: bool, gpa: Allocator) anyerror!Matrix(T) {
+/// Runs the shared loop over the calculation (runFn, opt, algo): evaluate, log, reject or accept, reuse the guess, test convergence, step.
+fn optimizeLoop(comptime T: type, io: std.Io, calc: anytype, stepper: anytype, sys: *MolecularSystem(T), guess: InitialGuess(T), log: bool, gpa: Allocator) anyerror!InitialGuess(T) {
+    const runFn, const opt, const algo = calc;
+
     var run_opt = stripSecondaryOptions(opt, .{});
 
     run_opt.gradient = algo.gradient;
@@ -524,11 +532,8 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
 
     if (algo.iterations > 0 and log) try printHeader(io, @TypeOf(stepper.*).title, if (retries) attempt else null);
 
-    var guess_density: ?Matrix(T) = if (Pg) |guess| try guess.clone(gpa) else null;
-    errdefer if (guess_density) |*p| p.deinit(gpa);
-
-    var guess_orbitals: ?Matrix(T) = null;
-    defer if (guess_orbitals) |*m| m.deinit(gpa);
+    var accepted = try guess.clone(gpa);
+    errdefer accepted.deinit(gpa);
 
     const x_accepted = try gpa.dupe(T, sys.coors);
     defer gpa.free(x_accepted);
@@ -544,7 +549,7 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
     for (0..algo.iterations) |i| {
         var timer = std.Io.Timestamp.now(io, .real);
 
-        var res = runFn(T, io, run_opt, sys, guess_density, guess_orbitals, false, gpa) catch |err| {
+        var res = runFn(T, io, run_opt, sys, accepted, false, gpa) catch |err| {
             if (retries) {
                 if (energy_accepted != null) switch (err) {
                     error.ScfDidNotConverge, error.CasscfDidNotConverge, error.DavidsonNotConverged, error.CphfDidNotConverge => {
@@ -595,9 +600,7 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
             continue;
         }
 
-        try replaceGuess(T, &guess_density, getDensity(T, res), gpa);
-
-        try replaceGuess(T, &guess_orbitals, getOrbitals(T, res), gpa);
+        try replaceGuess(T, &accepted, getGuess(T, res), gpa);
 
         if (isConverged(T, algo.convergence, grad.rms(), grad.maxAbs(), if (change != null) displacement else null)) break;
 
@@ -610,7 +613,7 @@ fn optimizeLoop(comptime T: type, io: std.Io, runFn: anytype, opt: anytype, algo
         sys.updateCoords();
     } else return error.OptimizationDidNotConverge;
 
-    return guess_density.?;
+    return accepted;
 }
 
 /// Prints the optimization table header, numbering the BFGS attempts that restart after an electronic solver failure.
@@ -680,11 +683,11 @@ fn rfoStep(comptime T: type, H: Matrix(T), g: Vector(T), u: *Vector(T), gpa: All
     for (u.data, 0..) |*uj, j| uj.* = U.at(j, 0) / last;
 }
 
-/// Replaces a stored SCF guess matrix with a copy of the latest converged one.
-fn replaceGuess(comptime T: type, guess: *?Matrix(T), latest: Matrix(T), gpa: Allocator) !void {
+/// Replaces the owned guess with a copy of the density, orbitals, and CI roots of the latest accepted geometry.
+fn replaceGuess(comptime T: type, guess: *InitialGuess(T), latest: InitialGuess(T), gpa: Allocator) !void {
     const copy = try latest.clone(gpa);
 
-    if (guess.*) |*m| m.deinit(gpa);
+    guess.deinit(gpa);
 
     guess.* = copy;
 }

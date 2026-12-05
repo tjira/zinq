@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 
 const electronic_structure = @import("electronic_structure.zig");
 
+const InitialGuess = @import("electronic_structure.zig").InitialGuess;
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 
@@ -62,15 +63,14 @@ fn NumericOptions(comptime multistate: bool, comptime default_step: f64) type {
     return if (multistate) struct { states: ?[]const u32 = null, step: f64 = default_step, threshold: ?f64 = null } else Single;
 }
 
-/// Execution context encapsulating molecular system geometry, IO streams, memory allocator, and logging settings.
+/// Finite difference context: system, IO, allocator, logging, and the guess of the reference calculation at the undisplaced geometry.
 pub fn DerivativeContext(comptime T: type) type {
     return struct {
         gpa: Allocator,
         io: std.Io,
         log: bool = false,
         sys: *MolecularSystem(T),
-        Pg: ?Matrix(T) = null,
-        C_mo: ?Matrix(T) = null,
+        guess: InitialGuess(T) = .{},
     };
 }
 
@@ -94,17 +94,16 @@ pub fn calculateNumericalGradient(comptime T: type, ctx: DerivativeContext(T), r
 
     const ep, const em = .{ energies[0..n], energies[n .. 2 * n] };
 
-    var res_ref = try runFn(T, ctx.io, run_opt, ctx.sys, ctx.Pg, ctx.C_mo, false, ctx.gpa);
+    var res_ref = try runFn(T, ctx.io, run_opt, ctx.sys, ctx.guess, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
 
     if (res_ref.energy.len < n) return stateUnavailable();
 
-    var Pg = try electronic_structure.getDensity(T, res_ref).clone(ctx.gpa);
-    defer Pg.deinit(ctx.gpa);
+    const guess = electronic_structure.getGuess(T, res_ref);
 
     for (0..ctx.sys.atoms.len) |i| for (0..3) |j| {
-        try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ i * 3 + j, 0 + h }, Pg, ep);
-        try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ i * 3 + j, 0 - h }, Pg, em);
+        try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ i * 3 + j, 0 + h }, guess, ep);
+        try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ i * 3 + j, 0 - h }, guess, em);
 
         for (states, 0..) |s, s_idx| {
             grad[s_idx].ptr(i, j).* = (ep[s] - em[s]) / (2 * h);
@@ -141,19 +140,18 @@ pub fn calculateNumericalHessian(comptime T: type, ctx: DerivativeContext(T), ru
     const epp, const epm = .{ energies[3 * n .. 4 * n], energies[4 * n .. 5 * n] };
     const emp, const emm = .{ energies[5 * n .. 6 * n], energies[6 * n .. 7 * n] };
 
-    var res_ref = try runFn(T, ctx.io, run_opt, ctx.sys, ctx.Pg, ctx.C_mo, false, ctx.gpa);
+    var res_ref = try runFn(T, ctx.io, run_opt, ctx.sys, ctx.guess, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
 
     if (res_ref.energy.len < n) return stateUnavailable();
 
-    var Pg = try electronic_structure.getDensity(T, res_ref).clone(ctx.gpa);
-    defer Pg.deinit(ctx.gpa);
+    const guess = electronic_structure.getGuess(T, res_ref);
 
     @memcpy(er, res_ref.energy[0..er.len]);
 
     for (0..3 * ctx.sys.atoms.len) |a| {
-        try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, 0 + h }, Pg, ep);
-        try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, 0 - h }, Pg, em);
+        try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, 0 + h }, guess, ep);
+        try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, 0 - h }, guess, em);
 
         for (states, 0..) |s, s_idx| {
             hess[s_idx].ptr(a, a).* = (ep[s] - 2 * er[s] + em[s]) / (h * h);
@@ -164,12 +162,12 @@ pub fn calculateNumericalHessian(comptime T: type, ctx: DerivativeContext(T), ru
         }
 
         for (a + 1..3 * ctx.sys.atoms.len) |b| {
-            try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, h, b, h }, Pg, epp);
+            try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, h, b, h }, guess, epp);
 
-            try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, h, b, -h }, Pg, epm);
-            try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, -h, b, h }, Pg, emp);
+            try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, h, b, -h }, guess, epm);
+            try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, -h, b, h }, guess, emp);
 
-            try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, -h, b, -h }, Pg, emm);
+            try computeDisplacedEnergies(T, ctx, runFn, run_opt, .{ a, -h, b, -h }, guess, emm);
 
             for (states, 0..) |s, s_idx| {
                 const val = (epp[s] - epm[s] - emp[s] + emm[s]) / (4 * h * h);
@@ -219,11 +217,10 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
         }
     }
 
-    var res_ref = try runFn(T, ctx.io, modified_opt, ctx.sys, ctx.Pg, ctx.C_mo, false, ctx.gpa);
+    var res_ref = try runFn(T, ctx.io, modified_opt, ctx.sys, ctx.guess, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
 
-    var Pg = try electronic_structure.getDensity(T, res_ref).clone(ctx.gpa);
-    defer Pg.deinit(ctx.gpa);
+    const guess = electronic_structure.getGuess(T, res_ref);
 
     const C_ci_ref = res_ref.C_ci;
 
@@ -305,10 +302,10 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
             sys_p.updateCoords();
         }
 
-        var res_m = try runFn(T, ctx.io, modified_opt, &sys_m, Pg, C_ref, false, ctx.gpa);
+        var res_m = try runFn(T, ctx.io, modified_opt, &sys_m, guess, false, ctx.gpa);
         defer res_m.deinit(ctx.gpa);
 
-        var res_p = try runFn(T, ctx.io, modified_opt, &sys_p, Pg, C_ref, false, ctx.gpa);
+        var res_p = try runFn(T, ctx.io, modified_opt, &sys_p, guess, false, ctx.gpa);
         defer res_p.deinit(ctx.gpa);
 
         var S_as = try sys_m.overlapBetween(sys_p, true, nthreads, ctx.gpa);
@@ -417,7 +414,7 @@ fn automaticThreshold(user: ?f64, error_bound: f64) f64 {
 }
 
 /// Evaluates electronic state energies for a perturbed molecular geometry.
-fn computeDisplacedEnergies(comptime T: type, ctx: DerivativeContext(T), runFn: anytype, opt: anytype, perts: anytype, Pg: ?Matrix(T), out: []T) !void {
+fn computeDisplacedEnergies(comptime T: type, ctx: DerivativeContext(T), runFn: anytype, opt: anytype, perts: anytype, guess: InitialGuess(T), out: []T) !void {
     std.debug.assert(@typeInfo(@TypeOf(perts)).@"struct".field_names.len % 2 == 0);
 
     const sys = ctx.sys;
@@ -439,7 +436,7 @@ fn computeDisplacedEnergies(comptime T: type, ctx: DerivativeContext(T), runFn: 
         sys.updateCoords();
     }
 
-    var res = try runFn(T, ctx.io, opt, sys, Pg, ctx.C_mo, false, ctx.gpa);
+    var res = try runFn(T, ctx.io, opt, sys, guess, false, ctx.gpa);
     defer res.deinit(ctx.gpa);
 
     if (res.energy.len < out.len) return stateUnavailable();

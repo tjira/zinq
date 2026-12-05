@@ -366,9 +366,14 @@ fn AbInitio(comptime T: type) type {
                 },
             };
 
-            const msys, const prev_Pg, const prev_C_mo = .{ &self.msys, cachedMatrix(self.Pg, traj), cachedMatrix(self.C_mo, traj) };
+            const prev: electronic_structure.InitialGuess(T) = .{
+                .Pg = cachedMatrix(self.Pg, traj),
 
-            var res = try electronic_structure.runFromSystem(T, self.inpout, run_opt, msys, prev_Pg, prev_C_mo, false, self.gpa);
+                .C_mo = cachedMatrix(self.C_mo, traj),
+                .C_ci = cachedMatrix(self.C_ci, traj),
+            };
+
+            var res = try electronic_structure.runFromSystem(T, self.inpout, run_opt, &self.msys, prev, false, self.gpa);
             defer res.deinit(self.gpa);
 
             try self.storeCachedMatrix(&self.Pg, traj, res.hartree_fock.P_ao);
@@ -430,9 +435,9 @@ fn AbInitio(comptime T: type) type {
 
         /// Evaluates electronic energy and nuclear gradients for single-reference electronic structure methods.
         fn evaluateGradientSingle(self: *@This(), V: []T, grad_V: []T, opt: anytype, traj: usize) !void {
-            const msys, const prev_Pg = .{ &self.msys, cachedMatrix(self.Pg, traj) };
+            const prev: electronic_structure.InitialGuess(T) = .{ .Pg = cachedMatrix(self.Pg, traj) };
 
-            var res = try electronic_structure.runFromSystem(T, self.inpout, opt, msys, prev_Pg, null, false, self.gpa);
+            var res = try electronic_structure.runFromSystem(T, self.inpout, opt, &self.msys, prev, false, self.gpa);
             defer res.deinit(self.gpa);
 
             try self.storeCachedMatrix(&self.Pg, traj, electronic_structure.getDensity(T, res));

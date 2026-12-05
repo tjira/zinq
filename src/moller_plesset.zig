@@ -98,8 +98,16 @@ const RsptSpace = struct {
     pub fn init(nel: usize, nsp: usize, level: usize, spin: ?[]const i8, gpa: Allocator) !RsptSpace {
         const nword = (nsp + 63) / 64;
 
+        const count = countExcitations(nel, nsp, level, spin);
+
+        if (count > std.math.maxInt(u32)) return spaceTooLarge(count, error.InvalidInput);
+
         var bits: std.ArrayList(u64) = .empty;
         defer bits.deinit(gpa);
+
+        const words = std.math.cast(usize, count * nword) orelse return spaceTooLarge(count, error.OutOfMemory);
+
+        bits.ensureTotalCapacityPrecise(gpa, words) catch return spaceTooLarge(count, error.OutOfMemory);
 
         const offsets = try gpa.alloc(usize, level + 2);
         errdefer gpa.free(offsets);
@@ -115,6 +123,8 @@ const RsptSpace = struct {
 
         offsets[level + 1] = bits.items.len / nword;
 
+        std.debug.assert(bits.items.len == words);
+
         const owned = try bits.toOwnedSlice(gpa);
         errdefer gpa.free(owned);
 
@@ -129,7 +139,9 @@ const RsptSpace = struct {
             };
         }
 
-        return .{ .space = try DeterminantSpace.initBits(owned, nword, beta, gpa), .offsets = offsets };
+        const space = DeterminantSpace.initBits(owned, nword, beta, gpa) catch return spaceTooLarge(count, error.OutOfMemory);
+
+        return .{ .space = space, .offsets = offsets };
     }
 
     /// Builds the space of an RSPT order from the Hartree-Fock orbitals, filtered by M_S unless an orbital or its derivative mixes spin.
@@ -604,7 +616,7 @@ fn calculateRsptEnergies(comptime T: type, comptime Out: type, io: ?std.Io, orde
 fn solveRayleighSchrodinger(comptime Out: type, io: ?std.Io, rspt: RsptSpace, kernel: anytype, E0: []const Value(Out), order: usize, gpa: Allocator) ![]Out {
     const n = order / 2;
 
-    var series = try RsptSeries(Out).init(rspt, n, gpa);
+    var series = RsptSeries(Out).init(rspt, n, gpa) catch return spaceTooLarge(rspt.space.len(), error.OutOfMemory);
     defer series.deinit(gpa);
 
     const E = try gpa.alloc(Value(Out), order + 1);
@@ -675,6 +687,57 @@ fn conservesSpin(holes: []const usize, parts: []const usize, spin: ?[]const i8) 
     for (holes, parts) |h, r| dms += @as(i64, sz[r]) - sz[h];
 
     return dms == 0;
+}
+
+/// Returns the binomial coefficient C(n, k), the number of ways to choose k holes or particles, saturating at the u128 maximum.
+fn binomial(n: usize, k: usize) u128 {
+    if (k > n) return 0;
+
+    var c: u128 = 1;
+
+    for (0..@min(k, n - k)) |i| {
+        c = (std.math.mul(u128, c, n - i) catch return std.math.maxInt(u128)) / (i + 1);
+    }
+
+    return c;
+}
+
+/// Counts the excitations up to level of nel electrons in nsp spin orbitals, with equal alpha holes and particles if spin labels are given.
+fn countExcitations(nel: usize, nsp: usize, level: usize, spin: ?[]const i8) u128 {
+    var count: u128 = 0;
+
+    const sz = spin orelse {
+        for (0..level + 1) |k| count +|= binomial(nel, k) *| binomial(nsp - nel, k);
+
+        return count;
+    };
+
+    var occ_a: usize, var vir_a: usize = .{ 0, 0 };
+
+    for (sz, 0..) |s_p, p| if (s_p > 0) {
+        if (p < nel) occ_a += 1 else vir_a += 1;
+    };
+
+    const occ_b, const vir_b = .{ nel - occ_a, nsp - nel - vir_a };
+
+    for (0..level + 1) |k| for (0..k + 1) |ka| {
+        count +|= binomial(occ_a, ka) *| binomial(vir_a, ka) *| binomial(occ_b, k - ka) *| binomial(vir_b, k - ka);
+    };
+
+    return count;
+}
+
+/// Logs that the RSPT space of count determinants exceeds the u32 determinant index or the memory, and returns the matching error.
+fn spaceTooLarge(count: u128, comptime err: anytype) @TypeOf(err) {
+    if (err == error.InvalidInput) {
+        std.log.err("RSPT SPACE OF '{d}' DETERMINANTS EXCEEDS THE '{d}' DETERMINANT INDEX LIMIT", .{ count, std.math.maxInt(u32) });
+    }
+
+    if (err != error.InvalidInput) {
+        std.log.err("RSPT SPACE OF '{d}' DETERMINANTS EXCEEDS THE AVAILABLE MEMORY", .{count});
+    }
+
+    return err;
 }
 
 /// Returns the overlap sum_i a_i b_i of two RSPT vectors over the excitation-level prefix they share.

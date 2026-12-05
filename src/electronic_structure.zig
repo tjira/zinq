@@ -43,7 +43,33 @@ pub const MethodKind = enum {
     moller_plesset,
 };
 
-/// Parameters defining the nuclear geometry, basis set, and spin state of a molecular system.
+/// Starting point of a calculation from a nearby geometry: SCF density, method orbitals, and CI roots, each read by its own solver.
+pub fn InitialGuess(comptime T: type) type {
+    return struct {
+        Pg: ?Matrix(T) = null,
+
+        C_mo: ?Matrix(T) = null,
+        C_ci: ?Matrix(T) = null,
+
+        /// Frees the owned matrices of a guess created by clone.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            inline for (.{ "Pg", "C_mo", "C_ci" }) |field| if (@field(self, field)) |*M| M.deinit(gpa);
+        }
+
+        /// Returns a deep copy, so the guess outlives the result it was taken from.
+        pub fn clone(self: @This(), gpa: Allocator) !@This() {
+            var copy: @This() = .{};
+            errdefer copy.deinit(gpa);
+
+            inline for (.{ "Pg", "C_mo", "C_ci" }) |field| if (@field(self, field)) |M| {
+                @field(copy, field) = try M.clone(gpa);
+            };
+
+            return copy;
+        }
+    };
+}
+
 pub const SystemParams = struct {
     basis: []const u8,
     charge: i32,
@@ -88,6 +114,13 @@ pub fn getDensity(comptime T: type, result: anytype) Matrix(T) {
     }
 
     return result.hartree_fock.P_ao;
+}
+
+/// Borrows the density, orbitals, and CI roots of a result as the guess of a calculation at a nearby geometry.
+pub fn getGuess(comptime T: type, result: anytype) InitialGuess(T) {
+    const C_ci: ?Matrix(T) = if (comptime @hasField(Deref(@TypeOf(result)), "C_ci")) result.C_ci else null;
+
+    return .{ .Pg = getDensity(T, result), .C_mo = getOrbitals(T, result), .C_ci = C_ci };
 }
 
 /// Identifies the active electronic structure method type from configuration options.
@@ -187,11 +220,11 @@ pub fn run(comptime T: type, io: std.Io, opt: anytype, log: bool, gpa: Allocator
     var sys = try MolecularSystem(T).init(io, params.system, params.basis, params.charge, params.multiplicity, gpa);
     defer sys.deinit(gpa);
 
-    return try runFromSystem(T, io, opt, &sys, null, null, log, gpa);
+    return try runFromSystem(T, io, opt, &sys, .{}, log, gpa);
 }
 
-/// Executes an electronic structure calculation and nuclear derivatives on an initialized system.
-pub fn runFromSystem(comptime T: type, io: std.Io, opt: anytype, sys: anytype, Pg: ?Matrix(T), C: ?Matrix(T), log: bool, gpa: Allocator) !getMethod(@TypeOf(opt)).Result(T) {
+/// Executes an electronic structure calculation and nuclear derivatives on an initialized system, starting from the guess if given.
+pub fn runFromSystem(comptime T: type, io: std.Io, opt: anytype, sys: anytype, guess: InitialGuess(T), log: bool, gpa: Allocator) !getMethod(@TypeOf(opt)).Result(T) {
     const Method = getMethod(@TypeOf(opt));
 
     try validation.checkInvalidInput(opt);
@@ -202,26 +235,28 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: anytype, sys: anytype, P
         try printGeometry(T, io, sys.atoms, sys.coors, "MOLECULAR GEOMETRY (Å)");
     }
 
-    var final_Pg: ?Matrix(T) = null;
-    defer if (final_Pg) |*p| p.deinit(gpa);
+    var optimized: ?InitialGuess(T) = null;
+    defer if (optimized) |*g| g.deinit(gpa);
 
     if (opt.optimize != null) {
-        final_Pg = try optimizeGeometry(T, io, runFromSystem, opt, sys, Pg, log, gpa);
+        optimized = try optimizeGeometry(T, io, .{ runFromSystem, opt }, sys, guess, log, gpa);
 
         if (log) {
             try printGeometry(T, io, sys.atoms, sys.coors, "OPTIMIZED MOLECULAR GEOMETRY (Å)");
         }
     }
 
+    const start = optimized orelse guess;
+
     var result = if (comptime isPostScf(@TypeOf(opt))) blk: {
-        const ref = try computeHfReference(T, io, opt, sys, final_Pg orelse Pg, log, gpa);
+        const ref = try computeHfReference(T, io, opt, sys, start.Pg, log, gpa);
 
-        if (comptime getMethodKind(@TypeOf(opt)) == .casscf) {
-            break :blk try Method.solve(T, io, opt, sys, ref, C, log, gpa);
-        }
-
-        break :blk try Method.solve(T, io, opt, sys, ref, log, gpa);
-    } else try hartree_fock.solve(T, io, opt, sys, final_Pg orelse Pg, log, gpa);
+        break :blk try switch (comptime getMethodKind(@TypeOf(opt))) {
+            .casscf => Method.solve(T, io, opt, sys, ref, start.C_mo, log, gpa),
+            .configuration_interaction => Method.solve(T, io, opt, sys, ref, start.C_ci, log, gpa),
+            else => Method.solve(T, io, opt, sys, ref, log, gpa),
+        };
+    } else try hartree_fock.solve(T, io, opt, sys, start.Pg, log, gpa);
 
     errdefer result.deinit(gpa);
 
@@ -289,16 +324,16 @@ fn computeHfReference(comptime T: type, io: std.Io, opt: anytype, sys: *Molecula
         if (needs_cphf and hf_opt.response == null) hf_opt.response = .{};
     };
 
-    const hfres = try runFromSystem(T, io, hf_opt, sys, Pg, null, log, gpa);
+    const hfres = try runFromSystem(T, io, hf_opt, sys, .{ .Pg = Pg }, log, gpa);
 
     cblas.openblas_set_num_threads(@intCast(opt.nthreads));
 
     return hfres;
 }
 
-/// Bundles the system, IO, and the converged density and orbitals of a result into a finite-difference derivative context.
+/// Bundles the system, IO, and the converged density, orbitals, and CI roots of a result into a finite-difference derivative context.
 fn derivativeContext(comptime T: type, io: std.Io, sys: *MolecularSystem(T), result: anytype, log: bool, gpa: Allocator) DerivativeContext(T) {
-    return .{ .gpa = gpa, .io = io, .log = log, .sys = sys, .Pg = getDensity(T, result), .C_mo = getOrbitals(T, result) };
+    return .{ .gpa = gpa, .io = io, .log = log, .sys = sys, .guess = getGuess(T, result) };
 }
 
 /// Strips pointer indirection from a result type to access its fields.

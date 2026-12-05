@@ -80,7 +80,7 @@ pub fn sampleWignerAbInitio(comptime T: type, io: std.Io, ensemble: *Ensemble(T)
                 return error.InvalidInput;
             }
 
-            var res = try electronic_structure.runFromSystem(T, io, m_opt, &sys, null, null, true, gpa);
+            var res = try electronic_structure.runFromSystem(T, io, m_opt, &sys, .{}, true, gpa);
             defer res.deinit(gpa);
 
             try sampleWignerFromHessian(T, ensemble, res.hess[0], sys, opt, gpa);

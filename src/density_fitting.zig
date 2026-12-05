@@ -446,7 +446,13 @@ pub fn ReferenceFitting(comptime T: type) type {
 
 /// Evaluates the auxiliary Coulomb integrals of a correlated method, returning those of a reference fitted in another auxiliary basis.
 pub fn buildFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const u8, ref_basis: ?[]const u8, needs_derivs: bool, nthreads: usize, gpa: Allocator) !ReferenceFitting(T) {
-    const req: FittingRequest = .{ .metric = true, .three_center = needs_derivs, .fitted = true, .metric_d1 = needs_derivs, .three_center_d1 = needs_derivs };
+    const req: FittingRequest = .{
+        .metric = true,
+        .three_center = needs_derivs,
+        .fitted = true,
+        .metric_d1 = needs_derivs,
+        .three_center_d1 = needs_derivs,
+    };
 
     var ref: ReferenceFitting(T) = .{};
     errdefer ref.deinit(gpa);
@@ -464,7 +470,7 @@ pub fn buildFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const
     return ref;
 }
 
-/// Computes every requested auxiliary Coulomb integral class (P|Q), (pq|P), B = (pq|Q)J^{-1/2}, and their derivatives that is still missing.
+/// Computes the still missing requested auxiliary Coulomb classes (P|Q), (pq|P), B = (pq|Q)J^{-1/2}, and their derivatives.
 pub fn ensureFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const u8, req: FittingRequest, nthreads: usize, gpa: Allocator) !void {
     const need_fit = req.fitted and ints.B == null;
 

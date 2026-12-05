@@ -41,6 +41,7 @@ const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegra
 const buildHamiltonianMatrix = @import("slater_condon.zig").buildHamiltonianMatrix;
 const buildOrbitalLagrangian = @import("analytic_gradient.zig").buildOrbitalLagrangian;
 const buildSpinOrbitalRdm = @import("reduced_density_matrix.zig").buildSpinOrbitalRdm;
+const coupledBlocks = @import("slater_condon.zig").coupledBlocks;
 const calculateAnalyticGradient = @import("analytic_gradient.zig").calculateAnalyticGradient;
 const davidsonSolve = @import("davidson.zig").solve;
 const diagonal = @import("slater_condon.zig").diagonal;
@@ -58,6 +59,9 @@ const sigma = @import("slater_condon.zig").sigma;
 const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
 const syevd = @import("linear_algebra.zig").syevd;
 const transformInts = @import("integral_transform.zig").transformInts;
+
+/// Norm of a guess root restricted to a block above which it seeds that block, so roots of a nearby geometry start in their own block.
+const GUESS_NORM_MIN = 1e-2;
 
 /// Configurations for CI determinant subspaces, active spaces, optimization, and derivative settings.
 pub const Options = struct {
@@ -169,7 +173,7 @@ fn CiContraction(comptime T: type) type {
     };
 }
 
-/// Direct action of the CI Hamiltonian, with optional S^2 penalty and shifted by the lowest diagonal element to keep residuals at full precision.
+/// Direct action of the CI Hamiltonian with an optional S^2 penalty, shifted by the lowest diagonal to keep the residuals precise.
 fn CiOperator(comptime T: type) type {
     return struct {
         space: DeterminantSpace,
@@ -187,15 +191,38 @@ fn CiOperator(comptime T: type) type {
     };
 }
 
-/// Root count, optional S^2 penalty, and optional Davidson settings that select how the CI Hamiltonian is diagonalized.
-const CiSolver = struct {
-    nstate: usize,
-    penalty: ?SpinPenalty,
-    davidson: ?DavidsonOptions,
-};
+/// Root count, optional S^2 penalty, Davidson settings, and optional guess roots of a nearby geometry, as determinant by state columns.
+fn CiSolver(comptime T: type) type {
+    return struct {
+        nstate: usize,
+        penalty: ?SpinPenalty,
+        davidson: ?DavidsonOptions,
+        guess: ?Matrix(T) = null,
+    };
+}
+
+/// Lowest roots of one decoupled CI block: penalized eigenvalues theta that rank them, penalty-free energies E, and row eigenvectors X.
+fn BlockRoots(comptime T: type) type {
+    return struct {
+        members: []const usize,
+
+        E: Vector(T),
+        X: Matrix(T),
+
+        theta: Vector(T),
+
+        /// Frees the eigenvalues, energies, and eigenvectors, leaving the borrowed member indices.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            self.theta.deinit(gpa);
+
+            self.E.deinit(gpa);
+            self.X.deinit(gpa);
+        }
+    };
+}
 
 /// Transforms the integrals to spin orbitals and solves the CI eigenproblem in the determinant basis for the CI state energies.
-pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, dets: anytype, VN: T, gen: bool, solver: CiSolver, gpa: Allocator) !CiSolution(T) {
+pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, dets: anytype, VN: T, gen: bool, solver: CiSolver(T), gpa: Allocator) !CiSolution(T) {
     var sw = if (io) |out| Stopwatch.init(out, true) else null;
 
     var h_ms, var g_ms = if (ints.B) |B| blk: {
@@ -270,55 +297,59 @@ pub fn diagonalizeHamiltonian(comptime T: type, dets: anytype, h_ms: Matrix(T), 
     return .{ E, C_ci };
 }
 
-/// Finds the lowest CI roots by Davidson iteration on the direct sigma build, ranking guesses by the penalty-free diagonal, or densely without Davidson.
-pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matrix(T), g_ms: Tensor(T, 4), VN: T, solver: CiSolver, gpa: Allocator) !CiSolution(T) {
+/// Finds the lowest CI roots by Davidson in every decoupled block of the Hamiltonian and keeps the lowest overall, or densely.
+pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matrix(T), g_ms: Tensor(T, 4), VN: T, solver: CiSolver(T), gpa: Allocator) !CiSolution(T) {
     const dav = solver.davidson orelse return try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, solver.penalty, gpa);
 
     if (solver.nstate * dav.subspace >= dets.len) return try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, solver.penalty, gpa);
 
-    var space = try DeterminantSpace.init(dets, gpa);
-    defer space.deinit(gpa);
-
-    var kernel = try SigmaKernel(T, Matrix(T), Tensor(T, 4)).init(h_ms, g_ms, null, gpa);
+    var kernel = try SigmaKernel(T, Matrix(T), Tensor(T, 4)).init(h_ms, g_ms, solver.penalty, gpa);
     defer kernel.deinit(gpa);
 
-    var op: CiOperator(T) = .{ .space = space, .kernel = kernel, .shift = 0 };
+    const labels = try gpa.alloc(u32, dets.len);
+    defer gpa.free(labels);
 
-    const work = try gpa.alloc(T, dets.len * @max(solver.nstate, 2));
-    defer gpa.free(work);
+    const order = try gpa.alloc(usize, dets.len);
+    defer gpa.free(order);
 
-    const diag, const rank = .{ work[0..dets.len], work[dets.len .. 2 * dets.len] };
+    const nblock = try groupBlocks(T, labels, order, dets, kernel, dav.threshold, gpa);
 
-    try diagonal(T, rank, op.space, op.kernel, gpa);
+    if (io) |out| try printf(out, "\nCI HAMILTONIAN DECOUPLES INTO '{d}' BLOCKS\n", .{nblock});
 
-    op.kernel.penalty = solver.penalty;
+    var seeded = solver;
 
-    try diagonal(T, diag, op.space, op.kernel, gpa);
+    if (solver.guess) |G| if (G.nrow() != dets.len) {
+        seeded.guess = null;
+    };
 
-    op.shift = std.mem.min(T, rank);
+    var blocks: std.ArrayList(BlockRoots(T)) = .empty;
 
-    for (diag) |*d_i| d_i.* -= op.shift;
+    defer {
+        for (blocks.items) |*b| b.deinit(gpa);
 
-    var E, var X = try davidsonSolve(T, io, op, diag, rank, solver.nstate, dav, gpa);
-
-    defer X.deinit(gpa);
-    errdefer E.deinit(gpa);
-
-    op.kernel.penalty = null;
-
-    if (solver.penalty != null) try op.apply(work, X.data, gpa);
-
-    for (0..E.length()) |k| {
-        if (solver.penalty != null) E.ptr(k).* = dotSlice(T, X.rowSlice(k), work[k * dets.len ..][0..dets.len]);
-
-        E.ptr(k).* += op.shift + VN;
+        blocks.deinit(gpa);
     }
 
-    return .{ E, try transposeRoots(T, X, gpa) };
-}
+    var start: usize = 0;
 
+    while (start < order.len) {
+        var end = start + 1;
+
+        while (end < order.len and labels[order[end]] == labels[order[start]]) end += 1;
+
+        var block = try solveBlock(T, io, dets, order[start..end], kernel, seeded, gpa);
+        errdefer block.deinit(gpa);
+
+        try blocks.append(gpa, block);
+
+        start = end;
+    }
+
+    return try selectRoots(T, blocks.items, dets.len, solver.nstate, VN, gpa);
+}
+/// Solves the CI eigenvalue problem over the determinant space, starting Davidson from the guess roots of a nearby geometry if given.
 /// Solves the Configuration Interaction Hamiltonian eigenvalue problem over the determinant space.
-pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T), ref: HartreeFockResult(T), log: bool, gpa: Allocator) !Result(T) {
+pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T), ref: HartreeFockResult(T), guess: ?Matrix(T), log: bool, gpa: Allocator) !Result(T) {
     _ = sys;
 
     var hfres = ref;
@@ -374,7 +405,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     const penalty: ?SpinPenalty = if (lambda) |l| .{ .lambda = l, .s2 = s2_target } else null;
 
-    const solver: CiSolver = .{ .nstate = opt.nstate, .penalty = penalty, .davidson = if (opt.space == .cas) null else opt.davidson };
+    const davidson = if (opt.space == .cas) null else opt.davidson;
+
+    const solver: CiSolver(T) = .{ .nstate = opt.nstate, .penalty = penalty, .davidson = davidson, .guess = guess };
 
     const nrep = hfres.ints.sys.nrep();
 
@@ -485,7 +518,7 @@ pub fn diagonalizeCiMatrix(comptime T: type, H_ci: Matrix(T), VN: T, gpa: Alloca
     return .{ E, C_ci };
 }
 
-/// Computes analytic CI state gradients with the shared engine, using HF Z-vectors (in the reference fitting) or CPHF orbitals for CAS spaces.
+/// Computes analytic CI state gradients with the shared engine, using HF Z-vectors (reference fitting) or CPHF for CAS spaces.
 fn calculateCiGradient(comptime T: type, io: std.Io, ref: anytype, opt: Options, ci: anytype, states: []const u32, log: bool, gpa: Allocator) ![]Matrix(T) {
     const hfres, const ref_fit = ref;
 
@@ -511,15 +544,13 @@ fn calculateCiGradient(comptime T: type, io: std.Io, ref: anytype, opt: Options,
     const Z = try initMatrices(T, states.len, hfres.C_mo.nrow(), hfres.C_mo.nrow(), gpa);
     defer freeMatrices(T, Z, gpa);
 
-    try solveZVectors(T, io, Z, &solver, hfres, ci, states, log, gpa);
+    try solveZVectors(T, io, Z, &solver, hfres, method, log, gpa);
 
     return calculateAnalyticGradient(T, hfres.ints, hfres.C_mo, .{ .z_vector = .{ .solver = &solver, .Z = Z } }, method, states.len, gpa);
 }
 
-/// Solves the HF Z-vector equation M Z = -L of every requested state from the orbital Lagrangian of its spin-orbital RDMs in hfres integrals.
-fn solveZVectors(comptime T: type, io: std.Io, Z: []Matrix(T), solver: *CphfSolver(T), hfres: HartreeFockResult(T), ci: anytype, states: []const u32, log: bool, gpa: Allocator) !void {
-    const C_ci, const dets = ci;
-
+/// Solves the HF Z-vector equations M Z = -L of the requested states from the orbital Lagrangians of their spin-orbital RDMs.
+fn solveZVectors(comptime T: type, io: std.Io, Z: []Matrix(T), solver: *CphfSolver(T), hfres: HartreeFockResult(T), method: CiContraction(T), log: bool, gpa: Allocator) !void {
     const mo, const H = .{ .{ hfres.C_mo, hfres.isGeneralized() }, hfres.ints.H.? };
 
     var h_ms, var g_ms = if (hfres.ints.B) |B| try transformInts(T, mo, H, B, gpa) else try transformInts(T, mo, H, hfres.ints.g.?, gpa);
@@ -532,8 +563,8 @@ fn solveZVectors(comptime T: type, io: std.Io, Z: []Matrix(T), solver: *CphfSolv
     var L = try Matrix(T).init(hfres.C_mo.nrow(), hfres.C_mo.nrow(), gpa);
     defer L.deinit(gpa);
 
-    for (states, Z) |s, *z| {
-        var gamma, var Gamma = try buildSpinOrbitalRdm(T, dets, C_ci, s, h_ms.nrow(), gpa);
+    for (method.states, Z) |s, *z| {
+        var gamma, var Gamma = try buildSpinOrbitalRdm(T, method.dets, method.C_ci, s, h_ms.nrow(), gpa);
 
         defer {
             gamma.deinit(gpa);
@@ -552,11 +583,185 @@ fn solveZVectors(comptime T: type, io: std.Io, Z: []Matrix(T), solver: *CphfSolv
     }
 }
 
-/// Returns the eigenvectors stored as rows of X as the columns of a determinant by state coefficient matrix.
-fn transposeRoots(comptime T: type, X: Matrix(T), gpa: Allocator) !Matrix(T) {
-    var C_ci = try Matrix(T).init(X.ncol(), X.nrow(), gpa);
+/// Finds the lowest nroot penalized eigenpairs of a small block by diagonalizing its operator matrix, built from sigma on unit vectors.
+fn denseRoots(comptime T: type, space: DeterminantSpace, kernel: anytype, nroot: usize, gpa: Allocator) !CiSolution(T) {
+    const n = space.len();
 
-    for (0..X.nrow()) |k| for (0..X.ncol()) |i| C_ci.set(i, k, X.at(k, i));
+    var I = try Matrix(T).initZero(n, n, gpa);
+    defer I.deinit(gpa);
 
-    return C_ci;
+    var H = try Matrix(T).init(n, n, gpa);
+    defer H.deinit(gpa);
+
+    var U = try Matrix(T).init(n, n, gpa);
+    defer U.deinit(gpa);
+
+    var W = try Vector(T).init(n, gpa);
+    defer W.deinit(gpa);
+
+    for (0..n) |i| I.ptr(i, i).* = 1;
+
+    try sigma(H.data, I.data, space, kernel, gpa);
+
+    try syevd(T, &W, &U, H);
+
+    var theta = try Vector(T).init(nroot, gpa);
+    errdefer theta.deinit(gpa);
+
+    var X = try Matrix(T).init(nroot, n, gpa);
+
+    @memcpy(theta.data, W.data[0..nroot]);
+
+    for (0..nroot) |k| for (0..n) |i| X.set(k, i, U.at(i, k));
+
+    return .{ theta, X };
+}
+
+/// Finds the lowest nroot penalized eigenpairs of a block by Davidson from the start vectors, shifted by the lowest penalty-free diagonal.
+fn davidsonRoots(comptime T: type, io: ?std.Io, space: DeterminantSpace, kernel: anytype, nroot: usize, dav: DavidsonOptions, start: []const T, gpa: Allocator) !CiSolution(T) {
+    const n = space.len();
+
+    const work = try gpa.alloc(T, 2 * n);
+    defer gpa.free(work);
+
+    const diag, const rank = .{ work[0..n], work[n..] };
+
+    var free = kernel;
+
+    free.penalty = null;
+
+    try diagonal(T, rank, space, free, gpa);
+
+    try diagonal(T, diag, space, kernel, gpa);
+
+    const op: CiOperator(T) = .{ .space = space, .kernel = kernel, .shift = std.mem.min(T, rank) };
+
+    for (diag) |*d_i| d_i.* -= op.shift;
+
+    const theta, const X = try davidsonSolve(T, io, op, diag, .{ .rank = rank, .start = start }, nroot, dav, gpa);
+
+    for (theta.data) |*t| t.* += op.shift;
+
+    return .{ theta, X };
+}
+
+/// Labels the decoupled blocks, couplings below the Davidson residual threshold tol being unresolvable, and sorts indices by block.
+fn groupBlocks(comptime T: type, labels: []u32, order: []usize, dets: anytype, kernel: anytype, tol: f64, gpa: Allocator) !usize {
+    var space = try DeterminantSpace.init(dets, gpa);
+    defer space.deinit(gpa);
+
+    try coupledBlocks(T, labels, space, kernel, tol, gpa);
+
+    for (order, 0..) |*o, i| o.* = i;
+
+    std.mem.sort(usize, order, @as([]const u32, labels), struct {
+        fn lessThan(l: []const u32, a: usize, b: usize) bool {
+            return l[a] < l[b];
+        }
+    }.lessThan);
+
+    var count: usize = 0;
+
+    for (labels, 0..) |l, i| count += @intFromBool(l == i);
+
+    return count;
+}
+
+/// Returns the penalty-free energies x^T H x of the row eigenvectors X, equal to their eigenvalues theta without a penalty.
+fn penaltyFreeEnergies(comptime T: type, space: DeterminantSpace, kernel: anytype, theta: Vector(T), X: Matrix(T), gpa: Allocator) !Vector(T) {
+    if (kernel.penalty == null) return try theta.clone(gpa);
+
+    var free = kernel;
+
+    free.penalty = null;
+
+    const S = try gpa.alloc(T, X.data.len);
+    defer gpa.free(S);
+
+    try sigma(S, X.data, space, free, gpa);
+
+    var E = try Vector(T).init(X.nrow(), gpa);
+
+    for (0..X.nrow()) |k| E.ptr(k).* = dotSlice(T, X.rowSlice(k), S[k * X.ncol() ..][0..X.ncol()]);
+
+    return E;
+}
+
+/// Writes the guess roots restricted to the block members as rows of start, keeping those whose norm there exceeds GUESS_NORM_MIN.
+fn projectGuess(comptime T: type, start: []T, G: Matrix(T), members: []const usize) usize {
+    const n, var count: usize = .{ members.len, 0 };
+
+    for (0..start.len / n) |k| {
+        const row = start[count * n ..][0..n];
+
+        for (row, members) |*r, m| r.* = G.at(m, k);
+
+        count += @intFromBool(@sqrt(dotSlice(T, row, row)) > GUESS_NORM_MIN);
+    }
+
+    return count;
+}
+
+/// Keeps the nstate roots of lowest penalized eigenvalue across all blocks as determinant by state columns with total energies.
+fn selectRoots(comptime T: type, blocks: []const BlockRoots(T), ndet: usize, nstate: usize, VN: T, gpa: Allocator) !CiSolution(T) {
+    const Pick = struct { theta: T, block: usize, root: usize };
+
+    var picks: std.ArrayList(Pick) = .empty;
+    defer picks.deinit(gpa);
+
+    for (blocks, 0..) |b, i| for (0..b.theta.length()) |k| try picks.append(gpa, .{ .theta = b.theta.at(k), .block = i, .root = k });
+
+    std.mem.sort(Pick, picks.items, {}, struct {
+        fn lessThan(_: void, a: Pick, b: Pick) bool {
+            return a.theta < b.theta;
+        }
+    }.lessThan);
+
+    var E = try Vector(T).init(nstate, gpa);
+    errdefer E.deinit(gpa);
+
+    var C_ci = try Matrix(T).initZero(ndet, nstate, gpa);
+
+    for (picks.items[0..nstate], 0..) |p, s| {
+        const b = blocks[p.block];
+
+        E.ptr(s).* = b.E.at(p.root) + VN;
+
+        for (b.members, 0..) |m, i| C_ci.set(m, s, b.X.at(p.root, i));
+    }
+
+    return .{ E, C_ci };
+}
+
+/// Finds the lowest roots of the block of determinants members, by Davidson from the guess or densely if small, with penalty-free energies.
+fn solveBlock(comptime T: type, io: ?std.Io, dets: anytype, members: []const usize, kernel: anytype, solver: CiSolver(T), gpa: Allocator) !BlockRoots(T) {
+    const nroot, const dav = .{ @min(solver.nstate, members.len), solver.davidson.? };
+
+    const start = try gpa.alloc(T, if (solver.guess) |G| @min(G.ncol(), solver.nstate) * members.len else 0);
+    defer gpa.free(start);
+
+    const nstart = if (solver.guess) |G| projectGuess(T, start, G, members) else 0;
+
+    const sub = try gpa.alloc([]const usize, members.len);
+    defer gpa.free(sub);
+
+    for (sub, members) |*s, m| s.* = dets[m];
+
+    var space = try DeterminantSpace.init(sub, gpa);
+    defer space.deinit(gpa);
+
+    const dense, const seed = .{ nroot * dav.subspace >= sub.len, start[0 .. nstart * sub.len] };
+
+    const roots = if (dense) denseRoots(T, space, kernel, nroot, gpa) else davidsonRoots(T, io, space, kernel, nroot, dav, seed, gpa);
+
+    var theta, var X = try roots;
+
+    errdefer {
+        theta.deinit(gpa);
+        X.deinit(gpa);
+    }
+
+    const E = try penaltyFreeEnergies(T, space, kernel, theta, X, gpa);
+
+    return .{ .members = members, .theta = theta, .E = E, .X = X };
 }
