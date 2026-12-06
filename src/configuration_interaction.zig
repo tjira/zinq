@@ -66,7 +66,7 @@ const GUESS_NORM_MIN = 1e-2;
 /// Configurations for CI determinant subspaces, active spaces, optimization, and derivative settings.
 pub const Options = struct {
     aux_basis: ?[]const u8 = null,
-    davidson: ?DavidsonOptions = .{},
+    davidson: ?DavidsonOptions = null,
     frequency: ?FrequencyOptions = null,
     gradient: ?GradientOptions = null,
     hartree_fock: HartreeFockOptions,
@@ -297,11 +297,19 @@ pub fn diagonalizeHamiltonian(comptime T: type, dets: anytype, h_ms: Matrix(T), 
     return .{ E, C_ci };
 }
 
-/// Finds the lowest CI roots by Davidson in every decoupled block of the Hamiltonian and keeps the lowest overall, or densely.
+/// Diagonalizes densely unless Davidson is requested, which finds the lowest roots per block, refined on the full space unless certified.
 pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matrix(T), g_ms: Tensor(T, 4), VN: T, solver: CiSolver(T), gpa: Allocator) !CiSolution(T) {
-    const dav = solver.davidson orelse return try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, solver.penalty, gpa);
+    const dense = if (solver.davidson) |d| solver.nstate * d.subspace >= dets.len else true;
 
-    if (solver.nstate * dav.subspace >= dets.len) return try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, solver.penalty, gpa);
+    if (dense) return diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, solver.penalty, gpa) catch |err| {
+        const oom = "DENSE DIAGONALIZATION OF '{d}' DETERMINANTS EXCEEDS THE MEMORY, ENABLE DAVIDSON";
+
+        if (err == error.OutOfMemory) std.log.err(oom, .{dets.len});
+
+        return err;
+    };
+
+    const dav = solver.davidson.?;
 
     var kernel = try SigmaKernel(T, Matrix(T), Tensor(T, 4)).init(h_ms, g_ms, solver.penalty, gpa);
     defer kernel.deinit(gpa);
@@ -312,9 +320,11 @@ pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matr
     const order = try gpa.alloc(usize, dets.len);
     defer gpa.free(order);
 
-    const nblock = try groupBlocks(T, labels, order, dets, kernel, dav.threshold, gpa);
+    const nblock, const delta = try groupBlocks(T, labels, order, dets, kernel, dav.coupling, gpa);
 
-    if (io) |out| try printf(out, "\nCI HAMILTONIAN DECOUPLES INTO '{d}' BLOCKS\n", .{nblock});
+    const fmt = "\nCI HAMILTONIAN DECOUPLES INTO '{d}' BLOCKS WITH A '{e:.2}' Eh BOUND ON THE NEGLECTED COUPLINGS\n";
+
+    if (io) |out| try printf(out, fmt, .{ nblock, delta });
 
     var seeded = solver;
 
@@ -345,9 +355,54 @@ pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matr
         start = end;
     }
 
-    return try selectRoots(T, blocks.items, dets.len, solver.nstate, VN, gpa);
+    var E, var C_ci = try selectRoots(T, blocks.items, dets.len, solver.nstate, VN, gpa);
+
+    if (nblock == 1) return .{ E, C_ci };
+
+    {
+        errdefer {
+            E.deinit(gpa);
+
+            C_ci.deinit(gpa);
+        }
+
+        if (delta <= dav.threshold and try fullResidual(T, dets, kernel, C_ci, gpa) < dav.threshold) return .{ E, C_ci };
+    }
+
+    E.deinit(gpa);
+
+    C_ci.deinit(gpa);
+
+    if (io) |out| try printf(out, "\nCI BLOCK ROOTS ARE NOT CERTIFIED BY THE FULL HAMILTONIAN AND ARE REFINED WITHOUT BLOCKS\n", .{});
+
+    const window = try keptTheta(T, blocks.items, solver.nstate, gpa) + 2 * @as(T, @floatCast(delta));
+
+    for (blocks.items) |*b| while (b.theta.at(b.theta.length() - 1) <= window and b.theta.length() < b.members.len) {
+        var G = try windowGuess(T, b[0..1], dets.len, std.math.inf(T), gpa);
+        defer G.deinit(gpa);
+
+        seeded.nstate, seeded.guess = .{ @min(2 * b.theta.length(), b.members.len), G };
+
+        const more = try solveBlock(T, io, dets, b.members, kernel, seeded, gpa);
+
+        b.deinit(gpa);
+
+        b.* = more;
+    };
+
+    var G = try windowGuess(T, blocks.items, dets.len, window, gpa);
+    defer G.deinit(gpa);
+
+    seeded.nstate, seeded.guess = .{ G.ncol(), G };
+
+    for (order, 0..) |*o, i| o.* = i;
+
+    var full = try solveBlock(T, io, dets, order, kernel, seeded, gpa);
+    defer full.deinit(gpa);
+
+    return try selectRoots(T, &.{full}, dets.len, solver.nstate, VN, gpa);
 }
-/// Solves the CI eigenvalue problem over the determinant space, starting Davidson from the guess roots of a nearby geometry if given.
+
 /// Solves the Configuration Interaction Hamiltonian eigenvalue problem over the determinant space.
 pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T), ref: HartreeFockResult(T), guess: ?Matrix(T), log: bool, gpa: Allocator) !Result(T) {
     _ = sys;
@@ -405,9 +460,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     const penalty: ?SpinPenalty = if (lambda) |l| .{ .lambda = l, .s2 = s2_target } else null;
 
-    const davidson = if (opt.space == .cas) null else opt.davidson;
-
-    const solver: CiSolver(T) = .{ .nstate = opt.nstate, .penalty = penalty, .davidson = davidson, .guess = guess };
+    const solver: CiSolver(T) = .{ .nstate = opt.nstate, .penalty = penalty, .davidson = opt.davidson, .guess = guess };
 
     const nrep = hfres.ints.sys.nrep();
 
@@ -645,12 +698,45 @@ fn davidsonRoots(comptime T: type, io: ?std.Io, space: DeterminantSpace, kernel:
     return .{ theta, X };
 }
 
-/// Labels the decoupled blocks, couplings below the Davidson residual threshold tol being unresolvable, and sorts indices by block.
-fn groupBlocks(comptime T: type, labels: []u32, order: []usize, dets: anytype, kernel: anytype, tol: f64, gpa: Allocator) !usize {
+/// Returns the largest full-space residual ||(H+P)x - (x^T(H+P)x)x|| of the root columns, exposing couplings dropped between blocks.
+fn fullResidual(comptime T: type, dets: anytype, kernel: anytype, C_ci: Matrix(T), gpa: Allocator) !T {
+    const n, const nstate = .{ C_ci.nrow(), C_ci.ncol() };
+
     var space = try DeterminantSpace.init(dets, gpa);
     defer space.deinit(gpa);
 
-    try coupledBlocks(T, labels, space, kernel, tol, gpa);
+    const X = try gpa.alloc(T, 2 * nstate * n);
+    defer gpa.free(X);
+
+    const S = X[nstate * n ..];
+
+    for (0..nstate) |k| for (0..n) |i| {
+        X[k * n + i] = C_ci.at(i, k);
+    };
+
+    try sigma(S, X[0 .. nstate * n], space, kernel, gpa);
+
+    var max_res: T = 0;
+
+    for (0..nstate) |k| {
+        const x, const s = .{ X[k * n ..][0..n], S[k * n ..][0..n] };
+
+        const theta, var r2: T = .{ dotSlice(T, x, s), 0 };
+
+        for (x, s) |x_i, s_i| r2 += (s_i - theta * x_i) * (s_i - theta * x_i);
+
+        max_res = @max(max_res, @sqrt(r2));
+    }
+
+    return max_res;
+}
+
+/// Labels the blocks joined by couplings above tol, sorts indices by block, and returns the block count and the dropped-coupling bound.
+fn groupBlocks(comptime T: type, labels: []u32, order: []usize, dets: anytype, kernel: anytype, tol: f64, gpa: Allocator) !struct { usize, f64 } {
+    var space = try DeterminantSpace.init(dets, gpa);
+    defer space.deinit(gpa);
+
+    const delta = try coupledBlocks(T, labels, space, kernel, tol, gpa);
 
     for (order, 0..) |*o, i| o.* = i;
 
@@ -664,7 +750,19 @@ fn groupBlocks(comptime T: type, labels: []u32, order: []usize, dets: anytype, k
 
     for (labels, 0..) |l, i| count += @intFromBool(l == i);
 
-    return count;
+    return .{ count, delta };
+}
+
+/// Returns the nstate-th lowest penalized eigenvalue over the roots of all blocks, the highest one kept by the root selection.
+fn keptTheta(comptime T: type, blocks: []const BlockRoots(T), nstate: usize, gpa: Allocator) !T {
+    var theta: std.ArrayList(T) = .empty;
+    defer theta.deinit(gpa);
+
+    for (blocks) |b| try theta.appendSlice(gpa, b.theta.data);
+
+    std.mem.sort(T, theta.items, {}, std.sort.asc(T));
+
+    return theta.items[nstate - 1];
 }
 
 /// Returns the penalty-free energies x^T H x of the row eigenvectors X, equal to their eigenvalues theta without a penalty.
@@ -764,4 +862,25 @@ fn solveBlock(comptime T: type, io: ?std.Io, dets: anytype, members: []const usi
     const E = try penaltyFreeEnergies(T, space, kernel, theta, X, gpa);
 
     return .{ .members = members, .theta = theta, .E = E, .X = X };
+}
+
+/// Collects the block roots with penalized eigenvalue at most window as columns over all determinants, spanning every competing sector.
+fn windowGuess(comptime T: type, blocks: []const BlockRoots(T), ndet: usize, window: T, gpa: Allocator) !Matrix(T) {
+    var count: usize = 0;
+
+    for (blocks) |b| for (b.theta.data) |t| {
+        count += @intFromBool(t <= window);
+    };
+
+    var G = try Matrix(T).initZero(ndet, count, gpa);
+
+    var col: usize = 0;
+
+    for (blocks) |b| for (0..b.theta.length()) |k| if (b.theta.at(k) <= window) {
+        for (b.members, 0..) |m, i| G.set(m, col, b.X.at(k, i));
+
+        col += 1;
+    };
+
+    return G;
 }

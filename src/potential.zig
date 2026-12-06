@@ -20,6 +20,8 @@ const freeDeterminants = @import("determinant.zig").freeDeterminants;
 const generatePairs = @import("nuclear_derivative.zig").generatePairs;
 const isDual = @import("value.zig").isDual;
 const readMatrix = @import("read_write.zig").readMatrix;
+const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
+const stateSpinSquared = @import("determinant.zig").stateSpinSquared;
 const stripSecondaryOptions = @import("electronic_structure.zig").stripSecondaryOptions;
 
 const CM2EV = @import("constants.zig").CM2EV;
@@ -37,6 +39,9 @@ const DERIVATIVE_VALUE_RTOL = 2e-7;
 
 /// Relative deviation allowed between a tabulated coordinate and the coordinate of its grid index on the same axis.
 const GRID_RTOL = 1e-12;
+
+/// Deviation of <S^2> from the target S(S+1) above which an ab initio root belongs to another spin manifold and cannot drive dynamics.
+const SPIN_TOLERANCE = 0.1;
 
 /// Parameter union for potential energy surfaces supporting ab initio, harmonic, coupling, and Tully models.
 pub const Options = union(enum) {
@@ -236,6 +241,7 @@ fn AbInitio(comptime T: type) type {
 
         options: AbInitioOptions,
         msys: MolecularSystem(T),
+        spin_check: bool = false,
 
         Pg: std.ArrayList(?Matrix(T)) = .empty,
 
@@ -388,6 +394,20 @@ fn AbInitio(comptime T: type) type {
             var dets = try electronic_structure.generateDeterminants(self.msys.nel, self.msys.nbf, opt, self.gpa);
 
             defer freeDeterminants(&dets, self.gpa);
+
+            const s2_target = spinEigenvalue(electronic_structure.getStateMultiplicity(opt));
+
+            if (self.spin_check) for (0..n) |k| {
+                const s2 = stateSpinSquared(T, res.C_ci, k, dets.items);
+
+                if (@abs(s2 - s2_target) > SPIN_TOLERANCE) {
+                    const fmt = "AB INITIO STATE '{d}' HAS <S^2> OF '{d:.3}' INSTEAD OF '{d:.3}' AND REQUIRES A LARGER SPIN PENALTY";
+
+                    std.log.err(fmt, .{ k, s2, s2_target });
+
+                    return error.InvalidInput;
+                }
+            };
 
             var C_mo = electronic_structure.getOrbitals(T, res);
 

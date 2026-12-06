@@ -207,7 +207,9 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
         if (mult != 1 and mult != 3) return fail("ONLY SINGLET AND TRIPLET MULTIPLICITIES ARE SUPPORTED FOR AB INITIO NAMD");
 
-        if (penalty == null) return fail("SPIN PENALTY IS MANDATORY FOR AB INITIO NAMD TO PREVENT SPIN CONTAMINATION");
+        const lambda = penalty orelse 0;
+
+        if (!std.math.isFinite(lambda) or lambda <= 0) return fail("FINITE POSITIVE SPIN PENALTY IS MANDATORY FOR AB INITIO NAMD");
 
         if (nstate < 2) return fail("AT LEAST 2 STATES ARE REQUIRED FOR AB INITIO NONADIABATIC DYNAMICS");
 
@@ -365,7 +367,7 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
             if (ex.multiplicity != null and ex.spin_penalty == null) return fail("CI TARGET MULTIPLICITY REQUIRES A SPIN PENALTY");
 
             if (ex.spin_penalty) |pen| {
-                if (pen < 0 or std.math.isNan(pen)) return fail("CI SPIN PENALTY MUST BE NON-NEGATIVE");
+                if (pen < 0 or !std.math.isFinite(pen)) return fail("CI SPIN PENALTY MUST BE FINITE AND NON-NEGATIVE");
 
                 const ghf = opt.hartree_fock.generalized;
 
@@ -384,6 +386,8 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
         if (d.subspace < 2) return fail("DAVIDSON SUBSPACE SIZE PER ROOT MUST BE AT LEAST 2");
 
         if (!(d.threshold > 0) or !std.math.isFinite(d.threshold)) return fail("DAVIDSON THRESHOLD MUST BE FINITE AND POSITIVE");
+
+        if (!(d.coupling > 0) or !std.math.isFinite(d.coupling)) return fail("DAVIDSON BLOCK COUPLING MUST BE FINITE AND POSITIVE");
     }
 
     try checkMultiState("CI", opt);
@@ -868,7 +872,9 @@ fn checkActiveSpace(comptime label: []const u8, cas: anytype) !void {
 
     if ((cas.active_electrons + cas.multiplicity - 1) % 2 != 0) return fail(label ++ " ACTIVE ELECTRONS AND MULTIPLICITY ARE INCOMPATIBLE");
 
-    if (cas.spin_penalty) |pen| if (pen < 0 or std.math.isNan(pen)) return fail(label ++ " SPIN PENALTY MUST BE NON-NEGATIVE");
+    const pen = cas.spin_penalty orelse 0;
+
+    if (pen < 0 or !std.math.isFinite(pen)) return fail(label ++ " SPIN PENALTY MUST BE FINITE AND NON-NEGATIVE");
 }
 
 /// Requires the restricted closed-shell singlet Hartree-Fock reference that CASSCF and CASCI build their active space on.

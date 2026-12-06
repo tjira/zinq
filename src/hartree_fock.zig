@@ -314,6 +314,14 @@ pub fn occupiedCount(generalized: bool, nel: usize) usize {
 
 /// Computes the self-consistent field molecular orbitals, density matrix, and ground-state electronic energy.
 pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T), guess: ?Matrix(T), log: bool, gpa: Allocator) !Result(T) {
+    const nalpha = spinOccupations(sys.nel, opt.multiplicity)[0];
+
+    if (nalpha > sys.nbf) {
+        std.log.err("BASIS SET '{s}' WITH '{d}' SPATIAL FUNCTIONS CANNOT HOLD '{d}' ALPHA ELECTRONS", .{ opt.basis, sys.nbf, nalpha });
+
+        return error.InvalidInput;
+    }
+
     const analytic_grad = if (opt.gradient) |g| g == .analytic else false;
 
     const needs_derivs = analytic_grad or opt.response != null;

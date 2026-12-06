@@ -222,6 +222,8 @@ fn SigmaBuild(comptime Out: type, comptime K: type) type {
 
         parent: []u32 = &.{},
 
+        dropped: []f64 = &.{},
+
         S: []Out,
 
         C: []const Out,
@@ -350,9 +352,15 @@ fn SigmaBuild(comptime Out: type, comptime K: type) type {
 
             switch (mode) {
                 .column => self.add(l, k, H_kl),
-                .link => if (@abs(H_kl.val) > self.tol) self.link(k, l),
+                .link => if (@abs(H_kl.val) > self.tol) self.link(k, l) else self.drop(k, l, @floatCast(@abs(H_kl.val))),
                 else => self.add(k, l, H_kl),
             }
+        }
+
+        /// Adds the magnitude of a coupling neglected between blocks to both of its rows, whose largest sum bounds the eigenvalue error.
+        fn drop(self: @This(), k: usize, l: usize, H_kl: f64) void {
+            self.dropped[k] += H_kl;
+            self.dropped[l] += H_kl;
         }
 
         /// Merges the blocks of determinants k and l, pointing the larger root at the smaller one so that roots stay block minima.
@@ -530,13 +538,18 @@ pub fn slater(comptime T: type, A: []const usize, B: []const usize, h_ms: Matrix
     return evaluateSlaterCondon(T, A, diff.a, diff.b, diff.len, phase, h_ms, g_ms);
 }
 
-/// Labels every determinant with the lowest index of its block, the connected component of the couplings |H_ij| > tol of the kernel.
-pub fn coupledBlocks(comptime T: type, labels: []u32, space: DeterminantSpace, kernel: anytype, tol: f64, gpa: Allocator) !void {
+/// Labels every determinant with the lowest index of its block, joined by |H_ij| > tol, and returns the largest row sum of dropped |H_ij|.
+pub fn coupledBlocks(comptime T: type, labels: []u32, space: DeterminantSpace, kernel: anytype, tol: f64, gpa: Allocator) !f64 {
     const orbs = try gpa.alloc(usize, 2 * space.electrons() + 64 * space.nword);
     defer gpa.free(orbs);
 
     const key = try gpa.alloc(u64, space.nword);
     defer gpa.free(key);
+
+    const dropped = try gpa.alloc(f64, labels.len);
+    defer gpa.free(dropped);
+
+    @memset(dropped, 0);
 
     for (labels, 0..) |*l_i, i| l_i.* = @intCast(i);
 
@@ -544,11 +557,13 @@ pub fn coupledBlocks(comptime T: type, labels: []u32, space: DeterminantSpace, k
 
     var build: Build = .{ .S = &.{}, .C = &.{}, .nvec = 1, .space = space, .kernel = kernel, .orbs = orbs, .key = key };
 
-    build.parent, build.tol = .{ labels, tol };
+    build.parent, build.dropped, build.tol = .{ labels, dropped, tol };
 
     for (0..labels.len) |k| build.sweep(k, .link);
 
     for (0..labels.len) |i| labels[i] = blockRoot(labels, @intCast(i));
+
+    return std.mem.max(f64, dropped);
 }
 
 /// Fills d with the diagonal elements H_ii, penalized if the kernel carries a penalty, that precondition the Davidson iteration.

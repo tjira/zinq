@@ -28,8 +28,9 @@ const LINEAR_DEPENDENCE = 1e-10;
 /// Ritz vectors kept per requested root when the subspace collapses, so the next roots up keep their convergence across restarts.
 const RESTART_PER_ROOT = 2;
 
-/// Convergence controls of the Davidson iteration: iteration cap, subspace vectors per root before collapse, and residual norm threshold.
+/// Davidson controls: iteration cap, subspace vectors per root, residual threshold, and the smallest coupling joining two CI blocks.
 pub const Options = struct {
+    coupling: f64 = 1e-8,
     iterations: u32 = 200,
     subspace: u32 = 8,
     threshold: f64 = 1e-8,

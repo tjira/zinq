@@ -559,6 +559,8 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
     var pot = try Potential(T).init(io, opt.potential, gpa);
     errdefer pot.deinit(gpa);
 
+    if (pot == .ab_initio) pot.ab_initio.spin_check = opt.nonadiabatic != null;
+
     if (opt.initial_conditions.state >= pot.nstate()) {
         std.log.err("REQUESTED ELECTRONIC STATE EXCEEDS NUMBER OF AVAILABLE STATES", .{});
 
