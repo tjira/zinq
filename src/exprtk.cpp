@@ -66,7 +66,7 @@ extern "C" {
         if (!expr) return 0;
 
         if (idx > expr->vars.size()) {
-            std::fprintf(stderr, "\nEXPRTK DERIVATIVE INDEX '%zu' EXCEEDS THE VARIABLE COUNT OF THE EXPRESSION\n", idx); std::abort();
+            std::fprintf(stderr, "\nEXPRTK DERIVATIVE INDEX %zu EXCEEDS THE VARIABLE COUNT OF THE EXPRESSION\n", idx); std::abort();
         }
 
         std::copy(vars, vars + expr->vars.size(), expr->vars.begin());

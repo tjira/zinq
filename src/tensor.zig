@@ -676,7 +676,7 @@ pub fn runMatmul(comptime T: type, io: std.Io, opt: MatmulOptions, log: bool, gp
     const k_a, const k_b = .{ if (opt.trans_a) A.nrow() else A.ncol(), if (opt.trans_b) B.ncol() else B.nrow() };
 
     if (k_a != k_b) {
-        std.log.err("INNER MATRIX DIMENSIONS '{d}' AND '{d}' DO NOT MATCH FOR MULTIPLICATION", .{ k_a, k_b });
+        std.log.err("INNER MATRIX DIMENSIONS {d} AND {d} DO NOT MATCH FOR MULTIPLICATION", .{ k_a, k_b });
 
         return error.InvalidInput;
     }

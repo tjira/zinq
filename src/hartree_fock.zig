@@ -317,7 +317,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     const nalpha = spinOccupations(sys.nel, opt.multiplicity)[0];
 
     if (nalpha > sys.nbf) {
-        std.log.err("BASIS SET '{s}' WITH '{d}' SPATIAL FUNCTIONS CANNOT HOLD '{d}' ALPHA ELECTRONS", .{ opt.basis, sys.nbf, nalpha });
+        std.log.err("BASIS SET '{s}' WITH {d} SPATIAL FUNCTIONS CANNOT HOLD {d} ALPHA ELECTRONS", .{ opt.basis, sys.nbf, nalpha });
 
         return error.InvalidInput;
     }

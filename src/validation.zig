@@ -680,7 +680,7 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
     if (opt.grid.npoint < 2) return fail("GRID POINT COUNT MUST BE AT LEAST 2 SO THE ZERO MODE HAS ZERO MOMENTUM");
 
     if (!std.math.isPowerOfTwo(opt.grid.npoint)) {
-        return failFmt("GRID POINT COUNT '{d}' MUST BE A POWER OF TWO FOR THE FOURIER TRANSFORM", .{opt.grid.npoint});
+        return failFmt("GRID POINT COUNT {d} MUST BE A POWER OF TWO FOR THE FOURIER TRANSFORM", .{opt.grid.npoint});
     }
 
     if (opt.grid.bounds.len == 0) return fail("GRID BOUNDS MUST NOT BE EMPTY");

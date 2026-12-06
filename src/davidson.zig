@@ -36,6 +36,12 @@ pub const Options = struct {
     threshold: f64 = 1e-8,
 };
 
+/// Identifies the operator or subspace whose eigenpairs are reported in the iteration table.
+pub const Log = struct {
+    io: std.Io,
+    label: []const u8 = "",
+};
+
 /// Initial subspace: the start vectors stored as rows, such as roots of a nearby geometry, then unit vectors on the lowest rank elements.
 pub fn Guess(comptime T: type) type {
     return struct {
@@ -218,6 +224,11 @@ fn Subspace(comptime T: type) type {
 
 /// Finds the lowest nroot eigenpairs of the symmetric operator op from its action op.apply(S, C, gpa), its diagonal, and a guess.
 pub fn solve(comptime T: type, io: ?std.Io, op: anytype, diag: []const T, seed: Guess(T), nroot: usize, opt: Options, gpa: Allocator) !Solution(T) {
+    return solveWithLog(T, if (io) |out| .{ .io = out } else null, op, diag, seed, nroot, opt, gpa);
+}
+
+/// Finds the lowest eigenpairs and labels the iteration table with the operator or subspace being solved.
+pub fn solveWithLog(comptime T: type, log: ?Log, op: anytype, diag: []const T, seed: Guess(T), nroot: usize, opt: Options, gpa: Allocator) !Solution(T) {
     const n = diag.len;
 
     var sub = try Subspace(T).init(n, nroot, @min(n, nroot * opt.subspace), gpa);
@@ -226,28 +237,38 @@ pub fn solve(comptime T: type, io: ?std.Io, op: anytype, diag: []const T, seed: 
     const t = try gpa.alloc(T, 2 * n);
     defer gpa.free(t);
 
-    const fmt = "\nDAVIDSON SOLVER FOR {d} STATES\n{s:4} {s:9} {s:5} {s:5} {s:9}\n";
+    if (log) |out| {
+        const plural = if (nroot == 1) "" else "S";
 
-    if (io) |out| try printf(out, fmt, .{ nroot, "ITER", "MAX(RES)", "CONV", "NVEC", "TIME" });
+        if (out.label.len == 0) {
+            try printf(out.io, "\nDAVIDSON SOLVER FOR {d} STATE{s}\n", .{ nroot, plural });
+        }
 
-    var timer = if (io) |out| std.Io.Timestamp.now(out, .real) else null;
+        if (out.label.len != 0) {
+            try printf(out.io, "\nDAVIDSON SOLVER ({s}) FOR {d} STATE{s}\n", .{ out.label, nroot, plural });
+        }
+
+        try printf(out.io, "{s:4} {s:9} {s:5} {s:5} {s:9}\n", .{ "ITER", "MAX(RES)", "CONV", "NVEC", "TIME" });
+    }
+
+    var timer = if (log) |out| std.Io.Timestamp.now(out.io, .real) else null;
 
     try sub.guess(seed, nroot, gpa);
 
     try op.apply(sub.W.data[0 .. sub.m * n], sub.V.data[0 .. sub.m * n], gpa);
 
-    for (0..opt.iterations) |i| {
+    var iterations: u32 = 0;
+
+    while (iterations < opt.iterations) {
         try sub.rayleighRitz();
+
+        iterations += 1;
 
         const max_res, const nconv = convergence(T, sub, t[0..n], opt.threshold);
 
-        if (io) |out| try logIteration(T, out, &timer.?, .{ i + 1, nconv, sub.m }, max_res);
+        if (log) |out| try logIteration(T, out.io, &timer.?, .{ iterations, nconv, sub.m }, max_res);
 
-        if (nconv == nroot) {
-            if (io) |out| try printf(out, "\n", .{});
-
-            return try extractSolution(T, sub, gpa);
-        }
+        if (nconv == nroot) return try extractSolution(T, sub, gpa);
 
         const start = expand(T, &sub, t, diag, .{ opt.threshold, nconv });
 
@@ -256,7 +277,9 @@ pub fn solve(comptime T: type, io: ?std.Io, op: anytype, diag: []const T, seed: 
         try op.apply(sub.W.data[start * n .. sub.m * n], sub.V.data[start * n .. sub.m * n], gpa);
     }
 
-    std.log.err("DAVIDSON SOLVER DID NOT CONVERGE IN '{d}' ITERATIONS", .{opt.iterations});
+    const plural = if (iterations == 1) "" else "S";
+
+    std.log.err("DAVIDSON SOLVER STOPPED AFTER {d} ITERATION{s} WITHOUT CONVERGING", .{ iterations, plural });
 
     return error.DavidsonNotConverged;
 }

@@ -135,7 +135,7 @@ fn checkInput(gpa: Allocator, json: []const u8, writer: *std.Io.Writer) bool {
     const parsed = std.json.parseFromTokenSource(ZinqOptions, gpa, &scanner, .{}) catch |err| {
         const line, const column = .{ diagnostics.getLine(), diagnostics.getColumn() };
 
-        writer.print("JSON ERROR '{s}' AT LINE '{d}' AND COLUMN '{d}' OF THE INPUT", .{ @errorName(err), line, column }) catch {};
+        writer.print("JSON ERROR '{s}' AT LINE {d} AND COLUMN {d} OF THE INPUT", .{ @errorName(err), line, column }) catch {};
 
         return false;
     };

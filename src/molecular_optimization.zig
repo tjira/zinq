@@ -556,7 +556,7 @@ fn optimizeLoop(comptime T: type, io: std.Io, calc: anytype, stepper: anytype, s
                         attempt += 1;
 
                         if (log) {
-                            try printf(io, "\nTRIAL STEP '{d}' REJECTED AFTER '{s}' FAILURE\n", .{ i + 1, @errorName(err) });
+                            try printf(io, "\nTRIAL STEP {d} REJECTED AFTER '{s}' FAILURE\n", .{ i + 1, @errorName(err) });
 
                             try printHeader(io, @TypeOf(stepper.*).title, attempt);
                         }

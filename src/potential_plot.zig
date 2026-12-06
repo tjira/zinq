@@ -56,7 +56,7 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
     defer pot.deinit(gpa);
 
     if (pot.ndim() != opt.grid.bounds.len) {
-        std.log.err("POTENTIAL DIMENSION '{d}' DOES NOT MATCH THE '{d}' DIMENSIONS OF THE GRID", .{ pot.ndim(), opt.grid.bounds.len });
+        std.log.err("POTENTIAL DIMENSION {d} DOES NOT MATCH THE {d} DIMENSIONS OF THE GRID", .{ pot.ndim(), opt.grid.bounds.len });
 
         return error.InvalidInput;
     }

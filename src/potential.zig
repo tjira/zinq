@@ -401,7 +401,7 @@ fn AbInitio(comptime T: type) type {
                 const s2 = stateSpinSquared(T, res.C_ci, k, dets.items);
 
                 if (@abs(s2 - s2_target) > SPIN_TOLERANCE) {
-                    const fmt = "AB INITIO STATE '{d}' HAS <S^2> OF '{d:.3}' INSTEAD OF '{d:.3}' AND REQUIRES A LARGER SPIN PENALTY";
+                    const fmt = "AB INITIO STATE {d} HAS <S^2> OF {d:.3} INSTEAD OF {d:.3} AND REQUIRES A LARGER SPIN PENALTY";
 
                     std.log.err(fmt, .{ k, s2, s2_target });
 
@@ -617,7 +617,7 @@ fn File(comptime T: type) type {
         /// Reads the potential grid data from the given file path.
         pub fn init(ndims: usize, path: []const u8, io: std.Io, gpa: Allocator) !@This() {
             if (ndims > max_ndim) {
-                std.log.err("POTENTIAL FILE DIMENSION '{d}' EXCEEDS THE MAXIMUM OF '{d}' INTERPOLATION DIMENSIONS", .{ ndims, max_ndim });
+                std.log.err("POTENTIAL FILE DIMENSION {d} EXCEEDS THE MAXIMUM OF {d} INTERPOLATION DIMENSIONS", .{ ndims, max_ndim });
 
                 return error.InvalidInput;
             }
@@ -642,7 +642,7 @@ fn File(comptime T: type) type {
             }
 
             for (0..U.nrow()) |i| if (asymmetricPair(T, U.rowSlice(i), nst, ndims)) |ij| {
-                const fmt = "POTENTIAL FILE '{s}' HAS NONFINITE OR ASYMMETRIC ELEMENTS '({d}, {d})' AT ROW '{d}' OF THE GRID";
+                const fmt = "POTENTIAL FILE '{s}' HAS NONFINITE OR ASYMMETRIC ELEMENTS ({d}, {d}) AT ROW {d} OF THE GRID";
 
                 std.log.err(fmt, .{ path, ij[0], ij[1], i + 1 });
 
@@ -660,7 +660,7 @@ fn File(comptime T: type) type {
         /// Evaluates the potential via multilinear interpolation of grid values.
         pub fn evaluate(self: @This(), comptime U: type, V: []U, r: []const U, _: U) !void {
             if (r.len != self.ndim()) {
-                std.log.err("COORDINATE DIMENSION '{d}' DOES NOT MATCH THE '{d}' POTENTIAL FILE DIMENSIONS", .{ r.len, self.ndim() });
+                std.log.err("COORDINATE DIMENSION {d} DOES NOT MATCH THE {d} POTENTIAL FILE DIMENSIONS", .{ r.len, self.ndim() });
 
                 return error.InvalidInput;
             }
@@ -841,7 +841,7 @@ fn Lvc(comptime T: type) type {
             }
 
             if (!valid) {
-                std.log.err("LVC KAPPA AND LAMBDA SHAPES DO NOT MATCH '{d}' STATES AND '{d}' MODES", .{ exc_en.len, frequencies.len });
+                std.log.err("LVC KAPPA AND LAMBDA SHAPES DO NOT MATCH {d} STATES AND {d} MODES", .{ exc_en.len, frequencies.len });
 
                 return error.InvalidInput;
             }
@@ -1163,7 +1163,7 @@ fn symmetrizeCustomPotential(comptime T: type, comptime U: type, V: []U, nstate:
         const av, const bv = if (comptime isDual(U)) .{ a.val, b.val } else .{ a.*, b.* };
 
         if (!symmetricPair(T, av, bv, SYMMETRY_ATOL, SYMMETRY_RTOL)) {
-            const fmt = "CUSTOM POTENTIAL ELEMENTS '({d}, {d})' AND '({d}, {d})' ARE NOT FINITE OR NOT SYMMETRIC";
+            const fmt = "CUSTOM POTENTIAL ELEMENTS ({d}, {d}) AND ({d}, {d}) ARE NOT FINITE OR NOT SYMMETRIC";
 
             std.log.err(fmt, .{ i, j, j, i });
 
@@ -1176,7 +1176,7 @@ fn symmetrizeCustomPotential(comptime T: type, comptime U: type, V: []U, nstate:
             const atol = (SYMMETRY_ATOL + DERIVATIVE_VALUE_RTOL * value_scale) * seed_norm;
 
             if (!symmetricPair(T, a.der, b.der, atol, DERIVATIVE_RTOL)) {
-                const fmt = "CUSTOM POTENTIAL DERIVATIVES '({d}, {d})' AND '({d}, {d})' ARE NOT FINITE OR NOT SYMMETRIC";
+                const fmt = "CUSTOM POTENTIAL DERIVATIVES ({d}, {d}) AND ({d}, {d}) ARE NOT FINITE OR NOT SYMMETRIC";
 
                 std.log.err(fmt, .{ i, j, j, i });
 

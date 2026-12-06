@@ -214,7 +214,7 @@ pub fn generateCasDets(ncore: usize, nact: usize, nact_el: usize, mult: u32, gpa
     const n_alpha = (nact_el + mult - 1) / 2;
 
     if (n_alpha > nact_el) {
-        std.log.err("MULTIPLICITY '{d}' IS NOT REACHABLE WITH '{d}' ACTIVE ELECTRONS", .{ mult, nact_el });
+        std.log.err("MULTIPLICITY {d} IS NOT REACHABLE WITH {d} ACTIVE ELECTRONS", .{ mult, nact_el });
 
         return error.InvalidInput;
     }

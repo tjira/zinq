@@ -8,6 +8,7 @@ const CasSpace = @import("casscf_orbital.zig").CasSpace;
 const ChainOfSpheres = @import("chain_of_spheres.zig").ChainOfSpheres;
 const CphfSolver = @import("orbital_response.zig").CphfSolver;
 const CubeWrite = @import("cube.zig").CubeWrite;
+const DavidsonLog = @import("davidson.zig").Log;
 const DavidsonOptions = @import("davidson.zig").Options;
 const DeterminantSpace = @import("slater_condon.zig").DeterminantSpace;
 const DualMatrix = @import("dual.zig").DualMatrix;
@@ -43,7 +44,7 @@ const buildOrbitalLagrangian = @import("analytic_gradient.zig").buildOrbitalLagr
 const buildSpinOrbitalRdm = @import("reduced_density_matrix.zig").buildSpinOrbitalRdm;
 const coupledBlocks = @import("slater_condon.zig").coupledBlocks;
 const calculateAnalyticGradient = @import("analytic_gradient.zig").calculateAnalyticGradient;
-const davidsonSolve = @import("davidson.zig").solve;
+const davidsonSolve = @import("davidson.zig").solveWithLog;
 const diagonal = @import("slater_condon.zig").diagonal;
 const dotSlice = @import("linear_algebra.zig").dotSlice;
 const ensureDerivativeIntegrals = @import("molecular_integrals.zig").ensureDerivativeIntegrals;
@@ -240,7 +241,15 @@ pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, det
 
     const res = try solveHamiltonian(T, io, dets, h_ms, g_ms, VN, solver, gpa);
 
-    if (sw) |*w| try w.lap("CI DIAGONALIZATION TIME: ");
+    if (sw) |*w| {
+        if (solver.davidson != null) {
+            try w.lap("\nCI DIAGONALIZATION TIME: ");
+        }
+
+        if (solver.davidson == null) {
+            try w.lap("CI DIAGONALIZATION TIME: ");
+        }
+    }
 
     return res;
 }
@@ -302,7 +311,7 @@ pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matr
     const dense = if (solver.davidson) |d| solver.nstate * d.subspace >= dets.len else true;
 
     if (dense) return diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, solver.penalty, gpa) catch |err| {
-        const oom = "DENSE DIAGONALIZATION OF '{d}' DETERMINANTS EXCEEDS THE MEMORY, ENABLE DAVIDSON";
+        const oom = "DENSE DIAGONALIZATION OF {d} DETERMINANTS EXCEEDS THE MEMORY, ENABLE DAVIDSON";
 
         if (err == error.OutOfMemory) std.log.err(oom, .{dets.len});
 
@@ -322,7 +331,7 @@ pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matr
 
     const nblock, const delta = try groupBlocks(T, labels, order, dets, kernel, dav.coupling, gpa);
 
-    const fmt = "\nCI HAMILTONIAN DECOUPLES INTO '{d}' BLOCKS WITH A '{e:.2}' Eh BOUND ON THE NEGLECTED COUPLINGS\n";
+    const fmt = "\nCI HAMILTONIAN DECOUPLES INTO {d} BLOCKS WITH A {e:.2} Eh BOUND ON THE NEGLECTED COUPLINGS\n";
 
     if (io) |out| try printf(out, fmt, .{ nblock, delta });
 
@@ -347,7 +356,8 @@ pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matr
 
         while (end < order.len and labels[order[end]] == labels[order[start]]) end += 1;
 
-        var block = try solveBlock(T, io, dets, order[start..end], kernel, seeded, gpa);
+        const block_number = if (nblock == 1) null else blocks.items.len + 1;
+        var block = try solveBlock(T, io, dets, order[start..end], kernel, seeded, block_number, gpa);
         errdefer block.deinit(gpa);
 
         try blocks.append(gpa, block);
@@ -373,17 +383,17 @@ pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matr
 
     C_ci.deinit(gpa);
 
-    if (io) |out| try printf(out, "\nCI BLOCK ROOTS ARE NOT CERTIFIED BY THE FULL HAMILTONIAN AND ARE REFINED WITHOUT BLOCKS\n", .{});
+    if (io) |out| try printf(out, "\nREFINING CI ROOTS WITH THE FULL HAMILTONIAN\n", .{});
 
     const window = try keptTheta(T, blocks.items, solver.nstate, gpa) + 2 * @as(T, @floatCast(delta));
 
-    for (blocks.items) |*b| while (b.theta.at(b.theta.length() - 1) <= window and b.theta.length() < b.members.len) {
+    for (blocks.items, 1..) |*b, block_number| while (b.theta.at(b.theta.length() - 1) <= window and b.theta.length() < b.members.len) {
         var G = try windowGuess(T, b[0..1], dets.len, std.math.inf(T), gpa);
         defer G.deinit(gpa);
 
         seeded.nstate, seeded.guess = .{ @min(2 * b.theta.length(), b.members.len), G };
 
-        const more = try solveBlock(T, io, dets, b.members, kernel, seeded, gpa);
+        const more = try solveBlock(T, io, dets, b.members, kernel, seeded, block_number, gpa);
 
         b.deinit(gpa);
 
@@ -397,7 +407,7 @@ pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matr
 
     for (order, 0..) |*o, i| o.* = i;
 
-    var full = try solveBlock(T, io, dets, order, kernel, seeded, gpa);
+    var full = try solveBlock(T, io, dets, order, kernel, seeded, null, gpa);
     defer full.deinit(gpa);
 
     return try selectRoots(T, &.{full}, dets.len, solver.nstate, VN, gpa);
@@ -671,7 +681,7 @@ fn denseRoots(comptime T: type, space: DeterminantSpace, kernel: anytype, nroot:
 }
 
 /// Finds the lowest nroot penalized eigenpairs of a block by Davidson from the start vectors, shifted by the lowest penalty-free diagonal.
-fn davidsonRoots(comptime T: type, io: ?std.Io, space: DeterminantSpace, kernel: anytype, nroot: usize, dav: DavidsonOptions, start: []const T, gpa: Allocator) !CiSolution(T) {
+fn davidsonRoots(comptime T: type, log: ?DavidsonLog, space: DeterminantSpace, kernel: anytype, nroot: usize, dav: DavidsonOptions, start: []const T, gpa: Allocator) !CiSolution(T) {
     const n = space.len();
 
     const work = try gpa.alloc(T, 2 * n);
@@ -691,7 +701,7 @@ fn davidsonRoots(comptime T: type, io: ?std.Io, space: DeterminantSpace, kernel:
 
     for (diag) |*d_i| d_i.* -= op.shift;
 
-    const theta, const X = try davidsonSolve(T, io, op, diag, .{ .rank = rank, .start = start }, nroot, dav, gpa);
+    const theta, const X = try davidsonSolve(T, log, op, diag, .{ .rank = rank, .start = start }, nroot, dav, gpa);
 
     for (theta.data) |*t| t.* += op.shift;
 
@@ -832,7 +842,7 @@ fn selectRoots(comptime T: type, blocks: []const BlockRoots(T), ndet: usize, nst
 }
 
 /// Finds the lowest roots of the block of determinants members, by Davidson from the guess or densely if small, with penalty-free energies.
-fn solveBlock(comptime T: type, io: ?std.Io, dets: anytype, members: []const usize, kernel: anytype, solver: CiSolver(T), gpa: Allocator) !BlockRoots(T) {
+fn solveBlock(comptime T: type, io: ?std.Io, dets: anytype, members: []const usize, kernel: anytype, solver: CiSolver(T), block_number: ?usize, gpa: Allocator) !BlockRoots(T) {
     const nroot, const dav = .{ @min(solver.nstate, members.len), solver.davidson.? };
 
     const start = try gpa.alloc(T, if (solver.guess) |G| @min(G.ncol(), solver.nstate) * members.len else 0);
@@ -850,7 +860,13 @@ fn solveBlock(comptime T: type, io: ?std.Io, dets: anytype, members: []const usi
 
     const dense, const seed = .{ nroot * dav.subspace >= sub.len, start[0 .. nstart * sub.len] };
 
-    const roots = if (dense) denseRoots(T, space, kernel, nroot, gpa) else davidsonRoots(T, io, space, kernel, nroot, dav, seed, gpa);
+    var label_buf: [48]u8 = undefined;
+    const log: ?DavidsonLog = if (!dense and io != null) .{
+        .io = io.?,
+        .label = if (block_number) |b| try std.fmt.bufPrint(&label_buf, "CI BLOCK {d}", .{b}) else "FULL CI HAMILTONIAN",
+    } else null;
+
+    const roots = if (dense) denseRoots(T, space, kernel, nroot, gpa) else davidsonRoots(T, log, space, kernel, nroot, dav, seed, gpa);
 
     var theta, var X = try roots;
 

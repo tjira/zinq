@@ -132,7 +132,7 @@ fn blockAngle(comptime T: type, a: T, b: T, c: T, d: T) T {
 
 /// Logs and returns the error raised for an orthogonal matrix with determinant -1, which has no real logarithm.
 fn reflectionError() error{InvalidInput} {
-    std.log.err("ORTHOGONAL MATRIX HAS AN ODD NUMBER OF '-1' EIGENVALUES AND NO REAL LOGARITHM, ITS DETERMINANT MUST BE +1", .{});
+    std.log.err("ORTHOGONAL MATRIX HAS AN ODD NUMBER OF -1 EIGENVALUES AND NO REAL LOGARITHM, ITS DETERMINANT MUST BE +1", .{});
 
     return error.InvalidInput;
 }

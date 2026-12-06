@@ -161,7 +161,7 @@ const RsptSpace = struct {
         const out = io orelse return rspt;
 
         const sz = spin orelse {
-            try printf(out, "\nRSPT SPACE OF '{d}' DETERMINANTS SPANS ALL SPIN-ORBITAL EXCITATIONS\n", .{rspt.space.len()});
+            try printf(out, "\nRSPT SPACE OF {d} DETERMINANTS SPANS ALL SPIN-ORBITAL EXCITATIONS\n", .{rspt.space.len()});
 
             return rspt;
         };
@@ -170,7 +170,7 @@ const RsptSpace = struct {
 
         for (sz[0..nel]) |s_p| ms += s_p;
 
-        const fmt = "\nRSPT SPACE OF '{d}' DETERMINANTS CONSERVES M_S '{d:.1}' OF THE REFERENCE\n";
+        const fmt = "\nRSPT SPACE OF {d} DETERMINANTS CONSERVES M_S {d:.1} OF THE REFERENCE\n";
 
         try printf(out, fmt, .{ rspt.space.len(), @as(f64, @floatFromInt(ms)) / 2 });
 
@@ -469,7 +469,7 @@ fn checkPairDenominators(comptime T: type, e: Vector(T), nocc: usize, gpa: Alloc
     const gap = if (e_homo < e_lumo) 2 * (e_lumo - e_homo) else try closestPairSums(T, e, nocc, gpa);
 
     if (!(gap > DENOMINATOR_TOL)) {
-        std.log.err("MP2 ENERGY DENOMINATOR '{e}' EH VANISHES AND THE REFERENCE REQUIRES DEGENERATE PERTURBATION THEORY", .{gap});
+        std.log.err("MP2 ENERGY DENOMINATOR {e} EH VANISHES AND THE REFERENCE REQUIRES DEGENERATE PERTURBATION THEORY", .{gap});
 
         return error.InvalidInput;
     }
@@ -509,7 +509,7 @@ fn checkRsptDenominators(comptime T: type, E0: []const Value(T)) !void {
         const gap = @abs(primal(T, E0[0].sub(E0_i).val));
 
         if (!(gap > DENOMINATOR_TOL)) {
-            const fmt = "RSPT ENERGY DENOMINATOR '{e}' EH OF DETERMINANT '{d}' VANISHES AND REQUIRES DEGENERATE PERTURBATION THEORY";
+            const fmt = "RSPT ENERGY DENOMINATOR {e} EH OF DETERMINANT {d} VANISHES AND REQUIRES DEGENERATE PERTURBATION THEORY";
 
             std.log.err(fmt, .{ gap, i });
 
@@ -730,11 +730,11 @@ fn countExcitations(nel: usize, nsp: usize, level: usize, spin: ?[]const i8) u12
 /// Logs that the RSPT space of count determinants exceeds the u32 determinant index or the memory, and returns the matching error.
 fn spaceTooLarge(count: u128, comptime err: anytype) @TypeOf(err) {
     if (err == error.InvalidInput) {
-        std.log.err("RSPT SPACE OF '{d}' DETERMINANTS EXCEEDS THE '{d}' DETERMINANT INDEX LIMIT", .{ count, std.math.maxInt(u32) });
+        std.log.err("RSPT SPACE OF {d} DETERMINANTS EXCEEDS THE {d} DETERMINANT INDEX LIMIT", .{ count, std.math.maxInt(u32) });
     }
 
     if (err != error.InvalidInput) {
-        std.log.err("RSPT SPACE OF '{d}' DETERMINANTS EXCEEDS THE AVAILABLE MEMORY", .{count});
+        std.log.err("RSPT SPACE OF {d} DETERMINANTS EXCEEDS THE AVAILABLE MEMORY", .{count});
     }
 
     return err;

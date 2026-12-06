@@ -209,7 +209,7 @@ fn CpMcscf(comptime T: type) type {
                 const dE = ctx.E_ci.at(J) - ctx.E_ci.at(I);
 
                 if (@abs(dE) < DEGENERACY_THRESHOLD) {
-                    std.log.err("DEGENERATE CI STATES '{d}' AND '{d}' COUPLE TO THE ORBITALS IN THE SA-CASSCF RESPONSE", .{ I, J });
+                    std.log.err("DEGENERATE CI STATES {d} AND {d} COUPLE TO THE ORBITALS IN THE SA-CASSCF RESPONSE", .{ I, J });
 
                     return error.InvalidInput;
                 }

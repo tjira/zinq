@@ -983,13 +983,13 @@ void CalculationPanel::refreshIndices(const ViewerState& state) {
         std::string bad;
 
         if (!parseIndexList(settings.custom_orbitals, indices, bad)) {
-            orbital_error = "The orbital index '" + bad + "' in the custom list is invalid.";
+            orbital_error = "The custom orbital list contains an invalid entry (" + bad + ").";
         }
 
         else if (indices.empty()) orbital_error = "The custom orbital list is empty.";
 
         else if (indices.back() > nmo) {
-            orbital_error = "The orbital index '" + std::to_string(indices.back()) + "' exceeds the number of orbitals.";
+            orbital_error = "The orbital index " + std::to_string(indices.back()) + " exceeds the number of orbitals.";
         }
 
         return;
@@ -1003,7 +1003,7 @@ void CalculationPanel::refreshIndices(const ViewerState& state) {
 
     for (int i = lo; i <= hi; ++i) indices.push_back(i);
 
-    if (indices.empty()) orbital_error = "The frontier orbital window around the HOMO '" + std::to_string(homo) + "' is empty.";
+    if (indices.empty()) orbital_error = "The frontier orbital window around the HOMO " + std::to_string(homo) + " is empty.";
 }
 
 /// Regenerates the input from the form unless it is edited manually and revalidates any changed text.
@@ -1162,7 +1162,7 @@ void CalculationPanel::finish(ViewerState& state, int code) {
 
     const std::string short_energy = roundedEnergy(energy_line);
 
-    const std::string energy = short_energy.empty() ? "" : " with '" + short_energy + "' energy";
+    const std::string energy = short_energy.empty() ? "" : " with an energy of " + short_energy;
 
     const Geometry* geometry = currentAtoms(state);
 
@@ -1679,7 +1679,7 @@ void CalculationPanel::renderOrbitalSection() {
         if (settings.selection == OrbitalSelection::Custom) {
             inputString("Indices", settings.custom_orbitals, ImGuiInputTextFlags_CharsNoBlank);
 
-            hint("Enter 1-based orbital indices and ranges, such as '1-5, 9, 12'.");
+            hint("Enter 1-based orbital indices and ranges, such as 1-5, 9, 12.");
         }
     }
 

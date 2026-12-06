@@ -513,7 +513,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
     }
 
     if (pot.ndim() != opt.grid.bounds.len) {
-        std.log.err("POTENTIAL DIMENSION '{d}' DOES NOT MATCH THE '{d}' DIMENSIONS OF THE GRID", .{ pot.ndim(), opt.grid.bounds.len });
+        std.log.err("POTENTIAL DIMENSION {d} DOES NOT MATCH THE {d} DIMENSIONS OF THE GRID", .{ pot.ndim(), opt.grid.bounds.len });
 
         return error.InvalidInput;
     }
@@ -948,11 +948,11 @@ fn checkImaginaryResidual(comptime T: type, ctx: SolveContext(T), io: std.Io, gp
     const residual = @sqrt(residual_sq * grid.dr);
 
     if (!(residual <= ctx.opt.imaginary.?.tolerance)) {
-        const fmt = "\nIMAGINARY-TIME STATE '{d}' HAS HAMILTONIAN RESIDUAL '{e:.2}' Eh ABOVE THE '{e:.2}' Eh TOLERANCE" ++
+        const fmt = "\nIMAGINARY-TIME STATE {d} HAS HAMILTONIAN RESIDUAL {e:.2} Eh ABOVE THE {e:.2} Eh TOLERANCE" ++
             " AND MAY NOT BE CONVERGED\n";
 
         return std.log.warn(fmt, .{ ctx.eigs, residual, ctx.opt.imaginary.?.tolerance });
     }
 
-    if (ctx.log) try printf(io, "\nIMAGINARY-TIME STATE '{d}' CONVERGED WITH '{e:.2}' Eh HAMILTONIAN RESIDUAL\n", .{ ctx.eigs, residual });
+    if (ctx.log) try printf(io, "\nIMAGINARY-TIME STATE {d} CONVERGED WITH {e:.2} Eh HAMILTONIAN RESIDUAL\n", .{ ctx.eigs, residual });
 }

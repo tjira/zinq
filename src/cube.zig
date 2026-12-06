@@ -138,7 +138,7 @@ fn exportOrbitalCubes(comptime T: type, io: std.Io, orb: CubeOrbitalsOptions, bo
     defer if (orb.indices == null) gpa.free(indices);
 
     for (indices) |idx| if (idx == 0 or idx > C_mo.ncol()) {
-        std.log.err("ORBITAL INDEX '{d}' IS OUT OF RANGE FOR THE '{d}' AVAILABLE MOLECULAR ORBITALS", .{ idx, C_mo.ncol() });
+        std.log.err("ORBITAL INDEX {d} IS OUT OF RANGE FOR THE {d} AVAILABLE MOLECULAR ORBITALS", .{ idx, C_mo.ncol() });
 
         return error.InvalidInput;
     };

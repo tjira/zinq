@@ -472,7 +472,7 @@ pub fn Wavefunction(comptime T: type) type {
             const nrm = self.norm(grid);
 
             if (!std.math.isFinite(nrm) or !(nrm > 0)) {
-                std.log.err("INITIAL WAVEPACKET WITH GRID NORM '{e}' CANNOT BE NORMALIZED", .{nrm});
+                std.log.err("INITIAL WAVEPACKET WITH GRID NORM {e} CANNOT BE NORMALIZED", .{nrm});
 
                 return error.InvalidInput;
             }

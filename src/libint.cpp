@@ -163,7 +163,7 @@ static std::vector<std::vector<Shell>> load_basis(const char *basis_str, const s
     for (const auto& atom : atoms) if (std::find(ecp_z.begin(), ecp_z.end(), static_cast<size_t>(atom.atomic_number)) != ecp_z.end()) {
         std::string z = std::to_string(atom.atomic_number);
 
-        throw std::runtime_error("ATOMIC NUMBER '" + z + "' REQUIRES AN EFFECTIVE CORE POTENTIAL WHICH IS NOT SUPPORTED");
+        throw std::runtime_error("ATOMIC NUMBER " + z + " REQUIRES AN EFFECTIVE CORE POTENTIAL WHICH IS NOT SUPPORTED");
     }
 
     return shells;
