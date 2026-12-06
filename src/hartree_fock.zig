@@ -680,18 +680,55 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
     if (opt.generalized) {
         const n, const nel = .{ ints.sys.nbf, @as(T, @floatFromInt(ints.sys.nel)) };
 
+        const counts = spinOccupations(ints.sys.nel, opt.multiplicity);
+
         @memset(P.data, 0);
 
-        for (spinOccupations(ints.sys.nel, opt.multiplicity), 0..) |count, s| for (0..n) |mu| for (0..n) |nu| {
+        for (counts, 0..) |count, s| for (0..n) |mu| for (0..n) |nu| {
             P.ptr(s * n + mu, s * n + nu).* = @as(T, @floatFromInt(count)) / nel * P_target.at(mu, nu);
         };
+
+        var C_sp = try Matrix(T).init(n, n, gpa);
+        defer C_sp.deinit(gpa);
+
+        var B_sp = try Matrix(T).init(n, n, gpa);
+        defer B_sp.deinit(gpa);
+
+        var e_sp = try Vector(T).init(n, gpa);
+        defer e_sp.deinit(gpa);
+
+        try extractOrbitalsFromDensity(T, &C_sp, &e_sp, P_target, S_spatial, &B_sp);
+
+        @memset(C.data, 0);
+
+        var col: usize = 0;
+
+        for ([2]struct { usize, usize }{ .{ 0, counts[0] }, .{ 1, counts[1] } }) |blk| {
+            for (0..blk[1]) |j| {
+                for (0..n) |mu| C.ptr(blk[0] * n + mu, col).* = C_sp.at(mu, j);
+
+                e.ptr(col).* = e_sp.at(j);
+
+                col += 1;
+            }
+        }
+
+        for ([2]struct { usize, usize }{ .{ 0, counts[0] }, .{ 1, counts[1] } }) |blk| {
+            for (blk[1]..n) |j| {
+                for (0..n) |mu| C.ptr(blk[0] * n + mu, col).* = C_sp.at(mu, j);
+
+                e.ptr(col).* = e_sp.at(j);
+
+                col += 1;
+            }
+        }
     }
 
     if (!opt.generalized) {
         @memcpy(P.data, P_target.data);
-    }
 
-    try extractOrbitalsFromDensity(T, C, e, P.*, ints.S.?, B);
+        try extractOrbitalsFromDensity(T, C, e, P.*, ints.S.?, B);
+    }
 }
 
 /// Computes the electronic energy expectation value from density, core Hamiltonian, and Fock matrices.

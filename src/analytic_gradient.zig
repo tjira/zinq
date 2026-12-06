@@ -168,6 +168,10 @@ pub fn buildOrbitalLagrangian(comptime T: type, L: *Matrix(T), h_ms: Matrix(T), 
 
     const no, const nv = .{ nspin * nocc, nsp - nspin * nocc };
 
+    L.zero();
+
+    if (no == 0 or nv == 0) return;
+
     const G, const Gs = .{ g_ms.matrixView(nsp, n3), Gamma.matrixView(nsp, n3) };
 
     var Y_vo = try Matrix(T).init(nv, no, gpa);
@@ -183,8 +187,6 @@ pub fn buildOrbitalLagrangian(comptime T: type, L: *Matrix(T), h_ms: Matrix(T), 
     gemm(T, &Y_ov, G.sliceRows(0, no), Gs.sliceRows(no, nv), 1, 0, false, true);
 
     gemm(T, &Y_ov, h_ms.sliceRows(0, no), gamma.sliceRows(no, nv), 1, 1, false, true);
-
-    L.zero();
 
     for (nocc..nmo) |a| for (0..nocc) |i| for (0..nspin) |sigma| {
         const as, const is = .{ nspin * a + sigma - no, nspin * i + sigma };

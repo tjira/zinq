@@ -346,6 +346,14 @@ fn gemmSlice(comptime T: type, C: []T, A: []const T, B: []const T, m: usize, n: 
     std.debug.assert(B.len == k * n);
     std.debug.assert(C.len == m * n);
 
+    if (m == 0 or n == 0) return;
+
+    if (k == 0) {
+        for (C) |*c| c.* = if (beta == 0) 0 else c.* * beta;
+
+        return;
+    }
+
     ensureF64(T, "gemm");
 
     const at: c_uint = if (ta) @intCast(cblas.CblasTrans) else @intCast(cblas.CblasNoTrans);

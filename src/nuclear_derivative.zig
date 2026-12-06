@@ -220,6 +220,14 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
     var res_ref = try runFn(T, ctx.io, modified_opt, ctx.sys, ctx.guess, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
 
+    var dets = try electronic_structure.generateDeterminants(ctx.sys.nel, ctx.sys.nbf, opt, ctx.gpa);
+
+    defer freeDeterminants(&dets, ctx.gpa);
+
+    var C_ref = electronic_structure.getOrbitals(T, res_ref);
+
+    alignPhases(T, &C_ref, &res_ref.C_ci, ctx.guess.C_mo, ctx.guess.C_ci, dets.items, generalized, null);
+
     const guess = electronic_structure.getGuess(T, res_ref);
 
     const C_ci_ref = res_ref.C_ci;
@@ -229,10 +237,6 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
 
         return error.InvalidInput;
     }
-
-    var dets = try electronic_structure.generateDeterminants(ctx.sys.nel, ctx.sys.nbf, opt, ctx.gpa);
-
-    defer freeDeterminants(&dets, ctx.gpa);
 
     for (pairs) |pair| {
         const s2_0 = stateSpinSquared(T, C_ci_ref, pair[0], dets.items);
@@ -256,8 +260,6 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
     const nthreads = if (@hasField(@TypeOf(opt), "nthreads")) opt.nthreads else 1;
 
     const nsp = 2 * ctx.sys.nbf;
-
-    const C_ref = electronic_structure.getOrbitals(T, res_ref);
 
     var C_ref_ms = if (generalized) C_ref else try Matrix(T).initZero(nsp, nsp, ctx.gpa);
     defer if (!generalized) C_ref_ms.deinit(ctx.gpa);
@@ -505,6 +507,10 @@ fn tightenThresholds(opt: anytype, delta: f64) void {
     };
 
     if (comptime @hasField(O, "davidson")) if (opt.davidson) |*d| tightenThresholds(d, delta);
+
+    if (comptime @hasField(O, "integral_direct")) if (opt.integral_direct) |*d| {
+        d.screening = @min(d.screening, @max(1e-15, delta * 1e-3));
+    };
 
     if (comptime @hasField(O, "hartree_fock")) tightenThresholds(&opt.hartree_fock, delta);
 }

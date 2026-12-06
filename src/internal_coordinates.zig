@@ -48,6 +48,8 @@ pub fn Space(comptime T: type) type {
 
         Ginv: Matrix(T),
 
+        rigid: usize = 0,
+
         /// Builds the primitives from the connectivity of the starting geometry and evaluates B, G^-, P, and q there.
         pub fn init(atoms: []const i32, coors: []const T, gpa: Allocator) !@This() {
             var self: @This() = undefined;
@@ -85,7 +87,7 @@ pub fn Space(comptime T: type) type {
             self.Ginv.deinit(gpa);
         }
 
-        /// Returns true when the rank of G, the trace of P, reaches the internal degrees of freedom: 3N-6, 3N-5 if linear, 0 for an atom.
+        /// Returns true when the rank of G, the trace of P, reaches the internal degrees of freedom: 3N - rigid, 0 for an atom.
         pub fn complete(self: @This(), coors: []const T) bool {
             const natom = coors.len / 3;
 
@@ -95,9 +97,7 @@ pub fn Space(comptime T: type) type {
 
             for (0..self.prims.len) |j| rank += self.P.at(j, j);
 
-            const rigid: T = if (isCollinear(T, coors)) 5 else 6;
-
-            return @round(rank) + rigid >= @as(T, @floatFromInt(3 * natom));
+            return @round(rank) + @as(T, @floatFromInt(self.rigid)) >= @as(T, @floatFromInt(3 * natom));
         }
 
         /// Projects an internal displacement onto the space realizable by Cartesian displacements, dq <- P dq with P = G G^-.
@@ -187,7 +187,7 @@ pub fn Space(comptime T: type) type {
                 bRow(T, p, coors, self.B.rowSlice(i));
             }
 
-            try projectRigid(T, coors, self.B, gpa);
+            self.rigid = try projectRigid(T, coors, self.B, gpa);
 
             if (m == 0) return;
 
@@ -397,6 +397,10 @@ fn appendDihedrals(comptime T: type, prims: *std.ArrayList(Primitive), coors: []
 
         if (!adj[left[1] * n + a] or !adj[right[1] * n + d]) continue;
 
+        if (value(T, .{ .kind = .angle, .atoms = .{ a, left[1], left[0], 0 } }, coors) >= LINEAR_ANGLE) continue;
+
+        if (value(T, .{ .kind = .angle, .atoms = .{ right[0], right[1], d, 0 } }, coors) >= LINEAR_ANGLE) continue;
+
         try prims.append(gpa, .{ .kind = .dihedral, .atoms = .{ a, left[1], right[1], d } });
     };
 }
@@ -426,18 +430,24 @@ fn appendImproper(comptime T: type, prims: *std.ArrayList(Primitive), coors: []c
     try prims.append(gpa, .{ .kind = .improper, .atoms = .{ nb[0], b, nb[1], nb[2] } });
 }
 
-/// Walks from the bond prev-cur across atoms with a linear bond angle and returns the last chain atom before the end and the end itself.
+/// Walks from the bond prev-cur across two-coordinate linear atoms and returns the last chain atom before the end and the end itself.
 fn chainEnd(comptime T: type, coors: []const T, adj: []const bool, prev: usize, cur: usize) [2]usize {
     const n = coors.len / 3;
 
     var inner, var end = .{ prev, cur };
 
     for (0..n) |_| {
-        const next = for (0..n) |x| {
-            if (x == inner or !adj[end * n + x]) continue;
+        var deg: usize, var next: usize = .{ 0, n };
 
-            if (value(T, .{ .kind = .angle, .atoms = .{ inner, end, x, 0 } }, coors) >= LINEAR_ANGLE) break x;
-        } else return .{ inner, end };
+        for (0..n) |x| if (adj[end * n + x]) {
+            deg += 1;
+
+            if (x != inner) next = x;
+        };
+
+        if (deg != 2 or next == n) return .{ inner, end };
+
+        if (value(T, .{ .kind = .angle, .atoms = .{ inner, end, next, 0 } }, coors) < LINEAR_ANGLE) return .{ inner, end };
 
         inner, end = .{ end, next };
     }
@@ -485,8 +495,8 @@ fn linkFragments(comptime T: type, coors: []const T, adj: []bool, frag: []const 
     adj[imin * n + jmin], adj[jmin * n + imin] = .{ true, true };
 }
 
-/// Removes infinitesimal rigid translations and rotations from every B row, so that all primitives are invariant to rigid motion.
-fn projectRigid(comptime T: type, coors: []const T, B: Matrix(T), gpa: Allocator) !void {
+/// Removes infinitesimal rigid translations and rotations from every B row and returns the number of projected rigid modes.
+fn projectRigid(comptime T: type, coors: []const T, B: Matrix(T), gpa: Allocator) !usize {
     const n = coors.len;
 
     const basis = try gpa.alloc(T, 6 * n);
@@ -495,6 +505,8 @@ fn projectRigid(comptime T: type, coors: []const T, B: Matrix(T), gpa: Allocator
     const count = rigidBasis(T, coors, basis);
 
     for (0..B.nrow()) |i| for (0..count) |l| orthogonalize(T, B.rowSlice(i), basis[l * n .. (l + 1) * n]);
+
+    return count;
 }
 
 /// Returns the scalar map w -> 1 for w above the cutoff and zero otherwise, the eigenvalue kernel of the projector G G^-.
@@ -511,19 +523,6 @@ fn orthogonalize(comptime T: type, v: []T, e: []const T) void {
     const c = dotSlice(T, v, e);
 
     for (v, e) |*x, ej| x.* -= c * ej;
-}
-
-/// Returns true when all atoms lie on one line, which leaves only two rotational degrees of freedom.
-fn isCollinear(comptime T: type, coors: []const T) bool {
-    const axis = unit(T, sub(T, pos(T, coors, 1), pos(T, coors, 0)));
-
-    for (2..coors.len / 3) |i| {
-        const r = sub(T, pos(T, coors, i), pos(T, coors, 0));
-
-        if (norm(T, cross(T, axis, r)) > 1e-4 * norm(T, r)) return false;
-    }
-
-    return true;
 }
 
 /// Adds the per-atom derivative vectors of a primitive into the B-matrix row at the Cartesian components of its atoms.

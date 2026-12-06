@@ -490,7 +490,12 @@ fn LandauZener(comptime T: type) type {
                         const d_gap = @abs(gap_new - gap_old) / dt;
 
                         if (d_gap > LZ_RATE_MIN) {
-                            const v_cj = @abs(self.history[2].at(i, c * probs.ncol() + j));
+                            const frac = @abs(gap_old) / (@abs(gap_old) + @abs(gap_new));
+
+                            const v_old = self.history[1].at(i, c * probs.ncol() + j);
+                            const v_new = self.history[2].at(i, c * probs.ncol() + j);
+
+                            const v_cj = @abs((1 - frac) * v_old + frac * v_new);
 
                             probs.ptr(i, j).* = 1 - std.math.exp(-2 * std.math.pi * v_cj * v_cj / d_gap);
                         }
@@ -524,6 +529,10 @@ fn dampStateAmplitudes(comptime T: type, coefs: []Complex(T), ham: []const T, c:
 
     if (rho_cc < POPULATION_MIN) return;
 
+    var total_norm: T = 0;
+
+    for (coefs) |z| total_norm += z.squaredMagnitude();
+
     var rho_inactive: T = 0;
 
     for (0..coefs.len) |j| if (j != c) {
@@ -539,7 +548,7 @@ fn dampStateAmplitudes(comptime T: type, coefs: []Complex(T), ham: []const T, c:
         rho_inactive += coefs[j].squaredMagnitude();
     };
 
-    const renorm = std.math.sqrt(@max(0, 1 - rho_inactive) / rho_cc);
+    const renorm = std.math.sqrt(@max(0, total_norm - rho_inactive) / rho_cc);
 
     coefs[c].re *= renorm;
     coefs[c].im *= renorm;

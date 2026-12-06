@@ -272,6 +272,14 @@ pub fn DftPotential(comptime T: type) type {
                 return error.UnsupportedFunctional;
             }
 
+            const required = libxc.XC_FLAGS_3D | libxc.XC_FLAGS_HAVE_EXC | libxc.XC_FLAGS_HAVE_VXC;
+
+            if (func.info.*.flags & required != required) {
+                std.log.err("FUNCTIONAL '{s}' DOES NOT PROVIDE 3D ENERGY AND POTENTIAL", .{name});
+
+                return error.UnsupportedFunctional;
+            }
+
             return func;
         }
 

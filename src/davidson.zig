@@ -113,6 +113,8 @@ fn Subspace(comptime T: type) type {
         pub fn append(self: *@This(), t: []T) void {
             const n, const scale = .{ self.V.ncol(), @sqrt(dotSlice(T, t, t)) };
 
+            if (!(scale > LINEAR_DEPENDENCE) or !std.math.isFinite(scale)) return;
+
             for (t) |*t_i| t_i.* /= scale;
 
             for (0..2) |_| for (0..self.m) |a| {
@@ -125,7 +127,7 @@ fn Subspace(comptime T: type) type {
 
             const norm = @sqrt(dotSlice(T, t, t));
 
-            if (norm < LINEAR_DEPENDENCE) return;
+            if (!(norm >= LINEAR_DEPENDENCE)) return;
 
             for (self.V.data[self.m * n ..][0..n], t) |*v_i, t_i| v_i.* = t_i / norm;
 
@@ -320,9 +322,9 @@ fn expand(comptime T: type, sub: *Subspace(T), t: []T, diag: []const T, conv: st
             t_i.*, v_i.* = .{ t_i.* * inv, x_i * inv };
         }
 
-        const x_v = dotSlice(T, x, v);
+        const x_v, const v_norm = .{ dotSlice(T, x, v), @sqrt(dotSlice(T, v, v)) };
 
-        const eps = if (x_v != 0) dotSlice(T, x, r_t) / x_v else 0;
+        const eps = if (@abs(x_v) > DENOMINATOR_FLOOR * v_norm) dotSlice(T, x, r_t) / x_v else 0;
 
         for (r_t, v) |*t_i, v_i| t_i.* -= eps * v_i;
 

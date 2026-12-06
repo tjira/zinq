@@ -7,9 +7,11 @@ const Allocator = std.mem.Allocator;
 const FluxAnalysis = @import("flux_analysis.zig").FluxAnalysis;
 const Matrix = @import("tensor.zig").Matrix;
 const Potential = @import("potential.zig").Potential;
+const Vector = @import("tensor.zig").Vector;
 
 const printf = @import("read_write.zig").printf;
 const suffixPath = @import("read_write.zig").suffixPath;
+const syevd = @import("linear_algebra.zig").syevd;
 
 /// Factor on the maximum flux energy that sets the wavenumber bounding the angular momenta needed for convergence.
 const ENERGY_MARGIN = 1.1;
@@ -114,7 +116,7 @@ pub fn PartialWaveContext(comptime T: type) type {
                     p_peak, p_integ = .{ flux_res.peak, flux_res.integ };
 
                     if (thread_sigma) |sigma| {
-                        accumulatePartialCrossSection(T, sigma, s_j, fa, j, pw.step, opt.mass[0], gpa) catch {
+                        self.accumulatePartialCrossSection(sigma, s_j, fa, j, pw.step, opt.mass[0], gpa) catch {
                             self.failed.store(true, .monotonic);
                         };
                     }
@@ -141,20 +143,30 @@ pub fn PartialWaveContext(comptime T: type) type {
             return null;
         }
 
-        /// Accumulates energy-resolved reaction probability into the thread cross section matrix.
-        fn accumulatePartialCrossSection(comptime U: type, sigma: *Matrix(U), s_j: *const Matrix(U), fa: anytype, j: u32, step: u32, mass_0: f64, gpa: Allocator) !void {
+        /// Accumulates energy-resolved reaction probability into the thread cross section matrix with trapezoidal endpoint weights.
+        fn accumulatePartialCrossSection(self: @This(), sigma: *Matrix(T), s_j: *const Matrix(T), fa: anytype, j: u32, step: u32, mass_0: f64, gpa: Allocator) !void {
             if (sigma.data.len == 0) {
-                sigma.* = try Matrix(U).initZero(s_j.nrow(), s_j.ncol(), gpa);
+                sigma.* = try Matrix(T).initZero(s_j.nrow(), s_j.ncol(), gpa);
             }
 
-            const dj = @as(U, @floatFromInt(step));
+            const dj: T = if (step == 1) 1 else blk: {
+                const s: T = @floatFromInt(step);
 
-            const factor = dj * std.math.pi * (2 * @as(U, @floatFromInt(j)) + 1) / (2 * @as(U, @floatCast(mass_0)));
+                const first, const last = .{ j == 0, j + step > self.j_max };
 
-            const asymp: U = @floatCast(fa.asymptotic_offset);
+                if (first and last) break :blk @floatFromInt(self.j_max + 1);
+
+                if (first) break :blk 0.5 * (s + 1);
+
+                if (last) break :blk 0.5 * (s + 1) + @as(T, @floatFromInt(self.j_max - j));
+
+                break :blk s;
+            };
+
+            const factor = dj * std.math.pi * (2 * @as(T, @floatFromInt(j)) + 1) / (2 * @as(T, @floatCast(mass_0)));
 
             for (0..s_j.nrow()) |ei| {
-                const E = FluxAnalysis(U).getCollisionEnergy(fa, ei) - asymp;
+                const E = FluxAnalysis(T).getCollisionEnergy(fa, ei);
 
                 if (E <= 0) continue;
 
@@ -206,47 +218,57 @@ pub fn PartialWaveContext(comptime T: type) type {
     };
 }
 
-/// Evaluates the maximum partial wave from the peak of the bare interaction potential barrier.
+/// Evaluates the maximum partial wave from the peak of the interaction potential barrier referenced to the reactant asymptote.
 pub fn estimateMaxJ(comptime T: type, io: std.Io, opt: anytype, gpa: Allocator) !u32 {
     const fa, const npoint = .{ opt.flux_analysis.?, opt.grid.npoint };
 
     const dr = (opt.grid.bounds[0][1] - opt.grid.bounds[0][0]) / @as(f64, @floatFromInt(npoint));
 
-    const r_0, const r_flux = .{ opt.initial_conditions.position[0], fa.flux_bounds[0][1] };
+    const r_0 = opt.initial_conditions.position[0];
 
     var pot = try Potential(T).init(io, opt.potential, gpa);
     defer pot.deinit(gpa);
 
-    const v_buf = try gpa.alloc(T, pot.nstate() * pot.nstate());
-    defer gpa.free(v_buf);
+    const nstate = pot.nstate();
 
-    const r_min, const r_max = .{ @min(r_0, r_flux), @max(r_0, r_flux) };
+    const v_ref: f64 = @as(f64, @floatCast(try FluxAnalysis(T).getThreshold(opt, pot, gpa))) - fa.asymptotic_offset;
 
-    const s_idx = opt.initial_conditions.state * (pot.nstate() + 1);
+    var V = try Matrix(T).init(nstate, nstate, gpa);
+    defer V.deinit(gpa);
 
-    var v_peak: f64, var r_peak: f64 = .{ -std.math.inf(f64), @abs(r_flux) };
+    var U = try Matrix(T).init(nstate, nstate, gpa);
+    defer U.deinit(gpa);
+
+    var W = try Vector(T).init(nstate, gpa);
+    defer W.deinit(gpa);
+
+    const r_target = if (opt.initial_conditions.momentum[0] < 0) fa.flux_bounds[0][0] else fa.flux_bounds[0][1];
+
+    const r_min, const r_max = .{ @min(r_0, r_target), @max(r_0, r_target) };
+
+    const state = opt.initial_conditions.state;
+
+    var v_peak: f64, var r_peak: f64 = .{ -std.math.inf(f64), @abs(r_target) };
 
     for (0..npoint) |i| {
         const r = opt.grid.bounds[0][0] + @as(f64, @floatFromInt(i)) * dr;
 
         if (r < r_min or r > r_max) continue;
 
-        const r_t: T = @floatCast(r);
+        try pot.evaluate(T, V.data, &.{@as(T, @floatCast(r))}, 0);
 
-        try pot.evaluate(T, v_buf, &.{r_t}, 0);
-
-        const v: f64 = @floatCast(v_buf[s_idx]);
+        const v = try statePotential(T, V, &U, &W, state, opt.initial_conditions.adiabatic);
 
         if (v > v_peak) v_peak, r_peak = .{ v, @max(@abs(r), dr) };
     }
 
     if (v_peak == -std.math.inf(f64)) {
-        try pot.evaluate(T, v_buf, &.{@as(T, @floatCast(r_0))}, 0);
+        try pot.evaluate(T, V.data, &.{@as(T, @floatCast(r_0))}, 0);
 
-        v_peak, r_peak = .{ @floatCast(v_buf[s_idx]), @max(@abs(r_0), dr) };
+        v_peak, r_peak = .{ try statePotential(T, V, &U, &W, state, opt.initial_conditions.adiabatic), @max(@abs(r_0), dr) };
     }
 
-    const k_eff = std.math.sqrt(2 * opt.mass[0] * @max(ENERGY_MARGIN * fa.e_max - v_peak, 0));
+    const k_eff = std.math.sqrt(2 * opt.mass[0] * @max(ENERGY_MARGIN * fa.e_max - (v_peak - v_ref), 0));
 
     return @max(@as(u32, @intFromFloat(@ceil(k_eff * r_peak))) + EXTRA_PARTIAL_WAVES, 1);
 }
@@ -258,4 +280,13 @@ pub fn injectAngularFname(path: []const u8, j: u32, allocator: Allocator) ![]con
     }
 
     return try suffixPath(allocator, path, "J{d}", .{j});
+}
+
+/// Returns the adiabatic eigenvalue or diabatic diagonal element of the selected electronic state at a single grid point.
+fn statePotential(comptime T: type, V: Matrix(T), U: *Matrix(T), W: *Vector(T), state: u32, adiabatic: bool) !f64 {
+    if (!adiabatic) return @floatCast(V.at(state, state));
+
+    try syevd(T, W, U, V);
+
+    return @floatCast(W.at(state));
 }

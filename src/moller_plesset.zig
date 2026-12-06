@@ -374,6 +374,8 @@ pub fn calculateCanonicalMp2Energy(comptime T: type, g: anytype, C: anytype, e: 
 
     const nvir = C.shape[0] - nocc;
 
+    if (nvir == 0) return Value(OutType).fromFloat(0).val;
+
     var g_mo = try @TypeOf(g).initZero(.{ nocc, nocc, nvir, nvir }, gpa);
     defer g_mo.deinit(gpa);
 
@@ -433,6 +435,8 @@ pub fn calculateRiMp2Energy(comptime T: type, B_ao: anytype, C: anytype, e: anyt
     const OutType = if (is_dual) ScalarDual(T) else T;
 
     const naux, const nvir = .{ B_ao.shape[2], C.shape[1] - nocc };
+
+    if (nvir == 0) return Value(OutType).fromFloat(0).val;
 
     var B_mo = try @TypeOf(B_ao).initZero(.{ nocc, nvir, naux }, gpa);
     defer B_mo.deinit(gpa);

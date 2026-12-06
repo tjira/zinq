@@ -88,7 +88,7 @@ $$
 V=5\sqrt{U_jU_k}(1+4.18\ln n_{jk})
 $$
 
-with $n=2$ and $\phi_0=180°$. A bond between an sp2 and an sp3 atom uses $V=1$ kcal/mol, $n=6$, and $\phi_0=0°$, except for a single bond between an sp3 group 16 atom and an sp2 atom outside group 16, which uses the sp2 barrier with $n=2$ and $\phi_0=90°$, and a single bond with an sp2 end atom, as in propene, which uses $V=2$ kcal/mol, $n=3$, and $\phi_0=180°$. The gradient of a torsion vanishes on its barrier top, where $E_\phi=V$, as in an eclipsed ethane, so the end atom $l$ of every such torsion is rotated by 0.02 Å about the bond $j$–$k$ before the minimization starts.
+with $n=2$ and $\phi_0=180°$. A bond between an sp2 and an sp3 atom uses $V=1$ kcal/mol, $n=6$, and $\phi_0=0°$, except for a single bond between an sp3 group 16 atom and an sp2 atom outside group 16, which uses the sp2 barrier with $n=2$ and $\phi_0=90°$, and a single bond where the sp2 central atom is bonded to an sp2 end atom, as in propene, which uses $V=2$ kcal/mol, $n=3$, and $\phi_0=180°$. The gradient of a torsion vanishes on its barrier top, where $E_\phi=V$, as in an eclipsed ethane, so the end atom $l$ of every such torsion is rotated by 0.02 Å about the bond $j$–$k$ before the minimization starts.
 
 ### 7. Inversions
 

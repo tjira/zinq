@@ -321,7 +321,7 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
             try printf(io, "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9}\n", .{ iter + 1, sa_energy, e_diff, grad_norm, time_str });
         }
 
-        if (iter > 0 and e_diff < opt.threshold and grad_norm < opt.orbital_threshold) break;
+        if ((space.nrot() == 0 or (iter > 0 and e_diff < opt.threshold)) and grad_norm < opt.orbital_threshold) break;
 
         if (iter == opt.iterations - 1) continue;
 

@@ -120,7 +120,7 @@ static void addTorsion(ForceField& ff, const UffTyping& typing, const std::vecto
 
     const auto sp2 = [&](int a) { const char g = uffGeometry(kUffTypes[typing.types[a]]); return g == '2' || g == 'R'; };
 
-    const bool sp2j = sp2(d[1]), sp2k = sp2(d[2]), end_sp2 = sp2(d[0]) || sp2(d[3]);
+    const bool sp2j = sp2(d[1]), sp2k = sp2(d[2]), end_sp2 = (sp2j && sp2(d[0])) || (sp2k && sp2(d[3]));
 
     const bool o16j = isGroup16(atoms[d[1]].symbol), o16k = isGroup16(atoms[d[2]].symbol);
 

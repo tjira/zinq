@@ -20,10 +20,14 @@ const AMPLITUDE_CUTOFF = 1e-4;
 /// Holds all parameter configuration, input matrices, and grid references required for computing transition probabilities.
 pub fn FluxAnalysis(comptime T: type) type {
     return struct {
+        logarithmic: bool,
+
         mass: []const T,
         gmma: []const T,
 
         asymptotic_offset: T,
+
+        v_cent_0: T,
 
         e_min: T,
         e_max: T,
@@ -34,7 +38,6 @@ pub fn FluxAnalysis(comptime T: type) type {
         flux_bounds: []const [2]T,
 
         npoint: usize,
-        logarithmic: bool,
 
         dt: T,
 
@@ -59,10 +62,15 @@ pub fn FluxAnalysis(comptime T: type) type {
 
             const weight = if (opt.grid.cylindrical) (std.math.pi / gammas[gammas.len - 1]) / r_perp else 1 / r_perp;
 
+            const r_0: T, const j_f: T = .{ @floatCast(opt.initial_conditions.position[0]), @floatFromInt(opt.j_quantum_number) };
+
+            const v_cent_0: T = if (opt.j_quantum_number > 0 and r_0 != 0) j_f * (j_f + 1) / (2 * mass[0] * r_0 * r_0) else 0;
+
             return .{
                 .e_min = @floatCast(flux_opt.e_min),
                 .e_max = @floatCast(flux_opt.e_max),
                 .asymptotic_offset = @floatCast(flux_opt.asymptotic_offset),
+                .v_cent_0 = v_cent_0,
                 .npoint = flux_opt.npoint,
                 .logarithmic = flux_opt.logarithmic,
                 .dt = @floatCast(opt.time_step),
@@ -155,7 +163,7 @@ pub fn FluxAnalysis(comptime T: type) type {
             defer ws.deinit(gpa);
 
             for (0..self.npoint) |ei| {
-                const E_local = self.getCollisionEnergy(ei) - self.asymptotic_offset;
+                const E_local = self.getCollisionEnergy(ei) - self.asymptotic_offset - self.v_cent_0;
 
                 if (E_local <= 0) continue;
 
@@ -197,6 +205,12 @@ pub fn FluxAnalysis(comptime T: type) type {
                 }
 
                 bounds[d] = .{ @intFromFloat(@round(n_min_f)), @intFromFloat(@round(n_max_f)) };
+
+                if (bounds[d][0] >= bounds[d][1]) {
+                    std.log.err("FLUX BOUNDS MUST SPAN AT LEAST ONE GRID SPACING", .{});
+
+                    return error.InvalidInput;
+                }
             }
         }
 
@@ -298,10 +312,16 @@ fn FluxWorkspace(comptime T: type) type {
             if (rotation) |U| self.toAdiabatic(&self.phi, U);
         }
 
-        /// Differentiates the smooth diabatic amplitudes spectrally along axis d and rotates the result to adiabatic states if requested.
+        /// Differentiates the smooth diabatic amplitudes spectrally along axis d, zeroing the Nyquist mode, and rotates if adiabatic.
         fn differentiate(self: *@This(), grid: Grid(T), d: usize, rotation: ?Matrix(T)) void {
+            const nyq = grid.npoint / 2;
+
             for (0..self.dphi.nrow()) |f| {
-                for (0..grid.nrow()) |m| self.dphi.ptr(f, m).* = self.phi_k.at(f, m).mul(Complex(T).init(0, grid.getK(m, d)));
+                for (0..grid.nrow()) |m| {
+                    const kd = if (axisIndex(m, d, grid.ncol(), grid.npoint) == nyq) 0 else grid.getK(m, d);
+
+                    self.dphi.ptr(f, m).* = self.phi_k.at(f, m).mul(Complex(T).init(0, kd));
+                }
 
                 fftn(T, self.dphi.rowSlice(f), self.dphi.rowSlice(f), self.shape, 1, self.scratch);
             }

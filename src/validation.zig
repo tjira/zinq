@@ -362,7 +362,13 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
                 return fail("CI EXCITATION LEVELS MUST NOT BE REPEATED");
             };
 
-            if (ex.multiplicity) |m| if (m == 0) return fail("CI TARGET MULTIPLICITY MUST BE GREATER THAN 0");
+            if (ex.multiplicity) |m| {
+                if (m == 0) return fail("CI TARGET MULTIPLICITY MUST BE GREATER THAN 0");
+
+                if ((m + opt.hartree_fock.multiplicity) % 2 != 0) {
+                    return fail("CI TARGET MULTIPLICITY IS INCOMPATIBLE WITH THE REFERENCE SPIN PARITY");
+                }
+            }
 
             if (ex.multiplicity != null and ex.spin_penalty == null) return fail("CI TARGET MULTIPLICITY REQUIRES A SPIN PENALTY");
 
@@ -388,6 +394,10 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
         if (!(d.threshold > 0) or !std.math.isFinite(d.threshold)) return fail("DAVIDSON THRESHOLD MUST BE FINITE AND POSITIVE");
 
         if (!(d.coupling > 0) or !std.math.isFinite(d.coupling)) return fail("DAVIDSON BLOCK COUPLING MUST BE FINITE AND POSITIVE");
+    }
+
+    if (opt.hartree_fock.generalized and opt.nacv != null) {
+        return fail("NONADIABATIC COUPLING REQUIRES A RESTRICTED INSTEAD OF A GENERALIZED HARTREE-FOCK REFERENCE");
     }
 
     try checkMultiState("CI", opt);
@@ -540,6 +550,30 @@ fn checkMollerPlesset(opt: moller_plesset.Options) !void {
 
     if (opt.order < 2) return fail("MØLLER-PLESSET PERTURBATION ORDER MUST BE AT LEAST 2 (MP2)");
 
+    if (opt.order > 2 and opt.hartree_fock.cosx != null) {
+        return fail("MØLLER-PLESSET ORDER ABOVE 2 IS NOT SUPPORTED WITH COSX");
+    }
+
+    var same_aux: bool = false;
+
+    if (opt.hartree_fock.aux_basis) |a| {
+        if (opt.aux_basis) |b| {
+            same_aux = std.mem.eql(u8, a, b);
+        }
+
+        if (opt.aux_basis == null) {
+            same_aux = false;
+        }
+    }
+
+    if (opt.hartree_fock.aux_basis == null) {
+        same_aux = opt.aux_basis == null;
+    }
+
+    if (opt.order > 2 and !same_aux) {
+        return fail("MØLLER-PLESSET ORDER ABOVE 2 REQUIRES THE SAME AUXILIARY BASIS AS HARTREE-FOCK");
+    }
+
     if (opt.nthreads == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
 }
 
@@ -671,7 +705,7 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
 
     if (!(opt.time_step > 0) or !std.math.isFinite(opt.time_step)) return fail("TIME STEP MUST BE FINITE AND GREATER THAN 0");
 
-    for (opt.mass) |m| if (m <= 0) return fail("MASS MUST BE GREATER THAN 0");
+    for (opt.mass) |m| if (!std.math.isFinite(m) or !(m > 0)) return fail("MASS MUST BE FINITE AND GREATER THAN 0");
 
     if (opt.mass.len != opt.initial_conditions.position.len) return fail("MASS VECTOR MUST HAVE THE SAME LENGTH AS POSITION VECTOR");
 
@@ -685,7 +719,9 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
 
     if (opt.grid.bounds.len == 0) return fail("GRID BOUNDS MUST NOT BE EMPTY");
 
-    for (opt.grid.bounds) |b| if (b[0] >= b[1]) return fail("GRID BOUNDS MIN MUST BE LESS THAN MAX");
+    for (opt.grid.bounds) |b| if (!std.math.isFinite(b[0]) or !std.math.isFinite(b[1]) or !(b[0] < b[1])) {
+        return fail("GRID BOUNDS MIN MUST BE FINITE AND LESS THAN MAX");
+    };
 
     if (opt.initial_conditions.position.len == 0) return fail("INITIAL POSITION VECTOR MUST NOT BE EMPTY");
 
@@ -705,16 +741,28 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
         return fail("INITIAL CONDITIONS DIMENSION DOES NOT MATCH GRID DIMENSION");
     }
 
+    for (opt.initial_conditions.momentum, opt.grid.bounds) |p, b| {
+        const k_max = std.math.pi * @as(f64, @floatFromInt(opt.grid.npoint)) / (b[1] - b[0]);
+
+        if (!std.math.isFinite(p) or @abs(p) >= k_max) {
+            return fail("INITIAL MOMENTUM EXCEEDS THE GRID NYQUIST LIMIT");
+        }
+    }
+
     if (opt.absorbing_potential) |cap| {
         if (cap.bounds.len != opt.grid.bounds.len) return fail("ABSORBING POTENTIAL BOUNDS DIMENSION DOES NOT MATCH GRID DIMENSION");
 
-        for (cap.bounds, opt.grid.bounds) |cb, gb| if (cb[0] < gb[0] or cb[1] > gb[1] or cb[0] >= cb[1]) {
-            return fail("ABSORBING POTENTIAL BOUNDS MUST LIE WITHIN GRID BOUNDS AND CB[0] < CB[1]");
+        for (cap.bounds, opt.grid.bounds) |cb, gb| {
+            const ok = std.math.isFinite(cb[0]) and std.math.isFinite(cb[1]) and cb[0] >= gb[0] and cb[1] <= gb[1] and cb[0] < cb[1];
+
+            if (!ok) return fail("ABSORBING POTENTIAL BOUNDS MUST LIE WITHIN GRID BOUNDS AND CB[0] < CB[1]");
+        }
+
+        if (!std.math.isFinite(cap.exponent) or !(cap.exponent > 0)) return fail("ABSORBING POTENTIAL EXPONENT MUST BE GREATER THAN 0");
+
+        if (cap.stop_norm) |sn| if (!std.math.isFinite(sn) or !(sn > 0 and sn < 1)) {
+            return fail("ABSORBING POTENTIAL STOP_NORM MUST BE BETWEEN 0 AND 1");
         };
-
-        if (!(cap.exponent > 0)) return fail("ABSORBING POTENTIAL EXPONENT MUST BE GREATER THAN 0");
-
-        if (cap.stop_norm) |sn| if (sn <= 0 or sn >= 1) return fail("ABSORBING POTENTIAL STOP_NORM MUST BE BETWEEN 0 AND 1");
     }
 
     if (opt.imaginary) |imag| {
@@ -743,20 +791,22 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
         for (flux.flux_bounds, opt.grid.bounds) |fb, gb| {
             const half_dx = 0.5 * (gb[1] - gb[0]) / @as(f64, @floatFromInt(opt.grid.npoint));
 
-            if (fb[0] < gb[0] or fb[1] >= gb[1] - half_dx or fb[0] > fb[1]) {
-                return fail("FLUX BOUNDS MUST LIE WITHIN GRID BOUNDS EXCLUDING THE LAST GRID POINT AND FB[0] <= FB[1]");
-            }
+            const ok = std.math.isFinite(fb[0]) and std.math.isFinite(fb[1]) and fb[0] >= gb[0] and fb[1] < gb[1] - half_dx and fb[0] < fb[1];
+
+            if (!ok) return fail("FLUX BOUNDS MUST LIE WITHIN GRID BOUNDS EXCLUDING THE LAST GRID POINT AND FB[0] < FB[1]");
         }
 
-        if (flux.e_min < 0) return fail("FLUX ANALYSIS E_MIN MUST BE NON-NEGATIVE");
+        if (!std.math.isFinite(flux.e_min) or !(flux.e_min >= 0)) return fail("FLUX ANALYSIS E_MIN MUST BE NON-NEGATIVE");
 
-        if (flux.e_max <= flux.e_min) return fail("FLUX ANALYSIS E_MAX MUST BE GREATER THAN E_MIN");
+        if (!std.math.isFinite(flux.e_max) or !(flux.e_max > flux.e_min)) return fail("FLUX ANALYSIS E_MAX MUST BE GREATER THAN E_MIN");
 
-        if (flux.asymptotic_offset >= flux.e_max) return fail("FLUX ANALYSIS ASYMPTOTIC OFFSET MUST BE LESS THAN E_MAX");
+        if (!std.math.isFinite(flux.asymptotic_offset) or !(flux.asymptotic_offset < flux.e_max)) {
+            return fail("FLUX ANALYSIS ASYMPTOTIC OFFSET MUST BE LESS THAN E_MAX");
+        }
 
         if (flux.npoint < 2) return fail("FLUX ANALYSIS NPOINT MUST BE AT LEAST 2");
 
-        if (flux.logarithmic and flux.e_min <= 0) return fail("LOGARITHMIC FLUX ANALYSIS REQUIRES POSITIVE E_MIN");
+        if (flux.logarithmic and !(flux.e_min > 0)) return fail("LOGARITHMIC FLUX ANALYSIS REQUIRES POSITIVE E_MIN");
     }
 
     if (opt.j_quantum_number != 0 and opt.grid.bounds.len != 1) return fail("NONZERO J QUANTUM NUMBER REQUIRES EXACTLY 1 GRID DIMENSION");

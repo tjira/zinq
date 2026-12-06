@@ -53,6 +53,27 @@ static void skip_basis_block(std::istream& is) {
     }
 }
 
+/// Discards one Gaussian 94 ECP element block by skipping its lmax + 1 potential channels so consecutive ECP blocks are all read.
+static void skip_ecp_block(std::istream& is) {
+    size_t lmax = 0, ncore = 0; std::string line;
+
+    if (!(is >> lmax >> ncore)) { skip_basis_block(is); return; }
+
+    std::getline(is, line);
+
+    for (size_t l = 0; l <= lmax; ++l) {
+        if (!std::getline(is, line)) return;
+
+        size_t nterms = 0;
+
+        if (!(is >> nterms)) return;
+
+        std::getline(is, line);
+
+        for (size_t k = 0; k < nterms; ++k) if (!std::getline(is, line)) return;
+    }
+}
+
 /// Checks whether a Gaussian 94 element header tag such as "RB-ECP" opens an effective core potential block.
 static bool is_ecp_tag(const std::string& tag) {
     std::string upper(tag);
@@ -62,9 +83,9 @@ static bool is_ecp_tag(const std::string& tag) {
     return upper.find("-ECP") != std::string::npos;
 }
 
-/// Maps a single-letter Gaussian 94 shell label (S P D F G H I K M ...) to its angular momentum, skipping J and the SP alias L.
+/// Maps a single-letter Gaussian 94 shell label (S P D F G H I J K M ...) to its angular momentum, skipping the SP alias L.
 static int g94_angular_momentum(const std::string& tag) {
-    static constexpr const char* kLabels = "SPDFGHIKMNOQRTUVWXYZ";
+    static constexpr const char* kLabels = "SPDFGHIJKMNOQRTUVWXYZ";
 
     const char* hit = tag.size() == 1 ? std::strchr(kLabels, std::toupper(static_cast<unsigned char>(tag[0]))) : nullptr;
 
@@ -97,9 +118,15 @@ static std::vector<std::vector<Shell>> read_g94_basis_stream(std::istream& is, s
         }
 
         if (tag.size() > 2) {
-            if (ecp_z && is_ecp_tag(tag)) ecp_z->push_back(Z);
+            if (is_ecp_tag(tag)) {
+                if (ecp_z) ecp_z->push_back(Z);
 
-            skip_basis_block(is); Z = 0;
+                skip_ecp_block(is);
+            }
+
+            else skip_basis_block(is);
+
+            Z = 0;
 
             continue;
         }

@@ -291,7 +291,7 @@ test "ITP on 2D HO Potential" {
 
 test "Adiabatic RTP Cross Section on Tully's First Potential" {
     const opt = zinq.quantum_dynamics.Options{
-        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 256 },
+        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 512 },
         .initial_conditions = .{ .momentum = &.{15}, .position = &.{-10}, .state = 0, .gamma = &.{2}, .adiabatic = true },
         .potential = .{ .tully_1 = .{} },
         .absorbing_potential = .{
@@ -321,13 +321,13 @@ test "Adiabatic RTP Cross Section on Tully's First Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 30.1274599386917856, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 5.8111126017422670, TEST_TOLERANCE);
     // zig fmt: on
 }
 
 test "Diabatic RTP Cross Section on Tully's First Potential" {
     const opt = zinq.quantum_dynamics.Options{
-        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 256 },
+        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 512 },
         .initial_conditions = .{
             .momentum = &.{15},
             .position = &.{-10},
@@ -363,13 +363,13 @@ test "Diabatic RTP Cross Section on Tully's First Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 30.1274599386921125, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 5.8111126017422980, TEST_TOLERANCE);
     // zig fmt: on
 }
 
 test "Adiabatic RTP Cross Section on Tully's Second Potential" {
     const opt = zinq.quantum_dynamics.Options{
-        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 256 },
+        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 512 },
         .initial_conditions = .{ .momentum = &.{15}, .position = &.{-10}, .state = 0, .gamma = &.{2}, .adiabatic = true },
         .potential = .{ .tully_2 = .{} },
         .absorbing_potential = .{
@@ -399,13 +399,13 @@ test "Adiabatic RTP Cross Section on Tully's Second Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 22.3961710155710300, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 6.4569699573809290, TEST_TOLERANCE);
     // zig fmt: on
 }
 
 test "Diabatic RTP Cross Section on Tully's Second Potential" {
     const opt = zinq.quantum_dynamics.Options{
-        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 256 },
+        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 512 },
         .initial_conditions = .{
             .momentum = &.{15},
             .position = &.{-10},
@@ -441,13 +441,13 @@ test "Diabatic RTP Cross Section on Tully's Second Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 22.3986753668110620, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 6.4367704778763330, TEST_TOLERANCE);
     // zig fmt: on
 }
 
 test "Adiabatic RTP Cross Section on Tully's Third Potential" {
     const opt = zinq.quantum_dynamics.Options{
-        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 256 },
+        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 512 },
         .initial_conditions = .{ .momentum = &.{15}, .position = &.{-10}, .state = 0, .gamma = &.{2}, .adiabatic = true },
         .potential = .{ .tully_3 = .{} },
         .absorbing_potential = .{
@@ -477,13 +477,13 @@ test "Adiabatic RTP Cross Section on Tully's Third Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 24.1670119582634584, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 5.8978564579295780, TEST_TOLERANCE);
     // zig fmt: on
 }
 
 test "Diabatic RTP Cross Section on Tully's Third Potential" {
     const opt = zinq.quantum_dynamics.Options{
-        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 256 },
+        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 512 },
         .initial_conditions = .{
             .momentum = &.{15},
             .position = &.{-10},
@@ -519,13 +519,13 @@ test "Diabatic RTP Cross Section on Tully's Third Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 23.4617312294620710, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 5.9489279186405490, TEST_TOLERANCE);
     // zig fmt: on
 }
 
 test "Adiabatic RTP Partial Waves on Tully's First Potential" {
     const opt = zinq.quantum_dynamics.Options{
-        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 256 },
+        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 512 },
         .initial_conditions = .{ .momentum = &.{15}, .position = &.{-10}, .state = 0, .gamma = &.{2}, .adiabatic = true },
         .potential = .{ .tully_1 = .{} },
         .absorbing_potential = .{
@@ -556,13 +556,13 @@ test "Adiabatic RTP Partial Waves on Tully's First Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 1.9341887415243038, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 0.3370819543256615, TEST_TOLERANCE);
     // zig fmt: on
 }
 
 test "Diabatic RTP Partial Waves on Tully's First Potential" {
     const opt = zinq.quantum_dynamics.Options{
-        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 256 },
+        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 512 },
         .initial_conditions = .{
             .momentum = &.{15},
             .position = &.{-10},
@@ -599,13 +599,13 @@ test "Diabatic RTP Partial Waves on Tully's First Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 1.9341887415243371, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 0.3370819543256653, TEST_TOLERANCE);
     // zig fmt: on
 }
 
 test "Adiabatic RTP Partial Waves on Tully's Second Potential" {
     const opt = zinq.quantum_dynamics.Options{
-        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 256 },
+        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 512 },
         .initial_conditions = .{ .momentum = &.{15}, .position = &.{-10}, .state = 0, .gamma = &.{2}, .adiabatic = true },
         .potential = .{ .tully_2 = .{} },
         .absorbing_potential = .{
@@ -636,13 +636,13 @@ test "Adiabatic RTP Partial Waves on Tully's Second Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 1.6799588481575745, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 0.3128073569420372, TEST_TOLERANCE);
     // zig fmt: on
 }
 
 test "Diabatic RTP Partial Waves on Tully's Second Potential" {
     const opt = zinq.quantum_dynamics.Options{
-        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 256 },
+        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 512 },
         .initial_conditions = .{
             .momentum = &.{15},
             .position = &.{-10},
@@ -679,13 +679,13 @@ test "Diabatic RTP Partial Waves on Tully's Second Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 1.6798762665642024, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 0.3131762195052062, TEST_TOLERANCE);
     // zig fmt: on
 }
 
 test "Adiabatic RTP Partial Waves on Tully's Third Potential" {
     const opt = zinq.quantum_dynamics.Options{
-        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 256 },
+        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 512 },
         .initial_conditions = .{ .momentum = &.{15}, .position = &.{-10}, .state = 0, .gamma = &.{2}, .adiabatic = true },
         .potential = .{ .tully_3 = .{} },
         .absorbing_potential = .{
@@ -716,13 +716,13 @@ test "Adiabatic RTP Partial Waves on Tully's Third Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 2.0683084313011020, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 0.3334875263374298, TEST_TOLERANCE);
     // zig fmt: on
 }
 
 test "Diabatic RTP Partial Waves on Tully's Third Potential" {
     const opt = zinq.quantum_dynamics.Options{
-        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 256 },
+        .grid = .{ .bounds = &.{.{ -24, 32 }}, .npoint = 512 },
         .initial_conditions = .{
             .momentum = &.{15},
             .position = &.{-10},
@@ -759,6 +759,6 @@ test "Diabatic RTP Partial Waves on Tully's Third Potential" {
     }
 
     // zig fmt: off
-    try std.testing.expectApproxEqAbs(sum, 2.2246156721536519, TEST_TOLERANCE);
+    try std.testing.expectApproxEqAbs(sum, 0.3313398192051164, TEST_TOLERANCE);
     // zig fmt: on
 }

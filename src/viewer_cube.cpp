@@ -222,13 +222,15 @@ CubeData CubeData::load(const std::string& filepath) {
 
     CubeData cube;
 
-    float unit = (nx_raw < 0) ? 1.0f : kBohr2Ang;
+    float ux = (nx_raw < 0) ? 1.0f : kBohr2Ang, uy = (ny_raw < 0) ? 1.0f : kBohr2Ang, uz = (nz_raw < 0) ? 1.0f : kBohr2Ang;
+
+    float unit = (nx_raw < 0 && ny_raw < 0 && nz_raw < 0) ? 1.0f : kBohr2Ang;
 
     cube.nx = std::abs(nx_raw); cube.ny = std::abs(ny_raw); cube.nz = std::abs(nz_raw);
 
     if (cube.nx < 2 || cube.ny < 2 || cube.nz < 2) return CubeData{};
 
-    cube.origin = orig * unit; cube.step_x = sx * unit; cube.step_y = sy * unit; cube.step_z = sz * unit;
+    cube.origin = orig * unit; cube.step_x = sx * ux; cube.step_y = sy * uy; cube.step_z = sz * uz;
 
     int natoms = std::abs(nat_raw); bool multi_mo = (nat_raw < 0);
 
