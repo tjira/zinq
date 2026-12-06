@@ -152,7 +152,7 @@ const RsptSpace = struct {
 
         const nsp, const nel = if (gen) .{ hfres.C_mo.ncol(), nocc } else .{ 2 * hfres.C_mo.ncol(), 2 * nocc };
 
-        const spin = try spinLabels(T, hfres.C_mo, hfres.dC_mo, gen, gpa);
+        const spin = try spinLabels(T, hfres.C_mo, hfres.dC_mo, hfres.Q_mo, gen, gpa);
         defer if (spin) |sz| gpa.free(sz);
 
         var rspt = try init(nel, nsp, @min(2 * (order / 2), @min(nel, nsp - nel)), spin, gpa);
@@ -772,8 +772,8 @@ fn nextCombination(idx: []usize, hi: usize) bool {
     return false;
 }
 
-/// Returns the labels 2 m_s of the spin orbitals, or null if a generalized orbital or its nuclear derivative mixes alpha and beta.
-fn spinLabels(comptime T: type, C: Matrix(T), dC: ?Tensor(T, 3), gen: bool, gpa: Allocator) !?[]i8 {
+/// Returns the labels 2 m_s of the spin orbitals, or null if a generalized orbital, derivative, or degenerate rotation mixes spin.
+fn spinLabels(comptime T: type, C: Matrix(T), dC: ?Tensor(T, 3), Q: ?Tensor(T, 3), gen: bool, gpa: Allocator) !?[]i8 {
     const nsp = if (gen) C.ncol() else 2 * C.ncol();
 
     const spin = try gpa.alloc(i8, nsp);
@@ -787,6 +787,18 @@ fn spinLabels(comptime T: type, C: Matrix(T), dC: ?Tensor(T, 3), gen: bool, gpa:
         gpa.free(spin);
 
         return null;
+    };
+
+    if (Q) |Q_mo| for (0..Q_mo.shape[0]) |coord| {
+        for (0..nsp) |p| for (0..nsp) |q| if (spin[p] != spin[q]) {
+            const c_qp = Q_mo.at(.{ coord, q, p });
+
+            if (c_qp * c_qp > SPIN_MIXING_TOL) {
+                gpa.free(spin);
+
+                return null;
+            }
+        };
     };
 
     return spin;
@@ -833,21 +845,59 @@ fn primal(comptime T: type, x: T) primType(T) {
 fn calculateMpGradient(comptime T: type, grads: []Matrix(T), order: usize, hfres: HartreeFockResult(T), rspt: ?RsptSpace, gpa: Allocator) !void {
     const generalized = hfres.isGeneralized();
 
-    const nocc = occupiedCount(generalized, hfres.ints.sys.nel);
+    const nocc, const nbf = .{ occupiedCount(generalized, hfres.ints.sys.nel), hfres.C_mo.nrow() };
 
     var dints = try DerivativeIntegrals(T).init(hfres.ints, gpa);
     defer dints.deinit(gpa);
 
-    for (0..3 * hfres.ints.sys.atoms.len) |coord| {
-        const C_d = DualMatrix(T).fromMatrices(hfres.C_mo, hfres.dC_mo.?.slice(coord).asMatrix());
+    var C_rot = if (hfres.Q_mo != null) try Matrix(T).init(nbf, nbf, gpa) else null;
+    defer if (C_rot) |*m| m.deinit(gpa);
 
-        const e_d = DualVector(T).fromVectors(hfres.e_mo, hfres.de_mo.?.row(coord));
+    var dC_rot = if (hfres.Q_mo != null) try Matrix(T).init(nbf, nbf, gpa) else null;
+    defer if (dC_rot) |*m| m.deinit(gpa);
+
+    var e_rot = if (hfres.Q_mo != null) try Vector(T).init(nbf, gpa) else null;
+    defer if (e_rot) |*v| v.deinit(gpa);
+
+    for (0..3 * hfres.ints.sys.atoms.len) |coord| {
+        var C_c, var dC_c, var e_c = .{ hfres.C_mo, hfres.dC_mo.?.slice(coord).asMatrix(), hfres.e_mo };
+
+        if (hfres.Q_mo) |Q_mo| {
+            rotateDegenerateOrbitals(T, &C_rot.?, &dC_rot.?, &e_rot.?, .{ hfres.C_mo, dC_c, hfres.e_mo }, Q_mo.slice(coord).asMatrix());
+
+            C_c, dC_c, e_c = .{ C_rot.?, dC_rot.?, e_rot.? };
+        }
+
+        const C_d = DualMatrix(T).fromMatrices(C_c, dC_c);
+
+        const e_d = DualVector(T).fromVectors(e_c, hfres.de_mo.?.row(coord));
 
         const mo = .{ C_d, e_d, nocc, generalized };
 
         switch (try dints.coulomb(coord, gpa)) {
             inline else => |g_d| try storeCorrelationDerivatives(T, grads, coord, order, .{ dints.hamiltonian(coord), g_d }, mo, rspt, gpa),
         }
+    }
+}
+
+/// Rotates MOs, their nuclear derivatives, and diagonal orbital energies into the coordinate-adapted eigenbasis Q_c of degenerate blocks.
+fn rotateDegenerateOrbitals(comptime T: type, C_rot: *Matrix(T), dC_rot: *Matrix(T), e_rot: *Vector(T), mo: struct { Matrix(T), Matrix(T), Vector(T) }, Q_c: Matrix(T)) void {
+    const C, const dC, const e = mo;
+
+    gemm(T, C_rot, C, Q_c, 1, 0, false, false);
+
+    gemm(T, dC_rot, dC, Q_c, 1, 0, false, false);
+
+    for (0..e.length()) |p| {
+        var sum: T = 0;
+
+        for (0..e.length()) |q| {
+            const q_qp = Q_c.at(q, p);
+
+            sum += q_qp * q_qp * e.at(q);
+        }
+
+        e_rot.ptr(p).* = sum;
     }
 }
 

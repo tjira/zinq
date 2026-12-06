@@ -132,6 +132,8 @@ pub fn Result(comptime T: type) type {
 
         de_mo: ?Matrix(T) = null,
 
+        Q_mo: ?Tensor(T, 3) = null,
+
         /// Frees allocated memory associated with the Hartree-Fock or DFT result structure.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
             self.ints.deinit(gpa);
@@ -149,6 +151,8 @@ pub fn Result(comptime T: type) type {
 
             if (self.dC_mo) |*dC_mo| dC_mo.deinit(gpa);
             if (self.de_mo) |*de_mo| de_mo.deinit(gpa);
+
+            if (self.Q_mo) |*Q_mo| Q_mo.deinit(gpa);
         }
 
         /// Returns true when the orbitals are generalized spin orbitals spanning twice the spatial basis.
@@ -494,7 +498,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         var solver = try CphfSolver(T).init(result, ws.cosx, response, gpa);
         defer solver.deinit(gpa);
 
-        result.dC_mo, result.de_mo = try orbitalResponse(T, io, &solver, log, gpa);
+        result.dC_mo, result.de_mo, result.Q_mo = try orbitalResponse(T, io, &solver, log, gpa);
     }
 
     return result;

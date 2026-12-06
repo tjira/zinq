@@ -120,7 +120,7 @@ $$
 \begin{pmatrix}\mathbf{H}_{\mathrm{orb}}&\mathbf{g}\\\mathbf{g}^{T}&0\end{pmatrix}\begin{pmatrix}\mathbf{x}\\\alpha\end{pmatrix}=\lambda\begin{pmatrix}\mathbf{x}\\\alpha\end{pmatrix}
 $$
 
-using the lowest eigenvector with $|\alpha|\ge0.1$. The trial rotation parameters are $\mathbf{x}/\alpha$, scaled to a Euclidean norm of at most 0.3. After rotating the orbitals, a new CAS-CI solve evaluates the relaxed state-averaged energy. If the energy rises beyond rounding error, the step is halved and retried, with at most five trial evaluations. The next macro-iteration reuses the accepted trial CAS-CI solution.
+using its lowest eigenvector, which keeps the level-shifted Hessian $\mathbf{H}_{\mathrm{orb}}-\lambda\mathbf{I}$ positive definite for minimization. The trial rotation parameters are $\mathbf{x}/\alpha$, scaled to a Euclidean norm of at most 0.3, and taken along the negative-curvature eigenvector at norm 0.3 when $\alpha=0$. After rotating the orbitals, a new CAS-CI solve evaluates the relaxed state-averaged energy. If the energy rises beyond rounding error, the step is halved and retried, with at most five trial evaluations. The next macro-iteration reuses the accepted trial CAS-CI solution.
 
 For larger rotation spaces, or when the augmented step cannot be accepted, a diagonal Hessian approximation uses the diagonal orbital energies $F_{pp}$ to compute the orbital rotation parameters $\boldsymbol{\kappa}$ as
 

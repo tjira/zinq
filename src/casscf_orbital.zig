@@ -18,9 +18,6 @@ const getrf = @import("linear_algebra.zig").getrf;
 const getrs = @import("linear_algebra.zig").getrs;
 const syevd = @import("linear_algebra.zig").syevd;
 
-/// Smallest reference component of an augmented Hessian eigenvector, below which the root is not the intrinsic step.
-const AH_REFERENCE_MIN = 0.1;
-
 /// Largest norm of an augmented Hessian orbital rotation step, which keeps the exponential parametrization accurate.
 const MAX_ROTATION = 0.3;
 
@@ -499,34 +496,32 @@ pub fn buildAugmentedRotation(comptime T: type, kappa: *Matrix(T), mo: anytype, 
 
     syevd(T, &values, &vectors, augmented) catch return false;
 
-    for (0..nrot + 1) |root| {
-        const reference = vectors.at(nrot, root);
+    const reference = vectors.at(nrot, 0);
 
-        if (!std.math.isFinite(reference) or @abs(reference) < AH_REFERENCE_MIN) continue;
+    if (!std.math.isFinite(reference)) return false;
 
-        var norm_squared: T = 0;
+    var norm_squared: T = 0;
 
-        for (0..nrot) |i| {
-            const component = vectors.at(i, root);
+    for (0..nrot) |i| {
+        const component = vectors.at(i, 0);
 
-            norm_squared += component * component;
-        }
-
-        if (!std.math.isFinite(norm_squared) or norm_squared == 0) return false;
-
-        const scale = @min(1, MAX_ROTATION * @abs(reference) / @sqrt(norm_squared)) / reference;
-
-        for (pairs, 0..) |pair, i| {
-            const step = scale * vectors.at(i, root);
-
-            kappa.set(pair.p, pair.q, step);
-            kappa.set(pair.q, pair.p, -step);
-        }
-
-        return true;
+        norm_squared += component * component;
     }
 
-    return false;
+    if (!std.math.isFinite(norm_squared) or norm_squared == 0) return false;
+
+    const norm = @sqrt(norm_squared);
+
+    const scale = if (norm <= MAX_ROTATION * @abs(reference)) 1 / reference else std.math.copysign(MAX_ROTATION / norm, reference);
+
+    for (pairs, 0..) |pair, i| {
+        const step = scale * vectors.at(i, 0);
+
+        kappa.set(pair.p, pair.q, 0 + step);
+        kappa.set(pair.q, pair.p, 0 - step);
+    }
+
+    return true;
 }
 
 /// Evaluates the anti-symmetric orbital rotation generator matrix kappa using a diagonal Hessian approximation.

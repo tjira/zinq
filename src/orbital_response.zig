@@ -24,9 +24,13 @@ const rotateCoefficients = @import("integral_transform.zig").rotateCoefficients;
 const occupationNumber = @import("hartree_fock.zig").occupationNumber;
 const occupiedCount = @import("hartree_fock.zig").occupiedCount;
 const printf = @import("read_write.zig").printf;
+const syevd = @import("linear_algebra.zig").syevd;
 
-/// Orbital energy gap below which orbital pairs are treated as degenerate and their rotation fixed by orthonormality alone.
-const DEGENERACY_THRESHOLD = 1e-6;
+/// Orbital energy gap (Eh) below which orbitals in the same occupied or virtual sector are treated as degenerate.
+const DEGENERACY_THRESHOLD = 1e-7;
+
+/// Relative off-diagonal Fock perturbation threshold below which degenerate orbitals stay uncoupled, preserving spin blocks.
+const COUPLING_THRESHOLD = 1e-12;
 
 /// Iterative Hartree-Fock response solver for M U = b with M_ai,bj = (e_a - e_i) d_ab d_ij + (A + B)_ai,bj, shared by CPHF and Z-vector.
 pub fn CphfSolver(comptime T: type) type {
@@ -297,8 +301,8 @@ fn CphfWorkspace(comptime T: type) type {
     };
 }
 
-/// Computes the first-order derivative of molecular orbital coefficients and energies using CPHF.
-pub fn orbitalResponse(comptime T: type, io: std.Io, solver: *CphfSolver(T), log: bool, gpa: Allocator) !struct { Tensor(T, 3), Matrix(T) } {
+/// Computes first-order derivatives of MO coefficients and energies via CPHF, plus coordinate rotations for coupled degenerate blocks.
+pub fn orbitalResponse(comptime T: type, io: std.Io, solver: *CphfSolver(T), log: bool, gpa: Allocator) !struct { Tensor(T, 3), Matrix(T), ?Tensor(T, 3) } {
     const ncoord, const nbf = .{ 3 * solver.hfres.ints.sys.atoms.len, solver.hfres.C_mo.shape[0] };
 
     var dC = try Tensor(T, 3).initZero(.{ ncoord, nbf, nbf }, gpa);
@@ -307,14 +311,22 @@ pub fn orbitalResponse(comptime T: type, io: std.Io, solver: *CphfSolver(T), log
     var de = try Matrix(T).initZero(ncoord, nbf, gpa);
     errdefer de.deinit(gpa);
 
-    try solveCPHF(T, io, &dC, &de, solver, log, gpa);
+    var Q: ?Tensor(T, 3) = null;
+    errdefer if (Q) |*q| q.deinit(gpa);
 
-    return .{ dC, de };
+    try solveCPHF(T, io, &dC, &de, &Q, solver, log, gpa);
+
+    return .{ dC, de, Q };
 }
 
 /// Solves the Coupled-Perturbed Hartree-Fock equations of every nuclear coordinate for the first-order orbital response.
-fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T), solver: *CphfSolver(T), log: bool, gpa: Allocator) !void {
+fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T), Q: *?Tensor(T, 3), solver: *CphfSolver(T), log: bool, gpa: Allocator) !void {
     const ws, const e = .{ &solver.ws, solver.hfres.e_mo };
+
+    const blk = try gpa.alloc(usize, ws.U_x.nrow());
+    defer gpa.free(blk);
+
+    assignDegenerateBlocks(T, blk, e, solver.nocc);
 
     for (0..3 * solver.hfres.ints.sys.atoms.len) |c| {
         if (log) {
@@ -329,7 +341,36 @@ fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T), so
 
         try solver.iterate(io, log, gpa);
 
-        try finalizeCoordinateResponse(T, dC, de, ws, c, solver.hfres.C_mo, e);
+        try finalizeCoordinateResponse(T, dC, de, Q, solver, c, blk, gpa);
+    }
+}
+
+/// Assigns orbitals in the same occupied or virtual sector connected within DEGENERACY_THRESHOLD to a shared block id.
+fn assignDegenerateBlocks(comptime T: type, blk: []usize, e: Vector(T), nocc: usize) void {
+    const nbf = blk.len;
+
+    @memset(blk, nbf);
+
+    var next_id: usize = 0;
+
+    for ([2][2]usize{ .{ 0, nocc }, .{ nocc, nbf } }) |range| {
+        for (range[0]..range[1]) |seed| if (blk[seed] == nbf) {
+            blk[seed] = next_id;
+
+            var changed = true;
+
+            while (changed) {
+                changed = false;
+
+                for (range[0]..range[1]) |p| if (blk[p] == next_id) {
+                    for (range[0]..range[1]) |q| if (blk[q] == nbf and @abs(e.at(p) - e.at(q)) <= DEGENERACY_THRESHOLD) {
+                        blk[q], changed = .{ next_id, true };
+                    };
+                };
+            }
+
+            next_id += 1;
+        };
     }
 }
 
@@ -406,8 +447,10 @@ fn updateOrbitalRotations(comptime T: type, U_x: *Matrix(T), F_x_mo: Matrix(T), 
     return rms_du;
 }
 
-/// Computes complete orbital rotation matrices, back-transforms to AO basis, and evaluates energy derivatives.
-fn finalizeCoordinateResponse(comptime T: type, dC: *Tensor(T, 3), de: *Matrix(T), ws: *CphfWorkspace(T), c: usize, C: Matrix(T), e: Vector(T)) !void {
+/// Computes complete orbital rotations, back-transforms to AO basis, and canonicalizes coupled degenerate blocks.
+fn finalizeCoordinateResponse(comptime T: type, dC: *Tensor(T, 3), de: *Matrix(T), Q: *?Tensor(T, 3), s: *CphfSolver(T), c: usize, blk: []const usize, gpa: Allocator) !void {
+    const ws, const C, const e = .{ &s.ws, s.hfres.C_mo, s.hfres.e_mo };
+
     const nbf = ws.U_x.nrow();
 
     for (0..nbf) |p| for (0..nbf) |q| {
@@ -415,9 +458,12 @@ fn finalizeCoordinateResponse(comptime T: type, dC: *Tensor(T, 3), de: *Matrix(T
 
         const f = ws.F_x_mo.at(p, q);
         const v = ws.V_x_mo.at(p, q);
-        const s = ws.S_x_mo.at(p, q);
 
-        ws.U_x.ptr(p, q).* = if (@abs(delta_e) > DEGENERACY_THRESHOLD) (f + v - e.at(q) * s) / delta_e else -0.5 * s;
+        const sx = ws.S_x_mo.at(p, q);
+
+        const canonical = blk[p] != blk[q] and @abs(delta_e) > DEGENERACY_THRESHOLD;
+
+        ws.U_x.ptr(p, q).* = if (canonical) (f + v - e.at(q) * sx) / delta_e else -0.5 * sx;
     };
 
     try rotateCoefficients(T, &ws.dC_x, ws.U_x, C);
@@ -427,8 +473,109 @@ fn finalizeCoordinateResponse(comptime T: type, dC: *Tensor(T, 3), de: *Matrix(T
     };
 
     for (0..nbf) |p| {
-        de.ptr(c, p).* = ws.F_x_mo.at(p, p) + ws.V_x_mo.at(p, p) - ws.S_x_mo.at(p, p) * e.at(p);
+        de.ptr(c, p).* = fockPerturbation(T, ws.*, e, p, p);
     }
+
+    try canonicalizeDegenerateBlocks(T, de, Q, ws.*, e, c, blk, gpa);
+}
+
+/// Evaluates the symmetric first-order MO Fock perturbation F^x_pq + V^x_pq - (e_p + e_q) S^x_pq / 2.
+fn fockPerturbation(comptime T: type, ws: CphfWorkspace(T), e: Vector(T), p: usize, q: usize) T {
+    return ws.F_x_mo.at(p, q) + ws.V_x_mo.at(p, q) - 0.5 * (e.at(p) + e.at(q)) * ws.S_x_mo.at(p, q);
+}
+
+/// Diagonalizes coupled components of the first-order Fock perturbation inside each degenerate orbital block.
+fn canonicalizeDegenerateBlocks(comptime T: type, de: *Matrix(T), Q: *?Tensor(T, 3), ws: CphfWorkspace(T), e: Vector(T), c: usize, blk: []const usize, gpa: Allocator) !void {
+    const nbf = blk.len;
+
+    const idx = try gpa.alloc(usize, 2 * nbf);
+    defer gpa.free(idx);
+
+    const seen = try gpa.alloc(bool, 2 * nbf);
+    defer gpa.free(seen);
+
+    @memset(seen, false);
+
+    const grp, const comp = .{ idx[0..nbf], idx[nbf..] };
+
+    const visited, const in_comp = .{ seen[0..nbf], seen[nbf..] };
+
+    for (0..nbf) |seed| if (!visited[seed]) {
+        var ng: usize = 0;
+
+        for (0..nbf) |p| if (blk[p] == blk[seed]) {
+            visited[p], grp[ng], ng = .{ true, p, ng + 1 };
+        };
+
+        if (ng < 2) continue;
+
+        var scale: T = 1;
+
+        for (grp[0..ng]) |p| for (grp[0..ng]) |q| {
+            scale = @max(scale, @abs(fockPerturbation(T, ws, e, p, q)));
+        };
+
+        const tol = COUPLING_THRESHOLD * scale;
+
+        for (0..ng) |start| if (!in_comp[grp[start]]) {
+            var nc: usize = 1;
+
+            comp[0], in_comp[grp[start]] = .{ grp[start], true };
+
+            var head: usize = 0;
+
+            while (head < nc) : (head += 1) {
+                for (grp[0..ng]) |q| if (!in_comp[q] and @abs(fockPerturbation(T, ws, e, comp[head], q)) > tol) {
+                    comp[nc], in_comp[q], nc = .{ q, true, nc + 1 };
+                };
+            }
+
+            if (nc >= 2) try diagonalizeDegenerateComponent(T, de, Q, ws, e, c, comp[0..nc], gpa);
+        };
+    };
+}
+
+/// Diagonalizes one coupled degenerate component of the Fock perturbation, updating orbital energy derivatives and block rotation Q_c.
+fn diagonalizeDegenerateComponent(comptime T: type, de: *Matrix(T), Q: *?Tensor(T, 3), ws: CphfWorkspace(T), e: Vector(T), c: usize, comp: []const usize, gpa: Allocator) !void {
+    const m = comp.len;
+
+    var M_sub = try Matrix(T).init(m, m, gpa);
+    defer M_sub.deinit(gpa);
+
+    for (comp, 0..) |p, a| for (comp, 0..) |q, b| {
+        M_sub.set(a, b, fockPerturbation(T, ws, e, p, q));
+    };
+
+    M_sub.symmetrize();
+
+    var vals = try Vector(T).init(m, gpa);
+    defer vals.deinit(gpa);
+
+    var vecs = try Matrix(T).init(m, m, gpa);
+    defer vecs.deinit(gpa);
+
+    try syevd(T, &vals, &vecs, M_sub);
+
+    if (Q.* == null) Q.* = try initIdentityStack(T, de.nrow(), ws.U_x.nrow(), gpa);
+
+    for (comp, 0..) |p, a| for (comp, 0..) |q, b| {
+        Q.*.?.ptr(.{ c, p, q }).* = vecs.at(a, b);
+    };
+
+    for (comp, 0..) |p, b| {
+        de.ptr(c, p).* = vals.at(b);
+    }
+}
+
+/// Allocates a stack of ncoord identity matrices of size nbf x nbf for coordinate-dependent degenerate subspace rotations.
+fn initIdentityStack(comptime T: type, ncoord: usize, nbf: usize, gpa: Allocator) !Tensor(T, 3) {
+    var Q = try Tensor(T, 3).initZero(.{ ncoord, nbf, nbf }, gpa);
+
+    for (0..ncoord) |c| for (0..nbf) |p| {
+        Q.ptr(.{ c, p, p }).* = 1;
+    };
+
+    return Q;
 }
 
 /// Returns the fixed-density COSX exchange derivatives dK/dX of all nuclear coordinates, or null without COSX exchange.

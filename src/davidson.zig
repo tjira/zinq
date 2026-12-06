@@ -113,7 +113,7 @@ fn Subspace(comptime T: type) type {
         pub fn append(self: *@This(), t: []T) void {
             const n, const scale = .{ self.V.ncol(), @sqrt(dotSlice(T, t, t)) };
 
-            if (!(scale > LINEAR_DEPENDENCE) or !std.math.isFinite(scale)) return;
+            if (!(scale > std.math.floatMin(T)) or !std.math.isFinite(scale)) return;
 
             for (t) |*t_i| t_i.* /= scale;
 
