@@ -188,6 +188,13 @@ pub fn Matrix(comptime T: type) type {
         /// Sets all elements to zero.
         pub const zero = C.zero;
 
+        /// Adds a scalar to every diagonal element of a square matrix, shifting all its eigenvalues by alpha.
+        pub fn addDiagonal(self: *@This(), alpha: T) void {
+            std.debug.assert(self.shape[0] == self.shape[1]);
+
+            for (0..self.shape[0]) |i| self.ptr(i, i).* += alpha;
+        }
+
         /// Promotes the 2D matrix to a rank-2 tensor representation.
         pub fn asTensor(self: @This()) Tensor(T, 2) {
             return .{ .data = self.data, .shape = self.shape };
@@ -605,6 +612,19 @@ pub fn copyBlock(dst: anytype, src: anytype, row_off: usize, col_off: usize) voi
     std.debug.assert(row_off + dst.nrow() <= src.nrow() and col_off + dst.ncol() <= src.ncol());
 
     for (0..dst.nrow()) |i| @memcpy(dst.rowSlice(i), src.rowSlice(row_off + i)[col_off .. col_off + dst.ncol()]);
+}
+
+/// Copies a real or dual matrix src into the src-shaped block of dst starting at row row_off and column col_off, the inverse of copyBlock.
+pub fn pasteBlock(dst: anytype, src: anytype, row_off: usize, col_off: usize) void {
+    if (comptime isDualMatrix(@TypeOf(src))) {
+        pasteBlock(&dst.val, src.val, row_off, col_off);
+
+        return pasteBlock(&dst.der, src.der, row_off, col_off);
+    }
+
+    std.debug.assert(row_off + src.nrow() <= dst.nrow() and col_off + src.ncol() <= dst.ncol());
+
+    for (0..src.nrow()) |i| @memcpy(dst.rowSlice(row_off + i)[col_off .. col_off + src.ncol()], src.rowSlice(i));
 }
 
 /// Frees every matrix in an owned slice and the slice itself when it is non-empty.

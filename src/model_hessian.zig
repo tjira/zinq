@@ -59,7 +59,7 @@ pub fn cartesianHessian(comptime T: type, B: Matrix(T), k: []const T, gpa: Alloc
 
     gemm(T, &H, B, KB, 1, 0, true, false);
 
-    for (0..H.nrow()) |j| H.ptr(j, j).* += K_MIN;
+    H.addDiagonal(K_MIN);
 
     return H;
 }

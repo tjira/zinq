@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 
 const Matrix = @import("tensor.zig").Matrix;
 
+const copyBlock = @import("tensor.zig").copyBlock;
 const gemm = @import("linear_algebra.zig").gemm;
 const printf = @import("read_write.zig").printf;
 
@@ -32,13 +33,12 @@ pub fn SpinBlocks(comptime T: type) type {
             var ba = try Matrix(T).init(nbf, nbf, gpa);
             errdefer ba.deinit(gpa);
 
-            for (0..nbf) |mu| for (0..nbf) |nu| {
-                a.ptr(mu, nu).* = P.at(mu + 0 * nbf, nu + 0 * nbf);
-                b.ptr(mu, nu).* = P.at(mu + 1 * nbf, nu + 1 * nbf);
+            copyBlock(&a, P, 0, 0);
 
-                ab.ptr(mu, nu).* = P.at(mu + 0 * nbf, nu + 1 * nbf);
-                ba.ptr(mu, nu).* = P.at(mu + 1 * nbf, nu + 0 * nbf);
-            };
+            copyBlock(&b, P, nbf, nbf);
+
+            copyBlock(&ab, P, 0, nbf);
+            copyBlock(&ba, P, nbf, 0);
 
             return .{ .a = a, .b = b, .ab = ab, .ba = ba };
         }

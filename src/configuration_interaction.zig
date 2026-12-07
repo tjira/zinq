@@ -659,7 +659,7 @@ fn denseRoots(comptime T: type, space: DeterminantSpace, kernel: anytype, nroot:
     var W = try Vector(T).init(n, gpa);
     defer W.deinit(gpa);
 
-    for (0..n) |i| I.ptr(i, i).* = 1;
+    I.addDiagonal(1);
 
     try sigma(H.data, I.data, space, kernel, gpa);
 

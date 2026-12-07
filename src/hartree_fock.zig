@@ -223,8 +223,8 @@ fn DirectFock(comptime T: type) type {
         /// Adds G[P] to the Fock matrix by contracting only P - P_prev, restarting from zero every few builds to bound the round-off.
         fn addTo(self: *@This(), F: *Matrix(T), P: Matrix(T), sys: anytype, exch_factor: T, generalized: bool, nthreads: usize) void {
             if (self.builds % FOCK_REBUILD_PERIOD == 0) {
-                @memset(self.fock_G.data, 0);
-                @memset(self.P_prev.data, 0);
+                self.fock_G.zero();
+                self.P_prev.zero();
             }
 
             for (self.deltaP.data, P.data, self.P_prev.data) |*d, p, r| d.* = p - r;
@@ -529,7 +529,7 @@ fn buildCoreGuess(comptime T: type, P: *Matrix(T), C: *Matrix(T), e: *Vector(T),
 
     try sygvd(T, &e_s, &C_s, H_s, &S_s);
 
-    @memset(P.data, 0);
+    P.zero();
 
     for (spinOccupations(ints.sys.nel, opt.multiplicity), 0..) |count, s| for (0..n) |mu| for (0..n) |nu| {
         for (0..count) |k| P.ptr(s * n + mu, s * n + nu).* += C_s.at(mu, k) * C_s.at(nu, k);
@@ -679,7 +679,7 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
     if (tr > 1e-12) {
         const scale = @as(T, @floatFromInt(ints.sys.nel)) / tr;
 
-        for (P_target.data) |*val| val.* *= scale;
+        P_target.muls(scale);
     }
 
     if (opt.generalized) {
@@ -687,7 +687,7 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
 
         const counts = spinOccupations(ints.sys.nel, opt.multiplicity);
 
-        @memset(P.data, 0);
+        P.zero();
 
         for (counts, 0..) |count, s| for (0..n) |mu| for (0..n) |nu| {
             P.ptr(s * n + mu, s * n + nu).* = @as(T, @floatFromInt(count)) / nel * P_target.at(mu, nu);
@@ -704,7 +704,7 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
 
         try extractOrbitalsFromDensity(T, &C_sp, &e_sp, P_target, S_spatial, &B_sp);
 
-        @memset(C.data, 0);
+        C.zero();
 
         var col: usize = 0;
 

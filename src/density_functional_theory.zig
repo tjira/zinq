@@ -15,9 +15,11 @@ const Vector = @import("tensor.zig").Vector;
 const XCInput = @import("xc_functional.zig").XCInput;
 const XCOutput = @import("xc_functional.zig").XCOutput;
 
-const evaluateXCFunctional = @import("xc_functional.zig").evaluateXCFunctional;
+const copyBlock = @import("tensor.zig").copyBlock;
 const dotSlice = @import("linear_algebra.zig").dotSlice;
+const evaluateXCFunctional = @import("xc_functional.zig").evaluateXCFunctional;
 const gemm = @import("linear_algebra.zig").gemm;
+const pasteBlock = @import("tensor.zig").pasteBlock;
 
 const XC_SCRATCH_LEN = @import("xc_functional.zig").XC_SCRATCH_LEN;
 
@@ -141,7 +143,7 @@ pub fn DftPotential(comptime T: type) type {
             const fields = try GridFields(T).init(ng, ns, nsig, gga, mgga, alloc);
 
             for (0..ns) |s| {
-                copySpinBlock(T, &self.Ps, P, s, false);
+                copyBlock(&self.Ps, P, s * self.Ps.nrow(), s * self.Ps.nrow());
 
                 self.computeDensity(fields, self.Ps, &self.X, &self.Y, s, ns);
             }
@@ -171,7 +173,7 @@ pub fn DftPotential(comptime T: type) type {
             for (0..ns) |s| {
                 try self.integratePotential(fields, &self.Ps, &self.X, &self.Y, s, ns);
 
-                copySpinBlock(T, &self.V_xc, self.Ps, s, true);
+                pasteBlock(&self.V_xc, self.Ps, s * self.Ps.nrow(), s * self.Ps.nrow());
             }
         }
 
@@ -201,7 +203,7 @@ pub fn DftPotential(comptime T: type) type {
             };
 
             if (f.tau) |tau| {
-                @memset(Y.data, 0);
+                Y.zero();
 
                 for (0..X.nrow()) |g| tau[g * ns + s] = 0;
 
@@ -397,14 +399,5 @@ fn computeSigma(comptime T: type, f: GridFields(T), ns: usize) void {
         for (0..3) |c| sum += grad[(g * ns + s) * 3 + c] * grad[(g * ns + t) * 3 + c];
 
         sig[g * nsig + s + t] = sum;
-    };
-}
-
-/// Copies a diagonal spin block between a spin-orbital matrix and a spatial matrix in either direction.
-fn copySpinBlock(comptime T: type, dst: *Matrix(T), src: Matrix(T), s: usize, to_spin: bool) void {
-    const n = if (to_spin) src.nrow() else dst.nrow();
-
-    for (0..n) |mu| for (0..n) |nu| {
-        if (to_spin) dst.ptr(s * n + mu, s * n + nu).* = src.at(mu, nu) else dst.ptr(mu, nu).* = src.at(s * n + mu, s * n + nu);
     };
 }

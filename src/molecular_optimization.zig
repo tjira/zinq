@@ -365,7 +365,7 @@ fn Bfgs(comptime T: type) type {
             if (next.space) |sp| try cartesianToInternal(T, &next.H, Hx, sp, gpa) else {
                 next.H.copyFrom(Hx);
 
-                for (0..next.H.nrow()) |j| next.H.ptr(j, j).* += K_MIN;
+                next.H.addDiagonal(K_MIN);
             }
 
             next.scaled = self.scaled;
@@ -757,7 +757,7 @@ fn samePrimitives(a: []const Primitive, b: []const Primitive) bool {
 fn resetIdentity(comptime T: type, H: *Matrix(T)) void {
     H.zero();
 
-    for (0..H.nrow()) |j| H.ptr(j, j).* = 1;
+    H.addDiagonal(1);
 }
 
 /// Returns the energy of the optimized state, the first state of the optimizer gradient option, or of the ground state.

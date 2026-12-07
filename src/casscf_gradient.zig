@@ -151,7 +151,7 @@ fn CpMcscf(comptime T: type) type {
 
             try self.ctx.orbitalGradient(&neg_g, .{ s, s }, gpa);
 
-            for (neg_g.data) |*x| x.* = -x.*;
+            neg_g.muls(-1);
 
             try getrs(T, Z, self.A_LU, self.ipiv, neg_g);
 

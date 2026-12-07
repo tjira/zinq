@@ -352,7 +352,7 @@ pub fn buildGeneralizedFock(comptime T: type, F_gen: *Matrix(T), h_mo: Matrix(T)
 
     try buildCoreFock(T, &F_core, h_mo, two_e, space, gpa);
 
-    @memset(F_gen.data, 0);
+    F_gen.zero();
 
     if (two_e.shape.len == 4) {
         buildCoreColumns(T, F_gen, F_core, two_e, D_act, space);
@@ -376,7 +376,7 @@ pub fn buildGeneralizedFockDerivRi(comptime T: type, dF: *Matrix(T), dh: Matrix(
 
     try buildCoreFockDerivRi(T, &dF_core, dh, b, ws.v_core, sp, gpa);
 
-    @memset(dF.data, 0);
+    dF.zero();
 
     try buildCoreColumnsDerivRi(T, dF, dF_core, b, D_act, ws, sp, gpa);
 
@@ -711,9 +711,7 @@ fn canonicalizeBlock(comptime T: type, C: *Matrix(T), F_core: Matrix(T), start: 
     var F_blk = try Matrix(T).init(count, count, gpa);
     defer F_blk.deinit(gpa);
 
-    for (0..count) |i| for (0..count) |j| {
-        F_blk.ptr(i, j).* = F_core.at(start + i, start + j);
-    };
+    copyBlock(&F_blk, F_core, start, start);
 
     var E_blk = try Vector(T).init(count, gpa);
     defer E_blk.deinit(gpa);
