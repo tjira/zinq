@@ -75,9 +75,7 @@ pub fn BasisGrid(comptime T: type) type {
                     const lapl_row = self.lapl.?.rowSlice(g).ptr;
 
                     libint.libint_evaluate_basis_vgl(phi_row, dx_row, dy_row, dz_row, lapl_row, x, y, z, sys.ptr);
-                }
-
-                if (needs_d1 and !needs_d2) {
+                } else if (needs_d1) {
                     const phi_row = self.phi.rowSlice(g).ptr;
 
                     const dx_row = self.dphi_dx.?.rowSlice(g).ptr;
@@ -85,9 +83,7 @@ pub fn BasisGrid(comptime T: type) type {
                     const dz_row = self.dphi_dz.?.rowSlice(g).ptr;
 
                     libint.libint_evaluate_basis_vg(phi_row, dx_row, dy_row, dz_row, x, y, z, sys.ptr);
-                }
-
-                if (!needs_d1 and !needs_d2) {
+                } else {
                     libint.libint_evaluate_basis_v(self.phi.rowSlice(g).ptr, x, y, z, sys.ptr);
                 }
             }

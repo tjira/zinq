@@ -422,7 +422,7 @@ fn orientNpiBasis(comptime T: type, U: *Matrix(T), prev: ?Matrix(T), scratch: *M
         }
     }
 
-    @memcpy(scratch.data, U.data);
+    scratch.copyFrom(U.*);
 
     if (det(T, scratch) < 0) {
         for (0..U.nrow()) |i| U.ptr(i, weakest).* = -U.at(i, weakest);

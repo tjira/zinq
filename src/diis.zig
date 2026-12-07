@@ -53,15 +53,11 @@ pub fn Diis(comptime T: type) type {
             try self.fck_hist.ensureUnusedCapacity(gpa, 1);
             try self.err_hist.ensureUnusedCapacity(gpa, 1);
 
-            var f_copy = try Vector(T).init(target_vec.length(), gpa);
+            var f_copy = try target_vec.clone(gpa);
             errdefer f_copy.deinit(gpa);
 
-            var e_copy = try Vector(T).init(err_vec.length(), gpa);
+            var e_copy = try err_vec.clone(gpa);
             errdefer e_copy.deinit(gpa);
-
-            @memcpy(f_copy.data, target_vec.data);
-
-            @memcpy(e_copy.data, err_vec.data);
 
             if (self.fck_hist.items.len >= self.max_diis) {
                 var old_f = self.fck_hist.orderedRemove(0);

@@ -158,11 +158,17 @@ pub fn Matrix(comptime T: type) type {
         /// Frees the allocated memory of the container.
         pub const deinit = C.deinit;
 
+        /// Adds a scaled container of the same shape in-place.
+        pub const addScaled = C.addScaled;
+
         /// Flattens the container into a 1D vector view.
         pub const asVector = C.asVector;
 
         /// Creates a deep copy of the container.
         pub const clone = C.clone;
+
+        /// Copies the elements of a container of the same shape.
+        pub const copyFrom = C.copyFrom;
 
         /// Divides all elements by a scalar in-place.
         pub const divs = C.divs;
@@ -276,6 +282,17 @@ pub fn Matrix(comptime T: type) type {
         pub fn takeRows(self: @This(), n: usize) @This() {
             return self.sliceRows(0, n);
         }
+
+        /// Returns the trace of a square matrix, the sum of its diagonal elements.
+        pub fn trace(self: @This()) T {
+            std.debug.assert(self.shape[0] == self.shape[1]);
+
+            var sum: T = 0;
+
+            for (0..self.shape[0]) |i| sum += self.at(i, i);
+
+            return sum;
+        }
     };
 }
 
@@ -311,6 +328,9 @@ pub fn Tensor(comptime T: type, comptime N: usize) type {
 
         /// Frees the allocated memory of the container.
         pub const deinit = C.deinit;
+
+        /// Adds a scaled container of the same shape in-place.
+        pub const addScaled = C.addScaled;
 
         /// Flattens the container into a 1D vector view.
         pub const asVector = C.asVector;
@@ -426,6 +446,9 @@ pub fn Vector(comptime T: type) type {
         /// Creates a deep copy of the container.
         pub const clone = C.clone;
 
+        /// Copies the elements of a container of the same shape.
+        pub const copyFrom = C.copyFrom;
+
         /// Divides all elements by a scalar in-place.
         pub const divs = C.divs;
 
@@ -477,11 +500,6 @@ pub fn Vector(comptime T: type) type {
             return &self.data[i];
         }
 
-        /// Reshapes the 1D vector into a 2D matrix view of dimensions rows by cols.
-        pub fn reshape(self: @This(), rows: usize, cols: usize) Matrix(T) {
-            return Matrix(T).fromSlice(rows, cols, self.data);
-        }
-
         /// Assigns scalar vector element at linear coordinate i.
         pub fn set(self: *@This(), i: usize, val: T) void {
             self.data[i] = val;
@@ -490,11 +508,6 @@ pub fn Vector(comptime T: type) type {
         /// Returns a subvector view spanning a contiguous range of elements from start to start + len.
         pub fn slice(self: @This(), start: usize, len: usize) @This() {
             return fromSlice(self.data[start .. start + len]);
-        }
-
-        /// Returns a subvector view consisting of the first n elements.
-        pub fn takeRows(self: @This(), n: usize) @This() {
-            return self.slice(0, n);
         }
     };
 }
@@ -507,6 +520,13 @@ fn Common(comptime Self: type, comptime T: type) type {
             gpa.free(self.data);
         }
 
+        /// Adds a scaled container of the same shape in-place, self = self + alpha * other.
+        pub fn addScaled(self: *Self, other: Self, alpha: T) void {
+            std.debug.assert(std.mem.eql(usize, &self.shape, &other.shape));
+
+            for (self.data, other.data) |*x, y| x.* += alpha * y;
+        }
+
         /// Flattens the container into a 1D vector view.
         pub fn asVector(self: Self) Vector(T) {
             return Vector(T).fromSlice(self.data);
@@ -515,6 +535,13 @@ fn Common(comptime Self: type, comptime T: type) type {
         /// Creates a deep copy of the container using the provided allocator.
         pub fn clone(self: Self, gpa: std.mem.Allocator) !Self {
             return .{ .data = try gpa.dupe(T, self.data), .shape = self.shape };
+        }
+
+        /// Copies the elements of a container of the same shape into this one.
+        pub fn copyFrom(self: *Self, src: Self) void {
+            std.debug.assert(std.mem.eql(usize, &self.shape, &src.shape));
+
+            @memcpy(self.data, src.data);
         }
 
         /// Divides all elements by a scalar in-place.

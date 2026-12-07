@@ -237,9 +237,9 @@ fn DirectFock(comptime T: type) type {
                 sys.fockRhf(&self.fock_G, self.deltaP, exch_factor, self.screening, nthreads);
             }
 
-            @memcpy(self.P_prev.data, P.data);
+            self.P_prev.copyFrom(P);
 
-            for (F.data, self.fock_G.data) |*f, g| f.* += g;
+            F.addScaled(self.fock_G, 1);
 
             self.builds += 1;
         }
@@ -407,7 +407,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     };
 
     if (guess) |p| {
-        @memcpy(P.data, p.data);
+        P.copyFrom(p);
 
         if (ints.B != null) {
             try extractOrbitalsFromDensity(T, &C, &e, p, ints.S.?, &B);
@@ -576,7 +576,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
     std.debug.assert(ws.P.shape[0] == nbf);
     std.debug.assert(ws.P.shape[1] == nbf);
 
-    @memcpy(ws.F.data, ints.H.?.data);
+    ws.F.copyFrom(ints.H.?);
 
     const exch_factor = fockExchangeFactor(T, opt.generalized, dft);
 
@@ -607,7 +607,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
     if (dft) |pot| {
         try pot.evaluate(ws.P.*, gpa);
 
-        for (ws.F.data, pot.V_xc.data) |*f, v| f.* += v;
+        ws.F.addScaled(pot.V_xc, 1);
     }
 
     ws.F.symmetrize();
@@ -730,7 +730,7 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
     }
 
     if (!opt.generalized) {
-        @memcpy(P.data, P_target.data);
+        P.copyFrom(P_target);
 
         try extractOrbitalsFromDensity(T, C, e, P.*, ints.S.?, B);
     }
@@ -844,8 +844,9 @@ fn extractOrbitalsFromDensity(comptime T: type, C: *Matrix(T), e: *Vector(T), P:
 
     gemm(T, B, S, C.*, 1, 0, false, false);
 
-    @memcpy(C.data, B.data);
-    @memcpy(B.data, S.data);
+    C.copyFrom(B.*);
+
+    B.copyFrom(S);
 
     try sygvd(T, e, C, C.*, B);
 
@@ -908,7 +909,7 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
 
         try solveRoothaanHall(T, ws.e, ws.C, ws.F.*, ints.S.?, &B);
 
-        @memcpy(P_old.data, ws.P.data);
+        P_old.copyFrom(ws.P.*);
 
         buildDensityMatrix(T, ws.P, ws.C.*, nocc, opt.generalized);
 
@@ -947,7 +948,7 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
 
                 buildDensityMatrix(T, &e_diis, FP, nocc, opt.generalized);
 
-                for (e_diis.data, ws.P.data) |*c, p| c.* -= p;
+                e_diis.addScaled(ws.P.*, -1);
 
                 if (e_diis.rms() < opt.threshold) {
                     try canonicalizeSubspaces(T, ws.C, ws.e, ws.F.*, nocc, &FP, &B, gpa);
@@ -1022,7 +1023,7 @@ fn logScfIteration(io: std.Io, iter: usize, energy: anytype, de: anytype, p_rm: 
 
 /// Solves the generalized Roothaan-Hall eigenvalue problem FC = SCE for molecular orbital coefficients and energies.
 fn solveRoothaanHall(comptime T: type, e: *Vector(T), C: *Matrix(T), F: Matrix(T), S: Matrix(T), B: *Matrix(T)) !void {
-    @memcpy(B.data, S.data);
+    B.copyFrom(S);
 
     try sygvd(T, e, C, F, B);
 }

@@ -15,7 +15,6 @@ const HessianOptions = @import("nuclear_derivative.zig").HessianOptions(false);
 const HartreeFockOptions = @import("hartree_fock.zig").Options;
 const HartreeFockResult = @import("hartree_fock.zig").Result;
 const Matrix = @import("tensor.zig").Matrix;
-const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(GradientOptions);
 const ScalarDual = @import("dual.zig").ScalarDual;
 const SigmaKernel = @import("slater_condon.zig").SigmaKernel;
@@ -309,9 +308,7 @@ pub fn calculateCorrelationGradients(comptime T: type, order: usize, hfres: Hart
 }
 
 /// Computes the Møller-Plesset perturbation series for electronic correlation energy corrections.
-pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T), ref: HartreeFockResult(T), log: bool, gpa: Allocator) !Result(T) {
-    _ = sys;
-
+pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(T), log: bool, gpa: Allocator) !Result(T) {
     var hfres = ref;
     errdefer hfres.deinit(gpa);
 

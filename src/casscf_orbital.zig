@@ -240,7 +240,7 @@ pub fn applyCayleyTransform(comptime T: type, C: *Matrix(T), kappa: Matrix(T), g
 
     gemm(T, &C_new, C.*, U, 1, 0, false, false);
 
-    @memcpy(C.data, C_new.data);
+    C.copyFrom(C_new);
 }
 
 /// Constructs core Fock matrix in molecular orbital basis from 4-center or 3-center integrals.

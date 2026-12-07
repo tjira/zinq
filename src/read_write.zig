@@ -137,6 +137,17 @@ pub fn printf(io: std.Io, comptime format: []const u8, args: anytype) !void {
     try writer.interface.flush();
 }
 
+/// Prints at most limit values in brackets with the given field width, marking omitted trailing values by an ellipsis.
+pub fn printBracketed(comptime T: type, io: std.Io, values: []const T, width: usize, limit: usize) !void {
+    try printf(io, "[", .{});
+
+    for (values[0..@min(values.len, limit)], 0..) |x, j| {
+        try printf(io, "{[0]d:[1].4}{[2]s}", .{ x, width, if (j == values.len - 1) "" else ", " });
+    }
+
+    try printf(io, "{s}] ", .{if (values.len > limit) "..." else ""});
+}
+
 /// Formats and prints atomic symbols and 3D nuclear coordinates in angstroms to standard output.
 pub fn printGeometry(comptime T: type, io: std.Io, atoms: []const i32, coors: []const T, title: ?[]const u8) !void {
     var buffer: [4096]u8 = undefined;

@@ -72,6 +72,7 @@ pub fn InitialGuess(comptime T: type) type {
     };
 }
 
+/// Molecular geometry file, basis set, total charge, and spin multiplicity defining the electronic Hamiltonian of a system.
 pub const SystemParams = struct {
     basis: []const u8,
     charge: i32,
@@ -163,17 +164,6 @@ pub fn getStateMultiplicity(opt: anytype) u32 {
     return getSystemParams(opt).multiplicity;
 }
 
-/// Extracts the molecular system geometry and basis specification from calculation results.
-pub fn getSystem(comptime T: type, result: anytype) MolecularSystem(T) {
-    const ResType = Deref(@TypeOf(result));
-
-    if (comptime @hasField(ResType, "hartree_fock")) {
-        return result.hartree_fock.ints.sys;
-    }
-
-    return result.ints.sys;
-}
-
 /// Extracts the nuclear geometry, basis set, and electronic spin parameters from method options.
 pub fn getSystemParams(opt: anytype) SystemParams {
     if (comptime isPostScf(@TypeOf(opt))) {
@@ -254,9 +244,9 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: anytype, sys: anytype, g
         const ref = try computeHfReference(T, io, opt, sys, start.Pg, log, gpa);
 
         break :blk try switch (comptime getMethodKind(@TypeOf(opt))) {
-            .casscf => Method.solve(T, io, opt, sys, ref, start.C_mo, log, gpa),
-            .configuration_interaction => Method.solve(T, io, opt, sys, ref, start.C_ci, log, gpa),
-            else => Method.solve(T, io, opt, sys, ref, log, gpa),
+            .casscf => Method.solve(T, io, opt, ref, start.C_mo, log, gpa),
+            .configuration_interaction => Method.solve(T, io, opt, ref, start.C_ci, log, gpa),
+            else => Method.solve(T, io, opt, ref, log, gpa),
         };
     } else try hartree_fock.solve(T, io, opt, sys, start.Pg, log, gpa);
 

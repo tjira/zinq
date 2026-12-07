@@ -264,7 +264,7 @@ fn Bfgs(comptime T: type) type {
 
             @memcpy(self.q_old.data, q);
 
-            @memcpy(self.g_old.data, gq.data);
+            self.g_old.copyFrom(gq);
 
             @memcpy(self.x_old.data, coors);
 
@@ -363,7 +363,7 @@ fn Bfgs(comptime T: type) type {
             errdefer next.deinitCoordinates(gpa);
 
             if (next.space) |sp| try cartesianToInternal(T, &next.H, Hx, sp, gpa) else {
-                @memcpy(next.H.data, Hx.data);
+                next.H.copyFrom(Hx);
 
                 for (0..next.H.nrow()) |j| next.H.ptr(j, j).* += K_MIN;
             }

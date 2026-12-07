@@ -21,7 +21,6 @@ const NacvOptions = @import("nuclear_derivative.zig").NacvOptions;
 const HartreeFockOptions = @import("hartree_fock.zig").Options;
 const HartreeFockResult = @import("hartree_fock.zig").Result;
 const Matrix = @import("tensor.zig").Matrix;
-const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(GradientOptions);
 const PrintOptions = @import("determinant.zig").PrintOptions;
 const ReferenceFitting = @import("density_fitting.zig").ReferenceFitting;
@@ -414,9 +413,7 @@ pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matr
 }
 
 /// Solves the Configuration Interaction Hamiltonian eigenvalue problem over the determinant space.
-pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T), ref: HartreeFockResult(T), guess: ?Matrix(T), log: bool, gpa: Allocator) !Result(T) {
-    _ = sys;
-
+pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(T), guess: ?Matrix(T), log: bool, gpa: Allocator) !Result(T) {
     var hfres = ref;
     errdefer hfres.deinit(gpa);
 

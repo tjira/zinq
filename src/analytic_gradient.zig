@@ -121,7 +121,7 @@ pub fn calculateAnalyticGradient(comptime T: type, ints: Integrals(T), C: Matrix
     var grad_nuc = try ints.sys.nuclearRepulsionGradient(gpa);
     defer grad_nuc.deinit(gpa);
 
-    for (grads) |g| @memcpy(g.data, grad_nuc.data);
+    for (grads) |*g| g.copyFrom(grad_nuc);
 
     var dints = try DerivativeIntegrals(T).init(ints, gpa);
     defer dints.deinit(gpa);

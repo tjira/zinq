@@ -25,6 +25,7 @@ const validation = @import("validation.zig");
 const getMass = @import("constants.zig").getMass;
 const buildModelNacvs = @import("electronic_propagation.zig").buildModelNacvs;
 const getTrajectoryPath = @import("read_write.zig").getTrajectoryPath;
+const printBracketed = @import("read_write.zig").printBracketed;
 const printf = @import("read_write.zig").printf;
 const resolveSeed = @import("random.zig").resolveSeed;
 const writeMatrixGrid = @import("read_write.zig").writeMatrixGrid;
@@ -719,13 +720,7 @@ fn printIteration(comptime T: type, io: std.Io, obs: Observables(T), i: usize, h
     if (has_thermo) if (obs.temp) |temp| try printf(io, "{d:12.2} ", .{temp});
 
     inline for (.{ obs.pos, obs.mom, obs.pop }, .{ 10, 10, 9 }) |maybe, width| if (maybe) |v| {
-        try printf(io, "[", .{});
-
-        for (v.data[0..@min(v.length(), 3)], 0..) |x, j| {
-            try printf(io, "{[0]d:[1].4}{[2]s}", .{ x, width, if (j == v.length() - 1) "" else ", " });
-        }
-
-        try printf(io, "{s}] ", .{if (v.length() > 3) "..." else ""});
+        try printBracketed(T, io, v.data, width, 3);
     };
 
     try printf(io, "{f}\n", .{timer.untilNow(io, .real)});

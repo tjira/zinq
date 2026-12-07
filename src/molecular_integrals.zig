@@ -378,9 +378,9 @@ fn notCalculated(comptime name: []const u8) error{IntegralNotCalculated} {
 
 /// Allocates the element-wise sum of two equally shaped integral containers.
 fn sumIntegrals(comptime M: type, A: M, B: M, gpa: Allocator) !M {
-    const C = try A.clone(gpa);
+    var C = try A.clone(gpa);
 
-    for (C.data, B.data) |*c, b| c.* += b;
+    C.addScaled(B, 1);
 
     return C;
 }

@@ -27,23 +27,7 @@ pub fn lowdin(comptime T: type, sys: MolecularSystem(T), P: Matrix(T), S: Matrix
 
     gemm(T, &SP, Shalf, P, 1.0, 0.0, false, false);
 
-    var net_populations = try gpa.alloc(T, sys.atoms.len);
-    defer gpa.free(net_populations);
-
-    @memset(net_populations, 0);
-
-    for (0..n) |mu| {
-        net_populations[@intCast(sys.bf2at[mu % sys.nbf])] += dot(T, SP.row(mu), Shalf.row(mu));
-    }
-
-    var charges = try Vector(T).init(sys.atoms.len, gpa);
-    errdefer charges.deinit(gpa);
-
-    for (0..sys.atoms.len) |A| {
-        charges.data[A] = @as(T, @floatFromInt(sys.atoms[A])) - net_populations[A];
-    }
-
-    return charges;
+    return try atomicCharges(T, sys, SP, Shalf, gpa);
 }
 
 /// Computes Mayer bond orders B_AB = f sum (PS)_pq (PS)_qp over spin orbitals of atoms A and B, with f = 2 for GHF.
@@ -58,23 +42,7 @@ pub fn mayer(comptime T: type, sys: MolecularSystem(T), P: Matrix(T), S: Matrix(
 
 /// Computes Mulliken net atomic charges by partitioning the electronic density matrix using the overlap matrix.
 pub fn mulliken(comptime T: type, sys: MolecularSystem(T), P: Matrix(T), S: Matrix(T), gpa: Allocator) !Vector(T) {
-    var net_populations = try gpa.alloc(T, sys.atoms.len);
-    defer gpa.free(net_populations);
-
-    @memset(net_populations, 0);
-
-    for (0..P.shape[0]) |mu| {
-        net_populations[@intCast(sys.bf2at[mu % sys.nbf])] += dot(T, P.row(mu), S.row(mu));
-    }
-
-    var charges = try Vector(T).init(sys.atoms.len, gpa);
-    errdefer charges.deinit(gpa);
-
-    for (0..sys.atoms.len) |A| {
-        charges.data[A] = @as(T, @floatFromInt(sys.atoms[A])) - net_populations[A];
-    }
-
-    return charges;
+    return try atomicCharges(T, sys, P, S, gpa);
 }
 
 /// Formats and prints labelled atomic partial charges to the output.
@@ -116,6 +84,22 @@ pub fn wiberg(comptime T: type, sys: MolecularSystem(T), P: Matrix(T), S: Matrix
     gemm(T, &P_ortho, SP, Shalf, 1, 0, false, false);
 
     return try bondOrders(T, sys, P_ortho, false, gpa);
+}
+
+/// Computes net atomic charges Z_A - sum_(mu in A) sum_nu M_munu N_munu from row-wise products partitioning the electrons among atoms.
+fn atomicCharges(comptime T: type, sys: MolecularSystem(T), M: Matrix(T), N: Matrix(T), gpa: Allocator) !Vector(T) {
+    var charges = try Vector(T).initZero(sys.atoms.len, gpa);
+    errdefer charges.deinit(gpa);
+
+    for (0..M.nrow()) |mu| {
+        charges.data[@intCast(sys.bf2at[mu % sys.nbf])] += dot(T, M.row(mu), N.row(mu));
+    }
+
+    for (0..sys.atoms.len) |A| {
+        charges.data[A] = @as(T, @floatFromInt(sys.atoms[A])) - charges.data[A];
+    }
+
+    return charges;
 }
 
 /// Accumulates interatomic bond orders f sum M_pq M_qp (Mayer) or f sum M_pq^2 (Wiberg) over spin-orbital pairs.

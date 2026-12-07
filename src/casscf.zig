@@ -14,7 +14,6 @@ const NacvOptions = @import("nuclear_derivative.zig").NacvOptions;
 const HartreeFockOptions = @import("hartree_fock.zig").Options;
 const HartreeFockResult = @import("hartree_fock.zig").Result;
 const Matrix = @import("tensor.zig").Matrix;
-const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(GradientOptions);
 const PrintOptions = @import("determinant.zig").PrintOptions;
 const Stopwatch = @import("read_write.zig").Stopwatch;
@@ -110,9 +109,7 @@ const Write = struct {
 };
 
 /// Solves the Complete Active Space Self-Consistent Field equations to optimize orbitals and CI states.
-pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T), ref: HartreeFockResult(T), guess: ?Matrix(T), log: bool, gpa: Allocator) !Result(T) {
-    _ = sys;
-
+pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(T), guess: ?Matrix(T), log: bool, gpa: Allocator) !Result(T) {
     var hfres = ref;
     errdefer hfres.deinit(gpa);
 
@@ -152,7 +149,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     }
 
     if (guess == null) {
-        @memcpy(C.data, hfres.C_mo.data);
+        C.copyFrom(hfres.C_mo);
     }
 
     const weights = try gpa.alloc(T, opt.nstate);
@@ -375,14 +372,14 @@ fn backtrackStep(comptime T: type, C: *Matrix(T), kappa: *Matrix(T), ints: anyty
     const roundoff = 8 * std.math.floatEps(T) * @max(1, @abs(energy));
 
     for (0..5) |_| {
-        @memcpy(trial.data, C.data);
+        trial.copyFrom(C.*);
 
         try applyCayleyTransform(T, &trial, kappa.*, gpa);
 
         var ci = try computeCasCiInOrbitals(T, ints, trial, cas, opt, gpa);
 
         if (stateAverageEnergy(T, ci[0], cas.weights) <= energy + roundoff) {
-            @memcpy(C.data, trial.data);
+            C.copyFrom(trial);
 
             return ci;
         }

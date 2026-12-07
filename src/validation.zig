@@ -801,7 +801,9 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
         for (flux.flux_bounds, opt.grid.bounds) |fb, gb| {
             const half_dx = 0.5 * (gb[1] - gb[0]) / @as(f64, @floatFromInt(opt.grid.npoint));
 
-            const ok = std.math.isFinite(fb[0]) and std.math.isFinite(fb[1]) and fb[0] >= gb[0] and fb[1] < gb[1] - half_dx and fb[0] < fb[1];
+            const finite = std.math.isFinite(fb[0]) and std.math.isFinite(fb[1]);
+
+            const ok = finite and fb[0] >= gb[0] and fb[1] < gb[1] - half_dx and fb[0] < fb[1];
 
             if (!ok) return fail("FLUX BOUNDS MUST LIE WITHIN GRID BOUNDS EXCLUDING THE LAST GRID POINT AND FB[0] < FB[1]");
         }

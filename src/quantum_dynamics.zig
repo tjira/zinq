@@ -23,6 +23,7 @@ const checkInvalidInput = @import("validation.zig").checkInvalidInput;
 const computeSpectrum = @import("spectral_analysis.zig").computeSpectrum;
 const estimateMaxJ = @import("partial_wave.zig").estimateMaxJ;
 const geru = @import("linear_algebra.zig").geru;
+const printBracketed = @import("read_write.zig").printBracketed;
 const printf = @import("read_write.zig").printf;
 const seededPrng = @import("random.zig").seededPrng;
 const suffixPath = @import("read_write.zig").suffixPath;
@@ -303,7 +304,7 @@ fn History(comptime T: type) type {
             const dt, const end = .{ opt.time_step, opt.time_step * @as(T, @floatFromInt(self.index - 1)) };
 
             if (opt.write.acf) |path| {
-                try writeMatrixGrid(Complex(T), io, path, self.acf.?.takeRows(self.index).asMatrix(), 0, end, false);
+                try writeMatrixGrid(Complex(T), io, path, self.acf.?.slice(0, self.index).asMatrix(), 0, end, false);
             }
 
             const fields = .{ "position", "momentum", "population", "potential_energy", "kinetic_energy", "norm", "total_energy" };
@@ -332,7 +333,7 @@ fn History(comptime T: type) type {
             }
 
             if (opt.spectrum) |spec| {
-                const rows = self.acf.?.takeRows(self.index);
+                const rows = self.acf.?.slice(0, self.index);
 
                 var acfpd, var sigma = try computeSpectrum(T, rows, dt, spec.padding, spec.threshold, gpa);
 
@@ -638,11 +639,7 @@ fn printIteration(comptime T: type, io: std.Io, obs: Observables(T), i: usize, t
     try printf(io, "{d:8} {d:12.6} {d:12.6} {d:12.6} ", .{ i, ekin, epot, etot });
 
     inline for (.{ obs.pos, obs.mom, obs.pop }, .{ 10, 10, 9 }) |maybe, width| if (maybe) |v| {
-        try printf(io, "[", .{});
-
-        for (v.data, 0..) |x, j| try printf(io, "{[0]d:[1].4}{[2]s}", .{ x, width, if (j == v.length() - 1) "" else ", " });
-
-        try printf(io, "] ", .{});
+        try printBracketed(T, io, v.data, width, v.length());
     };
 
     if (obs.norm) |norm| {

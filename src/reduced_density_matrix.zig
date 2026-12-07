@@ -12,65 +12,12 @@ const signOfExcitations = @import("determinant.zig").signOfExcitations;
 
 /// Builds symmetrized active transition 1- and 2-RDMs (<I|E|J> + <J|E|I>) / 2 of CAS-CI states I and J, giving state RDMs for I = J.
 pub fn buildActRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), states: [2]usize, ncore: usize, nact: usize, gpa: Allocator) !struct { Matrix(T), Tensor(T, 4) } {
-    const I, const J = states;
-
-    var D_act = try Matrix(T).initZero(nact, nact, gpa);
-    errdefer D_act.deinit(gpa);
-
-    var d_act = try Tensor(T, 4).initZero(.{ nact, nact, nact, nact }, gpa);
-    errdefer d_act.deinit(gpa);
-
-    for (0..dets.len) |i| for (0..dets.len) |j| {
-        const c_prod = 0.5 * (C_ci.at(i, I) * C_ci.at(j, J) + C_ci.at(i, J) * C_ci.at(j, I));
-
-        if (@abs(c_prod) < 1e-15) continue;
-
-        const diff = findDeterminantDifferences(dets[i], dets[j]) orelse continue;
-
-        const sA = signOfExcitations(dets[i], diff.a[0..diff.len]);
-        const sB = signOfExcitations(dets[j], diff.b[0..diff.len]);
-
-        const phase: T = if (diff.len > 0) @as(T, @floatFromInt(sA * sB)) else 1;
-
-        switch (diff.len) {
-            0 => accumulateRdmDiagonal(T, &D_act, &d_act, dets[i], c_prod, ncore, nact),
-            1 => accumulateRdmSingle(T, &D_act, &d_act, dets[i], diff.a[0], diff.b[0], phase, c_prod, ncore, nact),
-            2 => accumulateRdmDouble(T, &d_act, diff.a, diff.b, phase, c_prod, ncore, nact),
-            else => {},
-        }
-    };
-
-    return .{ D_act, d_act };
+    return accumulateActRdm(T, dets, C_ci, states, null, ncore, nact, gpa);
 }
 
 /// Assembles state-averaged 1- and 2-particle reduced density matrices across active configurations.
 pub fn buildStateAveragedActRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), w: []const T, ncore: usize, nact: usize, gpa: Allocator) !struct { Matrix(T), Tensor(T, 4) } {
-    var D_act = try Matrix(T).initZero(nact, nact, gpa);
-    errdefer D_act.deinit(gpa);
-
-    var d_act = try Tensor(T, 4).initZero(.{ nact, nact, nact, nact }, gpa);
-    errdefer d_act.deinit(gpa);
-
-    for (w, 0..) |w_I, I| {
-        if (w_I == 0) continue;
-
-        var D_I, var d_I = try buildActRdm(T, dets, C_ci, .{ I, I }, ncore, nact, gpa);
-
-        defer {
-            D_I.deinit(gpa);
-            d_I.deinit(gpa);
-        }
-
-        for (0..D_act.data.len) |idx| {
-            D_act.data[idx] += w_I * D_I.data[idx];
-        }
-
-        for (0..d_act.data.len) |idx| {
-            d_act.data[idx] += w_I * d_I.data[idx];
-        }
-    }
-
-    return .{ D_act, d_act };
+    return accumulateActRdm(T, dets, C_ci, .{ 0, 0 }, w, ncore, nact, gpa);
 }
 
 /// Builds symmetrized spin-orbital RDMs gamma + gamma^T and Gamma_pqrs + Gamma_qpsr + Gamma_rqps + Gamma_qrsp of CI state s.
@@ -105,6 +52,37 @@ pub fn buildSpinOrbitalRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), s: 
     };
 
     return .{ gamma, Gamma };
+}
+
+/// Accumulates active 1- and 2-RDMs over determinant pairs weighted by the symmetrized or state-averaged CI coefficient products.
+fn accumulateActRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), states: [2]usize, w: ?[]const T, ncore: usize, nact: usize, gpa: Allocator) !struct { Matrix(T), Tensor(T, 4) } {
+    var D_act = try Matrix(T).initZero(nact, nact, gpa);
+    errdefer D_act.deinit(gpa);
+
+    var d_act = try Tensor(T, 4).initZero(.{ nact, nact, nact, nact }, gpa);
+    errdefer d_act.deinit(gpa);
+
+    for (0..dets.len) |i| for (0..dets.len) |j| {
+        const c_prod = coefficientProduct(T, C_ci, i, j, states, w);
+
+        if (@abs(c_prod) < 1e-15) continue;
+
+        const diff = findDeterminantDifferences(dets[i], dets[j]) orelse continue;
+
+        const sA = signOfExcitations(dets[i], diff.a[0..diff.len]);
+        const sB = signOfExcitations(dets[j], diff.b[0..diff.len]);
+
+        const phase: T = if (diff.len > 0) @as(T, @floatFromInt(sA * sB)) else 1;
+
+        switch (diff.len) {
+            0 => accumulateRdmDiagonal(T, &D_act, &d_act, dets[i], c_prod, ncore, nact),
+            1 => accumulateRdmSingle(T, &D_act, &d_act, dets[i], diff.a[0], diff.b[0], phase, c_prod, ncore, nact),
+            2 => accumulateRdmDouble(T, &d_act, diff.a, diff.b, phase, c_prod, ncore, nact),
+            else => {},
+        }
+    };
+
+    return .{ D_act, d_act };
 }
 
 /// Accumulates diagonal 1-RDM and 2-RDM contributions between identical configurations.
@@ -236,4 +214,17 @@ fn addFoldedElement(comptime T: type, Gamma: *Tensor(T, 4), idx: [4]usize, w: T)
     Gamma.ptr(.{ b, a, d, c }).* += w;
     Gamma.ptr(.{ c, b, a, d }).* += w;
     Gamma.ptr(.{ d, a, b, c }).* += w;
+}
+
+/// Returns the symmetrized product (c_iI c_jJ + c_iJ c_jI) / 2 of two states or, with weights, the state average sum_I w_I c_iI c_jI.
+fn coefficientProduct(comptime T: type, C_ci: Matrix(T), i: usize, j: usize, states: [2]usize, w: ?[]const T) T {
+    const I, const J = states;
+
+    const weights = w orelse return 0.5 * (C_ci.at(i, I) * C_ci.at(j, J) + C_ci.at(i, J) * C_ci.at(j, I));
+
+    var sum: T = 0;
+
+    for (weights, 0..) |w_K, K| sum += w_K * C_ci.at(i, K) * C_ci.at(j, K);
+
+    return sum;
 }

@@ -353,9 +353,7 @@ pub fn RiWorkspace(comptime T: type) type {
 
                 gemm(T, &Y, D_exc, J_inv_half, -1.0, 1.0, false, false);
 
-                if (Y_fitted) |y| for (y.data, D_exc.data) |*v, d| {
-                    v.* -= d;
-                };
+                if (Y_fitted) |*y| y.addScaled(D_exc, -1);
             }
 
             if (Y_fitted) |y| try contractTruncatedMetricAdjoint(T, &Z, decomp, ints.I.?.asMatrix(), y, gpa);

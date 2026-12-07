@@ -231,20 +231,13 @@ pub fn transformInts(comptime T: type, mo: anytype, H: anytype, g: anytype, gpa:
 
     const C, const gen = mo;
 
-    const MatType, const TenType = .{ @TypeOf(H), @TypeOf(g) };
+    const TenType = @TypeOf(g);
+
+    var h_ms = try transformCore(T, H, C, gen, gpa);
+    errdefer h_ms.deinit(gpa);
 
     if (!gen) {
         const nmo, const nsp = .{ C.shape[1], 2 * C.shape[1] };
-
-        var h_mo = try MatType.init(nmo, nmo, gpa);
-        defer h_mo.deinit(gpa);
-
-        try ao2mo1e(T, &h_mo, H, C, gpa);
-
-        var h_ms = try MatType.initZero(nsp, nsp, gpa);
-        errdefer h_ms.deinit(gpa);
-
-        scatterSpatialToSpin1e(&h_ms, h_mo, nmo);
 
         var g_mo = try TenType.init(.{ nmo, nmo, nmo, nmo }, gpa);
         defer g_mo.deinit(gpa);
@@ -260,11 +253,6 @@ pub fn transformInts(comptime T: type, mo: anytype, H: anytype, g: anytype, gpa:
     }
 
     const nsp = C.shape[1];
-
-    var h_ms = try MatType.init(nsp, nsp, gpa);
-    errdefer h_ms.deinit(gpa);
-
-    try ao2mo1e(T, &h_ms, H, C, gpa);
 
     var g_ms = try TenType.init(.{ nsp, nsp, nsp, nsp }, gpa);
     errdefer g_ms.deinit(gpa);
@@ -284,18 +272,11 @@ pub fn transformIntsRi(comptime T: type, mo: anytype, H: anytype, B: anytype, gp
 
     const Ten3Type = @TypeOf(B);
 
+    var h_ms = try transformCore(T, H, C, gen, gpa);
+    errdefer h_ms.deinit(gpa);
+
     if (!gen) {
         const nmo, const nsp = .{ C.shape[1], 2 * C.shape[1] };
-
-        var h_mo = try MatType.init(nmo, nmo, gpa);
-        defer h_mo.deinit(gpa);
-
-        try ao2mo1e(T, &h_mo, H, C, gpa);
-
-        var h_ms = try MatType.initZero(nsp, nsp, gpa);
-        errdefer h_ms.deinit(gpa);
-
-        scatterSpatialToSpin1e(&h_ms, h_mo, nmo);
 
         var B_mo = try Ten3Type.initZero(.{ nmo, nmo, naux }, gpa);
         defer B_mo.deinit(gpa);
@@ -311,11 +292,6 @@ pub fn transformIntsRi(comptime T: type, mo: anytype, H: anytype, B: anytype, gp
     }
 
     const nbf, const nsp = .{ B.shape[0], C.shape[1] };
-
-    var h_ms = try MatType.init(nsp, nsp, gpa);
-    errdefer h_ms.deinit(gpa);
-
-    try ao2mo1e(T, &h_ms, H, C, gpa);
 
     var C_a = try MatType.init(nbf, nsp, gpa);
     defer C_a.deinit(gpa);
@@ -425,6 +401,32 @@ fn quarterTransformReal(comptime T: type, g_out: anytype, g_ao: Tensor(T, 4), C:
     var g_out_mat = g_out.matrixView(m0 * m1 * m2, C[3].ncol());
 
     gemm(T, &g_out_mat, g_3.matrixView(m0 * m1 * m2, N), C[3], 1, 0, false, false);
+}
+
+/// Transforms the core Hamiltonian to molecular spin orbitals, scattering the spatial orbitals of a restricted reference into both spins.
+fn transformCore(comptime T: type, H: anytype, C: anytype, gen: bool, gpa: Allocator) !@TypeOf(H) {
+    const MatType, const nmo = .{ @TypeOf(H), C.shape[1] };
+
+    if (gen) {
+        var h_ms = try MatType.init(nmo, nmo, gpa);
+        errdefer h_ms.deinit(gpa);
+
+        try ao2mo1e(T, &h_ms, H, C, gpa);
+
+        return h_ms;
+    }
+
+    var h_mo = try MatType.init(nmo, nmo, gpa);
+    defer h_mo.deinit(gpa);
+
+    try ao2mo1e(T, &h_mo, H, C, gpa);
+
+    var h_ms = try MatType.initZero(2 * nmo, 2 * nmo, gpa);
+    errdefer h_ms.deinit(gpa);
+
+    scatterSpatialToSpin1e(&h_ms, h_mo, nmo);
+
+    return h_ms;
 }
 
 /// Transforms (mn|ls) by the four coefficient matrices, using flat GEMMs for real tensors and Einstein contractions for dual tensors.

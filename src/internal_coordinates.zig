@@ -93,9 +93,7 @@ pub fn Space(comptime T: type) type {
 
             if (natom < 2) return true;
 
-            var rank: T = 0;
-
-            for (0..self.prims.len) |j| rank += self.P.at(j, j);
+            const rank = self.P.trace();
 
             return @round(rank) + @as(T, @floatFromInt(self.rigid)) >= @as(T, @floatFromInt(3 * natom));
         }

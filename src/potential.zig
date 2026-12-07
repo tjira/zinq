@@ -210,24 +210,24 @@ pub fn Potential(comptime T: type) type {
             }
         }
 
-        /// Returns true if the potential has explicit time dependence.
+        /// Returns true if the potential has explicit time dependence, which only models declaring an 'isTd' method have.
         pub fn isTd(self: @This()) bool {
             return switch (self) {
-                inline else => |field| field.isTd(),
+                inline else => |field| if (comptime @hasDecl(@TypeOf(field), "isTd")) field.isTd() else false,
             };
         }
 
         /// Returns the number of spatial dimensions of the coordinates.
         pub fn ndim(self: @This()) usize {
             return switch (self) {
-                inline else => |field| field.ndim(),
+                inline else => |field| modelSize(field, "ndim"),
             };
         }
 
         /// Returns the number of electronic states in the potential representation.
         pub fn nstate(self: @This()) usize {
             return switch (self) {
-                inline else => |field| field.nstate(),
+                inline else => |field| modelSize(field, "nstate"),
             };
         }
     };
@@ -308,11 +308,6 @@ fn AbInitio(comptime T: type) type {
 
                 inline .hartree_fock, .moller_plesset => |opt| try self.evaluateGradientSingle(V, grad, opt, traj),
             }
-        }
-
-        /// Returns false as this potential is independent of time.
-        pub fn isTd(_: @This()) bool {
-            return false;
         }
 
         /// Returns the Cartesian coordinate dimensionality of the molecular system.
@@ -672,11 +667,6 @@ fn File(comptime T: type) type {
             };
         }
 
-        /// Returns false as the grid file potential is independent of time.
-        pub fn isTd(_: @This()) bool {
-            return false;
-        }
-
         /// Returns the spatial coordinate dimensionality of the grid.
         pub fn ndim(self: @This()) usize {
             return self.ndims;
@@ -694,6 +684,9 @@ fn Harmonic(comptime T: type) type {
     return struct {
         k: []const T,
 
+        /// Number of electronic states, the single ground state of the uncoupled harmonic potential.
+        pub const nstate = 1;
+
         /// Initializes a harmonic potential with specified force constants.
         pub fn init(k: []const T) @This() {
             return .{ .k = k };
@@ -710,19 +703,9 @@ fn Harmonic(comptime T: type) type {
             V[0] = sum.val;
         }
 
-        /// Returns false as the harmonic potential is independent of time.
-        pub fn isTd(_: @This()) bool {
-            return false;
-        }
-
         /// Returns the number of harmonic oscillator dimensions.
         pub fn ndim(self: @This()) usize {
             return self.k.len;
-        }
-
-        /// Returns the single ground state of the uncoupled harmonic potential.
-        pub fn nstate(_: @This()) usize {
-            return 1;
         }
     };
 }
@@ -732,6 +715,12 @@ fn HenonHeiles(comptime T: type) type {
     return struct {
         k: T,
         l: T,
+
+        /// Number of spatial coordinate dimensions of the Henon-Heiles system.
+        pub const ndim = 2;
+
+        /// Number of electronic states, the single state of the Henon-Heiles potential.
+        pub const nstate = 1;
 
         /// Initializes a Henon-Heiles potential with frequency and anharmonicity parameters.
         pub fn init(k: T, l: T) @This() {
@@ -753,21 +742,6 @@ fn HenonHeiles(comptime T: type) type {
 
             V[0] = V0.add(V1).val;
         }
-
-        /// Returns false as this potential is independent of time.
-        pub fn isTd(_: @This()) bool {
-            return false;
-        }
-
-        /// Returns the two spatial coordinate dimensions of the Henon-Heiles system.
-        pub fn ndim(_: @This()) usize {
-            return 2;
-        }
-
-        /// Returns the single electronic state of the Henon-Heiles potential.
-        pub fn nstate(_: @This()) usize {
-            return 1;
-        }
     };
 }
 
@@ -776,6 +750,12 @@ fn JahnTeller(comptime T: type) type {
     return struct {
         k: T,
         g: T,
+
+        /// Number of coordinate dimensions, the two degenerate normal modes of the Jahn-Teller system.
+        pub const ndim = 2;
+
+        /// Number of electronic states coupled by the Jahn-Teller interaction.
+        pub const nstate = 2;
 
         /// Initializes a Jahn-Teller potential with frequency and coupling strength parameters.
         pub fn init(k: T, g: T) @This() {
@@ -800,21 +780,6 @@ fn JahnTeller(comptime T: type) type {
             V[1] = V01.val;
             V[2] = V01.val;
             V[3] = V11.val;
-        }
-
-        /// Returns false as the Jahn-Teller potential is independent of time.
-        pub fn isTd(_: @This()) bool {
-            return false;
-        }
-
-        /// Returns the two degenerate normal mode coordinate dimensions.
-        pub fn ndim(_: @This()) usize {
-            return 2;
-        }
-
-        /// Returns the two electronic states coupled by the Jahn-Teller interaction.
-        pub fn nstate(_: @This()) usize {
-            return 2;
         }
     };
 }
@@ -887,11 +852,6 @@ fn Lvc(comptime T: type) type {
             }
         }
 
-        /// Returns false as this vibronic potential has no explicit time dependence.
-        pub fn isTd(_: @This()) bool {
-            return false;
-        }
-
         /// Returns the number of normal modes (nuclear degrees of freedom) in the potential.
         pub fn ndim(self: @This()) usize {
             return self.frequencies.len;
@@ -912,6 +872,12 @@ fn Morse(comptime T: type) type {
 
         r0: T,
 
+        /// Number of nuclear coordinate dimensions of the Morse potential.
+        pub const ndim = 1;
+
+        /// Number of electronic states, the single ground state of the Morse potential.
+        pub const nstate = 1;
+
         /// Initializes a Morse potential with dissociation energy D, stiffness a, and equilibrium distance r0.
         pub fn init(D: T, a: T, r0: T) @This() {
             return .{ .D = D, .a = a, .r0 = r0 };
@@ -930,21 +896,6 @@ fn Morse(comptime T: type) type {
 
             V[0] = D.mul(factor).mul(factor).val;
         }
-
-        /// Returns false as this potential is independent of time.
-        pub fn isTd(_: @This()) bool {
-            return false;
-        }
-
-        /// Returns the single nuclear coordinate dimension of the Morse potential.
-        pub fn ndim(_: @This()) usize {
-            return 1;
-        }
-
-        /// Returns the single electronic ground state of the Morse potential.
-        pub fn nstate(_: @This()) usize {
-            return 1;
-        }
     };
 }
 
@@ -953,6 +904,12 @@ fn TimeLinear(comptime T: type) type {
     return struct {
         a: T,
         g: T,
+
+        /// Number of nuclear coordinate dimensions of the time-linear model.
+        pub const ndim = 1;
+
+        /// Number of coupled electronic states of the time-linear model.
+        pub const nstate = 2;
 
         /// Initializes the linear coupling potential with slope and coupling parameters.
         pub fn init(a: T, g: T) @This() {
@@ -978,16 +935,6 @@ fn TimeLinear(comptime T: type) type {
         pub fn isTd(_: @This()) bool {
             return true;
         }
-
-        /// Returns the single nuclear coordinate dimension of the time-linear model.
-        pub fn ndim(_: @This()) usize {
-            return 1;
-        }
-
-        /// Returns the two coupled electronic states of the time-linear model.
-        pub fn nstate(_: @This()) usize {
-            return 2;
-        }
     };
 }
 
@@ -998,6 +945,12 @@ fn Tully1(comptime T: type) type {
         B: T,
         C: T,
         D: T,
+
+        /// Number of nuclear coordinate dimensions of the Tully 1 model.
+        pub const ndim = 1;
+
+        /// Number of coupled electronic states of the Tully 1 model.
+        pub const nstate = 2;
 
         /// Initializes Tully 1 model parameters representing simple avoided crossing.
         pub fn init(A: T, B: T, C: T, D: T) @This() {
@@ -1022,21 +975,6 @@ fn Tully1(comptime T: type) type {
             V[2] = V01.val;
             V[3] = V11.val;
         }
-
-        /// Returns false as this potential is independent of time.
-        pub fn isTd(_: @This()) bool {
-            return false;
-        }
-
-        /// Returns the single nuclear coordinate dimension of the Tully 1 model.
-        pub fn ndim(_: @This()) usize {
-            return 1;
-        }
-
-        /// Returns the two coupled electronic states in the Tully 1 model.
-        pub fn nstate(_: @This()) usize {
-            return 2;
-        }
     };
 }
 
@@ -1048,6 +986,12 @@ fn Tully2(comptime T: type) type {
         C: T,
         D: T,
         E: T,
+
+        /// Number of nuclear coordinate dimensions of the Tully 2 model.
+        pub const ndim = 1;
+
+        /// Number of coupled electronic states of the Tully 2 model.
+        pub const nstate = 2;
 
         /// Initializes Tully 2 model parameters representing dual avoided crossing.
         pub fn init(A: T, B: T, C: T, D: T, E: T) @This() {
@@ -1074,21 +1018,6 @@ fn Tully2(comptime T: type) type {
             V[2] = V01.val;
             V[3] = V11.val;
         }
-
-        /// Returns false as this potential is independent of time.
-        pub fn isTd(_: @This()) bool {
-            return false;
-        }
-
-        /// Returns the single nuclear coordinate dimension of the model.
-        pub fn ndim(_: @This()) usize {
-            return 1;
-        }
-
-        /// Returns the number of electronic states in this model system.
-        pub fn nstate(_: @This()) usize {
-            return 2;
-        }
     };
 }
 
@@ -1098,6 +1027,12 @@ fn Tully3(comptime T: type) type {
         A: T,
         B: T,
         C: T,
+
+        /// Number of nuclear coordinate dimensions of the Tully 3 model.
+        pub const ndim = 1;
+
+        /// Number of coupled electronic states of the Tully 3 model.
+        pub const nstate = 2;
 
         /// Initializes Tully 3 model parameters representing extended coupling.
         pub fn init(A: T, B: T, C: T) @This() {
@@ -1120,21 +1055,6 @@ fn Tully3(comptime T: type) type {
             V[1] = V01.val;
             V[2] = V01.val;
             V[3] = V11.val;
-        }
-
-        /// Returns false as this potential is independent of time.
-        pub fn isTd(_: @This()) bool {
-            return false;
-        }
-
-        /// Returns the single nuclear coordinate dimension of the model.
-        pub fn ndim(_: @This()) usize {
-            return 1;
-        }
-
-        /// Returns the number of electronic states in this model system.
-        pub fn nstate(_: @This()) usize {
-            return 2;
         }
     };
 }
@@ -1272,4 +1192,11 @@ fn lerp(comptime T: type, comptime U: type, grid: Matrix(T), column: usize, r: [
     }
 
     return result.val;
+}
+
+/// Returns a model size declared as a constant or, for models sized by their parameters, computed by the method of the same name.
+fn modelSize(model: anytype, comptime name: []const u8) usize {
+    const decl = @field(@TypeOf(model), name);
+
+    return if (comptime @typeInfo(@TypeOf(decl)) == .@"fn") decl(model) else decl;
 }

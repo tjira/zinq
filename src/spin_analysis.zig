@@ -89,29 +89,17 @@ pub fn spinSquaredFromDensity(comptime T: type, P: Matrix(T), S: Matrix(T), gpa:
     gemm(T, &ABS, blocks.ab, S_spatial, 1, 0, false, false);
     gemm(T, &BAS, blocks.ba, S_spatial, 1, 0, false, false);
 
-    var n_a: T = 0;
-    var n_b: T = 0;
-
-    var tr_abs: T = 0;
-    var tr_bas: T = 0;
+    const n_a, const n_b, const tr_abs, const tr_bas = .{ AS.trace(), BS.trace(), ABS.trace(), BAS.trace() };
 
     var tr_asbs: T = 0;
 
     var tr_absbas: T = 0;
 
-    for (0..nbf) |mu| {
-        n_a += AS.at(mu, mu);
-        n_b += BS.at(mu, mu);
+    for (0..nbf) |mu| for (0..nbf) |nu| {
+        tr_asbs += AS.at(mu, nu) * BS.at(nu, mu);
 
-        tr_abs += ABS.at(mu, mu);
-        tr_bas += BAS.at(mu, mu);
-
-        for (0..nbf) |nu| {
-            tr_asbs += AS.at(mu, nu) * BS.at(nu, mu);
-
-            tr_absbas += ABS.at(mu, nu) * BAS.at(nu, mu);
-        }
-    }
+        tr_absbas += ABS.at(mu, nu) * BAS.at(nu, mu);
+    };
 
     const sx, const sz = .{ 0.5 * (tr_abs + tr_bas), 0.5 * (n_a - n_b) };
 
