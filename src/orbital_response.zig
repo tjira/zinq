@@ -341,6 +341,8 @@ fn solveCPHF(comptime T: type, io: std.Io, dC: *Tensor(T, 3), de: *Matrix(T), Q:
 
         try solver.iterate(io, log, gpa);
 
+        _ = try solver.applyResponse();
+
         try finalizeCoordinateResponse(T, dC, de, Q, solver, c, blk, gpa);
     }
 }

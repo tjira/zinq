@@ -3,6 +3,8 @@
 <h4 align="center">
   <a href="#Features">Features</a>
   ·
+  <a href="#Molecular-Viewer">Viewer</a>
+  ·
   <a href="#Citation">Citation</a>
   ·
   <a href="https://tjira.github.io/zinq">Docs</a>
@@ -48,21 +50,36 @@ Zinq provides tools for both time-independent and time-dependent quantum mechani
 ### Time-Independent Quantum Mechanics
 
 * **Electronic Structure & Correlation**  
-  RHF/GHF (DIIS/RI), Kohn–Sham DFT (LDA/GGA/mGGA/hybrids), MPn (RI-MP2), CI, and CASSCF.
+  RHF/GHF (DIIS/RI/COSX), Kohn–Sham DFT (LDA/GGA/mGGA/hybrids), MPn (RI-MP2), CI, and SA-CASSCF.
 
 * **Integrals, Derivatives & Vibrations**  
-  1e/2e/RI Gaussian integrals, geometric derivatives, gradients, Hessians, and vibrational analysis.
+  Gaussian integrals, analytic gradients, numerical Hessians and couplings, and thermochemistry.
 
 * **Geometry & Chemical Bonding**  
-  BFGS/steepest descent optimization, Mulliken/Löwdin populations, and Mayer/Wiberg bond orders.
+  Internal-coordinate BFGS, Mulliken/Löwdin populations, and Mayer/Wiberg bond orders.
 
 ### Time-Dependent Quantum Mechanics
 
 * **Nonadiabatic Dynamics**  
-  Fewest switches (FSSH), Landau–Zener crossing, and Ehrenfest dynamics with continuous coupling.
+  Fewest switches (FSSH), Landau–Zener, and Ehrenfest dynamics on model or ab initio surfaces.
 
 * **Wavepacket & Classical Dynamics**  
-  Split-operator FFT wavepackets and thermostat classical MD with Maxwell–Boltzmann/Wigner sampling.
+  Split-operator wavepackets with spectra and flux, and thermostatted MD with Wigner sampling.
+
+## Molecular Viewer
+
+Zinq ships with an interactive molecular viewer that is built into the same executable. Start it with `zinq view`, optionally followed by an `.xyz` or `.cube` file. On Windows, the viewer also opens when you double-click the executable or open an `.xyz` or `.cube` file with it.
+
+* **Visualization**  
+  Molecules, XYZ trajectory playback, cube isosurfaces with HOMO/LUMO selection, and screenshots.
+
+* **Measurement & Editing**  
+  Distances, angles, and dihedrals, molecule building, automatic hydrogens, and UFF cleanup.
+
+* **Calculations**  
+  HF, DFT, MPn, CI, and CASSCF runs in the background that load optimized geometries and orbitals.
+
+Press `F1` for the full list of keyboard and mouse shortcuts, `E` to enter the edit mode, and `F3` to set up a calculation. The viewer is available on Windows, macOS, and glibc-based Linux builds.
 
 ## Citation
 
