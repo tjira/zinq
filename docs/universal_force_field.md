@@ -18,11 +18,11 @@ $$
 N=n+\max(0,v-s)+\max\left(0,l-\left\lceil\frac{\max(0,s-v)}{2}\right\rceil\right)
 $$
 
-where the second term counts open valences that will later carry hydrogens and the last term removes lone pairs consumed by hypervalent bonding, such as in sulfoxides, sulfones, or nitro groups. Steric numbers of 2, 3, and 4 give the hybridizations 1, 2, and 3. Sulfur and phosphorus types also follow the bond order sum (`S_3+2`, `S_3+4`, `S_3+6`, `P_3+3`, `P_3+5`), hydrogen bridging two boron atoms becomes `H_b`, and elements without hybridization rules take their first non-octahedral type of the parameter table up to four neighbors and their octahedral type above.
+where the second term counts open valences that will later carry hydrogens and the last term removes lone pairs consumed by hypervalent bonding, such as in sulfoxides, sulfones, or nitro groups. Steric numbers of 2, 3, and 4 give the hybridizations 1, 2, and 3. Phosphorus types follow the bond order sum (`P_3+3`, `P_3+5`), sulfur uses `S_R` and `S_2` for resonant and trigonal centers and otherwise follows the bond order sum (`S_3+2`, `S_3+4`, `S_3+6`), hydrogen bridging two boron atoms becomes `H_b`, and elements without hybridization rules take their first non-octahedral type of the parameter table up to four neighbors and their octahedral type above.
 
 ### 3. Aromaticity and Resonance
 
-Five- and six-membered rings are found as the smallest ring closed by every bond. A ring is aromatic when it holds six pi electrons, where each atom with a double bond to another atom of the same ring donates one electron and each singly bonded atom with a lone pair, such as the nitrogen of pyrrole or the oxygen of furan, donates two. Atoms of aromatic rings receive the resonant type R and the bonds between them the order 1.5. A nitrogen with a lone pair bonded to a trigonal atom, as in amides or anilines, is also resonant, and the bond between a resonant nitrogen and a carbonyl carbon gets the amide order 1.41.
+Five- and six-membered rings are found as the smallest ring closed by every bond. A ring is aromatic when it holds six pi electrons, evaluated iteratively so each atom with a double bond inside the ring itself or inside a bond-fused five- or six-membered ring already marked aromatic donates one electron and each singly bonded atom with a lone pair, such as the nitrogen of pyrrole or the oxygen of furan, donates two. Atoms of aromatic rings receive the resonant type R and the bonds between them the order 1.5. A nitrogen with a lone pair bonded to a trigonal atom, as in amides or anilines, is also resonant, and the bond between a resonant nitrogen and a carbonyl carbon gets the amide order 1.41.
 
 ---
 

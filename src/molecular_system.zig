@@ -175,21 +175,29 @@ pub fn MolecularSystem(comptime T: type) type {
 
         /// Contracts two-electron derivative integrals directly with the GHF density matrix into the nuclear gradient.
         pub fn coulombGradientGhf(self: @This(), G: *Matrix(T), P: Matrix(T), exch_factor: f64, nthreads: usize) void {
+            if (comptime T != f64) @compileError("LIBINT COULOMB GRADIENT REQUIRES F64");
+
             libint.libint_coulomb_gradient_ghf(@ptrCast(G.data.ptr), @ptrCast(P.data.ptr), exch_factor, self.ptr, nthreads);
         }
 
         /// Contracts two-electron derivative integrals directly with the RHF density matrix into the nuclear gradient.
         pub fn coulombGradientRhf(self: @This(), G: *Matrix(T), P: Matrix(T), exch_factor: f64, nthreads: usize) void {
+            if (comptime T != f64) @compileError("LIBINT COULOMB GRADIENT REQUIRES F64");
+
             libint.libint_coulomb_gradient_rhf(@ptrCast(G.data.ptr), @ptrCast(P.data.ptr), exch_factor, self.ptr, nthreads);
         }
 
         /// Contracts Schwarz-screened two-electron integrals with the generalized spin-orbital density matrix into the Fock matrix.
         pub fn fockGhf(self: @This(), F: *Matrix(T), P: Matrix(T), exch_factor: f64, screening: f64, nthreads: usize) void {
+            if (comptime T != f64) @compileError("LIBINT FOCK REQUIRES F64");
+
             libint.libint_fock_ghf(@ptrCast(F.data.ptr), @ptrCast(P.data.ptr), exch_factor, screening, self.ptr, nthreads);
         }
 
         /// Contracts Schwarz-screened two-electron integrals with the restricted spatial density matrix into the Fock matrix.
         pub fn fockRhf(self: @This(), F: *Matrix(T), P: Matrix(T), exch_factor: f64, screening: f64, nthreads: usize) void {
+            if (comptime T != f64) @compileError("LIBINT FOCK REQUIRES F64");
+
             libint.libint_fock_rhf(@ptrCast(F.data.ptr), @ptrCast(P.data.ptr), exch_factor, screening, self.ptr, nthreads);
         }
 

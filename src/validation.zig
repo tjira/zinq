@@ -30,6 +30,8 @@ pub fn checkInvalidInput(opt: anytype) !void {
 
 /// Validates complete active space orbital ranges, electron counts, and multi-state coupling constraints.
 fn checkCasscf(opt: casscf.Options) !void {
+    try checkHartreeFock(effectiveHartreeFock(opt));
+
     try checkCasReference("CASSCF", opt.hartree_fock);
 
     if (opt.hartree_fock.integral_direct != null) return fail("INTEGRAL DIRECT CALCULATION IS NOT SUPPORTED FOR CASSCF");
@@ -40,7 +42,7 @@ fn checkCasscf(opt: casscf.Options) !void {
 
     const nt, const ni, const ns = .{ opt.nthreads == 0, opt.iterations == 0, opt.nstate == 0 };
 
-    if (nt or ni or !(opt.threshold > 0) or !(opt.orbital_threshold > 0) or ns) {
+    if (nt or ni or !isPositive(opt.threshold) or !isPositive(opt.orbital_threshold) or ns) {
         return fail("INVALID THREADS, ITERATIONS, THRESHOLD, OR NSTATE");
     }
 
@@ -50,12 +52,12 @@ fn checkCasscf(opt: casscf.Options) !void {
         var sum: f64 = 0;
 
         for (weights) |w| {
-            if (w < 0) return fail("CASSCF STATE WEIGHTS MUST BE NON-NEGATIVE");
+            if (!isNonNegative(w)) return fail("CASSCF STATE WEIGHTS MUST BE NON-NEGATIVE");
 
             sum += w;
         }
 
-        if (sum <= 0) return fail("CASSCF STATE WEIGHTS SUM MUST BE GREATER THAN ZERO");
+        if (!isPositive(sum)) return fail("CASSCF STATE WEIGHTS SUM MUST BE GREATER THAN ZERO");
     }
 
     try checkWriteCalculated(opt);
@@ -65,7 +67,7 @@ fn checkCasscf(opt: casscf.Options) !void {
 
 /// Validates time steps, initial phase space distributions, masses, and potential coupling for trajectories.
 fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
-    if (!(opt.time_step > 0)) return fail("TIME STEP MUST BE GREATER THAN 0");
+    if (!isPositive(opt.time_step)) return fail("TIME STEP MUST BE GREATER THAN 0");
 
     if (opt.trajectories == 0) return fail("NUMBER OF TRAJECTORIES MUST BE GREATER THAN 0");
 
@@ -74,7 +76,7 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
     if (opt.mass) |mass_vec| {
         if (opt.potential == .ab_initio) return fail("MASS VECTOR MUST NOT BE PROVIDED FOR AB INITIO POTENTIAL");
 
-        for (mass_vec) |m| if (m <= 0) return fail("MASS MUST BE GREATER THAN 0");
+        for (mass_vec) |m| if (!isPositive(m)) return fail("MASS MUST BE GREATER THAN 0");
 
         if (opt.initial_conditions.position) |pos| if (mass_vec.len != pos.len) {
             return fail("MASS VECTOR MUST HAVE THE SAME LENGTH AS POSITION VECTOR");
@@ -93,11 +95,11 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
     if (opt.initial_conditions.distribution) |dist| switch (dist) {
         .maxwell_boltzmann => |mb| {
-            if (std.math.isNan(mb.temperature) or mb.temperature < 0) return fail("MAXWELL-BOLTZMANN TEMPERATURE MUST BE NON-NEGATIVE");
+            if (!isNonNegative(mb.temperature)) return fail("MAXWELL-BOLTZMANN TEMPERATURE MUST BE NON-NEGATIVE");
         },
 
         .wigner => |wig| {
-            if (wig.temperature) |t| if (std.math.isNan(t) or t < 0) return fail("WIGNER TEMPERATURE MUST BE NON-NEGATIVE");
+            if (wig.temperature) |t| if (!isNonNegative(t)) return fail("WIGNER TEMPERATURE MUST BE NON-NEGATIVE");
 
             if (wig.gamma != null and wig.method != null) {
                 return fail("GAMMA AND METHOD MUST NOT BE SPECIFIED SIMULTANEOUSLY FOR WIGNER SAMPLING");
@@ -114,7 +116,7 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
                 if (gam.len == 0) return fail("WIGNER GAMMA VECTOR MUST NOT BE EMPTY");
 
-                for (gam) |g| if (std.math.isNan(g) or g <= 0) return fail("WIGNER GAMMA VALUES MUST BE GREATER THAN 0");
+                for (gam) |g| if (!isPositive(g)) return fail("WIGNER GAMMA VALUES MUST BE GREATER THAN 0");
 
                 if (opt.initial_conditions.position) |pos| if (gam.len != pos.len) {
                     return fail("WIGNER GAMMA VECTOR MUST HAVE THE SAME LENGTH AS POSITION VECTOR");
@@ -231,7 +233,7 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
             .fewest_switches => |fs| {
                 if (fs.alpha != null and !opt.adiabatic) return fail("DECOHERENCE CORRECTION IS ONLY SUPPORTED FOR ADIABATIC SIMULATIONS");
 
-                if (fs.alpha) |a| if (std.math.isNan(a) or a <= 0) return fail("DECOHERENCE PARAMETER ALPHA MUST BE POSITIVE");
+                if (fs.alpha) |a| if (!isPositive(a)) return fail("DECOHERENCE PARAMETER ALPHA MUST BE POSITIVE");
 
                 if (opt.adiabatic and fs.coupling == null) {
                     return fail("TIME-DERIVATIVE COUPLING MUST BE EXPLICITLY PROVIDED FOR ADIABATIC FSSH");
@@ -251,7 +253,7 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
                 if (fs.nstep == 0) return fail("ELECTRONIC SUBSTEP COUNT MUST BE GREATER THAN 0");
 
-                if (fs.norm_tolerance) |tol| if (std.math.isNan(tol) or tol <= 0) return fail("NORM TOLERANCE MUST BE POSITIVE");
+                if (fs.norm_tolerance) |tol| if (!isPositive(tol)) return fail("NORM TOLERANCE MUST BE POSITIVE");
             },
 
             .landau_zener => |lz| {
@@ -274,7 +276,7 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
             if (eh.nstep == 0) return fail("ELECTRONIC SUBSTEP COUNT MUST BE GREATER THAN 0");
 
-            if (eh.norm_tolerance) |tol| if (std.math.isNan(tol) or tol <= 0) return fail("NORM TOLERANCE MUST BE POSITIVE");
+            if (eh.norm_tolerance) |tol| if (!isPositive(tol)) return fail("NORM TOLERANCE MUST BE POSITIVE");
         },
     };
 
@@ -327,20 +329,22 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
     if (opt.thermostat) |topt| switch (topt) {
         .berendsen => |bopt| {
-            if (bopt.temperature < 0 or std.math.isNan(bopt.temperature)) return fail("TEMPERATURE MUST BE NON-NEGATIVE");
+            if (!isNonNegative(bopt.temperature)) return fail("TEMPERATURE MUST BE NON-NEGATIVE");
 
-            if (!(bopt.tau > 0)) return fail("COUPLING CONSTANT TAU MUST BE POSITIVE");
+            if (!isPositive(bopt.tau)) return fail("COUPLING CONSTANT TAU MUST BE POSITIVE");
         },
         .langevin => |lopt| {
-            if (lopt.temperature < 0 or std.math.isNan(lopt.temperature)) return fail("TEMPERATURE MUST BE NON-NEGATIVE");
+            if (!isNonNegative(lopt.temperature)) return fail("TEMPERATURE MUST BE NON-NEGATIVE");
 
-            if (lopt.gamma < 0) return fail("FRICTION COEFFICIENT MUST BE NON-NEGATIVE");
+            if (!isNonNegative(lopt.gamma)) return fail("FRICTION COEFFICIENT MUST BE NON-NEGATIVE");
         },
     };
 }
 
 /// Validates determinant excitation spaces, state counts, and derivative requests for configuration interaction.
 fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
+    try checkHartreeFock(effectiveHartreeFock(opt));
+
     if (opt.hartree_fock.integral_direct != null) return fail("INTEGRAL DIRECT CALCULATION IS NOT SUPPORTED FOR CONFIGURATION INTERACTION");
 
     try checkReference("CI", opt);
@@ -416,7 +420,7 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
     if (direct_ri) return fail("INTEGRAL DIRECT AND DENSITY FITTING (RI) ARE MUTUALLY EXCLUSIVE");
 
     if (opt.integral_direct) |direct| {
-        if (!(direct.screening > 0)) return fail("INTEGRAL DIRECT SCREENING THRESHOLD MUST BE GREATER THAN 0");
+        if (!isPositive(direct.screening)) return fail("INTEGRAL DIRECT SCREENING THRESHOLD MUST BE GREATER THAN 0");
 
         if (opt.response != null) return fail("CPHF RESPONSE PROPERTIES ARE NOT SUPPORTED FOR INTEGRAL DIRECT HARTREE-FOCK");
 
@@ -457,7 +461,7 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
 
     if (opt.iterations == 0) return fail("SCF ITERATIONS MUST BE GREATER THAN 0");
 
-    if (!(opt.threshold > 0)) return fail("SCF CONVERGENCE THRESHOLD MUST BE GREATER THAN 0");
+    if (!isPositive(opt.threshold)) return fail("SCF CONVERGENCE THRESHOLD MUST BE GREATER THAN 0");
 
     if (opt.dft) |d| {
         if (opt.generalized) {
@@ -484,7 +488,7 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
     if (opt.response) |r| {
         if (r.iterations == 0) return fail("CPHF RESPONSE ITERATIONS MUST BE GREATER THAN 0");
 
-        if (!(r.threshold > 0)) return fail("CPHF RESPONSE THRESHOLD MUST BE GREATER THAN 0");
+        if (!isPositive(r.threshold)) return fail("CPHF RESPONSE THRESHOLD MUST BE GREATER THAN 0");
     }
 }
 
@@ -536,6 +540,8 @@ fn checkMolecularIntegrals(opt: molecular_integrals.Options) !void {
 
 /// Validates perturbation theory order, reference state compatibility, and correlation energy options.
 fn checkMollerPlesset(opt: moller_plesset.Options) !void {
+    try checkHartreeFock(effectiveHartreeFock(opt));
+
     if (opt.hartree_fock.integral_direct != null) {
         return fail("INTEGRAL DIRECT CALCULATION IS NOT SUPPORTED FOR MOLLER-PLESSET PERTURBATION THEORY");
     }
@@ -645,9 +651,11 @@ fn checkOptimize(opt: anytype) !void {
 
     if (iterations == 0) return fail("OPTIMIZATION ITERATIONS MUST BE GREATER THAN 0");
 
-    if (optopt == .bfgs and !(optopt.bfgs.trust_radius > 0)) return fail("BFGS TRUST RADIUS MUST BE GREATER THAN 0");
+    if (optopt == .bfgs and !isPositive(optopt.bfgs.trust_radius)) return fail("BFGS TRUST RADIUS MUST BE GREATER THAN 0");
 
-    if (optopt == .steepest_descent and !(optopt.steepest_descent.step > 0)) return fail("STEEPEST DESCENT STEP MUST BE GREATER THAN 0");
+    if (optopt == .steepest_descent and !isPositive(optopt.steepest_descent.step)) {
+        return fail("STEEPEST DESCENT STEP MUST BE GREATER THAN 0");
+    }
 
     const conv = switch (optopt) {
         inline else => |o| o.convergence,
@@ -655,7 +663,7 @@ fn checkOptimize(opt: anytype) !void {
 
     const limits = [_]f64{ conv.gradient_max, conv.gradient_rms, conv.step_max, conv.step_rms };
 
-    for (limits) |limit| if (!(limit > 0)) return fail("OPTIMIZATION CONVERGENCE LIMITS MUST BE GREATER THAN 0");
+    for (limits) |limit| if (!isPositive(limit)) return fail("OPTIMIZATION CONVERGENCE LIMITS MUST BE GREATER THAN 0");
 
     const gradopt = switch (optopt) {
         inline else => |o| o.gradient,
@@ -666,9 +674,9 @@ fn checkOptimize(opt: anytype) !void {
 
 /// Validates the finite difference step and the optional convergence threshold of one numerical derivative option.
 fn checkFiniteDifference(numeric: anytype) !void {
-    if (!(numeric.step > 0)) return fail("FINITE DIFFERENCE STEP MUST BE GREATER THAN 0");
+    if (!isPositive(numeric.step)) return fail("FINITE DIFFERENCE STEP MUST BE GREATER THAN 0");
 
-    if (numeric.threshold) |t| if (!(t > 0)) return fail("FINITE DIFFERENCE CONVERGENCE THRESHOLD MUST BE GREATER THAN 0");
+    if (numeric.threshold) |t| if (!isPositive(t)) return fail("FINITE DIFFERENCE CONVERGENCE THRESHOLD MUST BE GREATER THAN 0");
 }
 
 /// Validates the numerical gradient, Hessian, and nonadiabatic coupling options of an electronic structure method.
@@ -777,7 +785,9 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
         if (opt.flux_analysis != null or opt.spectrum != null) return fail("FLUX AND SPECTRUM ANALYSIS REQUIRE REAL-TIME PROPAGATION");
     }
 
-    if (opt.spectrum) |spec| if (!(spec.threshold > 0 and spec.threshold < 1)) return fail("SPECTRUM THRESHOLD MUST BE BETWEEN 0 AND 1");
+    if (opt.spectrum) |spec| if (!std.math.isFinite(spec.threshold) or !(spec.threshold > 0 and spec.threshold < 1)) {
+        return fail("SPECTRUM THRESHOLD MUST BE BETWEEN 0 AND 1");
+    };
 
     if (opt.flux_analysis) |flux| {
         if (isTimeDependent(opt.potential)) return fail("ENERGY-RESOLVED FLUX ANALYSIS IS NOT SUPPORTED FOR TIME-DEPENDENT POTENTIALS");
@@ -865,9 +875,9 @@ fn checkWriteCalculated(opt: anytype) !void {
 
 /// Validates Gaussian cube grid spacing, padding, output paths, and orbital index specifications.
 fn checkCubeWrite(cube: anytype) !void {
-    if (cube.spacing <= 0 or std.math.isNan(cube.spacing)) return fail("CUBE GRID SPACING MUST BE GREATER THAN 0");
+    if (!isPositive(cube.spacing)) return fail("CUBE GRID SPACING MUST BE GREATER THAN 0");
 
-    if (cube.padding < 0 or std.math.isNan(cube.padding)) return fail("CUBE GRID PADDING MUST BE NON-NEGATIVE");
+    if (!isNonNegative(cube.padding)) return fail("CUBE GRID PADDING MUST BE NON-NEGATIVE");
 
     if (cube.density) |path| if (path.len == 0) return fail("CUBE DENSITY OUTPUT PATH CANNOT BE EMPTY");
 
@@ -913,14 +923,46 @@ fn isLebedevSize(points: usize) bool {
 }
 
 /// Validates the active space shared by CASSCF and CASCI: non-empty, positive multiplicity, parity-compatible spin, and valid penalty.
+/// Constructs the effective Hartree-Fock options applied when generating post-SCF references.
+fn effectiveHartreeFock(opt: anytype) hartree_fock.Options {
+    var hf_opt = opt.hartree_fock;
+
+    hf_opt.optimize, hf_opt.hessian, hf_opt.frequency, hf_opt.write.hessian = .{ null, null, null, null };
+
+    if (opt.gradient) |g| if (g == .analytic) {
+        if (@TypeOf(opt) == moller_plesset.Options) hf_opt.gradient = .{ .analytic = .{} };
+
+        const needs_cphf = switch (@TypeOf(opt)) {
+            moller_plesset.Options => true,
+            configuration_interaction.Options => opt.space == .cas,
+            else => false,
+        };
+
+        if (needs_cphf and hf_opt.response == null) hf_opt.response = .{};
+    };
+
+    return hf_opt;
+}
+
+/// Validates complete active space orbital counts, Pauli capacities, and spin multiplicity bounds.
 fn checkActiveSpace(comptime label: []const u8, cas: anytype) !void {
-    if (cas.active_electrons == 0 or cas.active_orbitals == 0) {
+    const n_el: u64, const n_orb: u64, const mult: u64 = .{ cas.active_electrons, cas.active_orbitals, cas.multiplicity };
+
+    if (n_el == 0 or n_orb == 0) {
         return fail(label ++ " ACTIVE ELECTRONS AND ACTIVE ORBITALS MUST BE GREATER THAN 0");
     }
 
-    if (cas.multiplicity == 0) return fail(label ++ " MULTIPLICITY MUST BE GREATER THAN 0");
+    if (mult == 0) return fail(label ++ " MULTIPLICITY MUST BE GREATER THAN 0");
 
-    if ((cas.active_electrons + cas.multiplicity - 1) % 2 != 0) return fail(label ++ " ACTIVE ELECTRONS AND MULTIPLICITY ARE INCOMPATIBLE");
+    if ((n_el + mult - 1) % 2 != 0) return fail(label ++ " ACTIVE ELECTRONS AND MULTIPLICITY ARE INCOMPATIBLE");
+
+    if (n_el > 2 * n_orb) {
+        return fail(label ++ " ACTIVE ELECTRONS EXCEED TWICE THE NUMBER OF ACTIVE ORBITALS");
+    }
+
+    const max_spin = @min(n_el, 2 * n_orb - n_el) + 1;
+
+    if (mult > max_spin) return fail(label ++ " MULTIPLICITY EXCEEDS MAXIMUM SPIN OF THE ACTIVE SPACE");
 
     const pen = cas.spin_penalty orelse 0;
 
@@ -959,4 +1001,14 @@ fn failFmt(comptime msg: []const u8, args: anytype) error{InvalidInput} {
     std.log.err(msg, args);
 
     return error.InvalidInput;
+}
+
+/// Returns whether a floating-point value is finite and strictly greater than zero.
+fn isPositive(x: f64) bool {
+    return std.math.isFinite(x) and x > 0;
+}
+
+/// Returns whether a floating-point value is finite and greater than or equal to zero.
+fn isNonNegative(x: f64) bool {
+    return std.math.isFinite(x) and x >= 0;
 }

@@ -190,6 +190,8 @@ pub fn calculateNormalModes(comptime T: type, hessian: Matrix(T), sys: Molecular
     var H_temp = try Matrix(T).init(n, n, gpa);
     defer H_temp.deinit(gpa);
 
+    HM.symmetrize();
+
     gemm(T, &H_temp, P_mat, HM, 1, 0, false, false);
     gemm(T, &HM, H_temp, P_mat, 1, 0, false, false);
 
@@ -209,6 +211,10 @@ pub fn calculateNormalModes(comptime T: type, hessian: Matrix(T), sys: Molecular
 /// Evaluates thermodynamic state functions and partition functions under the ideal gas and RRHO approximations.
 pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSystem(T), freqs: Vector(T), multiplicity: u32, gpa: Allocator) !Thermochemistry(T) {
     const temp, const pres = .{ opt.temperature, opt.pressure };
+
+    if (opt.symmetry_number == 0 or !std.math.isFinite(temp) or !(temp > 0) or !std.math.isFinite(pres) or !(pres > 0)) {
+        return error.InvalidInput;
+    }
 
     const mi = try MassInertia(T).init(sys, gpa);
     defer gpa.free(mi.masses);

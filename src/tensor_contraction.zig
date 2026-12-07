@@ -149,6 +149,10 @@ fn parseContraction(comptime spec: []const u8) ContractionPlan(spec) {
 
     const idx_a, const idx_b, const idx_c = .{ spec[0..na], spec[na + 1 .. na + 1 + nb], spec[na + nb + 3 ..] };
 
+    for ([_][]const u8{ idx_a, idx_b, idx_c }) |op| for (op, 0..) |ch, i| {
+        if (std.mem.indexOfScalar(u8, op[0..i], ch) != null) @compileError("DUPLICATE INDEX WITHIN CONTRACTION OPERAND");
+    };
+
     for (idx_a) |ca| {
         if (std.mem.indexOfScalar(u8, idx_b, ca) != null) num_k += 1;
     }

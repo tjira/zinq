@@ -424,8 +424,9 @@ fn appendImproper(comptime T: type, prims: *std.ArrayList(Primitive), coors: []c
 
     const abc: Primitive = .{ .kind = .angle, .atoms = .{ nb[0], b, nb[1], 0 } };
     const bcd: Primitive = .{ .kind = .angle, .atoms = .{ b, nb[1], nb[2], 0 } };
+    const abd: Primitive = .{ .kind = .angle, .atoms = .{ nb[1], b, nb[2], 0 } };
 
-    if (value(T, abc, coors) >= LINEAR_ANGLE or value(T, bcd, coors) >= LINEAR_ANGLE) return;
+    if (value(T, abc, coors) >= LINEAR_ANGLE or value(T, bcd, coors) >= LINEAR_ANGLE or value(T, abd, coors) >= LINEAR_ANGLE) return;
 
     try prims.append(gpa, .{ .kind = .improper, .atoms = .{ nb[0], b, nb[1], nb[2] } });
 }

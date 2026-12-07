@@ -134,10 +134,10 @@ $$
 \langle ij|ij\rangle=\sum_{\mu,\nu,\lambda,\sigma}C_{\mu i}^*C_{\nu i}C_{\lambda j}^*C_{\sigma j}\langle\mu\lambda|\nu\sigma\rangle
 $$
 
-Summing over all occupied orbitals $i$ and $j$ separates the sums into independent products of coefficients. Because $\sum_i^{\text{occ}}C_{\mu i}^*C_{\nu i}$ and $\sum_j^{\text{occ}}C_{\lambda j}^*C_{\sigma j}$ contract with the symmetric two-electron integrals into density matrices, the total Coulomb repulsion simplifies to
+Summing over all occupied orbitals $i$ and $j$ separates the sums into independent products of coefficients. Because $\sum_i^{\text{occ}}C_{\mu i}^*C_{\nu i}=P_{\nu\mu}$ and $\sum_j^{\text{occ}}C_{\lambda j}^*C_{\sigma j}=P_{\sigma\lambda}$ contract with the two-electron integrals into density matrices, the total Coulomb repulsion simplifies to
 
 $$
-\sum_{i,j}^{\text{occ}}g_{ijij}=\sum_{\mu,\nu,\lambda,\sigma}P_{\mu\nu}P_{\lambda\sigma}\langle\mu\lambda|\nu\sigma\rangle
+\sum_{i,j}^{\text{occ}}g_{ijij}=\sum_{\mu,\nu,\lambda,\sigma}P_{\nu\mu}P_{\sigma\lambda}\langle\mu\lambda|\nu\sigma\rangle
 $$
 
 For the exchange term $g_{ijji}=\langle ij|ji\rangle$, the ket orbitals are swapped, meaning electron 1 is in orbital $\phi_j$ and electron 2 is in orbital $\phi_i$. Inserting the basis expansions swaps the ket basis states to $\langle\mu\lambda|\sigma\nu\rangle$ as
@@ -146,16 +146,16 @@ $$
 \langle ij|ji\rangle=\sum_{\mu,\nu,\lambda,\sigma}C_{\mu i}^*C_{\nu i}C_{\lambda j}^*C_{\sigma j}\langle\mu\lambda|\sigma\nu\rangle
 $$
 
-Summing over occupied orbitals $i$ and $j$ contracts these coefficients into the exact same density matrices $P_{\mu\nu}$ and $P_{\lambda\sigma}$, giving the total exchange energy as
+Summing over occupied orbitals $i$ and $j$ contracts these coefficients into the exact same density matrices $P_{\nu\mu}$ and $P_{\sigma\lambda}$, giving the total exchange energy as
 
 $$
-\sum_{i,j}^{\text{occ}}g_{ijji}=\sum_{\mu,\nu,\lambda,\sigma}P_{\mu\nu}P_{\lambda\sigma}\langle\mu\lambda|\sigma\nu\rangle
+\sum_{i,j}^{\text{occ}}g_{ijji}=\sum_{\mu,\nu,\lambda,\sigma}P_{\nu\mu}P_{\sigma\lambda}\langle\mu\lambda|\sigma\nu\rangle
 $$
 
 Subtracting the exchange contribution from the Coulomb contribution with the prefactor $1/2$ and adding the one-electron core energy yields the total Hartree–Fock energy in closed form as
 
 $$
-E_{\text{HF}}=\sum_{\mu,\nu}P_{\nu\mu}H_{\mu\nu}+\frac{1}{2}\sum_{\mu,\nu,\lambda,\sigma}P_{\mu\nu}P_{\lambda\sigma}\left(\langle\mu\lambda|\nu\sigma\rangle-\langle\mu\lambda|\sigma\nu\rangle\right)
+E_{\text{HF}}=\sum_{\mu,\nu}P_{\nu\mu}H_{\mu\nu}+\frac{1}{2}\sum_{\mu,\nu,\lambda,\sigma}P_{\nu\mu}P_{\sigma\lambda}\left(\langle\mu\lambda|\nu\sigma\rangle-\langle\mu\lambda|\sigma\nu\rangle\right)
 $$
 
 which depends only on the core Hamiltonian matrix $\mathbf{H}$, the density matrix $\mathbf{P}$, and the two-electron repulsion integrals $\langle\mu\lambda|\nu\sigma\rangle$.
@@ -360,7 +360,7 @@ $$
 F_{\mu\nu}^{X,\text{2e}}=\sum_Q\left(\frac{\partial B_{\mu\nu,Q}}{\partial X}q_Q+B_{\mu\nu,Q}q_Q^X\right)-\sum_{i=1}^{N_{\text{occ}}}\sum_Q\left(\frac{\partial W_{\mu i,Q}}{\partial X}W_{\nu i,Q}+W_{\mu i,Q}\frac{\partial W_{\nu i,Q}}{\partial X}\right)
 $$
 
-where $q_Q=\sum_{\mu,\nu}B_{\mu\nu,Q}P_{\mu\nu}$, $q_Q^X=\sum_{\mu,\nu}\frac{\partial B_{\mu\nu,Q}}{\partial X}P_{\mu\nu}$, and $\frac{\partial W_{\mu i,Q}}{\partial X}=\sum_\nu C_{\nu i}\frac{\partial B_{\mu\nu,Q}}{\partial X}$. During each CPHF iteration, the trial perturbation to the occupied orbital coefficients $\mathbf{dC}_x=\mathbf{C}_{\text{vir}}\mathbf{U}_{\text{vo}}^X$ induces the response density $\mathbf{P}^V=2\mathbf{C}_{\text{occ}}\mathbf{dC}_x^T+2\mathbf{dC}_x\mathbf{C}_{\text{occ}}^T$. The response Coulomb potential matrix is evaluated from $\mathbf{P}^V$ via density-fitted Coulomb contraction, while the response exchange potential matrix is evaluated using the perturbed half-transformed tensor $W_{\mu i,Q}^V=\sum_\nu(dC_x)_{\nu i}B_{\mu\nu,Q}$ as
+where $q_Q=\sum_{\mu,\nu}B_{\mu\nu,Q}P_{\mu\nu}$, $q_Q^X=\sum_{\mu,\nu}\frac{\partial B_{\mu\nu,Q}}{\partial X}P_{\mu\nu}$, and $\frac{\partial W_{\mu i,Q}}{\partial X}=\sum_\nu C_{\nu i}\frac{\partial B_{\mu\nu,Q}}{\partial X}$. During each CPHF iteration, the perturbed orbital coefficients $\mathbf{dC}_x=\mathbf{C}\mathbf{U}^X$ (combining the trial $\mathbf{U}_{\text{vo}}^X$ with the fixed occupied–occupied overlap term $\mathbf{U}_{\text{oo}}^X=-\frac{1}{2}\mathbf{S}_{\text{oo}}^X$) induce the response density $\mathbf{P}^V=2\mathbf{C}_{\text{occ}}\mathbf{dC}_{x,\text{occ}}^T+2\mathbf{dC}_{x,\text{occ}}\mathbf{C}_{\text{occ}}^T$. The response Coulomb potential matrix is evaluated from $\mathbf{P}^V$ via density-fitted Coulomb contraction, while the response exchange potential matrix is evaluated using the perturbed half-transformed tensor $W_{\mu i,Q}^V=\sum_\nu(dC_x)_{\nu i}B_{\mu\nu,Q}$ as
 
 $$
 V_{\mu\nu}^{\text{x},V}=\sum_{i=1}^{N_{\text{occ}}}\sum_Q\left(W_{\mu i,Q}^V W_{\nu i,Q}+W_{\mu i,Q}W_{\nu i,Q}^V\right)
@@ -436,4 +436,4 @@ $$
 \mathbf{V}^{\text{HF}}[\mathbf{P}_n]=\mathbf{V}^{\text{HF}}[\mathbf{P}_{n-1}]+\mathbf{V}^{\text{HF}}[\mathbf{P}_n-\mathbf{P}_{n-1}]
 $$
 
-so that only the density change between consecutive iterations is contracted. This change shrinks as the iterations converge, which lets the density-weighted bound discard a growing fraction of the quartets. The accumulation restarts from the full density every twenty builds to limit accumulated screening error. At apparent convergence, the Fock matrix is rebuilt from the full density and the energy and density convergence criteria are checked again.
+so that only the density change between consecutive iterations is contracted. This change shrinks as the iterations converge, which lets the density-weighted bound discard a growing fraction of the quartets. The accumulation restarts from the full density every twenty builds to limit accumulated screening error. At apparent convergence, the Fock matrix is rebuilt from the full density, the energy change and the density difference against the rebuilt Fock matrix's lowest-orbital occupation are verified against the tolerance, and the occupied and virtual Fock blocks are diagonalized separately so that $\mathbf{P}$ stays unchanged while $\mathbf{C}$ and $\boldsymbol{\epsilon}$ match the final Fock matrix within each subspace.

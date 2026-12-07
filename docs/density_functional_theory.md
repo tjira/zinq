@@ -142,7 +142,7 @@ Hybrid functionals occupy the fourth rung, mixing a fraction $a_{\text{x}}$ of n
 
 ### 6. Molecular Numerical Grid Quadrature
 
-Because exchange-correlation energy densities $\epsilon_{\text{xc}}(\rho,\gamma,\tau)$ are non-linear functions of the density and its gradients, spatial integrals involving $E_{\text{xc}}$ and $V_{\mu\nu}^{\text{xc}}$ cannot be evaluated analytically over Gaussian basis sets. Instead, the continuous integrals are evaluated using numerical quadrature over a three-dimensional molecular grid.
+Because exchange-correlation energy densities $\epsilon_{\text{xc}}(\rho,\gamma,\tau,\nabla^2\rho)$ are non-linear functions of the density and its derivatives, spatial integrals involving $E_{\text{xc}}$ and $V_{\mu\nu}^{\text{xc}}$ cannot be evaluated analytically over Gaussian basis sets. Instead, the continuous integrals are evaluated using numerical quadrature over a three-dimensional molecular grid.
 
 The molecular integration space is partitioned into atom-centered contributions using Becke fuzzy cell weighting functions $w_A(\mathbf{r})$, mapping the continuous exchange-correlation integral into a discrete quadrature sum over grid points as
 
@@ -150,16 +150,16 @@ $$
 E_{\text{xc}}\approx\sum_g w_g\rho(\mathbf{r}_g)\epsilon_{\text{xc}}(\mathbf{r}_g)
 $$
 
-where $\mathbf{r}_g$ are the Cartesian coordinates of grid point $g$, and $w_g$ is the quadrature weight combining radial integration steps and angular Lebedev weights on atomic spheres. At each grid point $\mathbf{r}_g$, the density and its gradient are evaluated directly from the atomic basis functions and the density matrix as
+where $\mathbf{r}_g$ are the Cartesian coordinates of grid point $g$, and $w_g$ is the quadrature weight combining radial integration steps and angular Lebedev weights on atomic spheres. At each grid point $\mathbf{r}_g$, the density, its gradient, and its Laplacian are evaluated directly from the atomic basis functions and the density matrix as
 
 $$
-\rho(\mathbf{r}_g)=\sum_{\mu,\nu}P_{\mu\nu}\chi_\mu(\mathbf{r}_g)\chi_\nu(\mathbf{r}_g),\quad\nabla\rho(\mathbf{r}_g)=2\sum_{\mu,\nu}P_{\mu\nu}\nabla\chi_\mu(\mathbf{r}_g)\chi_\nu(\mathbf{r}_g)
+\rho(\mathbf{r}_g)=\sum_{\mu,\nu}P_{\mu\nu}\chi_\mu(\mathbf{r}_g)\chi_\nu(\mathbf{r}_g),\quad\nabla\rho(\mathbf{r}_g)=2\sum_{\mu,\nu}P_{\mu\nu}\nabla\chi_\mu(\mathbf{r}_g)\chi_\nu(\mathbf{r}_g),\quad\nabla^2\rho(\mathbf{r}_g)=2\sum_{\mu,\nu}P_{\mu\nu}\left(\chi_\mu\nabla^2\chi_\nu+\nabla\chi_\mu\cdot\nabla\chi_\nu\right)
 $$
 
 Applying the chain rule to the quadrature expression with respect to variations in the density matrix elements yields the exchange-correlation potential matrix elements as
 
 $$
-V_{\mu\nu}^{\text{xc}}\approx\sum_g w_g\left[\frac{\partial(\rho\epsilon_{\text{xc}})}{\partial\rho}\chi_\mu\chi_\nu+2\frac{\partial(\rho\epsilon_{\text{xc}})}{\partial\gamma}\nabla\rho\cdot\left(\nabla\chi_\mu\chi_\nu+\chi_\mu\nabla\chi_\nu\right)+\frac{1}{2}\frac{\partial(\rho\epsilon_{\text{xc}})}{\partial\tau}\nabla\chi_\mu\cdot\nabla\chi_\nu\right]
+V_{\mu\nu}^{\text{xc}}\approx\sum_g w_g\left[\frac{\partial(\rho\epsilon_{\text{xc}})}{\partial\rho}\chi_\mu\chi_\nu+2\frac{\partial(\rho\epsilon_{\text{xc}})}{\partial\gamma}\nabla\rho\cdot\left(\nabla\chi_\mu\chi_\nu+\chi_\mu\nabla\chi_\nu\right)+\frac{1}{2}\frac{\partial(\rho\epsilon_{\text{xc}})}{\partial\tau}\nabla\chi_\mu\cdot\nabla\chi_\nu+\frac{\partial(\rho\epsilon_{\text{xc}})}{\partial(\nabla^2\rho)}\left(\chi_\mu\nabla^2\chi_\nu+\chi_\nu\nabla^2\chi_\mu+2\nabla\chi_\mu\cdot\nabla\chi_\nu\right)\right]
 $$
 
 which is assembled on the numerical grid and added to the core and Coulomb matrices during each self-consistent field iteration until orbital coefficients and electron density achieve numerical convergence.

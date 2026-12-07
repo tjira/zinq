@@ -72,6 +72,8 @@ pub const DeterminantSpace = struct {
 
         self.excitation_count = excitationMetadata(self, varying);
 
+        if (self.len() > std.math.maxInt(u32)) return error.TooManyDeterminants;
+
         try self.index.ensureTotalCapacityContext(gpa, @intCast(self.len()), self.lookup());
 
         for (0..self.len()) |i| self.index.putAssumeCapacityNoClobberContext(@intCast(i), {}, self.lookup());

@@ -119,7 +119,9 @@ pub fn Result(comptime T: type) type {
 
 /// Computes the overlap, core Hamiltonian, and (without density fitting) two-electron nuclear derivative integrals still missing.
 pub fn ensureDerivativeIntegrals(comptime T: type, ints: *Result(T), nthreads: usize, gpa: Allocator) !void {
-    const gen = ints.S.?.nrow() == 2 * ints.sys.nbf;
+    const S = ints.S orelse return error.MissingIntegrals;
+
+    const gen = S.nrow() == 2 * ints.sys.nbf;
 
     if (ints.dS == null) ints.dS = try ints.sys.oneElectronD1(.overlap, gen, nthreads, gpa);
 

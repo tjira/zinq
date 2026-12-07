@@ -4,6 +4,7 @@
 #include "viewer_uff_params.hpp"
 
 #include <algorithm>
+#include <set>
 
 /// Bonded neighbor of an atom with the index of the perceived link that connects them.
 struct Edge {
@@ -70,38 +71,97 @@ static std::vector<int> smallestRing(const Topology& topo, int skip, int from, i
     return {};
 }
 
-/// Counts the pi electrons an atom gives a ring, one from a double bond inside the ring, two from a lone pair, or -1 breaking conjugation.
-static int piElectrons(const Geometry::Valence& valence, const Topology& topo, const std::vector<int>& ring, int a) {
-    const auto inside = [&](int b) { return std::find(ring.begin(), ring.end(), b) != ring.end(); };
+/// Unique five- and six-membered molecular cycles with their bond indices and fused neighbor ring indices.
+struct RingGraph {
+    std::vector<std::vector<int>> atoms; std::vector<std::vector<int>> links; std::vector<std::vector<size_t>> fused;
+};
 
-    for (const Edge& e : topo.edges[a]) if (valence.links[e.link].order == 2 && inside(e.atom)) return 1;
+/// Collects unique five- and six-membered cycles and builds fused neighbor lists for rings sharing at least one bond.
+static RingGraph buildRingGraph(const Geometry::Valence& valence, const Topology& topo) {
+    RingGraph graph; std::set<std::vector<int>> seen; std::vector<std::vector<size_t>> link_rings(valence.links.size());
+
+    for (int l = 0; l < static_cast<int>(valence.links.size()); ++l) {
+        std::vector<int> ring = smallestRing(topo, l, valence.links[l].i, valence.links[l].j);
+
+        if (ring.size() < 5) continue;
+
+        std::vector<int> key = ring; std::sort(key.begin(), key.end());
+
+        if (!seen.insert(std::move(key)).second) continue;
+
+        const size_t r = graph.atoms.size(); std::vector<int> links;
+
+        for (size_t k = 0; k < ring.size(); ++k) {
+            const int a = ring[k], b = ring[(k + 1) % ring.size()];
+
+            for (const Edge& e : topo.edges[a]) if (e.atom == b) {
+                links.push_back(e.link); link_rings[e.link].push_back(r);
+
+                break;
+            }
+        }
+
+        graph.links.push_back(std::move(links)); graph.atoms.push_back(std::move(ring));
+    }
+
+    graph.fused.resize(graph.atoms.size());
+
+    for (size_t r = 0; r < graph.atoms.size(); ++r) {
+        for (int l : graph.links[r]) for (size_t q : link_rings[l]) {
+            if (q != r && std::find(graph.fused[r].begin(), graph.fused[r].end(), q) == graph.fused[r].end()) {
+                graph.fused[r].push_back(q);
+            }
+        }
+    }
+
+    return graph;
+}
+
+/// Sets or clears conjugation flags on all bonds belonging to the given list of link indices.
+static void markLinks(std::vector<char>& conj, const std::vector<int>& links, char value) {
+    for (int l : links) conj[l] = value;
+}
+
+/// Counts the pi electrons an atom gives a ring, one from a conjugated double bond, two from a lone pair, or -1 if non-conjugated.
+static int piElectrons(const Geometry::Valence& valence, const Topology& topo, const std::vector<char>& conj, int a) {
+    for (const Edge& e : topo.edges[a]) if (valence.links[e.link].order == 2 && conj[e.link]) return 1;
 
     return topo.donor[a] ? 2 : -1;
 }
 
 /// Marks the atoms of five- and six-membered rings holding six conjugated pi electrons and sets the bond orders inside them to 1.5.
 static std::vector<char> perceiveAromatic(const Geometry::Valence& valence, const Topology& topo, std::vector<float>& orders) {
-    std::vector<std::vector<int>> rings; std::vector<char> aromatic(topo.edges.size(), 0);
+    const RingGraph graph = buildRingGraph(valence, topo);
 
-    for (int l = 0; l < static_cast<int>(valence.links.size()); ++l) {
-        std::vector<int> ring = smallestRing(topo, l, valence.links[l].i, valence.links[l].j);
+    std::vector<char> aromatic(topo.edges.size(), 0), ring_aromatic(graph.atoms.size(), 0), conj(valence.links.size(), 0);
 
-        if (ring.size() >= 5) rings.push_back(std::move(ring));
-    }
+    for (bool changed = true; changed;) {
+        changed = false;
 
-    for (const std::vector<int>& ring : rings) {
-        int electrons = 0;
+        for (size_t r = 0; r < graph.atoms.size(); ++r) {
+            if (ring_aromatic[r]) continue;
 
-        for (int a : ring) {
-            const int pi = piElectrons(valence, topo, ring, a); electrons = pi < 0 || electrons < 0 ? -1 : electrons + pi;
-        }
+            markLinks(conj, graph.links[r], 1);
 
-        if (electrons != 6) continue;
+            for (size_t q : graph.fused[r]) if (ring_aromatic[q]) markLinks(conj, graph.links[q], 1);
 
-        for (size_t k = 0; k < ring.size(); ++k) {
-            const int a = ring[k], b = ring[(k + 1) % ring.size()]; aromatic[a] = 1;
+            int electrons = 0;
 
-            for (const Edge& e : topo.edges[a]) if (e.atom == b) orders[e.link] = 1.5f;
+            for (int a : graph.atoms[r]) {
+                const int pi = piElectrons(valence, topo, conj, a); electrons = pi < 0 || electrons < 0 ? -1 : electrons + pi;
+            }
+
+            markLinks(conj, graph.links[r], 0);
+
+            for (size_t q : graph.fused[r]) if (ring_aromatic[q]) markLinks(conj, graph.links[q], 0);
+
+            if (electrons != 6) continue;
+
+            ring_aromatic[r] = 1; changed = true;
+
+            for (int a : graph.atoms[r]) aromatic[a] = 1;
+
+            for (int l : graph.links[r]) orders[l] = 1.5f;
         }
     }
 

@@ -372,7 +372,7 @@ pub fn calculateCanonicalMp2Energy(comptime T: type, g: anytype, C: anytype, e: 
 
     const OutType = if (is_dual) ScalarDual(T) else T;
 
-    const nvir = C.shape[0] - nocc;
+    const nvir = C.shape[1] - nocc;
 
     if (nvir == 0) return Value(OutType).fromFloat(0).val;
 

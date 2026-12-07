@@ -90,7 +90,7 @@ $$
 
 which naturally recover the quantum harmonic zero-point fluctuations $\sigma_{Q,k}^2=\hbar/(2\omega_k)$ and $\sigma_{P,k}^2=\hbar\omega_k/2$ at zero temperature ($T=0$).
 
-For analytical model potentials, Gaussian spatial width parameters $\boldsymbol{\gamma}$ can be directly provided, where $\gamma_k=\omega_k/\hbar$, defining variances $\sigma_{Q,k}^2=1/(2\gamma_k)$ and $\sigma_{P,k}^2=\hbar^2\gamma_k/2$.
+For analytical model potentials, Gaussian width parameters $\boldsymbol{\gamma}$ can be directly provided in un-mass-weighted coordinates, where $\gamma_k=M_k\omega_k/\hbar$, defining variances $\sigma_{R,k}^2=1/(2\gamma_k)$ and $\sigma_{P,k}^2=\hbar^2\gamma_k/2$.
 
 For ab initio molecular systems, the vibrational frequencies and normal modes are determined from a harmonic vibrational frequency analysis. The mass-weighted Hessian matrix $\mathbf{H}^{\text{MW}}$ is evaluated at the optimized reference geometry $\mathbf{R}_0$ as
 
@@ -134,10 +134,10 @@ where $E_{\text{kin}}$ is the nuclear kinetic energy and $\Delta E = E_j - E_c$ 
 
 To simulate molecular systems at constant temperature (the canonical NVT ensemble) rather than constant energy (the microcanonical NVE ensemble), our codebase implements temperature coupling through velocity rescaling and stochastic thermostats.
 
-The Berendsen thermostat weakly couples the trajectory to an external thermal bath by scaling nuclear velocities at each step. The instantaneous temperature $T_{\text{inst}}$ is evaluated from the total nuclear kinetic energy $E_{\text{kin}}$ and the number of degrees of freedom $N_{\text{dof}}$ as
+The Berendsen thermostat weakly couples the trajectory to an external thermal bath by scaling nuclear velocities at each step. The instantaneous temperature $T_{\text{inst}}$ (in energy units, converted to Kelvin via $k_{\text{B}}$) is evaluated from the total nuclear kinetic energy $E_{\text{kin}}$ and the number of degrees of freedom $N_{\text{dof}}$ as
 
 $$
-T_{\text{inst}}=\frac{2E_{\text{kin}}}{N_{\text{dof}}}
+k_{\text{B}}T_{\text{inst}}=\frac{2E_{\text{kin}}}{N_{\text{dof}}}
 $$
 
 and the nuclear momenta are multiplied by a velocity rescaling factor
@@ -160,4 +160,4 @@ $$
 M_A\frac{d^2\mathbf{R}_A}{dt^2}=\mathbf{f}_A-\gamma\mathbf{p}_A+\boldsymbol{\xi}_A(t)
 $$
 
-where $\gamma$ is the friction coefficient and $\boldsymbol{\xi}_A(t)$ is a stationary Gaussian white-noise vector satisfying the fluctuation-dissipation relation $\langle\xi_{Ai}(t)\xi_{Bj}(t')\rangle=2M_A\gamma T_{\text{target}}\delta_{AB}\delta_{ij}\delta(t-t')$, rigorously generating canonical ensemble sampling. When the overall translation and rotation have been removed from the initial momenta, the random force would reintroduce them, so the center-of-mass and angular momenta are projected out after every thermostat half step. The projection is orthogonal in the mass-weighted metric in which the noise is isotropic, so the thermostat samples the canonical distribution of the remaining $3N-6$ degrees of freedom ($3N-5$ for a linear molecule) that also enter the instantaneous temperature.
+where $\gamma$ is the friction coefficient and $\boldsymbol{\xi}_A(t)$ is a stationary Gaussian white-noise vector satisfying the fluctuation-dissipation relation $\langle\xi_{Ai}(t)\xi_{Bj}(t')\rangle=2M_A\gamma k_{\text{B}}T_{\text{target}}\delta_{AB}\delta_{ij}\delta(t-t')$, rigorously generating canonical ensemble sampling. When the overall translation and rotation have been removed from the initial momenta, the random force would reintroduce them, so the center-of-mass and angular momenta are projected out after every thermostat half step. The projection is orthogonal in the mass-weighted metric in which the noise is isotropic, so the thermostat samples the canonical distribution of the remaining $3N-6$ degrees of freedom ($3N-5$ for a linear molecule) that also enter the instantaneous temperature.

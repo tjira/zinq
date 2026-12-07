@@ -66,7 +66,7 @@ pub fn getWignerMethod(opt: anytype) MethodOptions {
 }
 
 /// Executes ab initio electronic structure calculation to obtain Hessian and samples Wigner distribution.
-pub fn sampleWignerAbInitio(comptime T: type, io: std.Io, ensemble: *Ensemble(T), opt: anytype, atoms: []const i32, gpa: Allocator) !void {
+pub fn sampleWignerAbInitio(comptime T: type, io: std.Io, ensemble: *Ensemble(T), opt: anytype, atoms: []const i32, log: bool, gpa: Allocator) !void {
     switch (getWignerMethod(opt)) {
         inline else => |m_opt| {
             const params = electronic_structure.getSystemParams(m_opt);
@@ -80,7 +80,7 @@ pub fn sampleWignerAbInitio(comptime T: type, io: std.Io, ensemble: *Ensemble(T)
                 return error.InvalidInput;
             }
 
-            var res = try electronic_structure.runFromSystem(T, io, m_opt, &sys, .{}, true, gpa);
+            var res = try electronic_structure.runFromSystem(T, io, m_opt, &sys, .{}, log, gpa);
             defer res.deinit(gpa);
 
             try sampleWignerFromHessian(T, ensemble, res.hess[0], sys, opt, gpa);

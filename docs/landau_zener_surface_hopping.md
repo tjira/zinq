@@ -72,7 +72,7 @@ When the trajectory encounters avoided crossings between the active state $c$ an
 
 ### 5. Diabatic Transition Probability
 
-In the diabatic representation, the program monitors the energy difference $G(t) = H_{cc}(t) - H_{jj}(t)$ between the active state $c$ and target state $j$. A crossing is detected when the sign of $G(t)$ changes between consecutive steps, meaning $G_1 \cdot G_2 \le 0$. The rate of change of the gap is calculated as $d_G = |G_2 - G_1| / dt$, and the transition probability is calculated using the diabatic coupling $V_{cj} = |H_{cj}|$ at the crossing point as
+In the diabatic representation, the program monitors the energy difference $G(t) = H_{cc}(t) - H_{jj}(t)$ between the active state $c$ and target state $j$. A crossing is detected when $G(t)$ changes sign or touches zero from a nonzero gap ($G_1>0$ and $G_2\le 0$, or $G_1<0$ and $G_2\ge 0$), preventing double counting if a step lands on $G=0$. The rate of change of the gap is calculated as $d_G = |G_2 - G_1| / dt$, and the transition probability uses the linearly interpolated coupling $|H_{cj}|$ at the crossing fraction $|G_1|/(|G_1|+|G_2|)$ as
 
 $$
 P=1-\exp\left(-\frac{2\pi V_{cj}^2}{d_G}\right)
@@ -82,10 +82,10 @@ which governs the probability of transitioning to the other diabatic state.
 
 ### 6. Momentum Rescaling and Energy Conservation
 
-Just as in other surface hopping methods, when a trajectory hops from state $c$ to state $j$, the nuclear momentum vector $\mathbf{p}$ must be scaled to conserve energy. The scaling factor is calculated as
+Just as in other surface hopping methods, when an adiabatic trajectory hops from state $c$ to state $j$, the nuclear momentum $\mathbf{p}$ is rescaled along the nonadiabatic coupling vector $\mathbf{d}_{cj}$ whenever it is available (as in model potentials or when requested in ab initio dynamics), falling back to isotropic momentum rescaling when no coupling vector is available. Under isotropic rescaling, the momentum is multiplied by
 
 $$
 \gamma=\sqrt{\frac{E_{\text{kin}}-\Delta E}{E_{\text{kin}}}}
 $$
 
-where $E_{\text{kin}}$ is the nuclear kinetic energy and $\Delta E = E_j - E_c$ is the potential energy change. If the hop is uphill and the potential energy change is larger than the available kinetic energy, the hop is rejected (frustrated hop) and the trajectory continues on its original state. In the diabatic representation the electronic energy of the active state is the diagonal element $H_{cc}$, so the gap becomes $\Delta E=H_{jj}-H_{cc}$ and, because no coupling direction is defined there, the momentum is always rescaled isotropically and frustrated hops are rejected without momentum reflection. For an explicitly time-dependent Hamiltonian the energy gap is supplied by the external driving rather than by the nuclei, so hops in both representations are then accepted without momentum rescaling.
+where $E_{\text{kin}}$ is the nuclear kinetic energy and $\Delta E = E_j - E_c$ is the potential energy change. If the hop is uphill and the available kinetic energy (or the kinetic energy along $\mathbf{d}_{cj}$ for directional rescaling) is smaller than $\Delta E$, the hop is rejected as a frustrated hop and the trajectory continues on its original state. In the diabatic representation the electronic energy of the active state is the diagonal element $H_{cc}$, so the gap becomes $\Delta E=H_{jj}-H_{cc}$ and, because no coupling direction is defined there, the momentum is always rescaled isotropically and frustrated hops are rejected without momentum reflection. For an explicitly time-dependent Hamiltonian the energy gap is supplied by the external driving rather than by the nuclei, so hops in both representations are then accepted without momentum rescaling.

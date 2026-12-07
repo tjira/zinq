@@ -34,11 +34,11 @@ pub fn ScalarDual(comptime T: type) type {
             return .{ .val = self.val + scalar, .der = self.der };
         }
 
-        /// Divides two dual numbers using the quotient rule: d(u/v) = (du*v - u*dv) / v^2.
+        /// Divides two dual numbers using the quotient rule: d(u/v) = (du - (u/v)*dv) / v.
         pub fn div(self: @This(), other: @This()) @This() {
-            const der = (self.der * other.val - self.val * other.der) / (other.val * other.val);
+            const q = self.val / other.val;
 
-            return .{ .val = self.val / other.val, .der = der };
+            return .{ .val = q, .der = (self.der - q * other.der) / other.val };
         }
 
         /// Divides a dual number by a constant scalar, scaling both value and derivative.
@@ -279,7 +279,9 @@ pub fn DualTensor(comptime T: type, comptime N: usize) type {
         }
 
         /// Slices the first tensor dimension, returning a rank-(N-1) dual tensor.
-        pub fn slice(self: @This(), i: usize) DualTensor(T, N - 1) {
+        pub fn slice(self: @This(), i: usize) if (N > 1) DualTensor(T, N - 1) else void {
+            if (comptime N <= 1) @compileError("TENSOR RANK MUST BE GREATER THAN 1 TO SLICE");
+
             const s_val = self.val.slice(i);
             const s_der = self.der.slice(i);
 

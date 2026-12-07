@@ -44,6 +44,8 @@ pub fn Diis(comptime T: type) type {
 
         /// Appends copies of an iterate and its error vector, updating the target via subspace extrapolation.
         pub fn update(self: *@This(), target: anytype, err: anytype, symmetric: bool, gpa: Allocator) !void {
+            if (self.max_diis == 0) return;
+
             var target_vec, const err_vec = .{ Vector(T).fromSlice(target.data), Vector(T).fromSlice(err.data) };
 
             std.debug.assert(target_vec.length() == err_vec.length());
@@ -101,11 +103,19 @@ pub fn Diis(comptime T: type) type {
             var b = try Matrix(TF).initZero(n + 1, 1, gpa);
             defer b.deinit(gpa);
 
+            var max_b: TF = 0;
+
             for (0..n) |i| for (i..n) |j| {
                 const s = dot(TF, err_hist[i], err_hist[j]);
 
                 B.ptr(i, j).* = s;
                 B.ptr(j, i).* = s;
+
+                if (@abs(s) > max_b) max_b = @abs(s);
+            };
+
+            if (max_b > 0) for (0..n) |i| for (0..n) |j| {
+                B.ptr(i, j).* /= max_b;
             };
 
             for (0..n) |i| {
@@ -124,6 +134,8 @@ pub fn Diis(comptime T: type) type {
             defer c.deinit(gpa);
 
             try getrs(TF, &c, B, ipiv, b);
+
+            for (0..n) |i| if (!std.math.isFinite(c.at(i, 0)) or @abs(c.at(i, 0)) > 1e4) return error.LapackError;
 
             target_vec.zero();
 

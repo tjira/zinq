@@ -106,8 +106,16 @@ static std::vector<std::vector<Shell>> read_g94_basis_stream(std::istream& is, s
         if (tag == "****") { Z = 0; continue; }
 
         if (Z == 0) {
+            const std::string sym = is_ecp_tag(tag) ? tag.substr(0, tag.find('-')) : tag;
+
             for (const auto& e : libint2::chemistry::get_element_info()) {
-                if (strcaseequal(e.symbol, tag)) { Z = e.Z; break; }
+                if (strcaseequal(e.symbol, sym)) { Z = e.Z; break; }
+            }
+
+            if (is_ecp_tag(tag)) {
+                if (ecp_z && Z != 0) ecp_z->push_back(Z);
+
+                skip_ecp_block(is); Z = 0; continue;
             }
 
             std::getline(is, line);
@@ -131,7 +139,11 @@ static std::vector<std::vector<Shell>> read_g94_basis_stream(std::istream& is, s
             continue;
         }
 
-        size_t nprim = 0; is >> nprim; std::getline(is, line);
+        size_t nprim = 0;
+
+        if (!(is >> nprim) || nprim == 0) throw std::runtime_error("INVALID PRIMITIVE COUNT IN GAUSSIAN 94 BASIS SET");
+
+        std::getline(is, line);
 
         libint2::fortran_dfloats_to_efloats(line); double scale = 1;
 
@@ -144,15 +156,29 @@ static std::vector<std::vector<Shell>> read_g94_basis_stream(std::istream& is, s
         libint2::svector<double> exps, c1, c2;
 
         for (size_t p = 0; p < nprim; ++p) {
-            while (std::getline(is, line) && (line.empty() || line[0] == '!')) {}
+            while (true) {
+                if (!std::getline(is, line)) throw std::runtime_error("UNEXPECTED END OF FILE IN GAUSSIAN 94 BASIS SET");
+
+                const size_t pos = line.find_first_not_of(" \t\r");
+
+                if (pos != std::string::npos && line[pos] != '!') break;
+            }
 
             libint2::fortran_dfloats_to_efloats(line); std::istringstream iss(line);
 
-            double e = 0, ca = 0, cb = 0; iss >> e >> ca;
+            double e = 0, ca = 0, cb = 0;
+
+            if (!(iss >> e >> ca) || (is_sp && !(iss >> cb))) {
+                throw std::runtime_error("MALFORMED PRIMITIVE LINE IN GAUSSIAN 94 BASIS SET");
+            }
+
+            if (!std::isfinite(e) || e <= 0 || !std::isfinite(ca) || (is_sp && !std::isfinite(cb))) {
+                throw std::runtime_error("INVALID EXPONENT OR COEFFICIENT IN GAUSSIAN 94 BASIS SET");
+            }
 
             exps.push_back(e * scale * scale); c1.push_back(ca);
 
-            if (is_sp) { iss >> cb; c2.push_back(cb); }
+            if (is_sp) c2.push_back(cb);
         }
 
         if (Z >= ref_shells.size()) ref_shells.resize(Z + 1);
@@ -182,7 +208,7 @@ static std::vector<std::vector<Shell>> load_basis(const char *basis_str, const s
     else {
         std::ifstream file(basis_str);
 
-        if (!file.is_open()) return {};
+        if (!file.is_open()) throw std::runtime_error(std::string("CANNOT OPEN BASIS SET FILE '") + basis_str + "'");
 
         shells = read_g94_basis_stream(file, &ecp_z);
     }
@@ -258,6 +284,8 @@ extern "C" {
             if (Z <= 0 || Z > kSoadMaxZ) continue;
 
             const auto &occvec = libint2::sto3g_ao_occupation_vector(Z);
+
+            if (ao_offset + occvec.size() > nao) throw std::runtime_error("SAD GUESS REQUIRES A MINIMAL OR LARGER BASIS");
 
             for (const auto &occ : occvec) {
                 D[ao_offset * nao + ao_offset] = occ; ++ao_offset;
@@ -338,9 +366,15 @@ using DensityList = std::vector<const double *>; using MatrixList = std::vector<
 
 /// Maps every shell of a basis set to the index of the atom it is centered on.
 static std::vector<size_t> shell_atoms(const BasisSet &bs, const std::vector<Atom> &atoms) {
-    auto map = bs.shell2atom(atoms);
+    auto map = bs.shell2atom(atoms); std::vector<size_t> out(map.size());
 
-    return std::vector<size_t>(map.begin(), map.end());
+    for (size_t i = 0; i < map.size(); ++i) {
+        if (map[i] < 0) throw std::runtime_error("SHELL CENTER DOES NOT MATCH ANY ATOM");
+
+        out[i] = static_cast<size_t>(map[i]);
+    }
+
+    return out;
 }
 
 /// Returns the number of worker threads to use, collapsing to one when OpenMP is unavailable.
@@ -518,6 +552,8 @@ static void fock_kernel(const double *P_coul, const DensityList &P_exch, double 
     const double nprim4 = std::pow(static_cast<double>(obs.max_nprim()), 4);
 
     auto precision = [&](size_t a, size_t b, size_t c, size_t d) {
+        if (screening <= 0.0) return 1e-15;
+
         double dmax = std::max({ D[a * ns + b], D[c * ns + d], D[a * ns + c], D[a * ns + d], D[b * ns + c], D[b * ns + d] });
 
         return Q[a * ns + b] * Q[c * ns + d] * dmax < screening ? 0.0 : screening / (dmax * nprim4);
@@ -735,7 +771,7 @@ extern "C" {
     } catch (...) { abort_on_exception(__func__); }
 
     /// Evaluates positive Gaussian-pair Coulomb potentials at grid points, reusing one integral engine per worker.
-    void libint_point_potential(double *I, const double *points, size_t npoints, SystemData *sys, size_t nthreads) {
+    void libint_point_potential(double *I, const double *points, size_t npoints, SystemData *sys, size_t nthreads) try {
         if (!sys || npoints == 0) return;
 
         const auto &obs = sys->obs; const size_t n = obs.nbf();
@@ -744,12 +780,14 @@ extern "C" {
 
         nthreads = std::min(npoints, thread_count(nthreads));
 
+        Engine engine(Operator::nuclear, obs.max_nprim(), obs.max_l(), 0, 1e-14);
+
         #ifdef _OPENMP
         #pragma omp parallel num_threads(nthreads)
         #endif
         {
             try {
-                Engine eng(Operator::nuclear, obs.max_nprim(), obs.max_l(), 0, 1e-14);
+                Engine eng(engine);
 
                 libint2::operator_traits<Operator::nuclear>::oper_params_type charge{{-1.0, {0.0, 0.0, 0.0}}};
 
@@ -775,10 +813,10 @@ extern "C" {
                 }
             } catch (...) { abort_on_exception(__func__); }
         }
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Contracts point-potential derivatives with vectors, V_gkXv = sum_u Q_gku dA_uv(r_g)/dX, the last three X moving the point.
-    void libint_point_potential_deriv(double *V, const double *Q, size_t nvec, const double *points, size_t npoints, SystemData *sys, size_t nthreads) {
+    void libint_point_potential_deriv(double *V, const double *Q, size_t nvec, const double *points, size_t npoints, SystemData *sys, size_t nthreads) try {
         if (!sys || npoints == 0) return;
 
         const auto &obs = sys->obs; const size_t n = obs.nbf(), nx = 3 * (sys->atoms.size() + 1);
@@ -787,12 +825,14 @@ extern "C" {
 
         nthreads = std::min(npoints, thread_count(nthreads));
 
+        Engine engine(Operator::nuclear, obs.max_nprim(), obs.max_l(), 1, 1e-14);
+
         #ifdef _OPENMP
         #pragma omp parallel num_threads(nthreads)
         #endif
         {
             try {
-                Engine eng(Operator::nuclear, obs.max_nprim(), obs.max_l(), 1, 1e-14);
+                Engine eng(engine);
 
                 libint2::operator_traits<Operator::nuclear>::oper_params_type charge{{-1.0, {0.0, 0.0, 0.0}}};
 
@@ -822,7 +862,7 @@ extern "C" {
                 }
             } catch (...) { abort_on_exception(__func__); }
         }
-    }
+    } catch (...) { abort_on_exception(__func__); }
 
     /// Computes one-electron overlap integrals between contracted basis functions.
     void libint_overlap(double *I, SystemData *sys, size_t nthreads) try {
@@ -869,7 +909,7 @@ extern "C" {
 
     /// Computes two-center Coulomb metric integrals (P|Q) over auxiliary basis functions.
     void libint_coulomb_2c(double *J, SystemData *sys, const char *aux_basis, size_t nthreads) try {
-        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis, sys->atoms)); size_t n = aux.nbf();
+        if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis, sys->atoms)); size_t n = aux.nbf(); if (n == 0) return;
 
         Engine engine(Operator::coulomb, aux.max_nprim(), aux.max_l(), 0, 1e-14, libint2::default_params(Operator::coulomb), BraKet::xs_xs);
 
@@ -881,6 +921,8 @@ extern "C" {
     /// Computes first nuclear derivatives of the two-center Coulomb metric integrals.
     void libint_coulomb_2c_deriv(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) try {
         if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis, sys->atoms)); size_t n = aux.nbf(), nat = sys->atoms.size();
+
+        if (n == 0) return;
 
         auto sh2at = shell_atoms(aux, sys->atoms);
 
@@ -899,7 +941,7 @@ extern "C" {
     void libint_coulomb_3c(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) try {
         if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis, sys->atoms)); const BasisSet &obs = sys->obs;
 
-        size_t n = obs.nbf(), naux = aux.nbf(); auto aux_bf = aux.shell2bf();
+        size_t n = obs.nbf(), naux = aux.nbf(); auto aux_bf = aux.shell2bf(); if (n == 0 || naux == 0) return;
 
         size_t max_prim = std::max(obs.max_nprim(), aux.max_nprim()); int max_l = std::max(obs.max_l(), aux.max_l());
 
@@ -931,7 +973,7 @@ extern "C" {
     void libint_coulomb_3c_deriv(double *I, SystemData *sys, const char *aux_basis, size_t nthreads) try {
         if (!sys) return; BasisSet aux(sys->atoms, load_basis(aux_basis, sys->atoms)); const BasisSet &obs = sys->obs;
 
-        size_t n = obs.nbf(), naux = aux.nbf(), nat = sys->atoms.size();
+        size_t n = obs.nbf(), naux = aux.nbf(), nat = sys->atoms.size(); if (n == 0 || naux == 0) return;
 
         auto obs_bf = obs.shell2bf(), aux_bf = aux.shell2bf();
 
@@ -1053,7 +1095,7 @@ extern "C" {
 
     /// Evaluates contracted basis functions on a YZ grid plane by factorizing primitive Gaussians into tabulated x, y, z exponentials.
     void libint_evaluate_basis_plane(double *phi, double x, double y0, double z0, double step, size_t ny, size_t nz, SystemData *sys, size_t nthreads) try {
-        if (!sys || ny == 0 || nz == 0) return;
+        if (!sys || ny == 0 || nz == 0 || step <= 0.0) return;
 
         const auto& obs = sys->obs; size_t nbf = obs.nbf(), nsh = obs.size(); nthreads = std::max<size_t>(1, nthreads);
 
@@ -1106,7 +1148,7 @@ extern "C" {
 
                 if (r_xy2 > r_cut2[s]) continue;
 
-                double r_z = std::sqrt(r_cut2[s] - r_xy2);
+                double r_z = std::sqrt(std::max(0.0, r_cut2[s] - r_xy2));
 
                 long iz0 = std::max<long>(0, static_cast<long>(std::floor((sh.O[2] - r_z - z0) * inv_step)));
 

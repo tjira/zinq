@@ -14,7 +14,7 @@ The inactive or core subspace contains $n_{\text{core}}$ spatial orbitals that r
 
 ### 2. Complete Active Space Configuration Expansion
 
-Within the active orbital subspace, the electronic wavefunction $|\Psi_k\rangle$ for electronic state $k$ is constructed as a Full Configuration Interaction (FCI) expansion over all symmetry- and spin-adapted active Slater determinants as
+Within the active orbital subspace, the electronic wavefunction $|\Psi_k\rangle$ for electronic state $k$ is constructed as a Full Configuration Interaction (FCI) expansion over all $M_S$-projected active Slater determinants as
 
 $$
 |\Psi_k\rangle=\sum_a c_{ak}|\Phi_a\rangle
@@ -122,13 +122,13 @@ $$
 
 using its lowest eigenvector, which keeps the level-shifted Hessian $\mathbf{H}_{\mathrm{orb}}-\lambda\mathbf{I}$ positive definite for minimization. The trial rotation parameters are $\mathbf{x}/\alpha$, scaled to a Euclidean norm of at most 0.3, and taken along the negative-curvature eigenvector at norm 0.3 when $\alpha=0$. After rotating the orbitals, a new CAS-CI solve evaluates the relaxed state-averaged energy. If the energy rises beyond rounding error, the step is halved and retried, with at most five trial evaluations. The next macro-iteration reuses the accepted trial CAS-CI solution.
 
-For larger rotation spaces, or when the augmented step cannot be accepted, a diagonal Hessian approximation uses the diagonal orbital energies $F_{pp}$ to compute the orbital rotation parameters $\boldsymbol{\kappa}$ as
+For larger rotation spaces, or when the augmented step cannot be accepted, a diagonal Hessian approximation uses the diagonal effective Fock energies $F_{pp}^{\text{eff}}=F_{pp}^{\text{core}}+\sum_{u,v \in \text{act}}D_{uv}(\langle pu|pv\rangle-\frac{1}{2}\langle pu|vp\rangle)$ to compute the orbital rotation parameters $\boldsymbol{\kappa}$ as
 
 $$
-\kappa_{bj}=-\frac{g_{bj}}{4(F_{bb}-F_{jj})},\quad\kappa_{bu}=-\frac{g_{bu}}{2D_{uu}(F_{bb}-F_{uu})},\quad\kappa_{uj}=-\frac{g_{uj}}{2(2-D_{uu})(F_{uu}-F_{jj})}
+\kappa_{bj}=-\frac{g_{bj}}{\max\left(|4(F_{bb}^{\text{eff}}-F_{jj}^{\text{eff}})|,0.1\right)},\quad\kappa_{bu}=-\frac{g_{bu}}{\max\left(|2D_{uu}(F_{bb}^{\text{eff}}-F_{uu}^{\text{eff}})|,0.1\right)},\quad\kappa_{uj}=-\frac{g_{uj}}{\max\left(|2(2-D_{uu})(F_{uu}^{\text{eff}}-F_{jj}^{\text{eff}})|,0.1\right)}
 $$
 
-To preserve the strict orthonormality constraint $\mathbf{C}^\dagger\mathbf{S}\mathbf{C}=\mathbf{I}$ without requiring expensive matrix exponentials, the anti-symmetric generator matrix $\boldsymbol{\kappa}$ is mapped to an orthogonal orbital rotation matrix $\mathbf{U}$ via the Cayley transform as
+with each element clamped to $[-0.2,0.2]$. To preserve the strict orthonormality constraint $\mathbf{C}^\dagger\mathbf{S}\mathbf{C}=\mathbf{I}$ without requiring expensive matrix exponentials, the anti-symmetric generator matrix $\boldsymbol{\kappa}$ is mapped to an orthogonal orbital rotation matrix $\mathbf{U}$ via the Cayley transform as
 
 $$
 \mathbf{U}=\left(\mathbf{I}-\frac{1}{2}\boldsymbol{\kappa}\right)^{-1}\left(\mathbf{I}+\frac{1}{2}\boldsymbol{\kappa}\right)

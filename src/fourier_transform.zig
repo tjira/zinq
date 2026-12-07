@@ -76,15 +76,15 @@ pub fn fft(comptime T: type, output: []Complex(T), input: []const Complex(T), co
 
     std.debug.assert(output.len == input.len);
 
-    if (output.len <= 1) return;
-
     if (output.ptr != input.ptr) {
         @memcpy(output, input);
     }
 
+    if (output.len <= 1) return;
+
     std.debug.assert(std.math.isPowerOfTwo(output.len));
 
-    const n, const shift = .{ output.len, @as(u6, @intCast(@bitSizeOf(usize) - @ctz(output.len))) };
+    const n, const shift = .{ output.len, @as(std.math.Log2Int(usize), @intCast(@bitSizeOf(usize) - @ctz(output.len))) };
 
     for (0..n) |i| {
         const j = @bitReverse(i) >> shift;

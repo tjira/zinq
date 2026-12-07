@@ -38,7 +38,7 @@ $$
 u-v=(x-w)+(y-z)\epsilon
 $$
 
-which is implemented in the `sub` method. When we subtract a real scalar constant $c$ from a dual number, we only subtract it from the real part, which we write as $u-c=(x-c)+y\epsilon$ and implement in the `subs` method.
+which is implemented in the `sub` method. When we subtract a real scalar constant $c$ from a dual number, we only subtract it from the real part as $u-c=(x-c)+y\epsilon$, which corresponds to calling `adds(-c)`.
 
 Multiplication of two dual numbers is performed by distributing the terms just like we do in ordinary algebra. We expand the product as
 
@@ -88,7 +88,7 @@ $$
 |u|=|x|+\text{sgn}(x)y\epsilon
 $$
 
-where $\text{sgn}(x)$ is the sign of the real part, representing the derivative of the absolute value function. This is implemented in the `abs` method.
+where $\text{sgn}(x)$ is the sign of the real part ($+1$ for $x>0$ and $-1$ for $x<0$, using the subgradient convention $+1$ at $x=0$ where $|x|$ is non-differentiable), representing the derivative of the absolute value function. This is implemented in the `abs` method.
 
 ---
 

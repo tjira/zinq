@@ -24,6 +24,8 @@ const rigidBasis = @import("internal_coordinates.zig").rigidBasis;
 const stripSecondaryOptions = @import("electronic_structure.zig").stripSecondaryOptions;
 const syevd = @import("linear_algebra.zig").syevd;
 
+const K_MIN = @import("model_hessian.zig").K_MIN;
+
 /// Smallest trust radius reached by shrinking, which keeps the optimizer from stalling on numerical noise.
 const TRUST_MIN = 1e-2;
 
@@ -360,7 +362,11 @@ fn Bfgs(comptime T: type) type {
             try next.initCoordinates(coors, true, gpa);
             errdefer next.deinitCoordinates(gpa);
 
-            if (next.space) |sp| try cartesianToInternal(T, &next.H, Hx, sp, gpa) else @memcpy(next.H.data, Hx.data);
+            if (next.space) |sp| try cartesianToInternal(T, &next.H, Hx, sp, gpa) else {
+                @memcpy(next.H.data, Hx.data);
+
+                for (0..next.H.nrow()) |j| next.H.ptr(j, j).* += K_MIN;
+            }
 
             next.scaled = self.scaled;
 

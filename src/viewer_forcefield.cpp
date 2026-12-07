@@ -201,9 +201,9 @@ static void addInversions(ForceField& ff, const UffTyping& typing, const std::ve
     }
 }
 
-/// Types the atoms and builds every UFF term with the per-atom Lennard-Jones parameters and the sorted vdW exclusion lists.
-static ForceField buildForceField(const std::vector<Geometry::Atom>& atoms, const Geometry::Valence& valence) {
-    const UffTyping typing = assignUffTypes(atoms, valence); ForceField ff; ff.excluded = valence.neighbors;
+/// Builds every UFF term with the per-atom Lennard-Jones parameters and the sorted vdW exclusion lists from the assigned types.
+static ForceField buildForceField(const std::vector<Geometry::Atom>& atoms, const Geometry::Valence& valence, const UffTyping& typing) {
+    ForceField ff; ff.excluded = valence.neighbors;
 
     for (int t : typing.types) {
         ff.vdw_x.push_back(t < 0 ? 0.0f : kUffTypes[t].x1); ff.vdw_d.push_back(t < 0 ? 0.0f : kUffTypes[t].D1);
@@ -350,6 +350,33 @@ static void kickEclipsedTorsions(const ForceField& ff, std::vector<vec3>& x) {
     }
 }
 
+/// Moves every planar pyramidal sp3 or group 15 center off its neighbor plane, since bend and inversion gradients vanish there.
+static void kickPlanarCenters(const UffTyping& typing, std::vector<vec3>& x) {
+    for (int c = 0; c < static_cast<int>(typing.types.size()); ++c) {
+        const std::vector<UffBond>& nb = typing.bonds[c]; const int t = typing.types[c];
+
+        if (nb.size() < 3 || t < 0 || uffGeometry(kUffTypes[t]) != '3') continue;
+
+        vec3 n(0.0f); float ln = 0.0f;
+
+        for (size_t i = 0; i < nb.size(); ++i) for (size_t j = i + 1; j < nb.size(); ++j) {
+            const vec3 cand = cross(x[nb[i].atom] - x[c], x[nb[j].atom] - x[c]); const float lc = length(cand);
+
+            if (lc > ln) { n = cand; ln = lc; }
+        }
+
+        if (ln < 1e-6f) continue;
+
+        const auto flat = [&](const UffBond& u) {
+            const vec3 d = x[u.atom] - x[c]; const float ld = length(d);
+
+            return ld < 1e-6f || std::fabs(dot(n, d)) < 1e-3f * ln * ld;
+        };
+
+        if (std::all_of(nb.begin(), nb.end(), flat)) x[c] += (n / ln) * kSaddleKick;
+    }
+}
+
 /// Returns the dot product of two Cartesian configuration vectors.
 static float dotAll(const std::vector<vec3>& a, const std::vector<vec3>& b) {
     float sum = 0.0f;
@@ -401,13 +428,15 @@ static void updateHistory(History& h, const std::vector<vec3>& x0, const std::ve
 
 /// Minimizes the UFF energy with L-BFGS and Armijo backtracking until the forces or the energy decrease vanish, returning the steps taken.
 int relaxGeometry(std::vector<Geometry::Atom>& atoms, const Geometry::Valence& valence) {
-    const ForceField ff = buildForceField(atoms, valence); const size_t n = atoms.size(); History history;
+    const UffTyping typing = assignUffTypes(atoms, valence); const ForceField ff = buildForceField(atoms, valence, typing);
+
+    const size_t n = atoms.size(); History history;
 
     std::vector<vec3> x(n), g(n), trial(n), trial_g(n);
 
     for (size_t i = 0; i < n; ++i) x[i] = atoms[i].position;
 
-    kickStraightBends(ff, x); kickEclipsedTorsions(ff, x);
+    kickStraightBends(ff, x); kickEclipsedTorsions(ff, x); kickPlanarCenters(typing, x);
 
     double energy = evaluate(ff, x, g); int it = 0;
 

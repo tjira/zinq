@@ -266,7 +266,7 @@ pub fn Becke(comptime T: type) type {
     };
 }
 
-/// Retrieves the Bragg-Slater radius (Slater 1964) in Bohr for atomic number Z; noble gases take their neighbour's radius.
+/// Retrieves the Becke-adjusted Bragg-Slater atomic radius in Bohr for atomic number Z, using neighbor radii for heavier noble gases.
 pub fn getBraggSlaterRadius(comptime T: type, Z: usize) T {
     const r: T = switch (Z) {
         1 => 0.35,

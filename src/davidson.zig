@@ -233,6 +233,8 @@ pub fn solve(comptime T: type, io: ?std.Io, op: anytype, diag: []const T, seed: 
 pub fn solveWithLog(comptime T: type, log: ?Log, op: anytype, diag: []const T, seed: Guess(T), nroot: usize, opt: Options, gpa: Allocator) !Solution(T) {
     const n = diag.len;
 
+    if (n <= nroot) return error.InvalidInput;
+
     var sub = try Subspace(T).init(n, nroot, @min(n, nroot * opt.subspace), gpa);
     defer sub.deinit(gpa);
 

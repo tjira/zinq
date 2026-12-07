@@ -94,19 +94,19 @@ $$
 \psi(E,\mathbf{r})=\frac{1}{\sqrt{2\pi}}\int_0^{\infty}\psi(\mathbf{r},t)\exp\left(\frac{i}{\hbar}Et\right)dt
 $$
 
-which we discretize on our computer as an accumulated sum over all time steps $t_n=n\Delta t$ as
+which we discretize on our computer as an accumulated sum over all time steps $t_n=n\Delta t$ as $\psi(E,\mathbf{r})\approx\frac{\Delta t}{\sqrt{2\pi}}A(E,\mathbf{r})$, where
 
 $$
 A(E,\mathbf{r})=\sum_n\psi(\mathbf{r},t_n)\exp\left(\frac{i}{\hbar}Et_n\right)
 $$
 
-where the sum accumulates the wavepacket values. The reaction probability $P(E)$ is then computed by integrating the quantum probability flux through the dividing surface as
+accumulates the wavepacket values. The reaction probability $P(E)$ is then computed by integrating the net outward quantum probability flux across the closed hyperrectangle of `flux_bounds`,
 
 $$
-P(E)=\frac{\hbar}{\mu a_k(E)}\int\text{Im}\left[\psi^*(E,\mathbf{r})\nabla_d\psi(E,\mathbf{r})\right]d\mathbf{S}_d
+P(E)=\sum_{d=0}^{N-1}\frac{2\pi\hbar^2 k_{\text{inc}}}{\mu_0\mu_d a_k(E)}\left(\int_{x_d=b_{d,1}}-\int_{x_d=b_{d,0}}\right)\text{Im}\left[\psi^*(E,\mathbf{r})\partial_d\psi(E,\mathbf{r})\right]d\mathbf{S}_d
 $$
 
-where $a_k(E)$ is the energy distribution of the initial wavepacket, $\mu$ is the mass, and the spatial derivative $\nabla_d\psi(E,\mathbf{r})$ along the coordinate normal to the surface is calculated in momentum space using FFTs. Energies at which the incident amplitude has decayed below $10^{-4}$ of its maximum, that is $(k-k_0)^2/\gamma>\ln 10^4$ or about 4.3 momentum widths from the packet centre, are skipped and reported as zero, because dividing the flux by the vanishing $a_k(E)$ only amplifies numerical noise. The scattering cross section $\sigma(E)$ is then calculated by dividing the reaction probability by the transverse density of the wavepacket as
+where $a_k(E)=\sqrt{4\pi/\gamma_0}\exp(-(k_{\text{inc}}-k_0)^2/\gamma_0)$ is the squared momentum distribution of the initial wavepacket (scaled by $2\pi$), $k_{\text{inc}}=\sqrt{2\mu_0 E_{\text{local}}}/\hbar$ is the incident wavenumber along coordinate $0$ obtained from the asymptotic local kinetic energy $E_{\text{local}}$ after subtracting `asymptotic_offset` and any centrifugal barrier along coordinate $0$, $\mu_0$ and $\mu_d$ are the coordinate masses, and the spatial derivative $\partial_d\psi(E,\mathbf{r})$ along the coordinate normal to the surface is calculated in momentum space using FFTs. In multi-dimensional simulations, the reactant threshold energy added to the collision energy during the time-to-energy Fourier transform assumes unconfined impact-parameter scattering in the transverse coordinates, where the transverse contribution $E_\perp=\sum_{i=1}^{N-1}\hbar^2\gamma_i/(4\mu_i)$ on Cartesian grids (or replacing the radial factor $1/4$ with $1/2$ for $i=N-1$ on cylindrical grids) accounts only for the mean transverse kinetic energy of the initial Gaussian wavepacket rather than a bound transverse oscillator zero-point energy. Non-product faces of `flux_bounds` should sit behind absorbing potentials or hard walls so only the desired dividing plane contributes. Energies at which the squared incident amplitude has decayed below $10^{-4}$ of its maximum, that is $(k_{\text{inc}}-k_0)^2/\gamma_0>\ln 10^4$ (about $4.3$ momentum standard deviations from the packet centre), are skipped and reported as zero, because dividing the flux by the vanishing $a_k(E)$ only amplifies numerical noise. The scattering cross section $\sigma(E)$ is then calculated by dividing the reaction probability by the transverse density of the wavepacket as
 
 $$
 \sigma(E)=\frac{P(E)}{r_{\text{perp}}}
@@ -118,12 +118,12 @@ $$
 r_{\text{perp}}=\prod_{i=1}^{N-1}\sqrt{\frac{\gamma_i}{\pi}}
 $$
 
-with $\gamma_i$ representing the width parameters of the initial wavepacket.
+for Cartesian grids and $r_{\text{perp}}=\frac{\gamma_{N-1}}{\pi}\prod_{i=1}^{N-2}\sqrt{\frac{\gamma_i}{\pi}}$ for cylindrical grids, with $\gamma_i$ representing the width parameters of the initial wavepacket.
 
 When state-resolved probabilities are requested in the adiabatic representation, the energy-resolved amplitudes are accumulated and differentiated in the diabatic representation, where they are smooth on the whole grid, and only afterwards rotated pointwise by the local eigenvectors $\mathbf{U}(\mathbf{r})$ of the diabatic potential matrix, giving the adiabatic flux of state $k$ as
 
 $$
-P_k(E)=\frac{\hbar}{\mu a_k(E)}\int\text{Im}\left[\left(\mathbf{U}^T\boldsymbol{\psi}\right)_k^*\left(\mathbf{U}^T\nabla_d\boldsymbol{\psi}\right)_k\right]d\mathbf{S}_d
+P_k(E)=\sum_{d=0}^{N-1}\frac{2\pi\hbar^2 k_{\text{inc}}}{\mu_0\mu_d a_k(E)}\left(\int_{x_d=b_{d,1}}-\int_{x_d=b_{d,0}}\right)\text{Im}\left[\left(\mathbf{U}^T\boldsymbol{\psi}\right)_k^*\left(\mathbf{U}^T\partial_d\boldsymbol{\psi}\right)_k\right]d\mathbf{S}_d
 $$
 
 where $\boldsymbol{\psi}(E,\mathbf{r})$ collects the diabatic components. Both factors carry the same eigenvector column, so the integrand is unchanged by the arbitrary sign of $\mathbf{U}$ at each grid point, which cannot be made globally continuous in more than one dimension around conical intersections. The derivative coupling term $(\nabla_d\mathbf{U})^T\boldsymbol{\psi}$ is neglected, which is exact wherever the dividing surface lies in the asymptotic region of constant eigenvectors. For the same reason, an initial wavepacket prepared on an adiabatic state is transformed to the diabatic representation with the eigenvector signs at every grid point matched to those at the grid point nearest the packet centre, which gives a smooth local gauge whenever the initial packet does not enclose a conical intersection.

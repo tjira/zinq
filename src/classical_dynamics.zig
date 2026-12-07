@@ -506,7 +506,7 @@ pub fn run(comptime T: type, io: std.Io, input: Options, log: bool, gpa: Allocat
 
     var timer = std.Io.Timestamp.now(io, .real);
 
-    var sim = try init(T, io, opt, gpa);
+    var sim = try init(T, io, opt, log, gpa);
     defer sim.deinit(gpa);
 
     if (log) try printf(io, "\nCLASSICAL DYNAMICS INIT: {f}\n", .{timer.untilNow(io, .real)});
@@ -555,7 +555,7 @@ fn resolveSeeds(io: std.Io, opt: Options) Options {
 }
 
 /// Initializes the simulation state, potential, and initial ensemble.
-fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationState(T) {
+fn init(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator) !SimulationState(T) {
     var pot = try Potential(T).init(io, opt.potential, gpa);
     errdefer pot.deinit(gpa);
 
@@ -607,7 +607,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
     } else false;
 
     if (is_ab_initio_wigner) {
-        try sampleWignerAbInitio(T, io, &ensemble, opt, pot.ab_initio.msys.atoms, gpa);
+        try sampleWignerAbInitio(T, io, &ensemble, opt, pot.ab_initio.msys.atoms, log, gpa);
     }
 
     if (!is_ab_initio_wigner) {

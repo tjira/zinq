@@ -992,8 +992,10 @@ pub const Parser = struct {
         };
     }
 
-    /// Prefixes a basis set name with the builtin tag that selects the basis sets embedded in the binary.
+    /// Resolves a basis argument, keeping file paths and builtin prefixes intact while prefixing bare names with builtin:.
     fn builtinBasis(arena: Allocator, name: []const u8) ![]const u8 {
+        if (std.mem.indexOfAny(u8, name, "/\\:") != null or std.mem.endsWith(u8, name, ".g94")) return name;
+
         return std.mem.concat(arena, u8, &.{ "builtin:", name });
     }
 };

@@ -10,7 +10,7 @@ const Primitive = @import("internal_coordinates.zig").Primitive;
 const gemm = @import("linear_algebra.zig").gemm;
 
 /// Lower bound of the model force constants and Cartesian curvatures in atomic units, so that soft and rigid modes stay bounded.
-const K_MIN = 1e-3;
+pub const K_MIN = 1e-3;
 
 /// Exponents alpha_ij in bohr^-2 of the Lindh decay factor for the periodic table row pairs (H-He, Li-Ne, beyond).
 const ALPHA = [3][3]f64{ .{ 1.0, 0.3949, 0.3949 }, .{ 0.3949, 0.28, 0.28 }, .{ 0.3949, 0.28, 0.28 } };

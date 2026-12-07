@@ -326,9 +326,13 @@ pub fn Tensor(comptime T: type, comptime N: usize) type {
 
         /// Reshapes the N-dimensional tensor into a 2D matrix with the leading half of the axes as rows.
         pub fn asMatrix(self: @This()) Matrix(T) {
-            const rows = shapeSize((N + 1) / 2, self.shape[0 .. (N + 1) / 2].*);
+            const half = (N + 1) / 2;
 
-            return .{ .data = self.data, .shape = .{ rows, self.data.len / @max(rows, 1) } };
+            const rows = shapeSize(half, self.shape[0..half].*);
+
+            const cols = shapeSize(N - half, self.shape[half..].*);
+
+            return .{ .data = self.data, .shape = .{ rows, cols } };
         }
 
         /// Promotes the tensor to a tensor representation to satisfy the tensor interface.
@@ -527,7 +531,11 @@ fn Common(comptime Self: type, comptime T: type) type {
         pub fn maxAbs(self: Self) T {
             var max_val: T = 0;
 
-            for (self.data) |x| max_val = @max(max_val, @abs(x));
+            for (self.data) |x| {
+                if (std.math.isNan(x)) return x;
+
+                max_val = @max(max_val, @abs(x));
+            }
 
             return max_val;
         }
@@ -539,11 +547,17 @@ fn Common(comptime Self: type, comptime T: type) type {
 
         /// Computes the root-mean-square value of the elements.
         pub fn rms(self: Self) T {
+            if (self.data.len == 0) return 0;
+
+            const scale = maxAbs(self);
+
+            if (scale == 0 or !std.math.isFinite(scale)) return scale;
+
             var sum_sq: T = 0;
 
-            for (self.data) |x| sum_sq += x * x;
+            for (self.data) |x| sum_sq += (x / scale) * (x / scale);
 
-            return @sqrt(sum_sq / @as(T, @floatFromInt(self.data.len)));
+            return scale * @sqrt(sum_sq / @as(T, @floatFromInt(self.data.len)));
         }
 
         /// Sets all elements to zero.

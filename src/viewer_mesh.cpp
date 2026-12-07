@@ -176,13 +176,13 @@ Mesh Mesh::Cylinder(int sectors, bool smooth) {
 
         data.push_back({ { 0.0f, 1.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } });
 
-        data.push_back({ p0_top, { 0.0f, 1.0f, 0.0f } });
         data.push_back({ p1_top, { 0.0f, 1.0f, 0.0f } });
+        data.push_back({ p0_top, { 0.0f, 1.0f, 0.0f } });
 
         data.push_back({ { 0.0f, -1.0f, 0.0f }, { 0.0f, -1.0f, 0.0f } });
 
-        data.push_back({ p1_bot, { 0.0f, -1.0f, 0.0f } });
         data.push_back({ p0_bot, { 0.0f, -1.0f, 0.0f } });
+        data.push_back({ p1_bot, { 0.0f, -1.0f, 0.0f } });
     }
 
     return Mesh(data);

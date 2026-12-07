@@ -329,6 +329,8 @@ fn geesSlice(comptime T: type, T_out: []T, Z_out: []T, wr: []T, wi: []T, A_in: [
 
     ensureF64(T, "gees");
 
+    if (wr.len == 0) return;
+
     const n: i32 = @intCast(wr.len);
 
     @memcpy(T_out, A_in);
@@ -380,6 +382,16 @@ fn gemmSlice(comptime T: type, C: []T, A: []const T, B: []const T, m: usize, n: 
 fn gemvSlice(comptime T: type, y: []T, A: []const T, x: []const T, m: usize, n: usize, alpha: T, beta: T, ta: bool) void {
     ensureF64(T, "gemv");
 
+    const out_len, const in_len = if (ta) .{ n, m } else .{ m, n };
+
+    if (out_len == 0) return;
+
+    if (in_len == 0) {
+        for (y[0..out_len]) |*v| v.* = if (beta == 0) 0 else v.* * beta;
+
+        return;
+    }
+
     const trans: c_uint = if (ta) @intCast(cblas.CblasTrans) else @intCast(cblas.CblasNoTrans);
 
     const mi: i32 = @intCast(m);
@@ -395,6 +407,8 @@ fn geruSlice(comptime T: type, A: []T, x: []const T, y: []const T, m: usize, n: 
     std.debug.assert(y.len == n);
 
     ensureF64OrComplex(T, "geru");
+
+    if (m == 0 or n == 0) return;
 
     const mi: i32 = @intCast(m);
     const ni: i32 = @intCast(n);
@@ -414,6 +428,8 @@ fn getrfSlice(comptime T: type, A: []T, ipiv: []i32) !void {
 
     ensureF64(T, "getrf");
 
+    if (ipiv.len == 0) return;
+
     const n: i32 = @intCast(std.math.sqrt(A.len));
 
     const info = lapacke.LAPACKE_dgetrf(lapacke.LAPACK_ROW_MAJOR, n, n, A.ptr, n, ipiv.ptr);
@@ -426,6 +442,8 @@ fn getrsSlice(comptime T: type, X: []T, LU: []const T, ipiv: []const i32, B: []c
     std.debug.assert(ipiv.len * ipiv.len == LU.len);
 
     ensureF64(T, "getrs");
+
+    if (ipiv.len == 0 or B.len == 0) return;
 
     const n: i32 = @intCast(std.math.sqrt(LU.len));
     const nofrhs: i32 = @intCast(B.len / ipiv.len);
@@ -444,6 +462,8 @@ fn syevdSlice(comptime T: type, W: []T, U: []T, V: []T) !void {
 
     ensureF64(T, "syevd");
 
+    if (W.len == 0) return;
+
     if (W.len == 1) {
         W[0], U[0] = .{ V[0], 1 };
 
@@ -451,9 +471,9 @@ fn syevdSlice(comptime T: type, W: []T, U: []T, V: []T) !void {
     }
 
     if (W.len == 2) {
-        const A, const B, const C = .{ V[0], 0.5 * (V[1] + V[2]), V[3] };
+        const A, const B, const C = .{ V[0], V[1], V[3] };
 
-        const theta = 0.5 * std.math.atan2(2 * B, A - C);
+        const theta = 0.5 * std.math.atan2(B, 0.5 * (A - C));
 
         const c = @cos(theta);
         const s = @sin(theta);
@@ -482,6 +502,8 @@ fn sygvdSlice(comptime T: type, W: []T, U: []T, V: []T, B: []T) !void {
     std.debug.assert(B.len == W.len * W.len);
 
     ensureF64(T, "sygvd");
+
+    if (W.len == 0) return;
 
     const n: i32 = @intCast(W.len);
 

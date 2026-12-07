@@ -110,7 +110,7 @@ pub fn FluxAnalysis(comptime T: type) type {
             return e_min + fi * (e_max - e_min) / fn_minus_1;
         }
 
-        /// Computes the reactant asymptotic threshold energy (potential energy plus transversal zero-point energy).
+        /// Computes the reactant asymptotic threshold energy (potential energy plus transverse kinetic energy of the packet).
         pub fn getThreshold(opt: anytype, pot: Potential(T), gpa: Allocator) !T {
             var V = try Matrix(T).init(pot.nstate(), pot.nstate(), gpa);
             defer V.deinit(gpa);
@@ -138,9 +138,9 @@ pub fn FluxAnalysis(comptime T: type) type {
             var e_perp: T = 0;
 
             for (1..opt.mass.len) |i| {
-                const f_zpe = if (opt.grid.cylindrical and i == opt.mass.len - 1) @as(T, 1) else @as(T, 0.5);
+                const f_kin = if (opt.grid.cylindrical and i == opt.mass.len - 1) @as(T, 0.5) else @as(T, 0.25);
 
-                e_perp += f_zpe * opt.initial_conditions.gamma[i] / opt.mass[i];
+                e_perp += f_kin * opt.initial_conditions.gamma[i] / opt.mass[i];
             }
 
             return Vreact + e_perp;

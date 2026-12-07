@@ -112,10 +112,10 @@ $$
 c_j'(t)=c_j(t)\exp\left(-\frac{\Delta t}{2\tau_j}\right)
 $$
 
-so that $\tau_j$ is the decay time of the population $|c_j|^2$, which is half the amplitude damping rate of the original Granucci–Persico prescription $c_j'=c_j\exp(-\Delta t/\tau_j)$, while the active state coefficient is renormalized to conserve total electronic population through
+so that $\tau_j$ is the decay time of the population $|c_j|^2$, which is half the amplitude damping rate of the original Granucci–Persico prescription $c_j'=c_j\exp(-\Delta t/\tau_j)$, while the active state coefficient is renormalized to preserve the pre-damping total electronic population $N=\sum_k|c_k(t)|^2$ through
 
 $$
-c_c'(t)=c_c(t)\sqrt{\frac{\max\left(0,1-\sum_{j\ne c}|c_j'(t)|^2\right)}{|c_c(t)|^2}}
+c_c'(t)=c_c(t)\sqrt{\frac{\max\left(0,N-\sum_{j\ne c}|c_j'(t)|^2\right)}{|c_c(t)|^2}}
 $$
 
 which preserves the quantum phase of the active state while collapsing the electronic wavepacket toward the active adiabatic potential surface. Because the damping factors compose multiplicatively, applying them once with the full nuclear step gives the same total damping as applying them at every electronic substep. When the active state population $|c_c(t)|^2$ falls below $10^{-14}$, the correction is skipped for that step, since rescaling a vanishing amplitude cannot restore the population and would otherwise deplete the norm.

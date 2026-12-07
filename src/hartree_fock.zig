@@ -45,6 +45,7 @@ const printBondOrders = @import("population_analysis.zig").printBondOrders;
 const printCharges = @import("population_analysis.zig").printCharges;
 const printTotalSpin = @import("spin_analysis.zig").printTotalSpin;
 const printf = @import("read_write.zig").printf;
+const syevd = @import("linear_algebra.zig").syevd;
 const sygvd = @import("linear_algebra.zig").sygvd;
 const wiberg = @import("population_analysis.zig").wiberg;
 const writeMatrix = @import("read_write.zig").writeMatrix;
@@ -915,38 +916,108 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
 
         const delta_energy, const p_rm = .{ @abs(e_new - e_old), P_old.rms() };
 
-        const elapsed = timer.untilNow(io, .real);
-
         if (log) {
-            const fmt = "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9} {s}\n";
-
-            var time_buf: [32]u8 = undefined;
-
-            const time_str = formatElapsed(&time_buf, elapsed);
-
-            const de = if (i == 0) 0 else delta_energy;
-
             const diis_tag = if (diis_acc) |d| (if (d.err_hist.items.len >= 2) "DIIS" else "") else "";
 
-            try printf(io, fmt, .{ i + 1, e_new, de, p_rm, time_str, diis_tag });
+            try logScfIteration(io, i + 1, e_new, if (i == 0) 0 else delta_energy, p_rm, timer.untilNow(io, .real), diis_tag);
         }
 
         e_old = e_new;
 
         if (i > 0 and delta_energy < opt.threshold and p_rm < opt.threshold) {
-            const direct_fock = ws.direct orelse break;
+            if (ws.direct) |direct_fock| {
+                if (direct_fock.builds % FOCK_REBUILD_PERIOD != 1) {
+                    direct_fock.builds = 0;
 
-            if (direct_fock.builds % FOCK_REBUILD_PERIOD == 1) break;
+                    continue;
+                }
 
-            direct_fock.builds = 0;
+                direct_fock.builds = 0;
+            }
+
+            try buildFockMatrix(T, ints, ws, opt, dft, gpa);
+
+            const e_final = calculateElectronicEnergy(T, ints, ws.F.*, ws.P.*, dft) + VN;
+
+            if (@abs(e_final - e_old) < opt.threshold) {
+                var e_check = try Vector(T).init(nbf, gpa);
+                defer e_check.deinit(gpa);
+
+                try solveRoothaanHall(T, &e_check, &FP, ws.F.*, ints.S.?, &B);
+
+                buildDensityMatrix(T, &e_diis, FP, nocc, opt.generalized);
+
+                for (e_diis.data, ws.P.data) |*c, p| c.* -= p;
+
+                if (e_diis.rms() < opt.threshold) {
+                    try canonicalizeSubspaces(T, ws.C, ws.e, ws.F.*, nocc, &FP, &B, gpa);
+
+                    return e_final;
+                }
+            }
         }
     } else return error.ScfDidNotConverge;
+}
 
-    try buildFockMatrix(T, ints, ws, opt, dft, gpa);
+/// Diagonalizes occupied and virtual MO blocks of the Fock matrix separately without altering the density matrix.
+fn canonicalizeSubspaces(comptime T: type, C: *Matrix(T), e: *Vector(T), F: Matrix(T), nocc: usize, tmp1: *Matrix(T), tmp2: *Matrix(T), gpa: Allocator) !void {
+    const nbf = C.nrow();
 
-    try solveRoothaanHall(T, ws.e, ws.C, ws.F.*, ints.S.?, &B);
+    gemm(T, tmp1, F, C.*, 1, 0, false, false);
 
-    return calculateElectronicEnergy(T, ints, ws.F.*, ws.P.*, dft) + VN;
+    gemm(T, tmp2, C.*, tmp1.*, 1, 0, true, false);
+
+    for ([2][2]usize{ .{ 0, nocc }, .{ nocc, nbf - nocc } }) |block| {
+        const off, const dim = block;
+
+        if (dim == 0) continue;
+
+        if (dim == 1) {
+            e.ptr(off).* = tmp2.at(off, off);
+
+            continue;
+        }
+
+        var F_sub = try Matrix(T).init(dim, dim, gpa);
+        defer F_sub.deinit(gpa);
+
+        var U_sub = try Matrix(T).init(dim, dim, gpa);
+        defer U_sub.deinit(gpa);
+
+        var e_sub = try Vector(T).init(dim, gpa);
+        defer e_sub.deinit(gpa);
+
+        for (0..dim) |r| for (r..dim) |c| {
+            const sym = 0.5 * (tmp2.at(off + r, off + c) + tmp2.at(off + c, off + r));
+
+            F_sub.ptr(r, c).*, F_sub.ptr(c, r).* = .{ sym, sym };
+        };
+
+        try syevd(T, &e_sub, &U_sub, F_sub);
+
+        @memcpy(e.data[off .. off + dim], e_sub.data);
+
+        for (0..nbf) |mu| {
+            for (0..dim) |q| {
+                var sum: T = 0;
+
+                for (0..dim) |p| sum += C.at(mu, off + p) * U_sub.at(p, q);
+
+                tmp1.ptr(mu, off + q).* = sum;
+            }
+
+            @memcpy(C.rowSlice(mu)[off .. off + dim], tmp1.rowSlice(mu)[off .. off + dim]);
+        }
+    }
+}
+
+/// Prints one formatted SCF iteration summary row to the output stream.
+fn logScfIteration(io: std.Io, iter: usize, energy: anytype, de: anytype, p_rm: anytype, elapsed: anytype, tag: []const u8) !void {
+    const fmt = "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9} {s}\n";
+
+    var time_buf: [32]u8 = undefined;
+
+    try printf(io, fmt, .{ iter, energy, de, p_rm, formatElapsed(&time_buf, elapsed), tag });
 }
 
 /// Solves the generalized Roothaan-Hall eigenvalue problem FC = SCE for molecular orbital coefficients and energies.
