@@ -1,197 +1,111 @@
 # Vibrational Frequency Analysis
 
-This document provides a highly detailed, mathematically rigorous, yet simple and intuitive explanation of vibrational frequency analysis and how it is implemented in our framework. If you want to understand how a computer can simulate how a molecule vibrates like a set of balls connected by springs, and how we calculate the frequencies of these vibrations, this guide is written step-by-step for you.
+## Algorithmic Overview
 
----
+The Cartesian Hessian of the energy at a stationary geometry is mass-weighted, the infinitesimal rigid translations and rotations are projected out, and the resulting matrix is diagonalized. Its eigenvalues give the harmonic frequencies $\omega_k$ and its eigenvectors the normal modes. The frequencies then enter the ideal-gas, rigid-rotor, harmonic-oscillator partition function at temperature $T$ and pressure $P$. This yields the zero-point energy, the thermal corrections to the internal energy, enthalpy, and Gibbs free energy, and the entropy.
 
-## I. Mass-Weighting and Projection
+## Theoretical Derivation
 
-To understand vibrational frequency analysis, we can think of a molecule as a collection of atoms connected by chemical bonds. Around its stable equilibrium geometry, we can model these bonds as harmonic springs. When the atoms are displaced from their equilibrium positions, they will vibrate back and forth. A vibrational frequency analysis calculates the specific frequencies at which these vibrations occur (the vibrational spectrum) and the directions in which the atoms move during each vibration (the normal modes). This analysis also tells us if we have found a true stable minimum (where all frequencies are real and positive) or a transition state (which has one imaginary frequency, indicating the top of an energy barrier).
+### Notation
 
-### 1. Mass-Weighted Hessian Matrix
+Atoms are labelled $A,B$ with masses $M_A$ and Cartesian components $\alpha,\beta\in\{x,y,z\}$. The Cartesian Hessian at the reference geometry $\mathbf{x}_0$ is $H_{A\alpha,B\beta}=\partial^2E/\partial x_{A\alpha}\partial x_{B\beta}$, and $\mathbf{M}$ is the diagonal $3N\times3N$ matrix of atomic masses. Atomic units are used throughout.
 
-The curvature of the potential energy surface is described by the Hessian matrix, which contains the second derivatives of the potential energy with respect to the coordinates of the atoms. These second derivatives represent the force constants (the stiffness) of the springs between the atoms. However, heavy atoms move slower than light atoms when subjected to the same force. To account for the masses of the different atoms, we convert the Cartesian Hessian matrix $\mathbf{H}$ into the mass-weighted Hessian matrix $\mathbf{H}^{\text{MW}}$. The elements of this matrix are defined as
+### Harmonic Nuclear Motion
 
-$$
-H^{\text{MW}}_{i\alpha,j\beta}=\frac{H_{i\alpha,j\beta}}{\sqrt{M_iM_j}}
-$$
-
-where $i$ and $j$ represent atomic indices, $\alpha$ and $\beta$ represent Cartesian coordinate directions (x, y, or z), and $M_i$ and $M_j$ represent the masses of the corresponding atoms.
-
-### 2. Projection of Translations and Rotations
-
-A free molecule containing $N$ atoms has $3N$ total degrees of freedom. However, not all of these represent vibrations. The molecule as a whole can translate in three independent directions (along the x, y, and z axes) and rotate as a rigid body in three independent directions (or two for linear molecules). These translations and rotations do not stretch or bend any bonds, so they require zero energy and should have vibrational frequencies of exactly zero. In numerical calculations on a computer, small rounding errors can cause these translation and rotation modes to mix with the true vibrations, yielding small, unphysical non-zero frequencies. To prevent this, we construct an orthonormal projection matrix $\mathbf{P}$ and apply it to the mass-weighted Hessian matrix to yield the projected mass-weighted Hessian matrix
+Expanding the potential to second order around a stationary point, where $\mathbf{g}=\mathbf{0}$, gives the classical Lagrangian of the displacements $\boldsymbol{\xi}=\mathbf{x}-\mathbf{x}_0$,
 
 $$
-\mathbf{H}^{\text{proj}}=\mathbf{P}\mathbf{H}^{\text{MW}}\mathbf{P}
+L=\frac{1}{2}\dot{\boldsymbol{\xi}}^T\mathbf{M}\dot{\boldsymbol{\xi}}-\frac{1}{2}\boldsymbol{\xi}^T\mathbf{H}\boldsymbol{\xi}
 $$
 
-which forces the translational and rotational frequencies to be exactly zero.
-
----
-
-## II. Normal Modes and Frequencies
-
-### 3. Implementation Tricks and Projector Construction
-
-To construct the projection matrix $\mathbf{P}$ in our codebase, we perform a step-by-step geometric calculation. First, we find the center of mass of the molecule and translate all the coordinates so that the center of mass lies exactly at the origin. Second, we diagonalize the inertia tensor to obtain the principal moments $I_k$ and principal axes $\mathbf{a}_k$, and we construct the three translational basis vectors $\sqrt{m_i}\mathbf{e}_k$ and the infinitesimal rotation vectors $\sqrt{m_i}(\mathbf{a}_k\times\mathbf{r}_i)$ about the principal axes in the $3N$-dimensional mass-weighted coordinate space. The squared norm of a rotation vector is $\sum_im_i|\mathbf{a}_k\times\mathbf{r}_i|^2=I_k$ and rotation vectors about different principal axes are mutually orthogonal, so an axis is included only if $I_k>10^{-4}I_{\text{max}}$. The same relative criterion decides linearity in the thermochemistry and the number of rotational degrees of freedom removed in molecular dynamics, so a molecule is treated as linear or nonlinear consistently everywhere. We then orthonormalize these vectors using a Gram–Schmidt procedure to build a transformation matrix $\mathbf{U}_{\text{tr}}$ containing the translation-rotation basis. Finally, the projection matrix is evaluated as
+with the equations of motion $\mathbf{M}\ddot{\boldsymbol{\xi}}=-\mathbf{H}\boldsymbol{\xi}$. The mass-weighted coordinates $\boldsymbol{\eta}=\mathbf{M}^{1/2}\boldsymbol{\xi}$ reduce the kinetic energy to $\frac{1}{2}\dot{\boldsymbol{\eta}}^T\dot{\boldsymbol{\eta}}$ and turn the equations of motion into $\ddot{\boldsymbol{\eta}}=-\tilde{\mathbf{H}}\boldsymbol{\eta}$ with the mass-weighted Hessian
 
 $$
-P_{ij}=\delta_{ij}-\sum_kU_{\text{tr},ik}U_{\text{tr},jk}
+\tilde{\mathbf{H}}=\mathbf{M}^{-1/2}\mathbf{H}\mathbf{M}^{-1/2},\quad\tilde{H}_{A\alpha,B\beta}=\frac{H_{A\alpha,B\beta}}{\sqrt{M_AM_B}}
 $$
 
-where $\delta_{ij}$ is the Kronecker delta (which is one if $i=j$ and zero otherwise). We apply this projection matrix to the mass-weighted Hessian using matrix multiplication to remove all translational and rotational contamination.
+### Normal Modes
 
-### 4. Normal Mode Diagonalization
-
-We find the vibrational frequencies and normal modes by diagonalizing the projected mass-weighted Hessian matrix, solving the eigenvalue equation
+$\tilde{\mathbf{H}}$ is real and symmetric, so it has an orthonormal eigenbasis, $\tilde{\mathbf{H}}\mathbf{L}=\mathbf{L}\boldsymbol{\Lambda}$. The normal coordinates $\mathbf{Q}=\mathbf{L}^T\boldsymbol{\eta}$ decouple the motion into independent oscillators,
 
 $$
-\mathbf{H}^{\text{proj}}\mathbf{Q}_k=\lambda_k\mathbf{Q}_k
+\ddot{Q}_k=-\lambda_kQ_k,\quad\omega_k=\sqrt{\lambda_k}
 $$
 
-where $\mathbf{Q}_k$ is the eigenvector representing the normal mode coordinate vector for mode $k$, and $\lambda_k$ is the corresponding eigenvalue. The harmonic vibrational frequency $\omega_k$ in atomic units is calculated from the eigenvalue as
+A negative eigenvalue corresponds to a direction of negative curvature, a saddle point of the potential energy surface. It is reported as an imaginary frequency, written as $\omega_k=-\sqrt{|\lambda_k|}$. The Cartesian displacement pattern of mode $k$ is $\mathbf{M}^{-1/2}\mathbf{l}_k$, and wavenumbers follow as $\tilde{\nu}_k=\omega_k/(2\pi c)$.
+
+### Removal of Rigid-Body Motion
+
+The energy is invariant to rigid translations and rotations, so the exact Hessian has a null space spanned by the six (five for a linear molecule) rigid displacements. Numerical Hessians, however, mix these directions with the vibrations. With the coordinates $\mathbf{r}_A$ relative to the center of mass and the principal axes $\mathbf{a}_k$ of the inertia tensor $\mathbf{I}=\sum_AM_A(r_A^2\mathbf{1}-\mathbf{r}_A\mathbf{r}_A^T)$, the rigid displacements in mass-weighted coordinates are
 
 $$
-\omega_k=\text{sgn}(\lambda_k)\sqrt{|\lambda_k|}
+\mathbf{t}_\alpha=\left(\sqrt{M_A}\mathbf{e}_\alpha\right)_A,\quad\mathbf{r}_k=\left(\sqrt{M_A}\,\mathbf{a}_k\times\mathbf{r}_A\right)_A
 $$
 
-where the sign function is used to preserve negative eigenvalues. A negative eigenvalue yields a negative (imaginary) frequency, which physically represents a direction in coordinate space where the energy decreases, indicating that the molecule is at a transition state (the top of a saddle point) rather than a stable minimum. The frequencies are then converted from atomic units to standard spectroscopic units of wavenumbers ($\text{cm}^{-1}$) using physical constants defined in the code, allowing direct comparison with experimental infrared spectra.
-
----
-
-## III. Thermochemical Analysis
-
-### 5. Ideal Gas and Rigid-Rotor Harmonic-Oscillator (RRHO) Model
-
-Thermochemical analysis connects quantum electronic structure calculations and vibrational frequencies with macroscopic thermodynamic observables such as internal energy, enthalpy, entropy, and Gibbs free energy. Under the standard ideal-gas, rigid-rotor, and harmonic-oscillator (RRHO) approximations, the total molecular partition function factorizes into independent translational, rotational, vibrational, and electronic components as
+The translations are mutually orthogonal with $\|\mathbf{t}_\alpha\|^2=\sum_AM_A$, the rotations about different principal axes are mutually orthogonal with $\|\mathbf{r}_k\|^2=I_k$, and translations are orthogonal to rotations because the origin is the center of mass. A rotation is included only if its principal moment $I_k$ does not vanish, which removes the rotation about the axis of a linear molecule. With $\mathbf{U}$ the orthonormalized rigid vectors, the projector $\mathbf{P}=\mathbf{I}-\mathbf{U}\mathbf{U}^T$ yields the projected Hessian
 
 $$
-q_{\text{tot}}=q_{\text{trans}}q_{\text{rot}}q_{\text{vib}}q_{\text{elec}}
+\tilde{\mathbf{H}}^{\text{proj}}=\mathbf{P}\tilde{\mathbf{H}}\mathbf{P}
 $$
 
-which allows each thermodynamic property to be evaluated as a sum of separable contributions at a given temperature $T$ and pressure $P$.
+whose rigid eigenvalues are exactly zero and whose remaining $3N-6$ or $3N-5$ eigenpairs are the vibrations.
 
-### 6. Translational and Rotational Contributions
+### Partition Function
 
-The translational partition function per unit volume is derived from the quantum particle-in-a-box model for a molecule of total mass $M$ in the continuum limit as
+In the ideal-gas, rigid-rotor, harmonic-oscillator (RRHO) approximation, the molecular partition function factorizes as $q=q_{\text{trans}}q_{\text{rot}}q_{\text{vib}}q_{\text{elec}}$. Every thermodynamic quantity is then a sum of independent contributions, obtained per molecule from $U=k_BT^2\partial\ln q/\partial T$ and $S=k_B\ln q+U/T$, where the indistinguishability of the molecules adds $k_B(1-\ln\mathcal{N})$ for $\mathcal{N}$ molecules through Stirling's approximation and is absorbed in the translational entropy.
 
-$$
-\frac{q_{\text{trans}}}{V}=\left(\frac{2\pi M k_B T}{h^2}\right)^{3/2}
-$$
+### Translation
 
-which yields the classical translational thermal energy $E_{\text{trans}}=\frac{3}{2}k_BT$. Applying the Sackur–Tetrode relation at pressure $P$ gives the translational entropy
+For a particle of total mass $M$ in a box of volume $V$, the continuum limit of the particle-in-a-box levels gives
 
 $$
-S_{\text{tran}}=k_B\left[\ln\left(\frac{q_{\text{trans}}}{V}\frac{k_BT}{P}\right)+\frac{5}{2}\right]
+q_{\text{trans}}=\left(\frac{2\pi Mk_BT}{h^2}\right)^{3/2}V
 $$
 
-where $k_B$ is the Boltzmann constant and $h$ is Planck's constant.
-
-For molecular rotations, the principal moments of inertia $I_A\le I_B\le I_C$ are obtained by diagonalizing the molecular inertia tensor with respect to the center of mass. For a single atom, rotational contributions vanish identically. A molecule is linear if its smallest moment satisfies $I_A\le10^{-4}I_C$, the criterion also used for the projection of rotations. For a linear molecule with average moment of inertia $I_{\text{lin}}=\frac{I_B+I_C}{2}$, the rotational thermal energy is $E_{\text{rot}}=k_BT$ and the rotational entropy is
+so that $U_{\text{trans}}=\frac{3}{2}k_BT$. With $V=k_BT/P$ for one molecule of an ideal gas and Stirling's approximation, the Sackur–Tetrode entropy is
 
 $$
-S_{\text{rota}}=k_B(\ln q_{\text{rot}}+1)
+S_{\text{trans}}=k_B\left[\ln\left(\left(\frac{2\pi Mk_BT}{h^2}\right)^{3/2}\frac{k_BT}{P}\right)+\frac{5}{2}\right]
 $$
 
-with the linear rotational partition function defined as
+### Rotation
+
+In the high-temperature limit of the rigid rotor, the partition function of a linear molecule with moment of inertia $I$ and of a nonlinear molecule with principal moments $I_A,I_B,I_C$ are
 
 $$
-q_{\text{rot}}=\frac{8\pi^2I_{\text{lin}}k_BT}{\sigma h^2}
+q_{\text{rot}}^{\text{lin}}=\frac{8\pi^2Ik_BT}{\sigma h^2},\quad q_{\text{rot}}^{\text{nl}}=\frac{\sqrt{\pi}}{\sigma}\left(\frac{8\pi^2k_BT}{h^2}\right)^{3/2}\sqrt{I_AI_BI_C}
 $$
 
-while for a non-linear polyatomic molecule, the rotational thermal energy is $E_{\text{rot}}=\frac{3}{2}k_BT$ and the rotational entropy is
+where the symmetry number $\sigma$ counts the indistinguishable orientations reached by proper rotations. Since $q_{\text{rot}}\propto T$ or $T^{3/2}$, $U_{\text{rot}}=k_BT$ or $\frac{3}{2}k_BT$, and
 
 $$
-S_{\text{rota}}=k_B\left(\ln q_{\text{rot}}+\frac{3}{2}\right)
+S_{\text{rot}}^{\text{lin}}=k_B\left(\ln q_{\text{rot}}+1\right),\quad S_{\text{rot}}^{\text{nl}}=k_B\left(\ln q_{\text{rot}}+\frac{3}{2}\right)
 $$
 
-where the non-linear rotational partition function is evaluated as
+A single atom has no rotational contribution.
+
+### Vibration
+
+Measuring the energy of each oscillator from the bottom of the well, the levels $\varepsilon_k(n+\frac{1}{2})$ with $\varepsilon_k=\hbar\omega_k$ give the geometric series
 
 $$
-q_{\text{rot}}=\frac{\sqrt{\pi}}{\sigma}\left(\frac{8\pi^2k_BT}{h^2}\right)^{3/2}\sqrt{I_AI_BI_C}
+q_{\text{vib}}=\prod_k\frac{e^{-x_k/2}}{1-e^{-x_k}},\quad x_k=\frac{\varepsilon_k}{k_BT}
 $$
 
-incorporating all three principal moments of inertia, where the rotational symmetry number $\sigma$ (the `symmetry_number` option, for example 2 for water and 12 for methane) counts the indistinguishable orientations reached by proper rotations and defaults to 1.
-
-### 7. Vibrational and Electronic Contributions
-
-Every real harmonic vibrational normal mode with wavenumber $\tilde{\nu}_k>1\text{ cm}^{-1}$, the cutoff that separates the projected rigid-body modes from vibrations and that Wigner sampling shares, has energy $\varepsilon_k=hc\tilde{\nu}_k$. The quantum zero-point vibrational energy (ZPVE) representing the persistent vibrational ground-state energy at absolute zero is
+Differentiation separates the zero-point energy from the thermal part,
 
 $$
-E_{\text{zpve}}=\sum_k\frac{1}{2}\varepsilon_k
+E_{\text{ZPVE}}=\frac{1}{2}\sum_k\varepsilon_k,\quad U_{\text{vib}}=\sum_k\frac{\varepsilon_k}{e^{x_k}-1},\quad S_{\text{vib}}=k_B\sum_k\left[\frac{x_k}{e^{x_k}-1}-\ln\left(1-e^{-x_k}\right)\right]
 $$
 
-and using the dimensionless thermal parameter $x_k=\frac{\varepsilon_k}{k_BT}$, the additional thermal vibrational energy arising from thermal population of excited vibrational levels is
+where the sums run over the real vibrational frequencies only.
+
+### Electronic Contribution and State Functions
+
+For a non-degenerate spatial ground state well separated from excited states, $q_{\text{elec}}$ equals the spin degeneracy $2S+1$, which contributes only the entropy $S_{\text{elec}}=k_B\ln(2S+1)$. The thermal corrections are
 
 $$
-E_{\text{vib}}=\sum_k\frac{\varepsilon_k}{e^{x_k}-1}
+E_{\text{corr}}=E_{\text{ZPVE}}+U_{\text{trans}}+U_{\text{rot}}+U_{\text{vib}},\quad H_{\text{corr}}=E_{\text{corr}}+k_BT,\quad G_{\text{corr}}=H_{\text{corr}}-TS
 $$
 
-with the vibrational entropy given by
-
-$$
-S_{\text{vibr}}=k_B\sum_k\left[\frac{x_k}{e^{x_k}-1}-\ln(1-e^{-x_k})\right]
-$$
-
-summed over all non-imaginary vibrational modes.
-
-Assuming a non-degenerate ground electronic state with spin multiplicity $M_{\text{spin}}=2S+1$, the electronic entropy accounts for the spin multiplicity degeneracy as
-
-$$
-S_{\text{elec}}=k_B\ln M_{\text{spin}}
-$$
-
-and summing all components yields the total molecular entropy
-
-$$
-S_{\text{tot}}=S_{\text{tran}}+S_{\text{rota}}+S_{\text{vibr}}+S_{\text{elec}}
-$$
-
-which is converted to molar entropy units of $\text{cal}/(\text{mol}\cdot\text{K})$ by multiplying by the gas constant $R$ divided by the thermochemical calorie conversion factor.
-
-### 8. Enthalpy, Free Energy, and Total State Functions
-
-The thermal correction to the internal energy $E_{\text{thrm}}$ represents the sum of the zero-point vibrational energy and all thermal motions according to
-
-$$
-E_{\text{thrm}}=E_{\text{zpve}}+E_{\text{trans}}+E_{\text{rot}}+E_{\text{vib}}
-$$
-
-from which the thermal correction to the enthalpy $H_{\text{corr}}$ is obtained by adding the ideal-gas pressure-volume work term $k_BT$ as
-
-$$
-H_{\text{corr}}=E_{\text{thrm}}+k_BT
-$$
-
-and the thermal correction to the Gibbs free energy $G_{\text{corr}}$ is obtained by incorporating entropic stabilization as
-
-$$
-G_{\text{corr}}=H_{\text{corr}}-TS_{\text{tot}}
-$$
-
-Combining these thermal corrections with the electronic energy $E_{\text{elec}}$ computed by an electronic structure method (such as Hartree–Fock, DFT, Møller–Plesset perturbation theory, or Configuration Interaction) provides the final macroscopic thermodynamic state functions
-
-$$
-E_0=E_{\text{elec}}+E_{\text{zpve}}
-$$
-
-for the zero-point corrected energy,
-
-$$
-E_{\text{tot}}=E_{\text{elec}}+E_{\text{thrm}}
-$$
-
-for the total internal energy,
-
-$$
-H_{\text{tot}}=E_{\text{elec}}+H_{\text{corr}}
-$$
-
-for the total enthalpy, and
-
-$$
-G_{\text{tot}}=E_{\text{elec}}+G_{\text{corr}}
-$$
-
-for the total Gibbs free energy at temperature $T$ and pressure $P$.
+where $k_BT=PV$ per molecule of an ideal gas and $S=S_{\text{trans}}+S_{\text{rot}}+S_{\text{vib}}+S_{\text{elec}}$. Adding the electronic energy $E_{\text{el}}$ gives the zero-point corrected energy $E_{\text{el}}+E_{\text{ZPVE}}$, the internal energy $E_{\text{el}}+E_{\text{corr}}$, the enthalpy $E_{\text{el}}+H_{\text{corr}}$, and the Gibbs free energy $E_{\text{el}}+G_{\text{corr}}$.

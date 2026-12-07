@@ -1,1 +1,65 @@
 # Molecular Viewer
+
+The molecular viewer is an interactive OpenGL application built into the Zinq executable. It displays molecules, plays back trajectories, draws isosurfaces of volumetric data, measures and edits geometries, and sets up and runs electronic structure calculations in the background. It is available in the Windows, macOS, and glibc-based Linux builds.
+
+## Opening Files
+
+The viewer starts with `zinq view`, optionally followed by an `.xyz` or `.cube` file. On Windows, it also opens when the executable is started without arguments, for example by a double click, or when an `.xyz` or `.cube` file is opened with it. Within the viewer, files are opened with `Ctrl+O` or by dropping them onto the window.
+
+| Format | Content |
+| --- | --- |
+| `.xyz` | A single geometry, or a trajectory of consecutive frames with the same atoms |
+| `.cube` | A Gaussian cube file with the molecule and one or more volumetric fields, such as orbitals or the electron density |
+
+Trajectories written by the [dynamics targets](running_zinq.md#output-files) and cube files written by the electronic structure targets can be opened directly.
+
+## Navigation and Display
+
+The left mouse button orbits the camera, `Shift` with the left button or the right button pans it, and the wheel zooms toward the cursor. A double click focuses the camera on an atom, or fits the molecule into the view when it lands on empty space. The orbit follows the trackball or turntable model, toggled with `T`, and `P` switches between perspective and orthographic projection.
+
+The molecule is drawn in one of four styles (Ball and Stick, Space Filling, Wireframe, and Licorice), cycled with `Tab`, with single, inferred multiple, or dashed bonds, cycled with `K`. Bonds are perceived from interatomic distances, and the 'Controls' panel (`F2`) adjusts the bond detection, colors, lighting, fog, background, and labels.
+
+## Selection and Measurement
+
+The 'Selection' tab shows the formula, the number of atoms and bonds, and the centroid of the molecule, and a click on an atom inspects it. With `Shift+Click`, two, three, or four atoms are selected, which displays their distance, angle, or dihedral angle. In the edit mode these values can also be typed in exactly, and `M` shows these measurements in the 3D view. `Ctrl+Drag` selects all atoms in a rectangle.
+
+## Trajectories
+
+A file with several frames is played back as an animation. `Space` starts and pauses the playback, the arrow keys step through frames and change the speed, and `Home` and `End` jump to the first and last frame. The 'Trajectory' tab shows a slider over all frames, and `Ctrl+Shift+S` saves the trajectory.
+
+## Volumetric Data
+
+For a cube file, `O` toggles the isosurface of the active field, whose positive and negative lobes are drawn in different colors, and `[` and `]` step through the fields of the file. The 'Orbitals' tab sets the isovalue, chosen automatically unless 'Auto Isovalue' is cleared, and the opacity and, from the charge and spin of the molecule, labels each molecular orbital relative to the frontier orbitals, for example 'MO 4 (HOMO-1)', with buttons that jump to the HOMO and LUMO.
+
+## Building Molecules
+
+The edit mode, entered and left with `E`, turns the viewer into a molecule builder. An element or fragment (phenyl, carboxyl, aldehyde, amide, nitrile, and others) is chosen in the edit panel or in the periodic table, and a click on an atom bonds a new atom to it at a chemically sensible angle, while a click on a hydrogen replaces that hydrogen. Atoms are moved by dragging, a selected distance, angle, or dihedral is changed with `Ctrl+Wheel`, and with two atoms selected the keys `1`, `2`, and `3` set a single, double, or triple bond length.
+
+The 'Add H' button (`Ctrl+H`) fills the open valences with hydrogens, and 'Clean Up' relaxes the structure with the [Universal Force Field](../theory/universal_force_field.md), which makes it a reasonable starting point for a quantum chemical optimization. Every change can be undone with `Ctrl+Z` and redone with `Ctrl+Y`, and `Ctrl+S` saves the geometry as an `.xyz` file.
+
+## Calculations
+
+The calculation panel (`F3`) sets up an electronic structure calculation for the displayed molecule. It offers Hartree–Fock and Kohn–Sham DFT, Møller–Plesset perturbation theory, configuration interaction, and CASSCF with the basis set, charge, multiplicity, and method options, together with gradients, geometry optimization, harmonic frequencies, population analyses, and the export of orbitals and the electron density. The panel shows the generated JSON input, which can be edited by hand, copied, or saved as an input file for the command line.
+
+`F5` starts the calculation in a background process in the chosen output directory, and `F4` shows its output while it runs. When the calculation finishes, the optimized geometry and the exported orbitals are loaded into the viewer automatically. An input that fails validation is reported with the error message of Zinq.
+
+## Screenshots
+
+`F12` saves a PNG screenshot of the current view, and `Shift+S` opens a dialog to choose the file name. The 'Render' tab sets the 'Screenshot Scale' of up to eight times the window resolution and a transparent background.
+
+## Shortcuts
+
+`F1` shows the complete list of keyboard and mouse shortcuts, of which the most common are listed below.
+
+| Key | Action |
+| --- | --- |
+| `R`, `F` | Reset the camera, fit the molecule in the view |
+| `1`, `2`, `3` | View along the XY, XZ, and YZ planes |
+| `Tab`, `Shift+Tab` | Next and previous view style |
+| `B`, `L`, `H` | Dark or light background, atom labels, viewport HUD |
+| `E`, `Esc` | Toggle the edit mode, cancel or deselect |
+| `Del`, `Shift+Del` | Delete the selected atoms with or without their hydrogens |
+| `Space`, `Left`, `Right` | Play or pause, previous and next frame |
+| `F1`, `F2`, `F3`, `F4`, `F5` | Help, controls, calculation setup, calculation output, run |
+| `F11`, `F12` | Fullscreen, quick screenshot |
+| `Ctrl+O`, `Ctrl+S`, `Ctrl+Q` | Open, save geometry, quit |

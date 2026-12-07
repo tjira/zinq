@@ -1,125 +1,61 @@
 # Dual Numbers and Automatic Differentiation
 
-This document provides a highly detailed, mathematically rigorous, yet simple and intuitive explanation of dual numbers and how they enable forward-mode automatic differentiation as implemented in our codebase. If you have ever struggled to understand how a computer can calculate exact derivatives of complex functions without doing symbolic algebra or running into numerical precision errors, this guide is written step-by-step for you.
+## Algorithmic Overview
 
----
+Every input of a computation that depends on a parameter $x$ is replaced by a dual number that pairs its value with its derivative with respect to $x$. Arithmetic on dual numbers propagates both components by the rules of differentiation, so evaluating the unchanged algorithm in dual arithmetic yields the result and its exact first derivative in a single pass. For vectors, matrices, and tensors, the value and derivative parts are stored as two arrays of the same shape, and linear algebra operations act on them by the product rule. The output is $f(x)$ together with $df/dx$, accurate to floating-point roundoff, without finite-difference truncation error.
 
-## I. Mathematical Definition of Dual Numbers
+## Theoretical Derivation
 
-To understand dual numbers, it is helpful to think of them as being similar to complex numbers. Just as a complex number has a real part and an imaginary part, a dual number $u$ consists of a real part and a dual part, which we write as
+### Notation
 
-$$
-u=x+y\epsilon
-$$
+Real numbers are $a,b,c$, dual numbers are $u=a+b\varepsilon$ and $v=c+d\varepsilon$, and $[u]_0=a$ and $[u]_\varepsilon=b$ denote the value and derivative parts. Matrices of dual numbers are written $\tilde{\mathbf{A}}=\mathbf{A}+\varepsilon\mathbf{A}'$.
 
-where $x$ represents the ordinary real number part, $y$ represents the dual coefficient part, and the symbol $\epsilon$ is a special mathematical unit called the dual unit. The defining rule of the dual unit is that when we square it, it becomes exactly zero, which we write as
+### Algebra of Dual Numbers
 
-$$
-\epsilon^2=0
-$$
-
-even though the dual unit itself is not equal to zero. In our Zig implementation, we represent these dual numbers using a generic structure called `ScalarDual(T)`. In this structure, the ordinary real part $x$ is stored in the field named `val`, which is short for value, and the dual part $y$ is stored in the field named `der`, which is short for derivative.
-
-### Algebraic Properties and Code Implementation
-
-Because the square of the dual unit is zero, the algebra of dual numbers is simple. If we have two dual numbers, which we denote as $u=x+y\epsilon$ and $v=w+z\epsilon$, we can perform standard arithmetic operations by grouping terms and applying our defining rule to simplify the results. These basic algebraic operations are implemented as methods on the `ScalarDual(T)` structure.
-
-Addition of two dual numbers is performed by adding their real parts and their dual parts separately. We write this sum as
+The dual numbers $\mathbb{D}=\mathbb{R}[\varepsilon]/(\varepsilon^2)$ are the real polynomials in a nilpotent unit, $\varepsilon\neq0$ with $\varepsilon^2=0$. Addition and multiplication follow from the distributive law and $\varepsilon^2=0$,
 
 $$
-u+v=(x+w)+(y+z)\epsilon
+u\pm v=(a\pm c)+(b\pm d)\varepsilon,\quad uv=ac+(ad+bc)\varepsilon
 $$
 
-which is implemented in the `add` method. When we add a real scalar constant $c$ to a dual number, we only add it to the real part, which we write as $u+c=(x+c)+y\epsilon$ and implement in the `adds` method.
-
-Subtraction of two dual numbers is performed by subtracting their real parts and their dual parts separately. We write this difference as
+and the derivative part of the product is the product rule. A dual number is invertible if and only if its value part is nonzero, and multiplying numerator and denominator by $c-d\varepsilon$ gives
 
 $$
-u-v=(x-w)+(y-z)\epsilon
+\frac{u}{v}=\frac{a}{c}+\frac{bc-ad}{c^2}\varepsilon
 $$
 
-which is implemented in the `sub` method. When we subtract a real scalar constant $c$ from a dual number, we only subtract it from the real part as $u-c=(x-c)+y\epsilon$, which corresponds to calling `adds(-c)`.
+which is the quotient rule. $\mathbb{D}$ is a commutative ring but not a field, because the elements $b\varepsilon$ have no inverse.
 
-Multiplication of two dual numbers is performed by distributing the terms just like we do in ordinary algebra. We expand the product as
+### Extension of Analytic Functions
 
-$$
-u\cdot v=(x+y\epsilon)(w+z\epsilon)=xw+(xz+yw)\epsilon+yz\epsilon^2
-$$
-
-where the last term disappears because the square of the dual unit is zero. This simplifies the product to
+For a function $f$ analytic at $a$, the Taylor series in the nilpotent increment terminates after the linear term,
 
 $$
-u\cdot v=xw+(xz+yw)\epsilon
+f(a+b\varepsilon)=\sum_{n=0}^\infty\frac{f^{(n)}(a)}{n!}(b\varepsilon)^n=f(a)+f'(a)b\varepsilon
 $$
 
-which is implemented in the `mul` method. Notice that the dual part of the product is exactly the product rule from calculus. When we multiply a dual number by a real scalar constant $c$, we multiply both parts, which we write as $u\cdot c=xc+yc\epsilon$ and implement in the `muls` method.
+which defines every elementary function on $\mathbb{D}$, for example $e^u=e^a+e^ab\varepsilon$ and $\sqrt{u}=\sqrt{a}+\frac{b}{2\sqrt{a}}\varepsilon$. For functions that are not differentiable at isolated points, such as $|u|$, the derivative part is taken from the one-sided derivative, $|u|=|a|+\text{sgn}(a)b\varepsilon$.
 
-Division of two dual numbers is performed by using a trick similar to rationalizing the denominator in complex numbers. We multiply the numerator and denominator by the conjugate of the denominator, which is $w-z\epsilon$, and simplify the expression as
+### Forward-Mode Differentiation
 
-$$
-\frac{u}{v}=\frac{x+y\epsilon}{w+z\epsilon}=\frac{(x+y\epsilon)(w-z\epsilon)}{(w+z\epsilon)(w-z\epsilon)}=\frac{xw+(yw-xz)\epsilon-yz\epsilon^2}{w^2-z^2\epsilon^2}
-$$
-
-where the terms containing the squared dual unit disappear. This leaves the simplified quotient as
+The map $u\mapsto[u]_0$ is a ring homomorphism, and by the extension rule every composition of operations satisfies $f(g(a+\varepsilon))=f(g(a))+f'(g(a))g'(a)\varepsilon$, which is the chain rule. Seeding the independent variable as $x+1\cdot\varepsilon$ and every constant with zero derivative part therefore gives
 
 $$
-\frac{u}{v}=\frac{x}{w}+\left(\frac{yw-xz}{w^2}\right)\epsilon
+f(x+\varepsilon)=f(x)+f'(x)\varepsilon,\quad\frac{df}{dx}=\left[f(x+\varepsilon)\right]_\varepsilon
 $$
 
-which is implemented in the `div` method. Notice that the dual part is exactly the quotient rule from calculus. For scalar division where we divide a dual number by a real constant $c$, we divide both parts, which we write as $u/c=x/c+(y/c)\epsilon$ and implement in the `divs` method, provided that the denominator is not zero.
+exactly, for every function composed of the extended operations. For $f:\mathbb{R}^n\to\mathbb{R}$, seeding $\mathbf{x}+\varepsilon\mathbf{e}_k$ gives the partial derivative $\partial f/\partial x_k$. More generally, seeding $\mathbf{x}+\varepsilon\mathbf{v}$ gives the directional derivative $\nabla f\cdot\mathbf{v}$, so the full gradient requires $n$ passes, one per direction. This is the natural choice for nuclear gradients, where each pass corresponds to one Cartesian coordinate and every input already carries its known derivative with respect to it.
 
-Exponential of a dual number is computed by applying the standard properties of the exponential function. We expand the exponential as
+### Dual Linear Algebra
 
-$$
-e^u=e^{x+y\epsilon}=e^xe^{y\epsilon}
-$$
-
-where the second term can be expanded using a Taylor series as $e^{y\epsilon}=1+y\epsilon+(y\epsilon)^2/2!+\dots$ which simplifies to $1+y\epsilon$ because all higher powers of the dual unit are zero. This gives the final result as
+A matrix of dual numbers is equivalently a pair of real matrices, $\tilde{\mathbf{A}}=\mathbf{A}+\varepsilon\mathbf{A}'$. Matrix products follow the product rule,
 
 $$
-e^u=e^x+e^xy\epsilon
+\tilde{\mathbf{A}}\tilde{\mathbf{B}}=\mathbf{A}\mathbf{B}+\varepsilon\left(\mathbf{A}'\mathbf{B}+\mathbf{A}\mathbf{B}'\right)
 $$
 
-which is implemented in the `exp` method. This shows that the derivative of the exponential function propagates naturally.
+which costs three real products, and tensor contractions extend in the same way. Transformations of integrals such as $\tilde{\mathbf{C}}^T\tilde{\mathbf{h}}\tilde{\mathbf{C}}$ therefore yield the transformed integrals and their total derivatives, including the contribution of the orbital derivative $\mathbf{C}'$, in one dual evaluation.
 
-Absolute value of a dual number is calculated by evaluating the magnitude of the real part and scaling the dual part by the sign of the real part. We write this as
+### Accuracy
 
-$$
-|u|=|x|+\text{sgn}(x)y\epsilon
-$$
-
-where $\text{sgn}(x)$ is the sign of the real part ($+1$ for $x>0$ and $-1$ for $x<0$, using the subgradient convention $+1$ at $x=0$ where $|x|$ is non-differentiable), representing the derivative of the absolute value function. This is implemented in the `abs` method.
-
----
-
-## II. Differentiation with Dual Numbers
-
-The reason dual numbers are so useful for automatic differentiation is because of how they interact with functions. If we have a smooth function $f$ and we evaluate it at a dual number $u=x+y\epsilon$, we can expand the function using a Taylor series around the real part $x$ as
-
-$$
-f(x+y\epsilon)=\sum_{k=0}^{\infty}\frac{f^{(k)}(x)}{k!}(y\epsilon)^k=f(x)+f'(x)y\epsilon+\frac{f''(x)}{2!}y^2\epsilon^2+\dots
-$$
-
-where $f^{(k)}(x)$ represents the $k$-th derivative of the function evaluated at $x$. Because the square and all higher powers of the dual unit are zero, the infinite sum truncates after the first two terms. This leaves the expression as
-
-$$
-f(x+y\epsilon)=f(x)+f'(x)y\epsilon
-$$
-
-which means that evaluating the function on a dual number automatically computes both the function value and its exact derivative simultaneously. If we want to find the derivative of a function $f$ at a point $x$, we simply set the input to be the dual number $x+\epsilon$, which has a real part of $x$ and a dual part of one. After running the function, the real part of the result is the function value $f(x)$ and the dual part is the exact derivative $f'(x)$. This process does not suffer from the numerical subtraction errors of finite-difference approximations because no division by a small step size is performed.
-
-### Generalizing to Multivariate Functions
-
-We can extend this technique to compute the derivatives of a function that depends on multiple variables. For a function $f$ that takes a vector of inputs $\mathbf{r}$ and returns a single value, we can compute the partial derivative of the function with respect to the coordinate component $r_j$ by adding the dual unit to that component only. We write the dual input vector as
-
-$$
-\mathbf{r}_{\text{dual}}=\mathbf{r}+\mathbf{e}_j\epsilon
-$$
-
-where $\mathbf{e}_j$ is a unit vector that has a one at the index $j$ and zeros everywhere else. Evaluating the function on this dual vector yields
-
-$$
-f(\mathbf{r}+\mathbf{e}_j\epsilon)=f(\mathbf{r})+\frac{\partial f(\mathbf{r})}{\partial r_j}\epsilon
-$$
-
-where the dual part of the output contains the exact partial derivative. This method is called forward-mode automatic differentiation. In our codebase, we use this dual number approach to calculate nuclear gradients for advanced electronic structure methods, such as Møller–Plesset perturbation theory and Configuration Interaction. By running the self-consistent field and molecular orbital transformation routines using the `ScalarDual(T)` type instead of standard real numbers, the program automatically propagates the derivatives throughout the entire calculation, yielding exact analytical gradients without requiring complex manual derivations of the derivative equations.
+The derivative part is computed by the same sequence of floating-point operations as an analytic derivative and carries only roundoff error. A central finite difference with step $h$ has truncation error $\mathcal{O}(h^2)$ and roundoff error $\mathcal{O}(\epsilon_{\text{mach}}|f|/h)$, so its best accuracy is of order $\epsilon_{\text{mach}}^{2/3}$. Dual arithmetic avoids both limitations at a cost of a small constant factor over the value computation.

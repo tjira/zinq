@@ -1,103 +1,65 @@
 # Ehrenfest Dynamics
 
-This document provides a highly detailed, mathematically rigorous, yet simple and intuitive explanation of Ehrenfest dynamics and how it is implemented in our framework. If you want to understand how we can simulate the coupled behavior of quantum electrons and classical nuclei using a mean-field approximation, this guide is written step-by-step for you.
+## Algorithmic Overview
 
----
+Each trajectory carries classical nuclear positions and momenta together with a vector of complex electronic amplitudes, initially localized on one state. In every nuclear step, the electronic structure or model potential supplies the state energies, gradients, and couplings at the current geometry. The amplitudes are propagated through the time-dependent Schrödinger equation over electronic substeps, and the nuclei are advanced by velocity Verlet with the mean-field force, the expectation value of the force operator in the current electronic state. The output is the nuclear trajectory, the electronic populations $|c_k(t)|^2$, and the conserved total energy.
 
-## I. Quantum Electronic Propagation
+## Theoretical Derivation
 
-To understand Ehrenfest dynamics, we must first look at the problem of simulating molecules that have been excited by light. In these systems, the electrons are not in their lowest-energy ground state, and they can transition between different electronic states. Because the nuclei are heavy and move slowly, we can treat them as classical particles. However, the electrons are light and fast, so we must treat them using quantum mechanics. Ehrenfest dynamics is a method that couples these two systems. The electronic state is described by a quantum wavefunction that changes over time, while the nuclei move classically. The force felt by the nuclei is a weighted average of the forces from all the electronic states, which is why it is called a mean-field method.
+### Notation
 
-### 1. Electronic Wavefunction Expansion
+The notation follows [classical molecular dynamics](classical_molecular_dynamics.md). Electronic states are labelled $j,k$, $\hat{H}_{\text{el}}(\mathbf{R})$ is the electronic Hamiltonian at fixed nuclei, and $\mathbf{c}(t)$ is the vector of complex amplitudes. Atomic units with $\hbar=1$ are used.
 
-In the quantum description, we expand the electronic wavefunction in a set of diabatic electronic states, which do not depend on the nuclear coordinates, as
+### Mixed Quantum–Classical Ansatz
 
-$$
-\Psi(\mathbf{r},\mathbf{R}(t),t)=\sum_kc_k(t)\phi_k(\mathbf{r})
-$$
-
-where $\mathbf{r}$ represents the electronic coordinates, $\mathbf{R}(t)$ represents the classical nuclear positions, $c_k(t)$ are time-dependent complex coefficients representing the amplitude of each electronic state, and $\phi_k(\mathbf{r})$ are the diabatic basis functions. The complex coefficients evolve in time according to the time-dependent Schrödinger equation
+The total wavefunction is approximated by a product of a nuclear and an electronic factor, $\Psi(\mathbf{r},\mathbf{R},t)\approx\chi(\mathbf{R},t)\psi(\mathbf{r},t;\mathbf{R})$, a time-dependent self-consistent field. Inserting it into the full Schrödinger equation, taking the classical limit of the nuclear factor along a trajectory $\mathbf{R}(t)$, and expanding the electronic factor in an orthonormal basis $\{\phi_k(\mathbf{r};\mathbf{R})\}$,
 
 $$
-i\hbar\frac{d}{dt}c_j(t)=\sum_kH_{jk}(\mathbf{R}(t))c_k(t)
+\psi(\mathbf{r},t)=\sum_kc_k(t)\phi_k(\mathbf{r};\mathbf{R}(t))
 $$
 
-where $H_{jk}(\mathbf{R}(t))$ represents the elements of the electronic Hamiltonian matrix evaluated at the current classical nuclear coordinates. In atomic units where the reduced Planck constant is set to one, this equation simplifies to
+leads to coupled electronic and nuclear equations of motion.
+
+### Electronic Equation of Motion
+
+Projecting $i\partial_t\psi=\hat{H}_{\text{el}}\psi$ onto $\langle\phi_j|$ and using the chain rule $\partial_t\phi_k=\dot{\mathbf{R}}\cdot\nabla_\mathbf{R}\phi_k$ gives
 
 $$
-\frac{dc_j(t)}{dt}=-i\sum_kH_{jk}(\mathbf{R}(t))c_k(t)
+\dot{c}_j=-i\sum_kH_{jk}c_k-\sum_k\sigma_{jk}c_k,\quad H_{jk}=\langle\phi_j|\hat{H}_{\text{el}}|\phi_k\rangle,\quad\sigma_{jk}=\langle\phi_j|\partial_t\phi_k\rangle=\dot{\mathbf{R}}\cdot\mathbf{d}_{jk}
 $$
 
-which describes how the electronic state vector changes as the nuclei move along their classical trajectory.
-
-### 2. Implementation Tricks and Sub-stepping
-
-Because electrons are extremely light, they move on a much faster timescale (femtoseconds or attoseconds) than the heavy nuclei (picoseconds). If we were to propagate both the electronic and nuclear equations using the same classical time step $dt$, the electronic calculation would become numerically unstable. To solve this, our codebase implements a sub-stepping procedure that divides the classical nuclear time step $dt$ into $N_{\text{steps}}$ smaller sub-intervals of size $dt / N_{\text{steps}}$. During each classical step, the program integrates the complex electronic coefficients over these small sub-steps using a fourth-order Runge–Kutta (RK4) integrator, while the nuclear coordinates are assumed to change linearly. This allows the quantum equations to remain stable without making the classical molecular dynamics propagation too expensive.
-
----
-
-## II. Classical Nuclear Dynamics
-
-### 3. Mean-Field Potential and Force
-
-The movement of the classical nuclei is governed by Newton's second law of motion, which we write as
+with the nonadiabatic coupling vectors $\mathbf{d}_{jk}=\langle\phi_j|\nabla_\mathbf{R}\phi_k\rangle$. For real states, differentiating $\langle\phi_j|\phi_k\rangle=\delta_{jk}$ shows that $\boldsymbol{\sigma}$ is antisymmetric, so the generator $-i\mathbf{H}-\boldsymbol{\sigma}$ is anti-Hermitian and $\sum_k|c_k|^2$ is conserved. In a diabatic basis, independent of $\mathbf{R}$, the couplings vanish and the equation reduces to $\dot{\mathbf{c}}=-i\mathbf{H}\mathbf{c}$. In the adiabatic basis $\hat{H}_{\text{el}}\phi_k=E_k\phi_k$, $\mathbf{H}$ is diagonal and
 
 $$
-M_A\frac{d^2\mathbf{R}_A}{dt^2}=\mathbf{F}_A
+\dot{c}_j=-iE_jc_j-\sum_k\sigma_{jk}c_k
 $$
 
-where $M_A$ is the mass of nucleus $A$, $\mathbf{R}_A$ is its 3D position vector, and $\mathbf{F}_A$ is the classical force acting on it. In the diabatic representation, the potential energy $E_{\text{pot}}$ is the expectation value of the electronic Hamiltonian, which is calculated as
+### Mean-Field Nuclear Force
+
+The nuclei move classically on the expectation value of the electronic energy,
 
 $$
-E_{\text{pot}}=\sum_{j,k}c_j^*(t)H_{jk}(\mathbf{R}(t))c_k(t)
+E_{\text{pot}}=\langle\psi|\hat{H}_{\text{el}}|\psi\rangle=\sum_{jk}\rho_{jk}H_{jk},\quad\rho_{jk}=c_j^*c_k
 $$
 
-where the asterisk denotes the complex conjugate. We can rewrite this potential energy in terms of the real part of the density matrix elements as
+and the force is the expectation value of the force operator, $\mathbf{F}=-\langle\psi|\nabla_\mathbf{R}\hat{H}_{\text{el}}|\psi\rangle$. In a diabatic basis this is
 
 $$
-E_{\text{pot}}=\sum_{j,k}\text{Re}(c_j^*(t)c_k(t))H_{jk}(\mathbf{R}(t))
+\mathbf{F}=-\sum_{jk}\text{Re}(\rho_{jk})\nabla_\mathbf{R}H_{jk}
 $$
 
-which is guaranteed to be a real number because the Hamiltonian matrix is Hermitian. The mean-field force acting on nucleus $A$ is the negative gradient of this potential energy, which is calculated as
+where only the real part survives because $\mathbf{H}$ is real symmetric. In the adiabatic basis, differentiating $\hat{H}_{\text{el}}\phi_k=E_k\phi_k$ and projecting onto $\phi_j$ gives the off-diagonal Hellmann–Feynman relation $\langle\phi_j|\nabla_\mathbf{R}\hat{H}_{\text{el}}|\phi_k\rangle=\delta_{jk}\nabla_\mathbf{R}E_k+(E_k-E_j)\mathbf{d}_{jk}$, so that
 
 $$
-\mathbf{F}_A=-\sum_{j,k}\text{Re}(c_j^*(t)c_k(t))\nabla_{\mathbf{R}_A}H_{jk}(\mathbf{R}(t))
+\mathbf{F}=-\sum_k\rho_{kk}\nabla_\mathbf{R}E_k-\sum_{j\neq k}\text{Re}(\rho_{jk})(E_k-E_j)\mathbf{d}_{jk}
 $$
 
-where $\nabla_{\mathbf{R}_A}H_{jk}(\mathbf{R}(t))$ represents the spatial gradient of the Hamiltonian matrix elements, driving the classical nuclear motion on the average potential energy surface.
+The first term is the population-weighted adiabatic force, and the second transfers energy between the electrons and the nuclei through the coherences.
 
-### 4. Adiabatic Formulation and Nonadiabatic Coupling
+### Energy Conservation
 
-In ab initio molecular dynamics, electronic structure methods such as Configuration Interaction naturally yield adiabatic potential energy surfaces $E_k(\mathbf{R})$ and state gradients rather than diabatic states. In the adiabatic representation where the electronic state is expanded over adiabatic eigenstates with complex coefficients $a_k(t)$, the total electronic potential energy is the expectation value $E_{\text{pot}}=\sum_k |a_k(t)|^2 E_k(\mathbf{R})$. Applying the Hellmann–Feynman relation yields the mean-field adiabatic nuclear force acting on nucleus $A$ as
+With $\dot{\mathbf{P}}=\mathbf{F}$ and the electronic equation of motion, $\frac{d}{dt}\left(\frac{1}{2}\mathbf{P}^T\mathbf{M}^{-1}\mathbf{P}+E_{\text{pot}}\right)=\dot{\mathbf{R}}\cdot\mathbf{F}+\dot{\mathbf{R}}\cdot\langle\psi|\nabla_\mathbf{R}\hat{H}_{\text{el}}|\psi\rangle=0$, because the terms of $\dot{E}_{\text{pot}}$ that come from $\dot{\mathbf{c}}$ cancel by the hermiticity of $\hat{H}_{\text{el}}$. The total energy is therefore conserved exactly by the continuous equations.
 
-$$
-\mathbf{F}_A=-\sum_k\rho_{kk}(t)\nabla_{\mathbf{R}_A}E_k(\mathbf{R})-\sum_{j\ne k}\text{Re}(\rho_{jk}(t))(E_k(\mathbf{R})-E_j(\mathbf{R}))\mathbf{d}_{jk,A}(\mathbf{R})
-$$
+### Populations
 
-where $\rho_{jk}(t)=a_j^*(t)a_k(t)$ is the electronic density matrix, $\nabla_{\mathbf{R}_A}E_k(\mathbf{R})$ is the adiabatic gradient of state $k$, and $\mathbf{d}_{jk,A}(\mathbf{R})=\langle\psi_j|\nabla_{\mathbf{R}_A}\psi_k\rangle$ is the nonadiabatic derivative coupling vector evaluated from cross-geometry determinant overlaps as detailed in the Configuration–Interaction documentation.
-
----
-
-## III. Electronic State Representation and Populations
-
-### 5. Initial State Setup and Populations
-
-When conducting Ehrenfest dynamics directly in the adiabatic basis, the state amplitudes $a_k(t)$ represent the expansion coefficients in the local adiabatic eigenbasis. The initial conditions for an active adiabatic state $a$ are directly initialized as
-
-$$
-a_k(0)=\delta_{ka}
-$$
-
-and the population fraction of any adiabatic state $m$ at time $t$ is given by
-
-$$
-P_m(t)=|a_m(t)|^2
-$$
-
-without requiring coordinate-dependent basis transformations. When conducting dynamics in the diabatic basis, the electronic state is expanded in fixed diabatic basis functions with initial coefficients $c_j(0)=\delta_{ja}$, and the population fraction of diabatic state $k$ is given by
-
-$$
-P_k(t)=|c_k(t)|^2
-$$
-
-which describes how the electronic population shifts between the states over time.
+Starting from a single state $a$, $c_k(0)=\delta_{ka}$, the population of state $k$ is $P_k(t)=|c_k(t)|^2$ in the basis of the propagation. Because the nuclei follow a single averaged path, Ehrenfest dynamics cannot describe the branching of the nuclear wavepacket into channels on different surfaces, which is the limitation addressed by [surface hopping](fewest_switches_surface_hopping.md).

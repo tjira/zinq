@@ -1,67 +1,139 @@
 # Analytic Nuclear Gradients
 
-This document describes the common analytic gradient engine shared by the determinant-based electronic structure methods. Every analytic gradient is evaluated by differentiating the electronic energy with forward-mode dual numbers for a chosen first-order orbital connection, and the orbital relaxation that the connection omits is restored either by the Coupled-Perturbed Hartree–Fock orbital derivatives or by a Z-vector Lagrange multiplier contraction.
+## Algorithmic Overview
 
-## I. Structure of the Gradient
+For every nuclear coordinate $x$, the derivatives of the overlap, core Hamiltonian, and two-electron (or fitted three-index) integrals are evaluated. The Hartree–Fock gradient contracts them directly with the converged density and the energy-weighted density. For correlated methods, the integrals and orbital coefficients are promoted to dual numbers carrying their first derivative, and the energy of the method is re-evaluated in dual arithmetic. The orbital relaxation is supplied either by CPHF orbital derivatives for each coordinate or by a single Z-vector solution per state. The output is the Cartesian gradient $dE/d\mathbf{R}$ of each requested state. When analytic derivatives are unavailable, gradients, Hessians, and nonadiabatic coupling vectors are obtained by central finite differences.
 
-### 1. Dual-Number Energy Derivative with an Orbital Connection
+## Theoretical Derivation
 
-For a nuclear coordinate $x$, the atomic orbital core Hamiltonian, the two-electron integrals or the fitting tensor, and the molecular orbital coefficients are packaged into dual numbers $\tilde{\mathbf{H}}=\mathbf{H}+\epsilon\frac{\partial\mathbf{H}}{\partial x}$, $\tilde{\mathbf{g}}=\mathbf{g}+\epsilon\frac{\partial\mathbf{g}}{\partial x}$ or $\tilde{\mathbf{B}}=\mathbf{B}+\epsilon\frac{\partial\mathbf{B}}{\partial x}$, and $\tilde{\mathbf{C}}=\mathbf{C}+\epsilon\mathbf{C}\mathbf{U}^x$, where $\mathbf{U}^x$ is the orbital connection that keeps the orbitals orthonormal to first order. Transforming the dual integrals with $\tilde{\mathbf{C}}$ and evaluating the energy of the method with them gives the gradient of the target state as
+### Notation
 
-$$
-\frac{dE}{dx}=\frac{\partial V_{\text{nuc}}}{\partial x}+\left[E(\tilde{\mathbf{h}},\tilde{\mathbf{g}})\right]_\epsilon+\Delta_{\text{rel}}^x
-$$
+The notation follows the [Hartree–Fock method](../electronic_structure/hartree_fock.md). A nuclear Cartesian coordinate is $x$, and the superscript $x$ denotes a derivative of atomic integrals at fixed molecular orbital coefficients, for example $\mathbf{S}^{(x)}=\partial\mathbf{S}/\partial x$. The molecular orbital representation of such a derivative is $\mathbf{S}^x=\mathbf{C}^T\mathbf{S}^{(x)}\mathbf{C}$, and $\mathbf{F}^x=\mathbf{C}^T\mathbf{F}^{(x)}\mathbf{C}$ is the derivative of the Fock matrix with respect to the integrals at fixed density.
 
-where $[\cdot]_\epsilon$ extracts the first-order dual component and $\Delta_{\text{rel}}^x$ is the orbital relaxation that is not contained in the connection $\mathbf{U}^x$. For a determinant expansion with a symmetric determinant-space density $\mathbf{X}$ the dual energy is $\sum_{mn}X_{mn}\tilde{H}_{mn}$, with $\mathbf{X}=\mathbf{c}\mathbf{c}^T$ for an eigenvector $\mathbf{c}$ of the configuration interaction Hamiltonian.
+### Hartree–Fock Gradient
 
-For density fitting, the inverse square root of the Coulomb metric uses the spectral map $f(w)=w^{-1/2}$ above the metric cutoff and $f(w)=0$ otherwise. In the metric eigenbasis, each component of the metric derivative is multiplied by the divided difference $(f(w_p)-f(w_q))/(w_p-w_q)$, with the derivative $f'(w_p)$ for coincident eigenvalues on the same side of the cutoff. The mixed components describe rotation of the retained subspace into the discarded subspace. This derivative applies while the retained rank is locally constant. The Hartree–Fock gradient applies the same kernel to the fitted energy derivative by adjoint contraction when the metric is truncated.
-
-### 2. Unrelaxed and Relaxed Orbital Connections
-
-Differentiating the orthonormality condition $\mathbf{C}^T\mathbf{S}\mathbf{C}=\mathbf{I}$ only constrains the symmetric part of the connection to $\mathbf{U}^x+\mathbf{U}^{xT}=-\mathbf{S}^x$ with $\mathbf{S}^x=\mathbf{C}^T\frac{\partial\mathbf{S}}{\partial x}\mathbf{C}$. The unrelaxed connection $\mathbf{U}^{0,x}=-\frac{1}{2}\mathbf{S}^x$ satisfies this condition without solving any linear equations and is exact for energies that are stationary with respect to all orbital rotations, such as Hartree–Fock and state-specific CASSCF, in which case $\Delta_{\text{rel}}^x=0$. The relaxed connection $\mathbf{U}^x$ obtained from the Coupled-Perturbed Hartree–Fock equations follows the Hartree–Fock orbitals exactly, including the canonical occupied–occupied and virtual–virtual blocks, so that any energy built from Hartree–Fock orbitals and orbital energies is differentiated completely and again $\Delta_{\text{rel}}^x=0$. This route requires one CPHF solution per nuclear coordinate and is used for Møller–Plesset perturbation theory and for complete active space configuration interaction on Hartree–Fock orbitals, whose energies depend on the canonical orbital choice.
-
-## II. Z-Vector Orbital Relaxation for Hartree–Fock References
-
-### 3. Orbital Lagrangian
-
-For a configuration interaction energy that is invariant to occupied–occupied and virtual–virtual rotations, only the antisymmetric occupied–virtual part of the connection matters. Writing the relaxed occupied–virtual block as $U_{ai}^x=U_{ai}^{0,x}+\Delta U_{ai}^x$, the remaining correction is an antisymmetric rotation $\kappa_{ai}=\Delta U_{ai}^x=-\kappa_{ia}$, and the relaxation term becomes $\Delta_{\text{rel}}^x=\sum_{ai}L_{ai}\Delta U_{ai}^x$ with the orbital Lagrangian $L_{ai}=\partial E/\partial\kappa_{ai}$. Expressing the energy through the spin-orbital reduced density matrices $\gamma_{pq}=\partial E/\partial h_{pq}$ and $\Gamma_{pqrs}=\partial E/\partial\langle pq|rs\rangle$ as $E=\sum_{pq}\gamma_{pq}h_{pq}+\sum_{pqrs}\Gamma_{pqrs}\langle pq|rs\rangle$, a rotation $\delta\phi_p=\sum_t\phi_t\kappa_{tp}$ changes the energy by $\delta E=\sum_{tp}\kappa_{tp}Y_{tp}$, where the permutational symmetry of real two-electron integrals gives
+The Hartree–Fock energy $E[\mathbf{P}]$ is stationary with respect to orbital rotations but depends on $x$ through the integrals and, via the basis functions that move with the nuclei, through the orthonormality constraint. Differentiating the Lagrangian of the [Hartree–Fock derivation](../electronic_structure/hartree_fock.md) at its stationary point gives
 
 $$
-Y_{tp}=\sum_q h_{tq}\tilde{\gamma}_{pq}+\sum_{qrs}\langle tq|rs\rangle\tilde{\Gamma}_{pqrs}
+\frac{dE}{dx}=\frac{\partial V_{\text{NN}}}{\partial x}+\text{Tr}\left(\mathbf{P}\mathbf{H}^{(x)}\right)+\frac{1}{2}\sum_{\mu\nu\lambda\sigma}(\mu\nu|\lambda\sigma)^{(x)}\left(P_{\mu\nu}P_{\lambda\sigma}-c_{\text{x}}P_{\mu\sigma}P_{\lambda\nu}\right)-\text{Tr}\left(\mathbf{W}\mathbf{S}^{(x)}\right)
 $$
 
-with the symmetrized densities $\tilde{\gamma}_{pq}=\gamma_{pq}+\gamma_{qp}$ and $\tilde{\Gamma}_{pqrs}=\Gamma_{pqrs}+\Gamma_{qpsr}+\Gamma_{rqps}+\Gamma_{qrsp}$. The symmetrized densities are accumulated directly while traversing the determinant pairs of the Slater–Condon rules, so the unsymmetrized two-particle density is never stored, and only the virtual–occupied and occupied–virtual blocks of $\mathbf{Y}$ are formed. The Lagrangian is then $L_{ai}=Y_{ai}-Y_{ia}$. Generalized Hartree–Fock references use this spin-orbital Lagrangian directly, while restricted references rotate the alpha and beta spin orbitals of a spatial orbital together, so the spatial Lagrangian sums both spin components as $L_{ai}=\sum_\sigma(Y_{a_\sigma i_\sigma}-Y_{i_\sigma a_\sigma})$.
-
-### 4. Z-Vector Equation
-
-The occupied–virtual CPHF equations for the relaxed connection read $\mathbf{M}\mathbf{U}_{\text{vo}}^x=\mathbf{b}^x$ with the symmetric response matrix $M_{ai,bj}=(\epsilon_a-\epsilon_i)\delta_{ab}\delta_{ij}+(A+B)_{ai,bj}$. Since the equations are linear, the correction to the unrelaxed connection satisfies $\mathbf{M}\Delta\mathbf{U}^x=-\mathbf{R}^x$, where the residual at the unrelaxed connection is
+where $c_{\text{x}}$ is the exchange factor of the Fock build ($\frac{1}{2}$ for RHF and $1$ for GHF). The last term comes from the Lagrange multipliers of $\mathbf{C}_{\text{occ}}^T\mathbf{S}\mathbf{C}_{\text{occ}}=\mathbf{I}$. In the canonical basis they equal the orbital energies, which gives the energy-weighted density matrix
 
 $$
-R_{ai}^x=F_{ai}^{x}+V_{ai}[\mathbf{U}^{0,x}]-\frac{1}{2}(\epsilon_a+\epsilon_i)S_{ai}^x
+W_{\mu\nu}=f\sum_i\epsilon_iC_{\mu i}C_{\nu i}
 $$
 
-with the derivative-integral Fock matrix $\mathbf{F}^x$ and the response potential $\mathbf{V}[\mathbf{U}^{0,x}]$ of the density built from the occupied columns of $\mathbf{C}\mathbf{U}^{0,x}$. Because $\mathbf{M}$ is symmetric, the relaxation term follows from a single coordinate-independent Z-vector equation as
+with the occupation factor $f$ of $\mathbf{P}$. No orbital derivatives are needed because $\partial E/\partial\mathbf{C}$ vanishes at convergence.
+
+### Coupled-Perturbed Hartree–Fock Equations
+
+Energies that are not stationary in the orbitals require the orbital response. The derivative of the coefficients is parametrized as $\partial\mathbf{C}/\partial x=\mathbf{C}\mathbf{U}^x$. Differentiating $\mathbf{C}^T\mathbf{S}\mathbf{C}=\mathbf{I}$ constrains only the symmetric part,
 
 $$
-\mathbf{M}\mathbf{Z}=-\mathbf{L},\qquad\Delta_{\text{rel}}^x=\sum_{ai}Z_{ai}R_{ai}^x
+\mathbf{U}^x+\mathbf{U}^{xT}=-\mathbf{S}^x
 $$
 
-which is solved with the same iterative CPHF solver, the same response potential contraction, and the same DIIS acceleration as the coordinate-wise CPHF equations, with the right-hand side $-\mathbf{L}$ and no overlap term. One Z-vector solution per electronic state replaces the $3N_{\text{atoms}}$ CPHF solutions, and each coordinate needs only one response potential evaluation for $\mathbf{R}^x$. Restricted and generalized references with four-center or density-fitted integrals are handled identically, because both the Lagrangian and the response matrix are evaluated in the orbital basis of the reference.
-
-## III. Assignment of Methods
-
-### 5. Relaxation Treatment of the Implemented Methods
-
-State-specific CASSCF uses the unrelaxed connection with $\Delta_{\text{rel}}^x=0$, and state-averaged CASSCF uses the unrelaxed connection with the coupled-perturbed MCSCF multipliers described in the CASSCF documentation, which add $-\mathbf{Z}^T\mathbf{B}^x$ and replace $\mathbf{X}$ by the relaxed CI density. Configuration interaction over excitation-level determinant spaces uses the unrelaxed connection with the Hartree–Fock Z-vector relaxation of Section 4. Complete active space configuration interaction on Hartree–Fock orbitals and Møller–Plesset perturbation theory use the relaxed CPHF connection, which remains the generic fallback for any energy that can be evaluated with dual numbers but whose orbital Lagrangian is not available.
-
-## IV. Numerical Derivatives
-
-### 6. Convergence of the Displaced Calculations
-
-Every method also provides gradients, Hessians, and nonadiabatic coupling vectors by central finite differences with the displacement `step` $h$ of the `numeric` option, which defaults to $10^{-4}$ bohr for gradients and coupling vectors and to $10^{-3}$ bohr for Hessians. A finite difference divides the convergence error $\delta$ of the displaced calculations by the step, so that the gradient error is about $\delta/h$ and the diagonal Hessian error is about $4\delta/h^2$. The error is linear in the convergence of the orbitals whenever the differentiated energy is not variational in them, which holds for Møller–Plesset and configuration interaction energies on Hartree–Fock orbitals and for the individual states of a state-averaged CASSCF calculation, so the orbital convergence thresholds matter as much as the energy threshold. The reference and all displaced calculations are therefore converged to the `threshold` of the `numeric` option, which caps the energy and density threshold of the method and its Hartree–Fock reference, the orbital gradient threshold of CASSCF, and the residual threshold of the CI Davidson solver, but not its block `coupling`, while thresholds the user already set tighter are kept. When the option is omitted, it is chosen from the step as
+Differentiating the canonical condition $\mathbf{C}^T\mathbf{F}\mathbf{C}=\boldsymbol{\epsilon}$ gives, for every pair $p,q$,
 
 $$
-\delta=\max\left(\tau h^n/c,10^{-12}\right)
+\epsilon_q^x\delta_{pq}=F_{pq}^x+V_{pq}[\mathbf{U}^x]+\epsilon_qU_{pq}^x+\epsilon_pU_{qp}^x
 $$
 
-with $\tau=10^{-5}$ Eh/bohr, $n=1$, and $c=1$ for gradients, $\tau=10^{-4}$ Eh/bohr², $n=2$, and $c=4$ for Hessians, and $\tau=10^{-5}$ bohr⁻¹, $n=1$, and $c=1$ for coupling vectors, which gives $10^{-9}$ for the default gradient and coupling steps and $2.5\cdot10^{-11}$ for the default Hessian step. The floor of $10^{-12}$ keeps the thresholds above the round-off of double precision total energies, and the chosen value is printed before the derivative components.
+where $\mathbf{V}[\mathbf{U}^x]=\mathbf{C}^T\left(\mathbf{J}[\mathbf{P}^x]-c_{\text{x}}\mathbf{K}[\mathbf{P}^x]\right)\mathbf{C}$ is the two-electron response to the first-order density $\mathbf{P}^x=f(\mathbf{C}\mathbf{U}^x)_{\text{occ}}\mathbf{C}_{\text{occ}}^T+f\mathbf{C}_{\text{occ}}(\mathbf{C}\mathbf{U}^x)_{\text{occ}}^T$. Eliminating $U_{qp}^x=-S_{qp}^x-U_{pq}^x$ yields, for $p\neq q$,
+
+$$
+U_{pq}^x=\frac{F_{pq}^x+V_{pq}[\mathbf{U}^x]-\epsilon_qS_{pq}^x}{\epsilon_q-\epsilon_p}
+$$
+
+and the diagonal elements give $U_{pp}^x=-\frac{1}{2}S_{pp}^x$ and the orbital energy derivatives
+
+$$
+\epsilon_p^x=F_{pp}^x+V_{pp}[\mathbf{U}^x]-\epsilon_pS_{pp}^x
+$$
+
+The density $\mathbf{P}^x$ depends only on the occupied–virtual block, because occupied–occupied rotations leave $\mathbf{P}$ invariant up to the overlap term. The equations are therefore solved self-consistently for $U_{ai}^x$, which is a linear system $\mathbf{M}\mathbf{U}_{\text{vo}}^x=\mathbf{b}^x$ with the symmetric orbital Hessian
+
+$$
+M_{ai,bj}=(\epsilon_a-\epsilon_i)\delta_{ab}\delta_{ij}+(A+B)_{ai,bj}
+$$
+
+where $\mathbf{A}+\mathbf{B}$ is the derivative of $V_{ai}$ with respect to $U_{bj}$. The remaining blocks then follow explicitly from the converged $\mathbf{V}$.
+
+### Degenerate Orbitals
+
+When $\epsilon_p=\epsilon_q$ within the same occupied or virtual space, the denominator vanishes and the canonical orbitals are not differentiable. The degenerate block must first be rotated into the eigenbasis $\mathbf{Q}^x$ of the first-order Fock perturbation $\tilde{F}_{pq}^x=F_{pq}^x+V_{pq}-\frac{1}{2}(\epsilon_p+\epsilon_q)S_{pq}^x$ restricted to that block. In this basis the off-diagonal elements vanish, the orbitals are differentiable, and the orbital energy derivatives are the eigenvalues of $\tilde{\mathbf{F}}^x$.
+
+### Dual-Number Differentiation
+
+A dual number $a+b\varepsilon$ with $\varepsilon^2=0$ propagates exact first derivatives through every arithmetic operation, because $f(a+b\varepsilon)=f(a)+f'(a)b\varepsilon$ (see [dual numbers](../numerical_methods/dual_numbers.md)). For a coordinate $x$, all inputs of a correlated energy are promoted,
+
+$$
+\tilde{\mathbf{H}}=\mathbf{H}+\varepsilon\mathbf{H}^{(x)},\quad\tilde{\mathbf{g}}=\mathbf{g}+\varepsilon\mathbf{g}^{(x)},\quad\tilde{\mathbf{C}}=\mathbf{C}+\varepsilon\mathbf{C}\mathbf{U}^x,\quad\tilde{\boldsymbol{\epsilon}}=\boldsymbol{\epsilon}+\varepsilon\boldsymbol{\epsilon}^x
+$$
+
+and the energy is evaluated with the transformed dual integrals,
+
+$$
+\frac{dE}{dx}=\frac{\partial V_{\text{NN}}}{\partial x}+\left[E(\tilde{\mathbf{h}},\tilde{\mathbf{g}},\tilde{\boldsymbol{\epsilon}})\right]_\varepsilon+\Delta_{\text{rel}}^x
+$$
+
+where $[\cdot]_\varepsilon$ extracts the $\varepsilon$ component and $\Delta_{\text{rel}}^x$ is any orbital relaxation not contained in $\mathbf{U}^x$. For a determinant expansion the dual energy is linear in the Hamiltonian matrix, $E=\sum_{IJ}X_{IJ}\tilde{H}_{IJ}$, with the determinant-space density $\mathbf{X}=\mathbf{c}\mathbf{c}^T$ of the state.
+
+### Orbital Connections
+
+The symmetric constraint admits the unrelaxed connection $\mathbf{U}^{0,x}=-\frac{1}{2}\mathbf{S}^x$, which requires no linear equations. It is exact for energies stationary in all orbital rotations, for which $\Delta_{\text{rel}}^x=0$. The relaxed connection from CPHF follows the canonical Hartree–Fock orbitals exactly, including the occupied–occupied and virtual–virtual blocks, so every energy built from Hartree–Fock orbitals and orbital energies is differentiated completely with $\Delta_{\text{rel}}^x=0$, at the cost of one CPHF solution per coordinate.
+
+### Z-Vector Relaxation
+
+For an energy invariant to occupied–occupied and virtual–virtual rotations, only the occupied–virtual part of the response matters. Writing $U_{ai}^x=U_{ai}^{0,x}+\Delta U_{ai}^x$, the correction satisfies $\mathbf{M}\Delta\mathbf{U}^x=-\mathbf{R}^x$ with the CPHF residual at the unrelaxed connection
+
+$$
+R_{ai}^x=F_{ai}^x+V_{ai}[\mathbf{U}^{0,x}]-\frac{1}{2}(\epsilon_a+\epsilon_i)S_{ai}^x
+$$
+
+and the relaxation is $\Delta_{\text{rel}}^x=\sum_{ai}L_{ai}\Delta U_{ai}^x$ with the orbital Lagrangian $L_{ai}=\partial E/\partial\kappa_{ai}$. Because $\mathbf{M}$ is symmetric, $\mathbf{L}^T\mathbf{M}^{-1}\mathbf{R}^x=(\mathbf{M}^{-1}\mathbf{L})^T\mathbf{R}^x$, and a single coordinate-independent equation replaces the $3N_{\text{atom}}$ CPHF solutions,
+
+$$
+\mathbf{M}\mathbf{Z}=-\mathbf{L},\quad\Delta_{\text{rel}}^x=\sum_{ai}Z_{ai}R_{ai}^x
+$$
+
+The Lagrangian follows from the spin-orbital densities $\gamma_{pq}=\partial E/\partial h_{pq}$ and $\Gamma_{pqrs}=\partial E/\partial\langle pq|rs\rangle$. A rotation $\delta\phi_p=\sum_t\phi_t\kappa_{tp}$ changes the energy by $\sum_{tp}\kappa_{tp}Y_{tp}$ with
+
+$$
+Y_{tp}=\sum_qh_{tq}\tilde{\gamma}_{pq}+\sum_{qrs}\langle tq|rs\rangle\tilde{\Gamma}_{pqrs},\quad\tilde{\gamma}_{pq}=\gamma_{pq}+\gamma_{qp},\quad\tilde{\Gamma}_{pqrs}=\Gamma_{pqrs}+\Gamma_{qpsr}+\Gamma_{rqps}+\Gamma_{qrsp}
+$$
+
+where the symmetrization collects the four integral positions related by the permutational symmetry of real $\langle pq|rs\rangle$. Antisymmetry of $\boldsymbol{\kappa}$ gives $L_{ai}=Y_{ai}-Y_{ia}$, summed over both spins of a spatial orbital pair for restricted references.
+
+### Density-Fitting Metric Derivative
+
+The fitted tensor $\mathbf{B}=\mathbf{I}\,f(\mathbf{V})$ uses the matrix function $f(w)=w^{-1/2}$ of the Coulomb metric $\mathbf{V}$, with $f(w)=0$ for eigenvalues below the linear-dependence cutoff. By the Daleckii–Krein theorem, with $\mathbf{V}=\mathbf{O}\text{diag}(w)\mathbf{O}^T$, the derivative is
+
+$$
+f(\mathbf{V})^{(x)}=\mathbf{O}\left[\mathbf{K}\circ\left(\mathbf{O}^T\mathbf{V}^{(x)}\mathbf{O}\right)\right]\mathbf{O}^T,\quad K_{pq}=\frac{f(w_p)-f(w_q)}{w_p-w_q}
+$$
+
+with $K_{pp}=f'(w_p)$ and the Hadamard product $\circ$. For two retained eigenvalues the divided difference simplifies to $-f(w_p)f(w_q)/(\sqrt{w_p}+\sqrt{w_q})$. The expression is valid while the retained rank is locally constant.
+
+### Finite Differences
+
+Central differences with step $h$ approximate first derivatives with error $\mathcal{O}(h^2)$,
+
+$$
+\frac{\partial E}{\partial x_a}\approx\frac{E(x_a+h)-E(x_a-h)}{2h}
+$$
+
+and second derivatives as
+
+$$
+\frac{\partial^2E}{\partial x_a^2}\approx\frac{E_+-2E_0+E_-}{h^2},\quad\frac{\partial^2E}{\partial x_a\partial x_b}\approx\frac{E_{++}-E_{+-}-E_{-+}+E_{--}}{4h^2}
+$$
+
+The nonadiabatic coupling vector $d_{IJ}^a=\langle\Psi_I|\partial\Psi_J/\partial x_a\rangle$ is antisymmetric. From the overlaps between the displaced wavefunctions it is approximated by
+
+$$
+d_{IJ}^a\approx\frac{\langle\Psi_I(x_a-h)|\Psi_J(x_a+h)\rangle-\langle\Psi_J(x_a-h)|\Psi_I(x_a+h)\rangle}{4h}
+$$
+
+where each overlap between determinant expansions at different geometries is $\sum_{KL}c_{KI}c_{LJ}\det\mathbf{S}^{KL}$, and $\mathbf{S}^{KL}$ is the matrix of spin-orbital overlaps between the occupied orbitals of determinants $K$ and $L$.

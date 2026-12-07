@@ -1,155 +1,79 @@
 # Population Analysis
 
-This document provides a highly detailed, mathematically rigorous, yet simple and intuitive explanation of population analysis and bond order calculations as implemented in our scientific computing framework. If you want to understand how we can divide a continuous quantum mechanical electron cloud among the individual atoms in a molecule to calculate atomic charges and evaluate covalent bond orders between pairs of atoms, this guide is written step-by-step for you.
+## Algorithmic Overview
 
----
+The converged atomic density matrix $\mathbf{P}$ and the overlap matrix $\mathbf{S}$ of a calculation are partitioned among the atoms. Mulliken and Löwdin analyses assign the electrons of every basis function to the atom on which the function is centered and subtract the result from the nuclear charge, yielding net atomic charges $q_A$. Mayer and Wiberg analyses measure the shared electron density between two atoms, yielding bond orders $B_{AB}$. Each analysis reduces to a trace or a sum of products of the elements of $\mathbf{P}\mathbf{S}$ or $\mathbf{S}^{1/2}\mathbf{P}\mathbf{S}^{1/2}$ over the basis functions of the atoms involved.
 
-## I. Mulliken Population Analysis
+## Theoretical Derivation
 
-To understand population analysis, we must first look at how quantum mechanics describes electrons in a molecule. Unlike classical physics, where electrons are treated as tiny charged balls with definite positions, quantum mechanics describes electrons as a continuous cloud of probability density spread out over the entire molecule. However, chemists prefer to think of molecules as collections of individual atoms that share electrons through chemical bonds and carry partial electrical charges. Population analysis is a mathematical method used to divide this continuous electron density cloud and assign a specific number of electrons to each individual atom. Mulliken population analysis is the most common method to achieve this.
+### Notation
 
-### 1. Basis Function and Atomic Populations
+The notation follows the [Hartree–Fock method](../electronic_structure/hartree_fock.md). Atoms are labelled $A,B$ with nuclear charges $Z_A$, and $\mu\in A$ denotes a basis function centered on atom $A$. For restricted references $\mathbf{P}$ is the spin-summed spatial density. For generalized references $\mathbf{P}$ and $\mathbf{S}$ are the spin-blocked matrices of dimension $2n$, in which every spin function $\chi_\mu\alpha$ and $\chi_\mu\beta$ is assigned to the atom of $\chi_\mu$.
 
-In quantum chemistry, we build the molecular orbitals using atomic orbital basis functions. Because these basis functions are centered on different atoms and extend out into space, they overlap with each other. This means that a portion of the electron density lives in the space between the atoms and is shared between them. Mulliken population analysis divides the electronic charge by taking this shared overlap density and splitting it exactly in half between the two sharing atoms. The net electron population $N_\mu$ associated with a single basis function $\chi_\mu$ is calculated using the elements of the density matrix $\mathbf{P}$ and the overlap matrix $\mathbf{S}$ as
+### Partition of the Electron Count
 
-$$
-N_\mu=\sum_\nu P_{\mu\nu}S_{\mu\nu}
-$$
-
-which mathematically corresponds to a diagonal element of the matrix product $\mathbf{P}\mathbf{S}$. If we were to multiply the entire density matrix $\mathbf{P}$ by the overlap matrix $\mathbf{S}$ just to extract the diagonal elements, the calculation would be slow and require a lot of memory. To optimize this, our codebase implements a trick where it directly computes the dot product of the corresponding rows of the density and overlap matrices, which calculates the diagonal elements in linear time. The total electron population $N_A$ assigned to atom $A$ is then obtained by summing the populations of all the basis functions that belong to that atom as
+The electron density in the atomic basis is $\rho(\mathbf{r})=\sum_{\mu\nu}P_{\mu\nu}\chi_\mu(\mathbf{r})\chi_\nu(\mathbf{r})$, and integrating it gives the electron count as a trace,
 
 $$
-N_A=\sum_{\mu\in A}N_\mu
+N=\int\rho(\mathbf{r})d\mathbf{r}=\sum_{\mu\nu}P_{\mu\nu}S_{\nu\mu}=\text{Tr}(\mathbf{P}\mathbf{S})
 $$
 
-where the code maps each basis function to its corresponding atomic center using a pre-constructed lookup array named `sys.bf2at` representing the basis function to atom association.
+Any similarity transformation of $\mathbf{P}\mathbf{S}$ preserves this trace, and different choices of transformation define different partitions of $N$ into contributions of individual basis functions.
 
-### 2. Net Atomic Charges
+### Mulliken Populations
 
-Once we have calculated the total electron population $N_A$ for each atom, we can find the net atomic charge $q_A$ of atom $A$. The net charge is calculated by subtracting the total electron population from the nuclear charge $Z_A$, which is the number of protons in the nucleus, using the equation
-
-$$
-q_A=Z_A-N_A
-$$
-
-where a positive net charge $q_A$ indicates that the atom has lost electron density and carries a partial positive charge, while a negative net charge indicates that the atom has pulled electron density towards itself and carries a partial negative charge. These charges are useful for understanding the polarity of the molecule, its dipole moment, and how it will interact with other molecules.
-
----
-
-## II. Löwdin Population Analysis
-
-While Mulliken population analysis provides a simple way to partition the electron density, it can suffer from unphysical charge distributions when large or diffuse basis sets are used because it partitions off-diagonal overlap elements equally without orthogonalization. Löwdin population analysis overcomes this limitation by transforming the non-orthogonal atomic orbital basis into a symmetrically orthogonalized basis before assigning electronic populations.
-
-### 1. Symmetric Orthogonalization and Populations
-
-Löwdin symmetric orthogonalization constructs an orthogonal basis using the square root of the overlap matrix $\mathbf{S}^{1/2}$. The symmetric square root matrix $\mathbf{S}^{1/2}$ is computed by diagonalizing the overlap matrix $\mathbf{S}=\mathbf{U}\boldsymbol{\Lambda}\mathbf{U}^T$ through eigenvalue decomposition and evaluating
+The Mulliken partition assigns the diagonal elements of $\mathbf{P}\mathbf{S}$ to the basis functions. The overlap population $P_{\mu\nu}S_{\nu\mu}$ between functions on different atoms is thereby divided equally between them, because $\mathbf{P}$ and $\mathbf{S}$ are symmetric. The gross population of atom $A$ and its net charge are
 
 $$
-\mathbf{S}^{1/2}=\mathbf{U}\boldsymbol{\Lambda}^{1/2}\mathbf{U}^T
+N_A=\sum_{\mu\in A}(\mathbf{P}\mathbf{S})_{\mu\mu},\quad q_A=Z_A-N_A
 $$
 
-where $\boldsymbol{\Lambda}^{1/2}=\text{diag}(\sqrt{\lambda_1},\dots,\sqrt{\lambda_N})$ contains the square roots of the overlap eigenvalues. The electron density matrix expressed in this symmetrically orthogonalized Löwdin basis is given by
+and $\sum_Aq_A$ equals the molecular charge.
+
+### Löwdin Populations
+
+The Löwdin partition first transforms to the symmetrically orthonormalized basis $\tilde{\chi}_\mu=\sum_\nu\chi_\nu(\mathbf{S}^{-1/2})_{\nu\mu}$, which among all orthonormal bases deviates least from $\{\chi_\mu\}$ in the least-squares sense. In this basis the density matrix is
 
 $$
-\mathbf{P}^{\text{Löwdin}}=\mathbf{S}^{1/2}\mathbf{P}\mathbf{S}^{1/2}
+\tilde{\mathbf{P}}=\mathbf{S}^{1/2}\mathbf{P}\mathbf{S}^{1/2}
 $$
 
-Because the basis functions are orthonormal in the transformed representation, the overlap matrix in the Löwdin basis is the identity matrix $\mathbf{I}$, meaning that there are no shared off-diagonal overlap densities to partition. The gross electron population $N_\mu$ associated with the $\mu$-th Löwdin basis function is simply the diagonal element of the Löwdin density matrix
+which is the similarity transform $\mathbf{S}^{1/2}(\mathbf{P}\mathbf{S})\mathbf{S}^{-1/2}$ of $\mathbf{P}\mathbf{S}$, so $\text{Tr}\tilde{\mathbf{P}}=N$. Its diagonal elements are non-negative because $\tilde{\mathbf{P}}$ is positive semidefinite, and they define
 
 $$
-N_\mu=P^{\text{Löwdin}}_{\mu\mu}=(\mathbf{S}^{1/2}\mathbf{P}\mathbf{S}^{1/2})_{\mu\mu}
+N_A=\sum_{\mu\in A}\tilde{P}_{\mu\mu},\quad q_A=Z_A-N_A
 $$
 
-which is evaluated efficiently in our implementation by taking the dot product between the $\mu$-th row of the intermediate product $\mathbf{S}^{1/2}\mathbf{P}$ and the $\mu$-th row of the symmetric matrix $\mathbf{S}^{1/2}$. The total electron population $N_A$ assigned to atom $A$ is then obtained by summing the diagonal populations belonging to the basis functions on center $A$ as
+with $\mathbf{S}^{1/2}=\mathbf{O}\boldsymbol{\Lambda}^{1/2}\mathbf{O}^T$ obtained from the eigendecomposition $\mathbf{S}=\mathbf{O}\boldsymbol{\Lambda}\mathbf{O}^T$.
+
+### Mayer Bond Orders
+
+For a single determinant, the spin-orbital density $\boldsymbol{\gamma}$ in an orthonormal basis is idempotent, $\boldsymbol{\gamma}^2=\boldsymbol{\gamma}$. In a non-orthogonal basis the corresponding statement is $(\mathbf{P}\mathbf{S})^2=\mathbf{P}\mathbf{S}$ for each spin, so that $N=\text{Tr}(\mathbf{P}\mathbf{S}\mathbf{P}\mathbf{S})$ as well. Partitioning this quadratic trace into atomic blocks,
 
 $$
-N_A=\sum_{\mu\in A}N_\mu
+N=\sum_{AB}\sum_{\mu\in A}\sum_{\nu\in B}(\mathbf{P}\mathbf{S})_{\mu\nu}(\mathbf{P}\mathbf{S})_{\nu\mu}
 $$
 
-using the mapping array `sys.bf2at`.
-
-### 2. Net Atomic Charges
-
-The net Löwdin atomic charge $q_A$ on atom $A$ is subsequently obtained by subtracting the assigned electron population from the nuclear charge according to
-
-$$
-q_A=Z_A-N_A
-$$
-
-which yields atomic partial charges that are significantly more robust against basis set enlargement than Mulliken charges.
-
----
-
-## III. Mayer Bond Orders
-
-While atomic partial charges provide information about the net distribution of electrons among individual atoms, they do not quantify the strength or covalent nature of chemical bonds connecting pairs of atoms. Mayer bond order analysis extends the concept of population analysis to interatomic pairs by evaluating the shared electron pair density between atoms directly within the non-orthogonal atomic orbital basis.
-
-### 1. Mathematical Formulation
-
-For a closed-shell electronic system described by the total density matrix $\mathbf{P}$ and the basis overlap matrix $\mathbf{S}$, the covalent bond order $B_{AB}$ between two distinct atoms $A$ and $B$ is defined by summing the products of the elements of the intermediate matrix $\mathbf{P}\mathbf{S}$ as
+distributes the electrons into atomic ($A=B$) and shared ($A\neq B$) contributions. The shared terms define the Mayer bond order. For a closed shell with the spin-summed density $\mathbf{P}=\mathbf{P}^\alpha+\mathbf{P}^\beta$ and $\mathbf{P}^\alpha=\mathbf{P}^\beta=\frac{1}{2}\mathbf{P}$, the spin-resolved sum $2\sum_\sigma(\mathbf{P}^\sigma\mathbf{S})_{\mu\nu}(\mathbf{P}^\sigma\mathbf{S})_{\nu\mu}$ equals
 
 $$
 B_{AB}=\sum_{\mu\in A}\sum_{\nu\in B}(\mathbf{P}\mathbf{S})_{\mu\nu}(\mathbf{P}\mathbf{S})_{\nu\mu}
 $$
 
-where the indices $\mu$ and $\nu$ run over all atomic basis functions centered on atoms $A$ and $B$, respectively. In our implementation, the matrix product $\mathbf{P}\mathbf{S}$ is evaluated first using dense matrix multiplication, and the pairwise off-diagonal products are accumulated for all atom pairs with $A\neq B$ using the basis-to-atom mapping array `sys.bf2at`.
-
-### 2. Open-Shell and Generalized Systems
-
-In Generalized Hartree–Fock calculations where each molecular orbital is a two-component spinor, the density matrix contains the diagonal spin blocks $\mathbf{P}^\alpha$ and $\mathbf{P}^\beta$ along with the off-diagonal spin-mixing block $\mathbf{P}^{\alpha\beta}$. The Mayer bond order between atoms $A$ and $B$ is evaluated by accumulating both collinear and non-collinear contributions according to
+which gives 1 for a single bond between two closed-shell centers. For a generalized density with spin-blocked $\mathbf{P}$, $\mathbf{S}$, and indices over spin functions, the same normalization requires the factor 2,
 
 $$
-B_{AB}=2\sum_{\mu\in A}\sum_{\nu\in B}\left[(\mathbf{P}^\alpha\mathbf{S})_{\mu\nu}(\mathbf{P}^\alpha\mathbf{S})_{\nu\mu}+(\mathbf{P}^\beta\mathbf{S})_{\mu\nu}(\mathbf{P}^\beta\mathbf{S})_{\nu\mu}+(\mathbf{P}^{\alpha\beta}\mathbf{S})_{\mu\nu}(\mathbf{P}^{\beta\alpha}\mathbf{S})_{\nu\mu}+(\mathbf{P}^{\beta\alpha}\mathbf{S})_{\mu\nu}(\mathbf{P}^{\alpha\beta}\mathbf{S})_{\nu\mu}\right]
+B_{AB}=2\sum_{\mu\in A}\sum_{\nu\in B}(\mathbf{P}\mathbf{S})_{\mu\nu}(\mathbf{P}\mathbf{S})_{\nu\mu}
 $$
 
-which incorporates spin polarization and recovers the standard spin-unrestricted expression when the off-diagonal spin-mixing block vanishes.
+which includes the spin-mixing blocks $\mathbf{P}^{\alpha\beta}$ and reduces to the unrestricted expression when they vanish.
 
----
+### Wiberg Bond Indices
 
-## IV. Wiberg Bond Orders
-
-The Wiberg bond index is an alternative measure of covalent bonding that was originally formulated in an orthogonal basis representation. Unlike the Mayer bond order, which operates directly on the non-orthogonal density and overlap matrices, the Wiberg bond order first projects the electronic density into the symmetrically orthogonalized Löwdin basis.
-
-### 1. Symmetric Orthogonalization and Wiberg Index
-
-To calculate Wiberg bond indices from non-orthogonal Gaussian basis functions, the overlap matrix $\mathbf{S}$ is diagonalized via eigenvalue decomposition $\mathbf{S}=\mathbf{U}\boldsymbol{\Lambda}\mathbf{U}^T$ to obtain the symmetric square root matrix $\mathbf{S}^{1/2}=\mathbf{U}\boldsymbol{\Lambda}^{1/2}\mathbf{U}^T$. The density matrix is then transformed into the orthonormal Löwdin basis as
+The Wiberg index applies the same construction in the Löwdin basis, where the overlap is the identity and $(\mathbf{P}\mathbf{S})_{\mu\nu}(\mathbf{P}\mathbf{S})_{\nu\mu}$ becomes $\tilde{P}_{\mu\nu}^2$,
 
 $$
-\mathbf{P}^{\text{ortho}}=\mathbf{S}^{1/2}\mathbf{P}\mathbf{S}^{1/2}
+W_{AB}=f\sum_{\mu\in A}\sum_{\nu\in B}\tilde{P}_{\mu\nu}^2,\quad\tilde{\mathbf{P}}=\mathbf{S}^{1/2}\mathbf{P}\mathbf{S}^{1/2}
 $$
 
-which removes basis set overlap between distinct atomic centers. For a closed-shell system, the Wiberg bond order $W_{AB}$ between two distinct atoms $A$ and $B$ is calculated by summing the squares of the off-diagonal orthogonal density matrix elements as
-
-$$
-W_{AB}=\sum_{\mu\in A}\sum_{\nu\in B}(P^{\text{ortho}}_{\mu\nu})^2
-$$
-
-where the indices $\mu$ and $\nu$ run over the Löwdin basis functions mapped to atoms $A$ and $B$ via `sys.bf2at`.
-
-### 2. Open-Shell and Generalized Systems
-
-In Generalized Hartree–Fock and spin-unrestricted calculations where the density matrix contains the diagonal spin blocks $\mathbf{P}^\alpha$ and $\mathbf{P}^\beta$ alongside the off-diagonal spin-mixing block $\mathbf{P}^{\alpha\beta}$, each spin density matrix is transformed into the orthogonal Löwdin basis individually according to
-
-$$
-\mathbf{P}^{\alpha,\text{ortho}}=\mathbf{S}^{1/2}\mathbf{P}^\alpha\mathbf{S}^{1/2}
-$$
-
-and
-
-$$
-\mathbf{P}^{\beta,\text{ortho}}=\mathbf{S}^{1/2}\mathbf{P}^\beta\mathbf{S}^{1/2}
-$$
-
-and
-
-$$
-\mathbf{P}^{\alpha\beta,\text{ortho}}=\mathbf{S}^{1/2}\mathbf{P}^{\alpha\beta}\mathbf{S}^{1/2}
-$$
-
-and the total Wiberg bond index between atoms $A$ and $B$ is computed by summing the squared matrix elements across all spin blocks as
-
-$$
-W_{AB}=2\sum_{\mu\in A}\sum_{\nu\in B}\left[(P^{\alpha,\text{ortho}}_{\mu\nu})^2+(P^{\beta,\text{ortho}}_{\mu\nu})^2+(P^{\alpha\beta,\text{ortho}}_{\mu\nu})^2+(P^{\beta\alpha,\text{ortho}}_{\mu\nu})^2\right]
-$$
-
-which provides a stable, basis-independent measure of electron sharing and chemical bond multiplicity between bonded atoms.
+with $f=1$ for the spin-summed restricted density and $f=2$ for the spin-blocked generalized density, by the same argument as for the Mayer bond order.

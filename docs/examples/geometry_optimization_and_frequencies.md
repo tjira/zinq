@@ -1,1 +1,86 @@
 # Geometry Optimization and Frequencies
+
+This example optimizes the geometry of water at the MP2/STO-3G level, computes its harmonic vibrational frequencies, and evaluates the thermochemical corrections of the rigid-rotor harmonic-oscillator model. The methods are described in [geometry optimization](../theory/molecular_properties/geometry_optimization.md), [analytic gradients](../theory/molecular_properties/analytic_gradient.md), and [vibrational frequency analysis](../theory/molecular_properties/vibrational_frequency_analysis.md).
+
+## Input
+
+The input `moller-plesset.json` combines an optimization, the gradient that drives it, the Hessian at the final geometry, and the frequency analysis.
+
+```json
+{
+    "zinq" : [
+        {
+            "moller_plesset" : {
+                "hartree_fock" : {
+                    "system" : "example/molecule/water.xyz",
+                    "basis" : "builtin:sto-3g"
+                },
+                "optimize" : {
+                    "bfgs" : {}
+                },
+                "gradient" : {
+                    "analytic" : {}
+                },
+                "hessian" : {
+                    "numeric" : {}
+                },
+                "frequency" : {}
+            }
+        }
+    ]
+}
+```
+
+The same keys work for every electronic structure target. The `gradient` inside `optimize` selects the gradient used by the optimizer, analytic by default, while the top-level `gradient` is reported at the final geometry.
+
+## Optimization
+
+The BFGS optimizer works in redundant internal coordinates with the Lindh model Hessian as the initial guess. For water, the three internal coordinates are the two O–H bonds and the H–O–H angle. Each line of the log shows the energy, its change, the root-mean-square and maximum gradient, and the root-mean-square and maximum displacement of the last step, all in atomic units.
+
+```
+BFGS OPTIMIZATION ATTEMPT 1
+ITER         TOTAL ENERGY      |DE|    RMS(G)    MAX(G)    RMS(D)    MAX(D)
+   1   -75.00485505690853   0.000e0  1.708e-2  3.386e-2   0.000e0   0.000e0
+   2   -75.00606668308107  1.212e-3  3.617e-3  7.594e-3  1.320e-2  2.739e-2
+   3   -75.00613615658590  6.947e-5  1.892e-4  3.203e-4  4.990e-3  1.016e-2
+   4   -75.00613633702660  1.804e-7  4.692e-6  8.138e-6  2.296e-4  4.409e-4
+```
+
+The starting geometry is the Hartree–Fock minimum, and in three steps the optimizer finds the MP2 minimum, where the correlation lengthens the O–H bonds from 0.989 Å to 1.013 Å and closes the bond angle from 100.0° to 97.3°. The optimization is converged when the gradient and the displacement fall below the limits of the `convergence` object, or when the largest gradient component alone falls below one hundredth of its limit, and the optimized geometry is printed and, with `"write" : {"geometry" : "water_opt.xyz"}`, saved to a file. Optimizations in Cartesian coordinates are requested with `"bfgs" : {"coordinates" : "cartesian"}`.
+
+## Frequencies
+
+The Hessian is obtained by finite differences of energies and transformed to mass-weighted coordinates. Its eigenvalues give the harmonic frequencies, of which the six translations and rotations are zero to numerical precision at a stationary point and the remaining three are the bending and the two stretching modes.
+
+```
+MP2 HARMONIC VIBRATIONAL FREQUENCIES (cm^-1)
+MODE 01:       -0.0000
+...
+MODE 06:        0.0001
+MODE 07:     2075.4064
+MODE 08:     3799.3308
+MODE 09:     4058.4806
+```
+
+Imaginary frequencies are printed as negative numbers. A negative frequency of a vibrational mode indicates a saddle point instead of a minimum, while small values of the rigid-body modes only reflect the remaining gradient.
+
+## Thermochemistry
+
+The frequency analysis ends with the partition functions of an ideal gas at the temperature and pressure of the `frequency` object, 298.15 K and 101325 Pa by default. For the Hartree–Fock calculation in `hartree-fock.json`, the corrections read
+
+```
+HARTREE-FOCK THERMAL CORRECTIONS
+E_ZPVE:     0.02437893387569 Eh
+E_THRM:     0.02721176855095 Eh
+H_CORR:     0.02815595341859 Eh
+G_CORR:     0.00598679571239 Eh
+
+HARTREE-FOCK ENTROPIES (cal/(mol K))
+S_TRAN:    34.60827313595063
+S_ROTA:    12.04999942350239
+S_VIBR:     0.00064574555656
+S_ELEC:     0.00000000000000
+S_TOTL:    46.65891830500959
+```
+
+where `E_ZPVE` is the zero-point vibrational energy, `E_THRM` the thermal correction to the energy, and `H_CORR` and `G_CORR` the corrections to the enthalpy and the Gibbs free energy. The final block adds them to the electronic energy. The rotational entropy depends on the symmetry number, which is 1 by default and 2 for water, set by `"frequency" : {"symmetry_number" : 2}`.

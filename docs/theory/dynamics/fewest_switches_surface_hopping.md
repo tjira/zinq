@@ -1,121 +1,91 @@
 # Fewest Switches Surface Hopping
 
-This document provides a highly detailed, mathematically rigorous, yet simple and intuitive explanation of Tully's Fewest Switches Surface Hopping (FSSH) method and how it is implemented in our framework. If you want to understand how we simulate quantum transitions by allowing classical trajectories to stochastically jump between different energy states, this guide is written step-by-step for you.
+## Algorithmic Overview
 
----
+Each trajectory moves on a single active electronic state while carrying a vector of complex electronic amplitudes. In every nuclear step, the trajectory is advanced by velocity Verlet on the active surface, and the time-derivative couplings are obtained from coupling vectors, wavefunction overlaps, or the logarithm of the overlap matrix. The amplitudes are propagated through the electronic Schrödinger equation, and hopping probabilities to all other states are computed from the population flux. A stochastic hop is attempted and, if accepted, the momentum is adjusted to conserve energy. An optional decoherence correction damps the inactive amplitudes. The output is the active state history and the fraction of trajectories in each state over time.
 
-## I. Electronic Wavepacket Propagation
+## Theoretical Derivation
 
-To understand Fewest Switches Surface Hopping, we must compare it to Ehrenfest dynamics. In Ehrenfest dynamics, the classical nuclei move on a single potential surface that is a weighted average of all electronic states. While this is simple, it can be unphysical because if a molecule splits into two products, one in the ground state and one in the excited state, Ehrenfest dynamics will predict a single product moving on a weird average state in between. Tully's surface hopping solves this by forcing each individual trajectory to move on a single active electronic state at a time. To simulate the quantum transitions, we propagate the electronic wavefunction along the trajectory and use its amplitudes to calculate a probability that the trajectory will suddenly jump (hop) to a different state.
+### Notation
 
-### 1. Schrödinger Equation and Representation
+The notation follows [Ehrenfest dynamics](ehrenfest_dynamics.md). The active state of a trajectory is $c$, other states are $j$, $\rho_{jk}=c_j^*c_k$ is the electronic density matrix, $\sigma_{jk}=\langle\phi_j|\partial_t\phi_k\rangle$ is the time-derivative coupling, and $\Delta t$ is the nuclear time step.
 
-We represent the electronic wavefunction as a linear combination of basis states as
+### Electronic Propagation
 
-$$
-|\psi(t)\rangle=\sum_ic_i(t)|\phi_i\rangle
-$$
+The amplitudes obey the same equations as in Ehrenfest dynamics, $\dot{c}_j=-iE_jc_j-\sum_k\sigma_{jk}c_k$ in the adiabatic and $\dot{\mathbf{c}}=-i\mathbf{H}\mathbf{c}$ in the diabatic representation, but the nuclei feel only the force of the active state, $\mathbf{F}=-\nabla_\mathbf{R}E_c$ or $-\nabla_\mathbf{R}H_{cc}$.
 
-where $c_i(t)$ are time-dependent complex coefficients representing the quantum amplitude of state $i$. In the adiabatic representation, the basis states are the eigenvectors of the electronic Hamiltonian at each nuclear coordinate. The coefficients in this basis evolve in time according to the adiabatic time-dependent Schrödinger equation
+### Time-Derivative Couplings
 
-$$
-\frac{dc_i(t)}{dt}=-iE_i(t)c_i(t)-\sum_j\sigma_{ij}(t)c_j(t)
-$$
-
-where $E_i(t)$ is the adiabatic energy of state $i$, and $\sigma_{ij}(t)=\dot{\mathbf{R}}\cdot\mathbf{d}_{ij}(t)$ is the nonadiabatic time-derivative coupling matrix element, which depends on the nuclear velocities $\dot{\mathbf{R}}$ and the nonadiabatic derivative coupling vectors $\mathbf{d}_{ij}(t)$. In the diabatic representation, the basis states do not change as the nuclei move, meaning their derivative couplings are zero. The coefficients in the diabatic basis evolve as
+With the nonadiabatic coupling vectors, $\sigma_{jk}=\dot{\mathbf{R}}\cdot\mathbf{d}_{jk}$. For a diabatic model Hamiltonian $\mathbf{V}(\mathbf{R})$ with adiabatic eigenvectors $\mathbf{U}$, differentiating $\mathbf{U}^T\mathbf{V}\mathbf{U}=\mathbf{E}$ gives the analytic coupling
 
 $$
-\frac{dc_i(t)}{dt}=-i\sum_jH_{ij}(\mathbf{R}(t))c_j(t)
+d_{jk,\alpha}=\frac{\left[\mathbf{U}^T(\partial\mathbf{V}/\partial R_\alpha)\mathbf{U}\right]_{jk}}{E_k-E_j},\quad j\neq k
 $$
 
-where $H_{ij}(\mathbf{R}(t))$ represents the diabatic electronic Hamiltonian matrix elements at the current nuclear coordinates.
-
-### 2. Implementation Tricks and Phase Alignment
-
-To integrate the electronic coefficients, the program propagates the quantum state using tiny sub-steps during each classical step to ensure numerical stability. In the adiabatic representation, we obtain the eigenvectors of the Hamiltonian by diagonalizing the matrix at each step. However, diagonalization algorithms return eigenvectors with an arbitrary mathematical sign. If an eigenvector suddenly flips its sign from one step to the next, its overlap with the eigenvector from the previous step will become negative, causing the calculated derivative couplings to blow up. To prevent this, the code implements a phase-alignment check that computes the overlap of the eigenvectors between consecutive steps and flips the sign of the current eigenvector if the overlap is negative, keeping the phase smooth.
-
-### 3. Time-Derivative Couplings and Approximations
-
-In ab initio molecular dynamics using Configuration Interaction, the nonadiabatic time-derivative coupling matrix elements are evaluated directly from the nuclear velocity vector $\dot{\mathbf{R}}$ and the nonadiabatic derivative coupling vectors $\mathbf{d}_{ij}$ through the scalar product $\sigma_{ij}(t)=\dot{\mathbf{R}}\cdot\mathbf{d}_{ij}(t)$, where $\mathbf{d}_{ij}$ is computed from cross-geometry determinant overlaps as detailed in the Configuration–Interaction documentation. For model Hamiltonians, nonadiabatic coupling vectors $\mathbf{d}_{ij}$ are computed analytically in the coordinate-independent diabatic basis via the Hellmann–Feynman relation
+Without coupling vectors, $\boldsymbol{\sigma}$ follows from the overlaps of the states at consecutive steps, $S_{jk}=\langle\phi_j(t)|\phi_k(t-\Delta t)\rangle$. The central difference of $\langle\phi_j|\partial_t\phi_k\rangle$ at the midpoint $t-\frac{\Delta t}{2}$, antisymmetrized, is the Hammes-Schiffer–Tully scheme,
 
 $$
-d_{ij,\alpha}=\frac{\sum_{k,l}U_{ki}U_{lj}\frac{\partial V_{kl}}{\partial R_\alpha}}{E_j-E_i}
+\sigma_{jk}\approx\frac{S_{kj}-S_{jk}}{2\Delta t}
 $$
 
-which directly yields the exact time-derivative coupling via $\sigma_{ij}(t)=\sum_\alpha\frac{P_\alpha}{M_\alpha}d_{ij,\alpha}$. This coupling only captures the change of the electronic states caused by the nuclear motion, so it vanishes for a Hamiltonian that depends explicitly on time but not on the nuclear coordinates, and the NACV coupling is therefore rejected for explicitly time-dependent potentials, where the overlap-based couplings below are used. Alternatively, when using wavefunction overlap coupling, the codebase approximates the time-derivative couplings using the finite-difference wavefunction overlap scheme proposed by Hammes-Schiffer and Tully as
+If instead the states are assumed to evolve over the step with a constant antisymmetric generator, $\boldsymbol{\phi}(t)=\boldsymbol{\phi}(t-\Delta t)\exp(\Delta t\boldsymbol{\sigma})$, the overlap matrix $\mathbf{O}=\mathbf{S}^T$ with $O_{jk}=\langle\phi_j(t-\Delta t)|\phi_k(t)\rangle$ equals this exponential. This gives the norm-preserving interpolation
 
 $$
-\sigma_{ij}(t)\approx\frac{S_{ji}-S_{ij}}{2\Delta t}
+\boldsymbol{\sigma}=\frac{1}{\Delta t}\ln\mathbf{O}
 $$
 
-where the overlap matrix elements are calculated from the unitary matrices containing the eigenvectors at consecutive steps as
+which is exact for this model and remains accurate at trivial and narrow avoided crossings, where the finite difference fails. $\ln\mathbf{O}$ is real and antisymmetric when $\mathbf{O}$ is a proper rotation, $\det\mathbf{O}=+1$, so the arbitrary signs of the eigenvectors at time $t$ are chosen to make the diagonal overlaps positive and, if necessary, the weakest diagonal overlap is flipped to obtain a positive determinant.
+
+### Fewest Switches Probabilities
+
+The rate of change of the active population is
 
 $$
-S_{ij}=\sum_kU_{ki}(t)U_{kj}(t-\Delta t)
+\dot{\rho}_{cc}=2\text{Re}(c_c^*\dot{c}_c)=-\sum_{j\neq c}2\,\text{Re}(\rho_{cj})\sigma_{cj}
 $$
 
-which propagates the electronic amplitudes using only the instantaneous eigenvalues and eigenvectors of the Hamiltonian. To eliminate finite-difference truncation error and preserve electronic wavefunction normalization across avoided crossings and larger time steps, the norm-preserving interpolation scheme computes the time-derivative couplings directly from the matrix logarithm of the orthogonal state overlap matrix $\mathbf{P}=\mathbf{U}^T(t-\Delta t)\mathbf{U}(t)$ as
+in the adiabatic representation, where the energy term drops out because it is imaginary. Tully's fewest switches criterion requires the ensemble to reproduce the electronic populations with the minimum number of hops. Hops therefore occur only out of a decreasing state, and in proportion to each pairwise flux, which gives the probability of a hop from $c$ to $j$ during $\Delta t$,
 
 $$
-\mathbf{\sigma}(t)=\frac{1}{\Delta t}\ln\mathbf{P}
+P_{c\to j}=\max\left(0,\frac{2\Delta t\,\text{Re}(\rho_{cj})\sigma_{cj}}{\rho_{cc}}\right)
 $$
 
-where $\ln\mathbf{P}$ is evaluated via real Schur decomposition to yield a strictly skew-symmetric coupling matrix. The eigenvector phases maximize the diagonal state overlaps subject to a common orientation. If making every diagonal overlap nonnegative gives $\det\mathbf{P}=-1$, the column with the weakest diagonal overlap is flipped. This choice is made before the gradients are transformed, so the forces, couplings, and coefficient propagation share the same electronic basis.
-
----
-
-## II. Tully Transition Probabilities and Hopping
-
-### 4. Transition Probabilities
-
-At each classical time step, the algorithm determines whether the trajectory should hop from the active state $c$ to a target state $j$. In the adiabatic basis, the probability of hopping from state $c$ to state $j$ during a time step $\Delta t$ is calculated using Tully's fewest switches formula as
+In the diabatic representation $\dot{\rho}_{cc}=2\sum_j\text{Im}(c_c^*H_{cj}c_j)$, and the corresponding probability is
 
 $$
-P_{c\to j}=\max\left(0,\frac{2\Delta t\text{Re}(c_c^{\ast}(t)c_j(t))\sigma_{cj}(t)}{\rho_{cc}(t)}\right)
+P_{c\to j}=\max\left(0,\frac{2\Delta t\,\text{Im}(c_cH_{cj}c_j^*)}{\rho_{cc}}\right)
 $$
 
-where $\rho_{cc}(t)=c_c(t)c_c^*(t)$ is the quantum population of the active state. In the diabatic basis, the hopping probability is calculated as
+A uniform random number $\zeta\in[0,1)$ selects the target state $j$ for which $\sum_{k<j}P_{c\to k}\le\zeta<\sum_{k\le j}P_{c\to k}$, and no hop occurs if $\zeta$ exceeds the total probability. If the total probability exceeds one, which happens only for time steps too large for the linearized flux, the probabilities are normalized to unit sum.
 
-$$
-P_{c\to j}=\max\left(0,\frac{2\Delta t\text{Im}(c_c(t)c_j^{\ast}(t)H_{cj}(\mathbf{R}(t)))}{\rho_{cc}(t)}\right)
-$$
+### Momentum Adjustment
 
-which drives the transitions. At each step, the program generates a random number between zero and one. If this random number is less than the calculated hopping probability, a transition is triggered.
-
-### 5. Momentum Rescaling and Energy Conservation
-
-When a trajectory hops from state $c$ to state $j$, the electronic potential energy changes by $\Delta E = E_j - E_c$. To conserve the total energy of the system, the classical kinetic energy of the nuclei must change by the exact same amount. In isotropic momentum adjustment, we achieve this by scaling the nuclear momentum vector $\mathbf{p}$ by a factor
+A hop changes the potential energy by $\Delta E=E_j-E_c$, which must be compensated by the nuclear kinetic energy. Isotropic rescaling $\mathbf{P}'=\gamma\mathbf{P}$ gives
 
 $$
 \gamma=\sqrt{\frac{E_{\text{kin}}-\Delta E}{E_{\text{kin}}}}
 $$
 
-where $E_{\text{kin}}$ is the initial kinetic energy of the nuclei. If the hop is uphill and the potential energy change is larger than the available kinetic energy, the term inside the square root is negative. In this case, the hop is rejected, and the trajectory remains on the active state $c$, which constitutes a frustrated hop. When nonadiabatic coupling vectors $\mathbf{d}_{cj}$ are explicitly available, momentum adjustment can equivalently be projected along the direction of $\mathbf{d}_{cj}$ to preserve angular momentum and align kinetic energy redistribution with the nonadiabatic transition coordinate. In the diabatic representation the electronic energy of the active state is the diagonal element $H_{cc}$, so the gap becomes $\Delta E=H_{jj}-H_{cc}$ and, because no coupling direction is defined there, the momentum is always rescaled isotropically and frustrated hops are rejected without momentum reflection. For an explicitly time-dependent Hamiltonian the energy gap is supplied by the external driving rather than by the nuclei, so hops in both representations are then accepted without momentum rescaling.
+When the coupling vector $\mathbf{d}_{cj}$ is available, the semiclassical analysis of the nonadiabatic transition places the momentum change along it, $\mathbf{P}'=\mathbf{P}+\gamma\mathbf{d}_{cj}$. Energy conservation then becomes the quadratic equation
 
-For directional rescaling, writing $\mathbf{p}'=\mathbf{p}+\gamma\mathbf{d}_{cj}$ gives $a\gamma^2+b\gamma+\Delta E=0$, where $a=\mathbf{d}_{cj}^T\mathbf{M}^{-1}\mathbf{d}_{cj}/2$ and $b=\mathbf{p}^T\mathbf{M}^{-1}\mathbf{d}_{cj}$. The smaller-magnitude root is evaluated in rationalized form to retain precision at small gaps. A zero gap leaves the momentum unchanged. At zero projected momentum, downhill hops use the sign of the largest-magnitude coupling component to choose the direction, which keeps the momentum change invariant under an eigenvector sign flip.
+$$
+a\gamma^2+b\gamma+\Delta E=0,\quad a=\frac{1}{2}\mathbf{d}_{cj}^T\mathbf{M}^{-1}\mathbf{d}_{cj},\quad b=\mathbf{P}^T\mathbf{M}^{-1}\mathbf{d}_{cj}
+$$
 
----
+whose root of smaller magnitude is the minimal adjustment, written in the cancellation-free form $\gamma=-2\Delta E/(b+\text{sgn}(b)\sqrt{b^2-4a\Delta E})$. If $b^2<4a\Delta E$ (or $E_{\text{kin}}<\Delta E$ for isotropic rescaling), the hop is frustrated and rejected. A frustrated hop may optionally reverse the momentum component along $\mathbf{d}_{cj}$, which corresponds to $\gamma=-b/a$ and leaves the kinetic energy unchanged. In the diabatic representation $\Delta E=H_{jj}-H_{cc}$ and rescaling is isotropic. For a Hamiltonian with explicit time dependence, the energy is supplied by the external field rather than the nuclei, and hops are accepted without momentum adjustment.
 
-## III. Decoherence Correction
+### Energy-Based Decoherence
 
-### 6. Granucci–Persico Energy-Based Decoherence Correction
-
-In standard Fewest Switches Surface Hopping, the electronic wavefunction retains phase coherence along the classical trajectory indefinitely, even after wavepackets propagating on distinct adiabatic surfaces have separated in nuclear phase space. This overcoherence can lead to spurious transitions and unphysical recrossings long after leaving the nonadiabatic interaction region. To restore physical wavepacket branching, our framework incorporates the energy-based decoherence correction proposed by Granucci and Persico, which is evaluated strictly in the adiabatic representation. For each inactive adiabatic state $j\ne c$, the characteristic decoherence time is defined as
+Surface hopping keeps the electronic amplitudes coherent after the nuclear wavepackets on different surfaces have separated. Granucci and Persico estimate the decoherence time of the inactive state $j$ from the energy gap and the nuclear kinetic energy,
 
 $$
 \tau_j=\frac{1+\alpha/E_{\text{kin}}}{|E_j-E_c|}
 $$
 
-where $\alpha$ is an empirical parameter, $E_{\text{kin}}$ is the nuclear kinetic energy, and $|E_j-E_c|$ is the adiabatic energy gap between state $j$ and the active state $c$. When $E_{\text{kin}}>10^{-4}\text{ a.u.}$, the electronic coefficients of all inactive states are damped once per nuclear time step $\Delta t$, after the hopping decision of that step, according to
+with the empirical parameter $\alpha$, and after each step damp the inactive amplitudes and renormalize the active one,
 
 $$
-c_j'(t)=c_j(t)\exp\left(-\frac{\Delta t}{2\tau_j}\right)
+c_j'=c_je^{-\Delta t/(2\tau_j)},\quad c_c'=c_c\sqrt{\frac{N-\sum_{j\neq c}|c_j'|^2}{|c_c|^2}}
 $$
 
-so that $\tau_j$ is the decay time of the population $|c_j|^2$, which is half the amplitude damping rate of the original Granucci–Persico prescription $c_j'=c_j\exp(-\Delta t/\tau_j)$, while the active state coefficient is renormalized to preserve the pre-damping total electronic population $N=\sum_k|c_k(t)|^2$ through
-
-$$
-c_c'(t)=c_c(t)\sqrt{\frac{\max\left(0,N-\sum_{j\ne c}|c_j'(t)|^2\right)}{|c_c(t)|^2}}
-$$
-
-which preserves the quantum phase of the active state while collapsing the electronic wavepacket toward the active adiabatic potential surface. Because the damping factors compose multiplicatively, applying them once with the full nuclear step gives the same total damping as applying them at every electronic substep. When the active state population $|c_c(t)|^2$ falls below $10^{-14}$, the correction is skipped for that step, since rescaling a vanishing amplitude cannot restore the population and would otherwise deplete the norm.
+where $N=\sum_k|c_k|^2$ is the total population before damping. The populations $|c_j|^2$ then decay with time constant $\tau_j$, the norm is preserved, and the phase of the active amplitude is kept.

@@ -1,165 +1,123 @@
 # Density Functional Theory
 
-This document provides a clear, simple, and mathematically rigorous explanation of Density Functional Theory (DFT) within the Kohn–Sham framework. Building upon the foundational Hohenberg–Kohn existence and variational theorems, this guide explains how the interacting many-electron problem is mapped onto an auxiliary non-interacting reference system, how the Kohn–Sham potential and Roothaan–Kohn–Sham equations are derived, how exchange-correlation functionals are classified, and how spatial integration is evaluated on molecular grids.
+## Algorithmic Overview
 
----
+Kohn–Sham density functional theory uses the same self-consistent field cycle as Hartree–Fock. An initial density is constructed, and in every iteration the density, its gradient, and the kinetic energy density are evaluated on an atom-centered molecular grid. The exchange-correlation energy $E_{\text{xc}}$ and potential matrix $\mathbf{V}^{\text{xc}}$ are integrated by quadrature and added, together with a fraction $a_{\text{x}}$ of exact exchange, to the core Hamiltonian and Coulomb matrices. The Roothaan–Kohn–Sham equations $\mathbf{F}\mathbf{C}=\mathbf{S}\mathbf{C}\boldsymbol{\epsilon}$ are then solved for new orbitals. At convergence the procedure yields the Kohn–Sham orbitals $\mathbf{C}$, orbital energies $\boldsymbol{\epsilon}$, density $\mathbf{P}$, and total energy $E_{\text{KS}}$.
 
-## I. Hohenberg–Kohn Theorems and the Energy Functional
+## Theoretical Derivation
 
-### 1. Hohenberg–Kohn Existence and Variational Theorems
+### Notation
 
-In many-electron quantum mechanics, the electronic Hamiltonian operator $\hat{H}$ is composed of the electronic kinetic energy $\hat{T}$, the electron-electron Coulomb repulsion $\hat{V}_{\text{ee}}$, and the interaction of electrons with an external nuclear electrostatic potential $v(\mathbf{r})$, expressed in terms of the electron density operator $\hat{\rho}(\mathbf{r})$ as
+The notation follows the [Hartree–Fock method](hartree_fock.md). Atomic basis functions $\chi_\mu$ are real, the density matrix $\mathbf{P}$ is the spin-summed closed-shell density, and $\rho(\mathbf{r})$ is the total electron density. The external potential of the nuclei is $v(\mathbf{r})=-\sum_AZ_A|\mathbf{r}-\mathbf{R}_A|^{-1}$.
 
-$$
-\hat{H}=\hat{T}+\hat{V}_{\text{ee}}+\int v(\mathbf{r})\hat{\rho}(\mathbf{r})d\mathbf{r}
-$$
+### Hohenberg–Kohn Theorems
 
-where $v(\mathbf{r})=-\sum_A\frac{Z_A}{|\mathbf{r}-\mathbf{R}_A|}$ is the external nuclear attraction potential defining the one-electron core Hamiltonian operator $\hat{h}=-\frac{1}{2}\nabla^2+v(\mathbf{r})$. The first Hohenberg–Kohn theorem proves that the ground-state electronic density $\rho(\mathbf{r})=\langle\Psi|\hat{\rho}(\mathbf{r})|\Psi\rangle$ uniquely determines the external potential $v(\mathbf{r})$ up to a trivial additive constant. To demonstrate this by contradiction, assume that two distinct external potentials $v_1(\mathbf{r})$ and $v_2(\mathbf{r})$ differing by more than a constant yield non-degenerate ground-state wavefunctions $|\Psi_1\rangle$ and $|\Psi_2\rangle$ that share the exact same ground-state density $\rho(\mathbf{r})$. Applying the Rayleigh–Ritz variational inequality to the ground state of $\hat{H}_1$ gives
+For $N$ electrons in the external potential $v$, the Hamiltonian is $\hat{H}_v=\hat{T}+\hat{V}_{\text{ee}}+\sum_iv(\mathbf{r}_i)$. Let $v_1$ and $v_2$ differ by more than a constant and have non-degenerate ground states $\Psi_1\neq\Psi_2$ with the same density $\rho$. The variational principle applied to each Hamiltonian with the ground state of the other gives
 
 $$
-E_1<\langle\Psi_2|\hat{H}_1|\Psi_2\rangle=\langle\Psi_2|\hat{H}_2|\Psi_2\rangle+\int\left(v_1(\mathbf{r})-v_2(\mathbf{r})\right)\rho(\mathbf{r})d\mathbf{r}=E_2+\int\left(v_1(\mathbf{r})-v_2(\mathbf{r})\right)\rho(\mathbf{r})d\mathbf{r}
+E_1<\langle\Psi_2|\hat{H}_{v_1}|\Psi_2\rangle=E_2+\int(v_1-v_2)\rho\,d\mathbf{r},\quad E_2<\langle\Psi_1|\hat{H}_{v_2}|\Psi_1\rangle=E_1+\int(v_2-v_1)\rho\,d\mathbf{r}
 $$
 
-Interchanging the indices and evaluating the inequality for the ground state of $\hat{H}_2$ yields
+and their sum yields the contradiction $E_1+E_2<E_1+E_2$. The ground-state density therefore determines $v$ up to a constant, and with it every ground-state property. The Levy constrained search defines the universal functional on all $N$-representable densities,
 
 $$
-E_2<\langle\Psi_1|\hat{H}_2|\Psi_1\rangle=E_1+\int\left(v_2(\mathbf{r})-v_1(\mathbf{r})\right)\rho(\mathbf{r})d\mathbf{r}
+F[\rho]=\min_{\Psi\to\rho}\langle\Psi|\hat{T}+\hat{V}_{\text{ee}}|\Psi\rangle
 $$
 
-Adding these two strict inequalities produces the manifest contradiction $E_1+E_2<E_1+E_2$. Consequently, two distinct potentials cannot generate the same ground-state electron density, proving that the ground-state density $\rho(\mathbf{r})$ uniquely specifies the external potential $v(\mathbf{r})$, the Hamiltonian $\hat{H}$, and all ground- and excited-state electronic properties of the system.
+so that $E_0=\min_\rho\left(F[\rho]+\int v\rho\,d\mathbf{r}\right)$, with the minimum attained at the ground-state density.
 
-The second Hohenberg–Kohn theorem defines a universal functional $F_{\text{HK}}[\rho]=\langle\Psi[\rho]|(\hat{T}+\hat{V}_{\text{ee}})|\Psi[\rho]\rangle$ that depends only on the density and is completely independent of the external potential. The total ground-state energy functional is expressed as
+### Kohn–Sham Decomposition
 
-$$
-E_v[\rho]=F_{\text{HK}}[\rho]+\int v(\mathbf{r})\rho(\mathbf{r})d\mathbf{r}
-$$
-
-For any trial density $\tilde{\rho}(\mathbf{r})$ associated with an external potential and integrating to the correct number of electrons $N$, the energy functional satisfies the variational condition $E_0\le E_v[\tilde{\rho}]$, where the minimum is attained if and only if the trial density matches the exact ground-state density.
-
-### 2. The Kohn–Sham Auxiliary System
-
-Although the Hohenberg–Kohn theorems establish density as the fundamental physical variable, the kinetic energy functional $T[\rho]$ of an interacting many-electron system cannot be expressed accurately as an explicit local functional of the density. Kohn and Sham solved this limitation by mapping the physical interacting system onto an auxiliary reference system of $N$ non-interacting electrons moving in an effective local single-particle potential $v_{\text{eff}}(\mathbf{r})$.
-
-The ground state of this non-interacting system is represented by a single Slater determinant of $N$ orthonormal single-particle orbitals $\{\phi_i(\mathbf{r})\}$, whose exact non-interacting kinetic energy is computed analytically as
+The Kohn–Sham construction introduces a system of non-interacting electrons with the same density, described by a single determinant of orthonormal orbitals $\psi_i$. For a closed shell with $N/2$ doubly occupied spatial orbitals, the density and the non-interacting kinetic energy are
 
 $$
-T_{\text{s}}[\rho]=-\frac{1}{2}\sum_i^{\text{occ}}\int\phi_i^*(\mathbf{r})\nabla^2\phi_i(\mathbf{r})d\mathbf{r}
+\rho(\mathbf{r})=2\sum_i^{N/2}\psi_i(\mathbf{r})^2,\quad T_{\text{s}}[\rho]=-\sum_i^{N/2}\langle\psi_i|\nabla^2|\psi_i\rangle
 $$
 
-The single-particle orbitals are chosen such that their sum of squared moduli reproduces the exact ground-state electronic density of the interacting system as
+The universal functional is partitioned into $T_{\text{s}}$, the classical Hartree energy, and the remainder, which defines the exchange-correlation functional,
 
 $$
-\rho(\mathbf{r})=\sum_i^{\text{occ}}|\phi_i(\mathbf{r})|^2
+F[\rho]=T_{\text{s}}[\rho]+\frac{1}{2}\iint\frac{\rho(\mathbf{r})\rho(\mathbf{r}')}{|\mathbf{r}-\mathbf{r}'|}d\mathbf{r}d\mathbf{r}'+E_{\text{xc}}[\rho]
 $$
 
-The universal functional $F_{\text{HK}}[\rho]$ is then partitioned by separating the non-interacting kinetic energy $T_{\text{s}}[\rho]$ and the classical Hartree electrostatic repulsion $J[\rho]=\frac{1}{2}\int\int\frac{\rho(\mathbf{r})\rho(\mathbf{r}')}{|\mathbf{r}-\mathbf{r}'|}d\mathbf{r}d\mathbf{r}'$, leaving the exchange-correlation energy functional $E_{\text{xc}}[\rho]$ defined as
+$E_{\text{xc}}=(T-T_{\text{s}})+(V_{\text{ee}}-J)$ contains exchange, correlation, and the kinetic correlation energy. Every term except $E_{\text{xc}}$ is known exactly.
+
+### Semilocal Functional Form
+
+Approximate functionals are integrals of an energy density per unit volume $f$ that depends on local ingredients,
 
 $$
-E_{\text{xc}}[\rho]=\left(T[\rho]-T_{\text{s}}[\rho]\right)+\left(V_{\text{ee}}[\rho]-J[\rho]\right)
+E_{\text{xc}}[\rho]=\int f(\rho,\sigma,\tau,\upsilon)\,d\mathbf{r}=\int\rho\,\varepsilon_{\text{xc}}\,d\mathbf{r}
 $$
 
-which encapsulates the non-classical quantum exchange, dynamical electron correlation, and the difference between the true interacting kinetic energy and the non-interacting single-particle kinetic energy.
-
----
-
-## II. Kohn–Sham Equations and Basis Set Expansion
-
-### 3. Variational Derivation of the Kohn–Sham Potential
-
-The total electronic energy functional in the Kohn–Sham formulation is written in terms of the occupied single-particle orbitals as
+where $\varepsilon_{\text{xc}}$ is the energy per particle. The ingredients are the density gradient invariant $\sigma=\nabla\rho\cdot\nabla\rho$, the Laplacian $\upsilon=\nabla^2\rho$, and the kinetic energy density $\tau=\frac{1}{2}\sum_in_i|\nabla\psi_i|^2$. The local density approximation (LDA) depends on $\rho$ alone, generalized gradient approximations (GGA) add $\sigma$, and meta-GGAs add $\tau$ and possibly $\upsilon$. A global hybrid replaces a fraction $a_{\text{x}}$ of semilocal exchange by exact exchange evaluated with the Kohn–Sham orbitals,
 
 $$
-E_{\text{KS}}[\{\phi_i\}]=-\frac{1}{2}\sum_i^{\text{occ}}\int\phi_i^*(\mathbf{r})\nabla^2\phi_i(\mathbf{r})d\mathbf{r}+\int v(\mathbf{r})\rho(\mathbf{r})d\mathbf{r}+\frac{1}{2}\int\int\frac{\rho(\mathbf{r})\rho(\mathbf{r}')}{|\mathbf{r}-\mathbf{r}'|}d\mathbf{r}d\mathbf{r}'+E_{\text{xc}}[\rho]
+E_{\text{xc}}^{\text{hyb}}=(1-a_{\text{x}})E_{\text{x}}^{\text{DFA}}+E_{\text{c}}^{\text{DFA}}+a_{\text{x}}E_{\text{x}}^{\text{HF}}
 $$
 
-We minimize this energy functional with respect to orbital variations $\phi_i^*(\mathbf{r})$ subject to the orbital orthonormality constraint $\int\phi_i^*(\mathbf{r})\phi_j(\mathbf{r})d\mathbf{r}=\delta_{ij}$ using Lagrange multipliers $\epsilon_{ij}$. Setting the functional derivative to zero and diagonalizing the Hermitian multiplier matrix yields the canonical Kohn–Sham eigenvalue equations
+In what follows, $E_{\text{xc}}$ and $f$ denote the semilocal part $(1-a_{\text{x}})E_{\text{x}}^{\text{DFA}}+E_{\text{c}}^{\text{DFA}}$ evaluated on the grid, while the exact exchange enters through the exchange matrix.
+
+### Kohn–Sham Equations in a Basis
+
+Expanding $\psi_i=\sum_\mu C_{\mu i}\chi_\mu$ and $\mathbf{P}=2\mathbf{C}_{\text{occ}}\mathbf{C}_{\text{occ}}^T$, the density and its derivatives are bilinear in the basis functions,
 
 $$
-\hat{h}_{\text{KS}}\phi_i(\mathbf{r})=\left(-\frac{1}{2}\nabla^2+v_{\text{eff}}(\mathbf{r})\right)\phi_i(\mathbf{r})=\epsilon_i\phi_i(\mathbf{r})
+\rho=\sum_{\mu\nu}P_{\mu\nu}\chi_\mu\chi_\nu,\quad\nabla\rho=2\sum_{\mu\nu}P_{\mu\nu}\chi_\mu\nabla\chi_\nu,\quad\tau=\frac{1}{2}\sum_{\mu\nu}P_{\mu\nu}\nabla\chi_\mu\cdot\nabla\chi_\nu,\quad\upsilon=2\sum_{\mu\nu}P_{\mu\nu}\left(\chi_\mu\nabla^2\chi_\nu+\nabla\chi_\mu\cdot\nabla\chi_\nu\right)
 $$
 
-where $\epsilon_i$ are the Kohn–Sham orbital energies, and the effective local potential $v_{\text{eff}}(\mathbf{r})$ is defined as
+where the symmetry of $\mathbf{P}$ was used to merge the two terms of each product rule. The total energy is
 
 $$
-v_{\text{eff}}(\mathbf{r})=v(\mathbf{r})+v_{\text{H}}(\mathbf{r})+v_{\text{xc}}(\mathbf{r})
+E_{\text{KS}}[\mathbf{P}]=\text{Tr}(\mathbf{P}\mathbf{H})+\frac{1}{2}\text{Tr}\left(\mathbf{P}\mathbf{J}[\mathbf{P}]\right)-\frac{a_{\text{x}}}{4}\text{Tr}\left(\mathbf{P}\mathbf{K}[\mathbf{P}]\right)+E_{\text{xc}}[\rho]+V_{\text{NN}}
 $$
 
-In this effective potential, $v(\mathbf{r})=-\sum_A\frac{Z_A}{|\mathbf{r}-\mathbf{R}_A|}$ is the nuclear attraction potential, $v_{\text{H}}(\mathbf{r})=\int\frac{\rho(\mathbf{r}')}{|\mathbf{r}-\mathbf{r}'|}d\mathbf{r}'$ is the classical Hartree electrostatic potential, and $v_{\text{xc}}(\mathbf{r})$ is the local exchange-correlation potential defined by the functional derivative
+where $\mathbf{J}$ and $\mathbf{K}$ are defined as in Hartree–Fock and the factor $\frac{1}{4}=\frac{1}{2}\cdot\frac{1}{2}$ is the closed-shell exchange factor. The variational derivation is identical to Hartree–Fock and gives $\mathbf{F}\mathbf{C}=\mathbf{S}\mathbf{C}\boldsymbol{\epsilon}$ with $\mathbf{F}=\partial E_{\text{KS}}/\partial\mathbf{P}$. The only new term is the derivative of $E_{\text{xc}}$, obtained by the chain rule through each ingredient,
 
 $$
-v_{\text{xc}}(\mathbf{r})=\frac{\delta E_{\text{xc}}[\rho]}{\delta\rho(\mathbf{r})}
+V_{\mu\nu}^{\text{xc}}=\frac{\partial E_{\text{xc}}}{\partial P_{\mu\nu}}=\int\left(\frac{\partial f}{\partial\rho}\frac{\partial\rho}{\partial P_{\mu\nu}}+\frac{\partial f}{\partial\sigma}2\nabla\rho\cdot\frac{\partial\nabla\rho}{\partial P_{\mu\nu}}+\frac{\partial f}{\partial\tau}\frac{\partial\tau}{\partial P_{\mu\nu}}+\frac{\partial f}{\partial\upsilon}\frac{\partial\upsilon}{\partial P_{\mu\nu}}\right)d\mathbf{r}
 $$
 
-### 4. Roothaan–Kohn–Sham Matrix Equations
-
-To solve the Kohn–Sham equations computationally for molecular systems, each single-particle orbital is expanded in a known atomic orbital basis set as $|\phi_i\rangle=\sum_\mu C_{\mu i}|\chi_\mu\rangle$. Projecting the differential eigenvalue equations onto the atomic basis functions $\langle\chi_\mu|$ transforms the problem into the algebraic Roothaan–Kohn–Sham generalized eigenvalue equations
+Inserting the symmetrized derivatives of the ingredients with respect to $P_{\mu\nu}$ gives the working expression
 
 $$
-\mathbf{F}\mathbf{C}=\mathbf{S}\mathbf{C}\mathbf{E}
+V_{\mu\nu}^{\text{xc}}=\int\left[f_\rho\chi_\mu\chi_\nu+2f_\sigma\nabla\rho\cdot\nabla(\chi_\mu\chi_\nu)+\left(\frac{1}{2}f_\tau+2f_\upsilon\right)\nabla\chi_\mu\cdot\nabla\chi_\nu+f_\upsilon\left(\chi_\mu\nabla^2\chi_\nu+\chi_\nu\nabla^2\chi_\mu\right)\right]d\mathbf{r}
 $$
 
-where $\mathbf{S}$ is the atomic orbital overlap matrix with elements $S_{\mu\nu}=\langle\chi_\mu|\chi_\nu\rangle$, $\mathbf{C}$ is the molecular orbital expansion coefficient matrix, and $\mathbf{E}=\text{diag}(\epsilon_1,\epsilon_2,\dots,\epsilon_{N_{\text{AO}}})$ is the diagonal matrix of orbital energies. The Kohn–Sham Fock matrix elements in the atomic basis are evaluated as
+with $f_x=\partial f/\partial x$. The Kohn–Sham matrix is therefore
 
 $$
-F_{\mu\nu}=H_{\mu\nu}+J_{\mu\nu}-c_{\text{x}}a_{\text{x}}K_{\mu\nu}+V_{\mu\nu}^{\text{xc}}
+\mathbf{F}=\mathbf{H}+\mathbf{J}[\mathbf{P}]-\frac{a_{\text{x}}}{2}\mathbf{K}[\mathbf{P}]+\mathbf{V}^{\text{xc}}
 $$
 
-where $H_{\mu\nu}=\langle\chi_\mu|\hat{h}|\chi_\nu\rangle$ is the core Hamiltonian matrix and $J_{\mu\nu}=\sum_{\lambda,\sigma}P_{\lambda\sigma}\langle\mu\lambda|\nu\sigma\rangle$ is the Coulomb matrix, matching the standard Hartree–Fock operators. For hybrid density functionals, a fraction $a_{\text{x}}$ of Hartree–Fock exact exchange $K_{\mu\nu}=\sum_{\lambda,\sigma}P_{\lambda\sigma}\langle\mu\lambda|\sigma\nu\rangle$ is incorporated with spin-scaling factor $c_{\text{x}}$, while $V_{\mu\nu}^{\text{xc}}=\langle\chi_\mu|v_{\text{xc}}|\chi_\nu\rangle$ represents the matrix elements of the exchange-correlation potential.
-
-The one-particle density matrix is constructed from the occupied orbital coefficients with orbital occupancy factor $f_{\text{occ}}$ as
+Because $\mathbf{F}-\mathbf{H}-\mathbf{V}^{\text{xc}}$ is the derivative of the quadratic Coulomb and exchange terms, the energy is evaluated as
 
 $$
-P_{\mu\nu}=f_{\text{occ}}\sum_i^{\text{occ}}C_{\mu i}C_{\nu i}^*
+E_{\text{KS}}=\frac{1}{2}\text{Tr}\left(\mathbf{P}(\mathbf{H}+\mathbf{F}-\mathbf{V}^{\text{xc}})\right)+E_{\text{xc}}+V_{\text{NN}}
 $$
 
-where $f_{\text{occ}}=2$ and $c_{\text{x}}=1/2$ for Restricted Kohn–Sham (RKS) describing closed-shell systems with doubly occupied spatial orbitals, while $f_{\text{occ}}=1$ and $c_{\text{x}}=1$ for Generalized Kohn–Sham (GKS) where each state is an individually occupied two-component spinor. The total electronic energy of the molecular system is evaluated from the density matrix and potential contributions as
+### Molecular Quadrature
+
+The integrands of $E_{\text{xc}}$ and $\mathbf{V}^{\text{xc}}$ are not analytic in Gaussian functions and are integrated numerically. Becke's partition of unity writes every integrand as a sum of atomic contributions, $F(\mathbf{r})=\sum_Aw_A(\mathbf{r})F(\mathbf{r})$ with $\sum_Aw_A=1$. The cell functions are
 
 $$
-E_{\text{elec}}=\sum_{\mu,\nu}P_{\nu\mu}H_{\mu\nu}+\frac{1}{2}\sum_{\mu,\nu}P_{\nu\mu}\left(J_{\mu\nu}-c_{\text{x}}a_{\text{x}}K_{\mu\nu}\right)+E_{\text{xc}}[\rho]
+w_A(\mathbf{r})=\frac{W_A(\mathbf{r})}{\sum_BW_B(\mathbf{r})},\quad W_A=\prod_{B\neq A}s(\nu_{AB}),\quad s(\nu)=\frac{1}{2}\left(1-p(p(p(\nu)))\right),\quad p(x)=\frac{3}{2}x-\frac{1}{2}x^3
 $$
 
-and the total molecular ground-state energy is obtained by adding the classical nuclear repulsion energy $V_{\text{nuc}}=\sum_{A<B}\frac{Z_A Z_B}{|\mathbf{R}_A-\mathbf{R}_B|}$ as $E_{\text{tot}}=E_{\text{elec}}+V_{\text{nuc}}$.
-
----
-
-## III. Exchange-Correlation Approximations and Numerical Quadrature
-
-### 5. Jacob's Ladder of Density Functional Approximations
-
-Because the exact mathematical form of $E_{\text{xc}}[\rho]$ is unknown, practical DFT relies on systematic approximations organized along Perdew's conceptual Jacob's ladder according to the local physical ingredients included across successive rungs.
-
-The Local Density Approximation (LDA) forms the first rung, modeling the exchange-correlation energy density at each point from the analytical and Quantum Monte Carlo parameterization of the homogeneous electron gas as
+with the elliptic coordinate $\mu_{AB}=(r_A-r_B)/R_{AB}$, where $r_A=|\mathbf{r}-\mathbf{R}_A|$, and the heteronuclear size adjustment
 
 $$
-E_{\text{xc}}^{\text{LDA}}[\rho]=\int\rho(\mathbf{r})\epsilon_{\text{xc}}^{\text{unif}}(\rho(\mathbf{r}))d\mathbf{r}
+\nu_{AB}=\mu_{AB}+a_{AB}(1-\mu_{AB}^2),\quad a_{AB}=\frac{u_{AB}}{u_{AB}^2-1},\quad u_{AB}=\frac{R_A^{\text{BS}}-R_B^{\text{BS}}}{R_A^{\text{BS}}+R_B^{\text{BS}}}
 $$
 
-The Generalized Gradient Approximation (GGA) forms the second rung, incorporating the density gradient norm squared $\gamma=|\nabla\rho|^2$ through the dimensionless reduced density gradient $s=\frac{|\nabla\rho|}{2(3\pi^2)^{1/3}\rho^{4/3}}$ to describe the spatial inhomogeneity of molecular electron distributions, as exemplified by PBE and BLYP.
-
-The meta-GGA level forms the third rung, adding the non-interacting positive kinetic energy density $\tau(\mathbf{r})=\frac{1}{2}\sum_i^{\text{occ}}|\nabla\phi_i(\mathbf{r})|^2$ or the density Laplacian $\nabla^2\rho$ to distinguish between single-bond, metallic, and non-covalent overlapping regions, as implemented in SCAN and TPSS.
-
-Hybrid functionals occupy the fourth rung, mixing a fraction $a_{\text{x}}$ of non-local Hartree–Fock exact exchange into the functional as $E_{\text{xc}}^{\text{hybrid}}=E_{\text{xc}}^{\text{DFA}}+a_{\text{x}}\left(E_{\text{x}}^{\text{HF}}-E_{\text{x}}^{\text{DFA}}\right)$, which partially cancels the self-interaction error and substantially improves reaction barrier heights, band gaps, and thermochemical atomization energies, as in B3LYP and PBE0. Only global hybrids with a single exchange fraction $a_{\text{x}}$ are supported, so range-separated hybrids such as CAM-B3LYP or $\omega$B97X and functionals with VV10 nonlocal correlation are rejected when the functional is initialized.
-
-### 6. Molecular Numerical Grid Quadrature
-
-Because exchange-correlation energy densities $\epsilon_{\text{xc}}(\rho,\gamma,\tau,\nabla^2\rho)$ are non-linear functions of the density and its derivatives, spatial integrals involving $E_{\text{xc}}$ and $V_{\mu\nu}^{\text{xc}}$ cannot be evaluated analytically over Gaussian basis sets. Instead, the continuous integrals are evaluated using numerical quadrature over a three-dimensional molecular grid.
-
-The molecular integration space is partitioned into atom-centered contributions using Becke fuzzy cell weighting functions $w_A(\mathbf{r})$, mapping the continuous exchange-correlation integral into a discrete quadrature sum over grid points as
+where $R^{\text{BS}}$ are Bragg–Slater radii and $a_{AB}$ is truncated to $|a_{AB}|\le\frac{1}{2}$, which keeps $\nu_{AB}$ monotonic in $\mu_{AB}$. Each atomic integral is evaluated in spherical coordinates around its nucleus as a product of a radial and a Lebedev angular rule. The radial coordinate is mapped from $x\in(-1,1)$ by $r=r_m(1+x)/(1-x)$, with the midpoint $r_m$ equal to half the Bragg–Slater radius of the atom (the full radius for hydrogen), and integrated by the Gauss–Chebyshev rule of the first kind,
 
 $$
-E_{\text{xc}}\approx\sum_g w_g\rho(\mathbf{r}_g)\epsilon_{\text{xc}}(\mathbf{r}_g)
+x_k=\cos\frac{(k+\frac{1}{2})\pi}{n_r},\quad\int_0^\infty r^2g(r)dr\approx\sum_{k=0}^{n_r-1}\frac{\pi}{n_r}\sqrt{1-x_k^2}\frac{2r_m}{(1-x_k)^2}r_k^2g(r_k)
 $$
 
-where $\mathbf{r}_g$ are the Cartesian coordinates of grid point $g$, and $w_g$ is the quadrature weight combining radial integration steps and angular Lebedev weights on atomic spheres. At each grid point $\mathbf{r}_g$, the density, its gradient, and its Laplacian are evaluated directly from the atomic basis functions and the density matrix as
+The total quadrature weight of the point $g$ at $\mathbf{r}_g=\mathbf{R}_A+r_k\hat{\mathbf{n}}_l$ is $w_g=4\pi w_k^{\text{rad}}w_l^{\text{Leb}}w_A(\mathbf{r}_g)$, with Lebedev weights normalized to unit sum. The integrals then become sums over the grid,
 
 $$
-\rho(\mathbf{r}_g)=\sum_{\mu,\nu}P_{\mu\nu}\chi_\mu(\mathbf{r}_g)\chi_\nu(\mathbf{r}_g),\quad\nabla\rho(\mathbf{r}_g)=2\sum_{\mu,\nu}P_{\mu\nu}\nabla\chi_\mu(\mathbf{r}_g)\chi_\nu(\mathbf{r}_g),\quad\nabla^2\rho(\mathbf{r}_g)=2\sum_{\mu,\nu}P_{\mu\nu}\left(\chi_\mu\nabla^2\chi_\nu+\nabla\chi_\mu\cdot\nabla\chi_\nu\right)
+E_{\text{xc}}\approx\sum_gw_g\rho(\mathbf{r}_g)\varepsilon_{\text{xc}}(\mathbf{r}_g),\quad V_{\mu\nu}^{\text{xc}}\approx\sum_gw_g\left[\cdots\right]_{\mathbf{r}=\mathbf{r}_g}
 $$
-
-Applying the chain rule to the quadrature expression with respect to variations in the density matrix elements yields the exchange-correlation potential matrix elements as
-
-$$
-V_{\mu\nu}^{\text{xc}}\approx\sum_g w_g\left[\frac{\partial(\rho\epsilon_{\text{xc}})}{\partial\rho}\chi_\mu\chi_\nu+2\frac{\partial(\rho\epsilon_{\text{xc}})}{\partial\gamma}\nabla\rho\cdot\left(\nabla\chi_\mu\chi_\nu+\chi_\mu\nabla\chi_\nu\right)+\frac{1}{2}\frac{\partial(\rho\epsilon_{\text{xc}})}{\partial\tau}\nabla\chi_\mu\cdot\nabla\chi_\nu+\frac{\partial(\rho\epsilon_{\text{xc}})}{\partial(\nabla^2\rho)}\left(\chi_\mu\nabla^2\chi_\nu+\chi_\nu\nabla^2\chi_\mu+2\nabla\chi_\mu\cdot\nabla\chi_\nu\right)\right]
-$$
-
-which is assembled on the numerical grid and added to the core and Coulomb matrices during each self-consistent field iteration until orbital coefficients and electron density achieve numerical convergence.
