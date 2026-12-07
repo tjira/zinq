@@ -6,11 +6,10 @@ Whether you are a beginner looking to understand the core physics of molecular s
 
 ## Structure of the Documentation
 
-The documentation is organized into four main sections to help you find the information you need.
+The documentation is organized into five main sections to help you find the information you need.
 
-* **Mathematical Foundations** explains the underlying mathematical tools used throughout the library, such as dual numbers for exact automatic differentiation and Runge–Kutta methods for solving ordinary differential equations.
-* **Electronic Structure** describes the methods used to calculate the static energy, forces, and states of electrons in molecules, including Hartree–Fock theory, Density Functional Theory, Møller–Plesset perturbation theory, Configuration–Interaction methods, and Complete Active Space Self-Consistent Field theory.
-* **Molecular Properties and Optimization** covers algorithms for exploring potential energy surfaces and analyzing molecular electronic structure, including quasi-Newton geometry optimization, harmonic vibrational frequency and thermochemical analysis, atomic population and bond order analyses, and the Universal Force Field that cleans up molecules built in the viewer.
-* **Time Evolution and Dynamics** explains how we simulate the movements of molecules and quantum wavepackets over time, covering classical molecular dynamics, Ehrenfest dynamics, surface hopping, and grid-based split-operator wavepacket propagation.
-
-[View the API Reference](code/index.html)
+* **Getting Started** explains how to install Zinq, how to run calculations from JSON input files, and how to use the interactive molecular viewer.
+* **Command-Line Tools** describes the subcommands that run common tasks directly from the command line, such as Hartree–Fock and Møller–Plesset calculations, molecular integrals, matrix operations, Fourier transforms, and the viewer.
+* **Examples** walks through complete calculations, from electronic structure energies and geometry optimizations to ab initio molecular dynamics, nonadiabatic dynamics, wavepacket propagation, and scattering cross sections.
+* **Theory** describes the implemented methods, including Hartree–Fock, density functional, perturbation, configuration interaction, and multiconfigurational theories, molecular properties such as gradients, optimized geometries, vibrational frequencies, and populations, classical, nonadiabatic, and quantum dynamics, and the numerical tools that support them.
+* **API Reference** documents the public functions and types of the Zinq source code.

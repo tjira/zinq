@@ -19,23 +19,45 @@ markdown_extensions:
 
 nav:
   - Home: index.md
-  - Mathematical Foundations:
-      - Dual Numbers: dual_numbers.md
-      - Runge–Kutta Methods: runge_kutta.md
-  - Electronic Structure:
-      - Analytic Nuclear Gradients: analytic_gradient.md
-      - Complete Active Space Self-Consistent Field: casscf.md
-      - Density Functional Theory: density_functional_theory.md
-      - Hartree–Fock Method: hartree_fock.md
-      - Møller–Plesset Perturbation Theory: moller_plesset.md
-      - Configuration–Interaction: configuration_interaction.md
-      - Geometry Optimization: geometry_optimization.md
-      - Vibrational Frequency Analysis: vibrational_frequency_analysis.md
-      - Population Analysis: population_analysis.md
-      - Universal Force Field: universal_force_field.md
-  - Time Evolution & Dynamics:
-      - Classical Molecular Dynamics: classical_molecular_dynamics.md
-      - Ehrenfest Dynamics: ehrenfest_dynamics.md
-      - Fewest Switches Surface Hopping: fewest_switches_surface_hopping.md
-      - Landau–Zener Surface Hopping: landau_zener_surface_hopping.md
-      - Split-Operator Method: split_operator_method.md
+  - Getting Started:
+      - Installation: guide/installation.md
+      - Running Zinq: guide/running_zinq.md
+      - Molecular Viewer: guide/molecular_viewer.md
+  - Command-Line Tools:
+      - Overview: cli/overview.md
+      - Electronic Structure Tools: cli/electronic_structure.md
+      - Matrix Tools: cli/matrix_tools.md
+      - Viewer: cli/viewer.md
+  - Examples:
+      - Hartree–Fock and DFT Energies: examples/hartree_fock_and_dft.md
+      - Correlated Methods: examples/correlated_methods.md
+      - Geometry Optimization and Frequencies: examples/geometry_optimization_and_frequencies.md
+      - Ab Initio Molecular Dynamics: examples/ab_initio_molecular_dynamics.md
+      - Nonadiabatic Dynamics on Model Potentials: examples/nonadiabatic_model_dynamics.md
+      - Ab Initio Nonadiabatic Dynamics: examples/ab_initio_nonadiabatic_dynamics.md
+      - Wavepacket Dynamics and Spectra: examples/wavepacket_dynamics_and_spectra.md
+      - Scattering Cross Sections: examples/scattering_cross_sections.md
+  - Theory:
+      - Electronic Structure Methods:
+          - Hartree–Fock Method: theory/electronic_structure/hartree_fock.md
+          - Density Functional Theory: theory/electronic_structure/density_functional_theory.md
+          - Møller–Plesset Perturbation Theory: theory/electronic_structure/moller_plesset.md
+          - Configuration Interaction: theory/electronic_structure/configuration_interaction.md
+          - Complete Active Space Self-Consistent Field: theory/electronic_structure/casscf.md
+      - Molecular Properties:
+          - Analytic Nuclear Gradients: theory/molecular_properties/analytic_gradient.md
+          - Geometry Optimization: theory/molecular_properties/geometry_optimization.md
+          - Vibrational Frequency Analysis: theory/molecular_properties/vibrational_frequency_analysis.md
+          - Population Analysis: theory/molecular_properties/population_analysis.md
+      - Classical and Nonadiabatic Dynamics:
+          - Classical Molecular Dynamics: theory/dynamics/classical_molecular_dynamics.md
+          - Ehrenfest Dynamics: theory/dynamics/ehrenfest_dynamics.md
+          - Fewest Switches Surface Hopping: theory/dynamics/fewest_switches_surface_hopping.md
+          - Landau–Zener Surface Hopping: theory/dynamics/landau_zener_surface_hopping.md
+      - Quantum Dynamics:
+          - Split-Operator Method: theory/quantum_dynamics/split_operator_method.md
+      - Numerical Methods:
+          - Dual Numbers: theory/numerical_methods/dual_numbers.md
+          - Runge–Kutta Methods: theory/numerical_methods/runge_kutta.md
+      - Universal Force Field: theory/universal_force_field.md
+  - API Reference: code/index.html
