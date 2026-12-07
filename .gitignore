@@ -18,6 +18,7 @@
 /.env.fish
 /.env.ps1
 /.env.sh
+/run.sh
 /zigar
 /zigcc
 /zigcpp
@@ -37,6 +38,9 @@
 /*.xyz
 /*.xz
 /*.zip
+
+/run.sh.e*
+/run.sh.o*
 
 /docs/code/
 /zinq/bin/
