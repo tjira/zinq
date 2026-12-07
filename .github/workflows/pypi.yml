@@ -56,7 +56,7 @@ jobs:
           version: 0.17.1
 
       - name: Install Build Tools
-        run: pip install build
+        run: pip install build jinja2
 
       - name: Cache Compiled Libraries
         id: cache-libs
