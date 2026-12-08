@@ -46,7 +46,17 @@ Zinq works in atomic units ($\hbar=m_e=e=a_0=1$, energies in hartree, times in $
 
 ## Molecules and Basis Sets
 
-Molecular geometries are read from `.xyz` files, whose first line holds the number of atoms, the second line a comment, and every following line an element symbol and three Cartesian coordinates in ångström. The total charge and the spin multiplicity $2S+1$ are set by the `charge` and `multiplicity` keys.
+Molecular geometries are read from `.xyz` files, whose first line holds the number of atoms, the second line a comment, and every following line an element symbol and three Cartesian coordinates in ångström. Instead of a path, the `system` key also accepts the atoms directly as an array of objects with the element symbol and the Cartesian coordinates in ångström, which makes the input self-contained.
+
+```json
+"system" : [
+    {"element" : "O", "coordinates" : [0.0, 0.0, 0.1173]},
+    {"element" : "H", "coordinates" : [0.0, 0.7572, -0.4692]},
+    {"element" : "H", "coordinates" : [0.0, -0.7572, -0.4692]}
+]
+```
+
+The total charge and the spin multiplicity $2S+1$ are set by the `charge` and `multiplicity` keys.
 
 The `basis` key accepts either the path to a basis set file in Gaussian 94 format or the name of a built-in basis set prefixed with `builtin:`. Built-in names are case-insensitive, and `+` and `*` may be written as `p` and `s`, so `builtin:6-31+G*` and `builtin:6-31pgs` are equivalent. The built-in library contains the following sets.
 
@@ -63,7 +73,7 @@ The `hartree_fock` target holds the molecule and the reference calculation. Corr
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `system` | required | Path to the `.xyz` geometry |
+| `system` | required | Path to the `.xyz` geometry or an array of atoms with `element` and `coordinates` in Å |
 | `basis` | required | Orbital basis set |
 | `aux_basis` | none | Auxiliary basis set that enables density fitting (RI) |
 | `charge`, `multiplicity` | 0, 1 | Total charge and spin multiplicity |
@@ -150,7 +160,7 @@ The `classical_dynamics` target propagates an ensemble of trajectories on a mode
 | `log_interval` | 1 | Steps between printed lines |
 | `write`, `stream` | none | `position`, `momentum`, `population`, `state_coefficient`, `kinetic_energy`, `potential_energy`, `state_potential_energy`, `total_energy`, `temperature` |
 
-Model potentials require the initial `position`, while ab initio trajectories start from the geometry of the `system` file. The `distribution` samples the initial ensemble from `{"maxwell_boltzmann" : {"temperature" : 298.15}}` or from the harmonic `{"wigner" : {}}` distribution. For a molecule, the Wigner distribution is built from the normal modes of the ab initio Hessian at the reference geometry, optionally computed with a different `method` and at a finite `temperature`. For a model potential, it uses the Gaussian width parameters `gamma` of each coordinate. The `ehrenfest` and `fewest_switches` methods select the time-derivative coupling with `{"coupling" : {"nacv" : {}}}`, `{"hst" : {}}`, or `{"npi" : {}}` and the electronic integrator (`"rk4"` or `"rk1"`) with `nstep` substeps per nuclear step (10 by default), and they stop with an error when the squared norm of the electronic amplitudes deviates from one by more than `norm_tolerance` (0.05 by default, `null` disables the check). On ab initio potentials, only the `nacv` coupling is available. Fewest switches surface hopping adds the decoherence parameter `alpha` (in hartree, typically 0.1) of adiabatic simulations and `reflect_frustrated`, which requires the `nacv` coupling, and Landau–Zener hopping chooses its `multi_state` policy among `"normal"`, `"nearest"`, and `"maxdiff"`.
+Model potentials require the initial `position`, while ab initio trajectories start from the geometry of the `system` key. The `distribution` samples the initial ensemble from `{"maxwell_boltzmann" : {"temperature" : 298.15}}` or from the harmonic `{"wigner" : {}}` distribution. For a molecule, the Wigner distribution is built from the normal modes of the ab initio Hessian at the reference geometry, optionally computed with a different `method` and at a finite `temperature`. For a model potential, it uses the Gaussian width parameters `gamma` of each coordinate. The `ehrenfest` and `fewest_switches` methods select the time-derivative coupling with `{"coupling" : {"nacv" : {}}}`, `{"hst" : {}}`, or `{"npi" : {}}` and the electronic integrator (`"rk4"` or `"rk1"`) with `nstep` substeps per nuclear step (10 by default), and they stop with an error when the squared norm of the electronic amplitudes deviates from one by more than `norm_tolerance` (0.05 by default, `null` disables the check). On ab initio potentials, only the `nacv` coupling is available. Fewest switches surface hopping adds the decoherence parameter `alpha` (in hartree, typically 0.1) of adiabatic simulations and `reflect_frustrated`, which requires the `nacv` coupling, and Landau–Zener hopping chooses its `multi_state` policy among `"normal"`, `"nearest"`, and `"maxdiff"`.
 
 The model potentials are `harmonic` (force constants `k`), `morse` (`D`, `a`, `r0`), `henon_heiles` (`k`, `l`), the three Tully models `tully_1`, `tully_2`, and `tully_3`, the $E\otimes e$ `jahn_teller` model (`k`, `g`), the linear vibronic coupling model `lvc`, the time-dependent crossing `time_linear` (`a`, `g`), a `file` interpolated multilinearly from a grid, and a `custom` potential given as a matrix of expressions in the coordinates `r1`, `r2`, … and the time `t`.
 

@@ -90,6 +90,11 @@ public:
         out += ']';
     }
 
+    /// Writes a preformatted JSON value as the next array element.
+    void verbatim(const std::string& value) {
+        prefix(nullptr); out += value;
+    }
+
     /// Returns the finished document terminated by a newline.
     std::string str() const { return out + "\n"; }
 
@@ -166,7 +171,6 @@ static constexpr int kNormalConvergence = 1;
 static constexpr int kCustomFunctional = static_cast<int>(std::size(kFunctionals)) - 1;
 
 static constexpr const char* kInputName    =      "input.json";
-static constexpr const char* kSystemName   =      "system.xyz";
 static constexpr const char* kOrbitalsName =   "orbitals.cube";
 static constexpr const char* kDensityName  =    "density.cube";
 static constexpr const char* kOptimizedName = "optimized.xyz";
@@ -333,9 +337,83 @@ static void writeDft(JsonWriter& w, const CalcSettings& s) {
     w.close();
 }
 
+/// Formats the displayed atoms as inline system entries with element symbols and Cartesian coordinates in angstrom.
+static std::vector<std::string> systemAtoms(const ViewerState& state) {
+    const Geometry* geom = currentAtoms(state); const vec3 shift = -state.trajectory.getCenterOffset();
+
+    std::vector<std::string> entries; char buf[160];
+
+    if (geom) for (const Geometry::Atom& atom : geom->getAtoms()) {
+        const vec3 p = atom.position + shift; const double x = p.x, y = p.y, z = p.z;
+
+        std::snprintf(buf, sizeof(buf), "{\"element\" : \"%s\", \"coordinates\" : [%.8f, %.8f, %.8f]}", atom.symbol.c_str(), x, y, z);
+
+        entries.push_back(buf);
+    }
+
+    return entries;
+}
+
+/// Returns the index just past a JSON string starting at a quote, skipping escaped characters, or npos when it is not terminated.
+static size_t jsonStringEnd(const std::string& text, size_t i) {
+    for (++i; i < text.size(); ++i) {
+        if (text[i] == '\\') ++i; else if (text[i] == '"') return i + 1;
+    }
+
+    return std::string::npos;
+}
+
+/// Returns the index just past a JSON value starting at the given index, or npos when a string, object, or array is not closed.
+static size_t jsonValueEnd(const std::string& text, size_t i) {
+    if (text[i] == '"') return jsonStringEnd(text, i);
+
+    if (text[i] != '[' && text[i] != '{') return text.find_first_of(",}] \t\r\n", i);
+
+    for (int depth = 0; i < text.size(); ++i) {
+        if (text[i] == '"') {
+            const size_t close = jsonStringEnd(text, i); if (close == std::string::npos) break; i = close - 1;
+        }
+
+        else if (text[i] == '[' || text[i] == '{') ++depth;
+
+        else if ((text[i] == ']' || text[i] == '}') && --depth == 0) return i + 1;
+    }
+
+    return std::string::npos;
+}
+
+/// Replaces the value of every "system" key of a JSON text with the atom entries, indented one level below the line of the key.
+static std::string replaceSystem(const std::string& text, const std::vector<std::string>& atoms) {
+    std::string out; size_t copied = 0;
+
+    for (size_t i = text.find('"'); i != std::string::npos; i = text.find('"', i)) {
+        const size_t key = i; if ((i = jsonStringEnd(text, i)) == std::string::npos) break;
+
+        const size_t colon = text.find_first_not_of(" \t\r\n", i);
+
+        if (text.compare(key, i - key, "\"system\"") != 0 || colon == std::string::npos || text[colon] != ':') continue;
+
+        const size_t value = text.find_first_not_of(" \t\r\n", colon + 1);
+
+        const size_t end = value == std::string::npos ? value : jsonValueEnd(text, value); if (end == std::string::npos) break;
+
+        const size_t line = text.rfind('\n', key) + 1; const std::string pad = text.substr(line, text.find_first_not_of(" \t", line) - line);
+
+        out.append(text, copied, value - copied); out += '[';
+
+        for (size_t k = 0; k < atoms.size(); ++k) out += (k ? ",\n" : "\n") + pad + "    " + atoms[k];
+
+        out += atoms.empty() ? "]" : "\n" + pad + "]"; copied = i = end;
+    }
+
+    return out + text.substr(copied);
+}
+
 /// Writes the self-consistent field reference block shared by Hartree-Fock, DFT, and every correlated method.
-static void writeReference(JsonWriter& w, const CalcSettings& s, const std::string& basis, const std::string& aux) {
-    w.string("system", kSystemName); w.string("basis", basis);
+static void writeReference(JsonWriter& w, const CalcSettings& s, const std::vector<std::string>& atoms, const std::string& basis, const std::string& aux) {
+    w.open("system", '['); for (const std::string& atom : atoms) w.verbatim(atom); w.close();
+
+    w.string("basis", basis);
 
     w.integer("charge", s.charge); w.integer("multiplicity", s.multiplicity);
 
@@ -825,8 +903,10 @@ bool CalculationPanel::saveInput(const std::string& path) const {
     return writeText(path, input_text);
 }
 
-/// Writes the geometry and input into a fresh run directory and launches zinq on them, notifying the reason when it cannot.
+/// Puts the displayed geometry into the generated or edited input and launches zinq on it in a fresh run directory, notifying any failure.
 void CalculationPanel::run(ViewerState& state) {
+    if (manual_input) input_text = replaceSystem(input_text, systemAtoms(state));
+
     refresh(state);
 
     if (const std::string reason = blocker(state); !reason.empty()) {
@@ -848,7 +928,7 @@ void CalculationPanel::optimize(ViewerState& state) {
 
     opt.numeric_derivatives = opt.numeric_derivatives || (opt.method == CalcMethod::HartreeFock && opt.dft);
 
-    const std::string text = buildInput(opt);
+    const std::string text = buildInput(opt, state);
 
     if (!state.host->validate(state.host->ctx, text.c_str(), err, sizeof(err))) {
         state.gui.notify(zinqError(err, "makes the input invalid.", "The geometry optimization input is invalid.")); return;
@@ -857,7 +937,7 @@ void CalculationPanel::optimize(ViewerState& state) {
     launch(state, text, true);
 }
 
-/// Writes the geometry and an input text into a fresh run directory and launches zinq, marking geometry optimization runs.
+/// Writes an input text into a fresh run directory and launches zinq on it, marking geometry optimization runs.
 void CalculationPanel::launch(ViewerState& state, const std::string& text, bool optimize) {
     const Geometry* geometry = currentAtoms(state);
 
@@ -866,10 +946,6 @@ void CalculationPanel::launch(ViewerState& state, const std::string& text, bool 
     const fs::path dir(run_dir); std::error_code ec;
 
     for (const char* stale : { kOrbitalsName, kDensityName, kOptimizedName }) fs::remove(dir / stale, ec);
-
-    if (!geometry->save((dir / kSystemName).string(), -state.trajectory.getCenterOffset())) {
-        state.last_error = "The geometry file '" + (dir / kSystemName).string() + "' could not be written for the calculation."; return;
-    }
 
     if (!writeText((dir / kInputName).string(), text)) {
         state.last_error = "The input file '" + (dir / kInputName).string() + "' could not be written for the calculation."; return;
@@ -948,21 +1024,15 @@ void CalculationPanel::refreshSystem(const ViewerState& state) {
 
     if (!geom || !state.host || !state.host->count_basis) return;
 
-    std::error_code ec; fs::path probe = fs::path(defaultWorkingDirectory()) / "probe.xyz";
+    std::string atoms = "[";
 
-    fs::create_directories(probe.parent_path(), ec);
+    for (const std::string& atom : systemAtoms(state)) atoms += (atoms.size() > 1 ? "," : "") + atom;
 
-    if (!geom->save(probe.string())) {
-        system_error = "The probe geometry '" + probe.string() + "' could not be written to disk."; return;
-    }
-
-    char err[1024] = {};
-
-    const std::string probe_path = probe.string(), basis = basisSpec();
+    atoms += "]"; char err[1024] = {}; const std::string basis = basisSpec();
 
     const int charge = settings.charge; const uint32_t spin = static_cast<uint32_t>(settings.multiplicity);
 
-    nbf = state.host->count_basis(state.host->ctx, probe_path.c_str(), basis.c_str(), charge, spin, err, sizeof(err));
+    nbf = state.host->count_basis(state.host->ctx, atoms.c_str(), basis.c_str(), charge, spin, err, sizeof(err));
 
     if (nbf >= 0) return;
 
@@ -1009,7 +1079,7 @@ void CalculationPanel::refreshIndices(const ViewerState& state) {
 /// Regenerates the input from the form unless it is edited manually and revalidates any changed text.
 void CalculationPanel::refreshInput(const ViewerState& state) {
     if (!manual_input) {
-        std::string text = buildInput(settings);
+        std::string text = buildInput(settings, state);
 
         if (text != input_text) input_text = std::move(text);
     }
@@ -1026,17 +1096,17 @@ void CalculationPanel::refreshInput(const ViewerState& state) {
 }
 
 /// Builds the zinq JSON input of a form state that shares the basis of the panel settings.
-std::string CalculationPanel::buildInput(const CalcSettings& s) const {
-    JsonWriter w;
+std::string CalculationPanel::buildInput(const CalcSettings& s, const ViewerState& state) const {
+    JsonWriter w; const std::vector<std::string> atoms = systemAtoms(state);
 
     const std::string basis = basisSpec(), aux = "builtin:" + auxBasis(false), corr_aux = "builtin:" + auxBasis(true);
 
     w.open(); w.open("zinq", '['); w.open(); w.open(kMethodKeys[static_cast<int>(s.method)]);
 
-    if (s.method == CalcMethod::HartreeFock) writeReference(w, s, basis, aux);
+    if (s.method == CalcMethod::HartreeFock) writeReference(w, s, atoms, basis, aux);
 
     else {
-        w.open("hartree_fock"); writeReference(w, s, basis, aux); w.close();
+        w.open("hartree_fock"); writeReference(w, s, atoms, basis, aux); w.close();
 
         writeCorrelation(w, s, corr_aux);
     }
@@ -1742,7 +1812,7 @@ void CalculationPanel::renderInputSection(ViewerState& state) {
         ImGui::SetClipboardText(input_text.c_str()); state.gui.notify("The calculation input was copied to the clipboard.");
     }
 
-    hint("The input references 'system.xyz', which is written next to 'input.json' when the calculation runs.");
+    hint("The input contains the current geometry, which also replaces the 'system' values of an edited input when it runs.");
 
     ImGui::SameLine();
 

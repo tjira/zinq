@@ -12,6 +12,9 @@ const potential_plot = @import("potential_plot.zig");
 const quantum_dynamics = @import("quantum_dynamics.zig");
 
 const CouplingOptions = @import("electronic_propagation.zig").CouplingOptions;
+const System = @import("molecular_system.zig").System;
+
+const getAtomicNumber = @import("constants.zig").getAtomicNumber;
 
 /// Dispatches configuration validation to target-specific physical constraint checkers based on option types.
 pub fn checkInvalidInput(opt: anytype) !void {
@@ -26,6 +29,20 @@ pub fn checkInvalidInput(opt: anytype) !void {
         quantum_dynamics.Options => checkQuantumDynamics(opt),
         else => {},
     };
+}
+
+/// Validates that the molecular system names an XYZ path or contains atoms with known element symbols.
+pub fn checkSystem(system: System) !void {
+    switch (system) {
+        .path => |path| if (path.len == 0) return fail("MOLECULAR SYSTEM XYZ PATH IS EMPTY"),
+        .atoms => |atoms| {
+            if (atoms.len == 0) return fail("MOLECULAR SYSTEM CONTAINS NO ATOMS");
+
+            for (atoms) |atom| {
+                _ = getAtomicNumber(atom.element) catch return failFmt("UNKNOWN ELEMENT '{s}' IN MOLECULAR SYSTEM", .{atom.element});
+            }
+        },
+    }
 }
 
 /// Validates complete active space orbital ranges, electron counts, and multi-state coupling constraints.
@@ -465,7 +482,7 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
 
     if (opt.multiplicity > 1 and !opt.generalized) return fail("OPEN SHELL IS NOT SUPPORTED UNLESS GENERALIZED HARTREE-FOCK IS ENABLED");
 
-    if (opt.system.len == 0) return fail("MOLECULAR SYSTEM XYZ PATH IS EMPTY");
+    try checkSystem(opt.system);
 
     if (opt.basis.len == 0) return fail("BASIS SET G94 PATH IS EMPTY");
 
@@ -504,7 +521,7 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
 
 /// Validates atomic basis paths, molecular coordinates, and integral computation versus print requests.
 fn checkMolecularIntegrals(opt: molecular_integrals.Options) !void {
-    if (opt.system.len == 0) return fail("MOLECULAR SYSTEM XYZ PATH IS EMPTY");
+    try checkSystem(opt.system);
 
     if (opt.basis.len == 0) return fail("BASIS SET G94 PATH IS EMPTY");
 

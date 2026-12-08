@@ -15,6 +15,8 @@ const moller_plesset = @import("moller_plesset.zig");
 const tensor = @import("tensor.zig");
 const viewer = @import("viewer.zig");
 
+const System = @import("molecular_system.zig").System;
+
 const printf = @import("read_write.zig").printf;
 
 /// Represents the action mapping command parameters to the simulation trajectory.
@@ -988,7 +990,7 @@ pub const Parser = struct {
             .generalized = parsed.options.contains("--generalized"),
             .geometry = if (optimize) try std.mem.concat(arena, u8, &.{ parsed.positional[0], ".opt" }) else null,
             .multiplicity = try optionInt(io, parsed, u32, Flag.multiplicity, 1, 1),
-            .system = parsed.positional[0],
+            .system = .{ .path = parsed.positional[0] },
         };
     }
 
@@ -1027,7 +1029,7 @@ const SystemArgs = struct {
     generalized: bool,
     geometry: ?[]const u8,
     multiplicity: u32,
-    system: []const u8,
+    system: System,
 };
 
 /// Command-line option identified by its short and long spelling, with the label used in its error messages.

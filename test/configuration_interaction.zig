@@ -8,7 +8,7 @@ const TEST_TOLERANCE = 1e-8;
 test "Restricted CIS on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.configuration_interaction.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
         },
         .space = .{ .excitations = .{ .levels = &.{1} } },
@@ -39,7 +39,7 @@ test "Restricted CIS on Water with Analytical Gradient (STO-3G)" {
 test "Generalized CIS on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.configuration_interaction.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .generalized = true,
         },
@@ -71,7 +71,7 @@ test "Generalized CIS on Water with Analytical Gradient (STO-3G)" {
 test "Restricted CISD on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.configuration_interaction.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .diis = null,
         },
@@ -103,7 +103,7 @@ test "Restricted CISD on Water with Analytical Gradient (STO-3G)" {
 test "Generalized CISD on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.configuration_interaction.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .generalized = true,
             .diis = null,
@@ -136,7 +136,7 @@ test "Generalized CISD on Water with Analytical Gradient (STO-3G)" {
 test "Restricted CASCI(2, 2) on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.configuration_interaction.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
         },
         .space = .{
@@ -169,7 +169,7 @@ test "Restricted CASCI(2, 2) on Water with Analytical Gradient (STO-3G)" {
 test "Restricted CIS on Water with RI Analytical Gradient (STO-3G)" {
     const opt = zinq.configuration_interaction.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .aux_basis = "builtin:cc-pvdz-rifit",
         },
@@ -202,7 +202,7 @@ test "Restricted CIS on Water with RI Analytical Gradient (STO-3G)" {
 test "Generalized CIS on Water with RI Analytical Gradient (STO-3G)" {
     const opt = zinq.configuration_interaction.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .aux_basis = "builtin:cc-pvdz-rifit",
             .generalized = true,
@@ -236,7 +236,7 @@ test "Generalized CIS on Water with RI Analytical Gradient (STO-3G)" {
 test "Restricted CISD on Water with RI Analytical Gradient (STO-3G)" {
     const opt = zinq.configuration_interaction.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .aux_basis = "builtin:cc-pvdz-rifit",
             .diis = null,
@@ -270,7 +270,7 @@ test "Restricted CISD on Water with RI Analytical Gradient (STO-3G)" {
 test "Generalized CISD on Water with RI Analytical Gradient (STO-3G)" {
     const opt = zinq.configuration_interaction.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .aux_basis = "builtin:cc-pvdz-rifit",
             .generalized = true,
@@ -305,7 +305,7 @@ test "Generalized CISD on Water with RI Analytical Gradient (STO-3G)" {
 test "Restricted CASCI(2, 2) on Water with RI Analytical Gradient (STO-3G)" {
     const opt = zinq.configuration_interaction.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .aux_basis = "builtin:cc-pvdz-rifit",
         },

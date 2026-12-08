@@ -335,7 +335,7 @@ struct ViewerState {
     bool add_mode       = false;
     bool move_connected =  true;
 
-    std::string active_element; int active_fragment = -1; bool auto_hydrogens = false;
+    std::string active_element; int active_fragment = -1; bool auto_hydrogens = true;
 
     std::vector<std::string> recent_elements = { "C", "H", "N", "O" };
 

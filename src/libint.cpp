@@ -222,6 +222,15 @@ static std::vector<std::vector<Shell>> load_basis(const char *basis_str, const s
     return shells;
 }
 
+/// Initializes Libint once and builds the system data with the orbital basis centered on the given atoms.
+static SystemData* make_system(std::vector<Atom> atoms, const char *basis) {
+    if (!libint2::initialized()) libint2::initialize();
+
+    BasisSet obs(atoms, load_basis(basis, atoms));
+
+    return new SystemData{std::move(atoms), std::move(obs)};
+}
+
 extern "C" {
     /// Initializes the Libint molecular integral environment, atomic coordinates, and basis set.
     SystemData* libint_init(const char *system, const char *basis, double bohr_to_angstrom) {
@@ -230,11 +239,28 @@ extern "C" {
 
             if (!file.is_open()) return nullptr;
 
-            std::vector<Atom> atoms = libint2::read_dotxyz(file, bohr_to_angstrom);
+            return make_system(libint2::read_dotxyz(file, bohr_to_angstrom), basis);
+        }
 
-            if (!libint2::initialized()) libint2::initialize();
+        catch (const std::exception &err) {
+            std::fprintf(stderr, "\nLIBINT INITIALIZATION FAILED WITH '%s' EXCEPTION\n", err.what()); return nullptr;
+        }
 
-            return new SystemData{atoms, BasisSet(atoms, load_basis(basis, atoms))};
+        catch (...) {
+            return nullptr;
+        }
+    }
+
+    /// Initializes the Libint environment and basis set from inline atomic numbers and Cartesian coordinates in angstrom.
+    SystemData* libint_init_atoms(const int *numbers, const double *coors, size_t nat, const char *basis, double bohr_to_angstrom) {
+        try {
+            std::vector<Atom> atoms(nat); const double a2b = 1 / bohr_to_angstrom;
+
+            for (size_t i = 0; i < nat; ++i) {
+                atoms[i] = Atom{numbers[i], coors[3 * i] * a2b, coors[3 * i + 1] * a2b, coors[3 * i + 2] * a2b};
+            }
+
+            return make_system(std::move(atoms), basis);
         }
 
         catch (const std::exception &err) {

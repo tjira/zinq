@@ -200,8 +200,8 @@ private:
     /// Regenerates the input from the form unless it is edited manually and revalidates any changed text.
     void refreshInput(const ViewerState& state);
 
-    /// Builds the zinq JSON input of a form state that shares the basis of the panel settings.
-    std::string buildInput(const CalcSettings& s) const;
+    /// Builds the zinq JSON input of a form state with the displayed geometry and the basis of the panel settings.
+    std::string buildInput(const CalcSettings& s, const ViewerState& state) const;
 
     /// Returns the basis set specification written to the input, either a builtin name or an absolute custom path.
     std::string basisSpec() const;

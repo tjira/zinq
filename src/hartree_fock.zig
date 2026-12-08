@@ -24,6 +24,7 @@ const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(GradientOptions);
 const RiFlags = @import("density_fitting.zig").RiFlags;
 const RiWorkspace = @import("density_fitting.zig").RiWorkspace;
+const System = @import("molecular_system.zig").System;
 const Tensor = @import("tensor.zig").Tensor;
 const Vector = @import("tensor.zig").Vector;
 
@@ -75,7 +76,7 @@ pub const Options = struct {
     nthreads: u32 = 1,
     optimize: ?OptimizeOptions = null,
     response: ?ResponseOptions = null,
-    system: []const u8,
+    system: System,
     threshold: f64 = 1e-8,
     wiberg: bool = false,
     write: Write = .{},

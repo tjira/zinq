@@ -7,7 +7,7 @@ const TEST_TOLERANCE = 1e-8;
 
 test "Restricted Hartree-Fock on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.hartree_fock.Options{
-        .system = "example/molecule/water.xyz",
+        .system = .{ .path = "example/molecule/water.xyz" },
         .basis = "builtin:sto-3g",
         .gradient = .{ .analytic = .{} },
     };
@@ -72,7 +72,7 @@ test "Restricted Hartree-Fock on Water with Analytical Gradient (STO-3G)" {
 
 test "Restricted Hartree-Fock on Water with Integral-Direct Analytical Gradient (STO-3G)" {
     const opt = zinq.hartree_fock.Options{
-        .system = "example/molecule/water.xyz",
+        .system = .{ .path = "example/molecule/water.xyz" },
         .basis = "builtin:sto-3g",
         .integral_direct = .{},
         .gradient = .{ .analytic = .{} },
@@ -138,7 +138,7 @@ test "Restricted Hartree-Fock on Water with Integral-Direct Analytical Gradient 
 
 test "Generalized Hartree-Fock on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.hartree_fock.Options{
-        .system = "example/molecule/water.xyz",
+        .system = .{ .path = "example/molecule/water.xyz" },
         .basis = "builtin:sto-3g",
         .generalized = true,
         .gradient = .{ .analytic = .{} },
@@ -208,7 +208,7 @@ test "Generalized Hartree-Fock on Water with Analytical Gradient (STO-3G)" {
 
 test "Generalized Hartree-Fock on Water with Integral-Direct Analytical Gradient (STO-3G)" {
     const opt = zinq.hartree_fock.Options{
-        .system = "example/molecule/water.xyz",
+        .system = .{ .path = "example/molecule/water.xyz" },
         .basis = "builtin:sto-3g",
         .generalized = true,
         .integral_direct = .{},
@@ -279,7 +279,7 @@ test "Generalized Hartree-Fock on Water with Integral-Direct Analytical Gradient
 
 test "Restricted Hartree-Fock on Water with RI Analytical Gradient (cc-pVDZ)" {
     const opt = zinq.hartree_fock.Options{
-        .system = "example/molecule/water.xyz",
+        .system = .{ .path = "example/molecule/water.xyz" },
         .basis = "builtin:cc-pvdz",
         .aux_basis = "builtin:cc-pvdz-rifit",
         .gradient = .{ .analytic = .{} },
@@ -345,7 +345,7 @@ test "Restricted Hartree-Fock on Water with RI Analytical Gradient (cc-pVDZ)" {
 
 test "Generalized Hartree-Fock on Water with RI Analytical Gradient (cc-pVDZ)" {
     const opt = zinq.hartree_fock.Options{
-        .system = "example/molecule/water.xyz",
+        .system = .{ .path = "example/molecule/water.xyz" },
         .basis = "builtin:cc-pvdz",
         .aux_basis = "builtin:cc-pvdz-rifit",
         .generalized = true,

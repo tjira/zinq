@@ -11,6 +11,7 @@ const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Tensor = @import("tensor.zig").Tensor;
 const Stopwatch = @import("read_write.zig").Stopwatch;
+const System = @import("molecular_system.zig").System;
 
 const checkInvalidInput = @import("validation.zig").checkInvalidInput;
 const ensureFittingIntegrals = @import("density_fitting.zig").ensureFittingIntegrals;
@@ -50,7 +51,7 @@ pub const Options = struct {
     log: Log = .{},
     multiplicity: u32 = 1,
     nthreads: u32 = 1,
-    system: []const u8,
+    system: System,
     write: Write = .{},
 };
 

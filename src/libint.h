@@ -8,6 +8,9 @@ typedef struct SystemData SystemData;
 /// Initializes the Libint molecular integral environment, atomic coordinates, and basis set.
 SystemData* libint_init(const char *system, const char *basis, double bohr_to_angstrom);
 
+/// Initializes the Libint environment and basis set from inline atomic numbers and Cartesian coordinates in angstrom.
+SystemData* libint_init_atoms(const int *numbers, const double *coors, size_t nat, const char *basis, double bohr_to_angstrom);
+
 /// Releases Libint molecular system resources and frees allocated memory.
 void libint_deinit(SystemData *sys);
 

@@ -10,7 +10,7 @@ const TEST_TOLERANCE = 1e-8;
 test "CASSCF(2, 2) on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.casscf.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
         },
         .active_electrons = 2,
@@ -39,7 +39,7 @@ test "CASSCF(2, 2) on Water with Analytical Gradient (STO-3G)" {
 test "CASSCF(2, 2) on Water with RI Analytical Gradient (STO-3G)" {
     const opt = zinq.casscf.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .aux_basis = "builtin:cc-pvdz-rifit",
         },

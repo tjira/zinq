@@ -10,6 +10,7 @@ const viewer = @import("cimport.zig").viewer;
 const Allocator = std.mem.Allocator;
 const MultiReader = std.Io.File.MultiReader;
 
+const Atom = @import("molecular_system.zig").Atom;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const ZinqOptions = @import("main.zig").Options;
 
@@ -153,9 +154,17 @@ fn checkInput(gpa: Allocator, json: []const u8, writer: *std.Io.Writer) bool {
     return true;
 }
 
-/// Counts the basis functions of a molecular system, writing the reason of any failure into a writer.
-fn countSystemBasis(host: *Host, xyz: []const u8, basis: []const u8, charge: i32, multiplicity: u32, writer: *std.Io.Writer) i64 {
-    var sys = MolecularSystem(f64).init(host.io, xyz, basis, charge, multiplicity, host.gpa) catch |err| {
+/// Counts the basis functions of a molecular system given as a JSON array of atoms, writing the reason of any failure into a writer.
+fn countSystemBasis(host: *Host, json: []const u8, basis: []const u8, charge: i32, multiplicity: u32, writer: *std.Io.Writer) i64 {
+    const atoms = std.json.parseFromSlice([]const Atom, host.gpa, json, .{}) catch |err| {
+        writer.print("JSON ERROR '{s}' IN THE MOLECULAR SYSTEM", .{@errorName(err)}) catch {};
+
+        return -1;
+    };
+
+    defer atoms.deinit();
+
+    var sys = MolecularSystem(f64).init(host.io, .{ .atoms = atoms.value }, basis, charge, multiplicity, host.gpa) catch |err| {
         if (writer.end == 0) writer.print("SYSTEM INITIALIZATION FAILED WITH '{s}' ERROR", .{@errorName(err)}) catch {};
 
         return -1;
@@ -200,10 +209,10 @@ fn basisName(ctx: ?*anyopaque, index: usize, name: [*c][*c]const u8, len: [*c]us
 }
 
 /// C callback counting the basis functions of a system for the frontier orbital window of the calculation panel.
-fn countBasis(ctx: ?*anyopaque, xyz: [*c]const u8, basis: [*c]const u8, charge: i32, multiplicity: u32, err: [*c]u8, err_len: usize) callconv(.c) i64 {
+fn countBasis(ctx: ?*anyopaque, atoms: [*c]const u8, basis: [*c]const u8, charge: i32, multiplicity: u32, err: [*c]u8, err_len: usize) callconv(.c) i64 {
     const host: *Host = @ptrCast(@alignCast(ctx.?));
 
-    return captureLog(err, err_len, countSystemBasis, .{ host, std.mem.span(xyz), std.mem.span(basis), charge, multiplicity });
+    return captureLog(err, err_len, countSystemBasis, .{ host, std.mem.span(atoms), std.mem.span(basis), charge, multiplicity });
 }
 
 /// C callback forcibly terminating a running calculation process by its handle.

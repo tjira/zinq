@@ -10,9 +10,38 @@ const Allocator = std.mem.Allocator;
 const Matrix = @import("tensor.zig").Matrix;
 const Tensor = @import("tensor.zig").Tensor;
 
+const getAtomicNumber = @import("constants.zig").getAtomicNumber;
+const checkSystem = @import("validation.zig").checkSystem;
 const pointDistance = @import("rigid_body.zig").distance;
 
 const A2BOHR = @import("constants.zig").A2BOHR;
+
+/// Nucleus of an inline molecular geometry given by its element symbol and Cartesian coordinates in angstrom.
+pub const Atom = struct {
+    element: []const u8,
+    coordinates: [3]f64,
+};
+
+/// Molecular geometry given either as a path to an XYZ file or as an inline array of atoms.
+pub const System = union(enum) {
+    path: []const u8,
+
+    atoms: []const Atom,
+
+    /// Parses a JSON string as the XYZ file path and a JSON array as the inline atoms.
+    pub fn jsonParse(gpa: Allocator, source: anytype, options: std.json.ParseOptions) std.json.ParseError(@TypeOf(source.*))!System {
+        if (try source.peekNextTokenType() == .string) return .{ .path = try std.json.innerParse([]const u8, gpa, source, options) };
+
+        return .{ .atoms = try std.json.innerParse([]const Atom, gpa, source, options) };
+    }
+
+    /// Writes the geometry back in the form it was given, as a path string or an array of atoms.
+    pub fn jsonStringify(self: System, jws: anytype) !void {
+        switch (self) {
+            inline else => |value| try jws.write(value),
+        }
+    }
+};
 
 /// Generates a MolecularSystem struct type for the given floating-point coordinate precision type T.
 pub fn MolecularSystem(comptime T: type) type {
@@ -28,17 +57,16 @@ pub fn MolecularSystem(comptime T: type) type {
         nel: usize,
 
         /// Initializes the molecular system structure from geometry and basis inputs, calculating the net electron count.
-        pub fn init(io: std.Io, system: []const u8, basis: []const u8, charge: i32, multiplicity: u32, gpa: Allocator) !@This() {
-            std.Io.Dir.cwd().access(io, system, .{}) catch |err| {
+        pub fn init(io: std.Io, system: System, basis: []const u8, charge: i32, multiplicity: u32, gpa: Allocator) !@This() {
+            try checkSystem(system);
+
+            if (system == .path) std.Io.Dir.cwd().access(io, system.path, .{}) catch |err| {
                 if (err == error.FileNotFound) {
-                    std.log.err("SYSTEM FILE '{s}' DOES NOT EXIST", .{system});
+                    std.log.err("SYSTEM FILE '{s}' DOES NOT EXIST", .{system.path});
                 }
 
                 return err;
             };
-
-            const sys_c = try gpa.dupeSentinel(u8, system, 0);
-            defer gpa.free(sys_c);
 
             if (!std.mem.startsWith(u8, basis, "builtin:")) std.Io.Dir.cwd().access(io, basis, .{}) catch |err| {
                 std.log.err("BASIS FILE '{s}' IS NOT ACCESSIBLE", .{basis});
@@ -51,14 +79,16 @@ pub fn MolecularSystem(comptime T: type) type {
             const bas_c = try gpa.dupeSentinel(u8, bas_content, 0);
             defer gpa.free(bas_c);
 
-            const ptr = libint.libint_init(sys_c.ptr, bas_c.ptr, 1.0 / A2BOHR) orelse return error.InitializationFailed;
+            const ptr = try initLibint(system, bas_c, gpa);
             errdefer libint.libint_deinit(ptr);
 
             const nat = libint.libint_nat(ptr);
             const nbf = libint.libint_nbf(ptr);
 
             if (nat == 0 or nbf == 0) {
-                std.log.err("BASIS SET '{s}' PROVIDES NO FUNCTIONS FOR THE '{s}' SYSTEM", .{ basis, system });
+                const name = if (system == .path) system.path else "inline";
+
+                std.log.err("BASIS SET '{s}' PROVIDES NO FUNCTIONS FOR THE '{s}' SYSTEM", .{ basis, name });
 
                 return error.InvalidInput;
             }
@@ -391,6 +421,30 @@ const AuxIntegral = enum {
     c3,
     c3d1,
 };
+
+/// Builds the libint system from an XYZ file or from inline atoms, converting angstrom to bohr exactly as the XYZ reader does.
+fn initLibint(system: System, basis: [:0]const u8, gpa: Allocator) !*libint.SystemData {
+    if (system == .path) {
+        const path = try gpa.dupeSentinel(u8, system.path, 0);
+        defer gpa.free(path);
+
+        return libint.libint_init(path.ptr, basis.ptr, 1.0 / A2BOHR) orelse error.InitializationFailed;
+    }
+
+    const numbers = try gpa.alloc(c_int, system.atoms.len);
+    defer gpa.free(numbers);
+
+    const coors = try gpa.alloc(f64, 3 * system.atoms.len);
+    defer gpa.free(coors);
+
+    for (system.atoms, 0..) |atom, i| {
+        numbers[i] = try getAtomicNumber(atom.element);
+
+        @memcpy(coors[3 * i .. 3 * i + 3], &atom.coordinates);
+    }
+
+    return libint.libint_init_atoms(numbers.ptr, coors.ptr, system.atoms.len, basis.ptr, 1.0 / A2BOHR) orelse error.InitializationFailed;
+}
 
 /// Resolves an atomic orbital basis set specification into embedded Gaussian 94 data or returns the file path.
 fn resolveBasis(basis: []const u8) ![]const u8 {

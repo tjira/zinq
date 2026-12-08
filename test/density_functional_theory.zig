@@ -7,7 +7,7 @@ const TEST_TOLERANCE = 1e-8;
 
 test "Restricted LDA on Water (STO-3G)" {
     const opt = zinq.hartree_fock.Options{
-        .system = "example/molecule/water.xyz",
+        .system = .{ .path = "example/molecule/water.xyz" },
         .basis = "builtin:sto-3g",
         .dft = .{
             .exchange = "lda_x",
@@ -23,7 +23,7 @@ test "Restricted LDA on Water (STO-3G)" {
 
 test "Restricted LDA on Water with Integral-Direct Evaluation (STO-3G)" {
     const opt = zinq.hartree_fock.Options{
-        .system = "example/molecule/water.xyz",
+        .system = .{ .path = "example/molecule/water.xyz" },
         .basis = "builtin:sto-3g",
         .integral_direct = .{},
         .dft = .{

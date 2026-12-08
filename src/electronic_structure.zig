@@ -15,6 +15,7 @@ const validation = @import("validation.zig");
 const DerivativeContext = @import("nuclear_derivative.zig").DerivativeContext;
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
+const System = @import("molecular_system.zig").System;
 
 const calculateHarmonicFrequencies = @import("frequency_analysis.zig").calculateHarmonicFrequencies;
 const calculateNumericalGradient = @import("nuclear_derivative.zig").calculateNumericalGradient;
@@ -77,7 +78,7 @@ pub const SystemParams = struct {
     basis: []const u8,
     charge: i32,
     multiplicity: u32,
-    system: []const u8,
+    system: System,
 };
 
 /// Generates electronic Slater determinants for complete active space or truncated CI excitation spaces.

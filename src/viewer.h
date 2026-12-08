@@ -35,8 +35,8 @@ typedef struct ViewerHost {
     /// Parses and validates a zinq JSON input, writing a null-terminated error message on failure.
     bool (*validate)(void *ctx, const char *json, char *err, size_t err_len);
 
-    /// Counts the basis functions of a charged XYZ system in a basis, returning a negative value and an error message on failure.
-    int64_t (*count_basis)(void *ctx, const char *xyz_path, const char *basis, int32_t charge, uint32_t multiplicity, char *err, size_t err_len);
+    /// Counts the basis functions of a charged JSON array of atoms in a basis, returning a negative value and an error message on failure.
+    int64_t (*count_basis)(void *ctx, const char *atoms, const char *basis, int32_t charge, uint32_t multiplicity, char *err, size_t err_len);
 
     /// Runs zinq on an input file inside a working directory, blocking until the process exits and streaming its output.
     void (*run)(void *ctx, const char *cwd, const char *input, const ViewerJobSink *sink);

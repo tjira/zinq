@@ -39,7 +39,7 @@ The 'Add H' button (`Ctrl+H`) fills the open valences with hydrogens, and 'Clean
 
 ## Calculations
 
-The calculation panel (`F3`) sets up an electronic structure calculation for the displayed molecule. It offers Hartree–Fock and Kohn–Sham DFT, Møller–Plesset perturbation theory, configuration interaction, and CASSCF with the basis set, charge, multiplicity, and method options, together with gradients, geometry optimization, harmonic frequencies, population analyses, and the export of orbitals and the electron density. The panel shows the generated JSON input, which can be edited by hand, copied, or saved as an input file for the command line.
+The calculation panel (`F3`) sets up an electronic structure calculation for the displayed molecule. It offers Hartree–Fock and Kohn–Sham DFT, Møller–Plesset perturbation theory, configuration interaction, and CASSCF with the basis set, charge, multiplicity, and method options, together with gradients, geometry optimization, harmonic frequencies, population analyses, and the export of orbitals and the electron density. The panel shows the generated JSON input with the displayed geometry written inline, so it can be edited by hand, copied, or saved as an input file for the command line that needs no separate geometry file. When an edited input runs, the displayed geometry replaces the values of its `system` keys.
 
 `F5` starts the calculation in a background process in the chosen output directory, and `F4` shows its output while it runs. When the calculation finishes, the optimized geometry and the exported orbitals are loaded into the viewer automatically. An input that fails validation is reported with the error message of Zinq.
 

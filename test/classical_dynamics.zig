@@ -734,7 +734,7 @@ test "Hartree-Fock Molecular Dynamics on Water (STO-3G)" {
         .potential = .{
             .ab_initio = .{
                 .hartree_fock = .{
-                    .system = "example/molecule/water.xyz",
+                    .system = .{ .path = "example/molecule/water.xyz" },
                     .basis = "builtin:sto-3g",
                     .gradient = .{ .analytic = .{} },
                 },

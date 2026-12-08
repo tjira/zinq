@@ -10,7 +10,7 @@ const TEST_TOLERANCE = 1e-8;
 test "Restricted MP2 on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.moller_plesset.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
         },
         .order = 2,
@@ -36,7 +36,7 @@ test "Restricted MP2 on Water with Analytical Gradient (STO-3G)" {
 test "Generalized MP2 on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.moller_plesset.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .generalized = true,
         },
@@ -63,7 +63,7 @@ test "Generalized MP2 on Water with Analytical Gradient (STO-3G)" {
 test "Restricted MP2 on Water with RI Analytical Gradient (cc-pVDZ)" {
     const opt = zinq.moller_plesset.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:cc-pvdz",
             .aux_basis = "builtin:cc-pvdz-rifit",
         },
@@ -91,7 +91,7 @@ test "Restricted MP2 on Water with RI Analytical Gradient (cc-pVDZ)" {
 test "Generalized MP2 on Water with RI Analytical Gradient (cc-pVDZ)" {
     const opt = zinq.moller_plesset.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:cc-pvdz",
             .aux_basis = "builtin:cc-pvdz-rifit",
             .generalized = true,
@@ -120,7 +120,7 @@ test "Generalized MP2 on Water with RI Analytical Gradient (cc-pVDZ)" {
 test "Restricted MP3 on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.moller_plesset.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
         },
         .order = 3,
@@ -146,7 +146,7 @@ test "Restricted MP3 on Water with Analytical Gradient (STO-3G)" {
 test "Generalized MP3 on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.moller_plesset.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .generalized = true,
         },
@@ -173,7 +173,7 @@ test "Generalized MP3 on Water with Analytical Gradient (STO-3G)" {
 test "Restricted MP3 on Water with RI Analytical Gradient (STO-3G)" {
     const opt = zinq.moller_plesset.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .aux_basis = "builtin:cc-pvdz-rifit",
         },
@@ -201,7 +201,7 @@ test "Restricted MP3 on Water with RI Analytical Gradient (STO-3G)" {
 test "Generalized MP3 on Water with RI Analytical Gradient (STO-3G)" {
     const opt = zinq.moller_plesset.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .aux_basis = "builtin:cc-pvdz-rifit",
             .generalized = true,
@@ -230,7 +230,7 @@ test "Generalized MP3 on Water with RI Analytical Gradient (STO-3G)" {
 test "Restricted MP4 on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.moller_plesset.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
         },
         .order = 4,
@@ -256,7 +256,7 @@ test "Restricted MP4 on Water with Analytical Gradient (STO-3G)" {
 test "Generalized MP4 on Water with Analytical Gradient (STO-3G)" {
     const opt = zinq.moller_plesset.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .generalized = true,
         },
@@ -283,7 +283,7 @@ test "Generalized MP4 on Water with Analytical Gradient (STO-3G)" {
 test "Restricted MP4 on Water with RI Analytical Gradient (STO-3G)" {
     const opt = zinq.moller_plesset.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .aux_basis = "builtin:cc-pvdz-rifit",
         },
@@ -311,7 +311,7 @@ test "Restricted MP4 on Water with RI Analytical Gradient (STO-3G)" {
 test "Generalized MP4 on Water with RI Analytical Gradient (STO-3G)" {
     const opt = zinq.moller_plesset.Options{
         .hartree_fock = .{
-            .system = "example/molecule/water.xyz",
+            .system = .{ .path = "example/molecule/water.xyz" },
             .basis = "builtin:sto-3g",
             .aux_basis = "builtin:cc-pvdz-rifit",
             .generalized = true,
