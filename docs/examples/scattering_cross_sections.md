@@ -50,7 +50,7 @@ The input `quantum_dynamics_tully-1_cross.json` uses a narrow wavepacket, $\gamm
 }
 ```
 
-The absorbing potential acts outside $[-18,18]$ and the flux is measured through the points $x=\pm15$, so the dividing surfaces lie in the asymptotic region but inside the absorber. The propagation must continue until all of the packet has left the interaction region, which is guaranteed by `stop_norm`. The run ends once the norm falls below $10^{-6}$, here after about 570000 steps, so `iterations` is only an upper limit.
+The absorbing potential acts outside $[-18,18]$ and the flux is measured through the points $x=\pm15$, so the dividing surfaces lie in the asymptotic region but in front of the absorber. The propagation must continue until all of the packet has left the interaction region, which is guaranteed by `stop_norm`. The run ends once the norm falls below $10^{-6}$, here after about 570000 steps, so `iterations` is only an upper limit.
 
 ## Output
 
@@ -65,7 +65,7 @@ The file `CROSS_QD.mat` holds the collision energy, measured from the energy of 
 | 0.1365 | 0.414 | 0.586 |
 | 0.2046 | 0.307 | 0.693 |
 
-Faster passage through the crossing increases the probability of the diabatic transition, which appears as a transfer to the upper adiabatic state, in line with the Landau–Zener picture. The probabilities sum to one wherever the initial packet has enough amplitude. Near the lower edge of the energy range, where the incident amplitude is small, numerical noise is amplified and the probabilities become less accurate. At the mean energy of the packet, $k_0^2/(2m)\approx0.056$ $E_h$, the probabilities agree with the populations 0.677 and 0.323 of the real-time propagation in [wavepacket dynamics](wavepacket_dynamics_and_spectra.md).
+Faster passage through the crossing increases the probability of the diabatic transition, which appears as a transfer to the upper adiabatic state, in line with the Landau–Zener picture. The probabilities sum to one wherever the initial packet has enough amplitude. Near the lower edge of the energy range, where the incident amplitude is small, numerical noise is amplified and the probabilities become less accurate. At the central energy of the packet, $k_0^2/(2m)\approx0.056$ $E_h$, the probabilities agree with the populations 0.677 and 0.323 of the real-time propagation in [wavepacket dynamics](wavepacket_dynamics_and_spectra.md).
 
 ## Multidimensional Scattering
 

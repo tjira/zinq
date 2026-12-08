@@ -8,7 +8,7 @@ The molecular geometry, basis set, charge, and multiplicity define the overlap m
 
 ### Notation
 
-Atomic basis functions $\chi_\mu(\mathbf{r})$ are labelled by $\mu,\nu,\lambda,\sigma$ and their number is $n$. Molecular spin orbitals $\phi_p(\mathbf{x})$ with $\mathbf{x}=(\mathbf{r},\omega)$ are labelled by $p,q,r,s$ in general, by $i,j,k,l$ when occupied, and by $a,b,c,d$ when virtual. $N$ is the number of electrons. All orbitals are real, which is exact for a non-relativistic Hamiltonian without magnetic fields because it commutes with complex conjugation. Atomic two-electron integrals are written in chemists' notation,
+Atomic basis functions $\chi_\mu(\mathbf{r})$ are labelled by $\mu,\nu,\lambda,\sigma$ and their number is $n$. Molecular spin orbitals $\phi_p(\mathbf{x})$ with $\mathbf{x}=(\mathbf{r},\omega)$ are labelled by $p,q,r,s$ in general, by $i,j,k,l$ when occupied, and by $a,b,c,d$ when virtual. $N$ is the number of electrons. All orbitals are real. This is a restriction of the variational space, but the non-relativistic Hamiltonian without magnetic fields commutes with complex conjugation, so real stationary solutions always exist. Atomic two-electron integrals are written in chemists' notation,
 
 $$
 (\mu\nu|\lambda\sigma)=\iint\chi_\mu(\mathbf{r}_1)\chi_\nu(\mathbf{r}_1)\frac{1}{r_{12}}\chi_\lambda(\mathbf{r}_2)\chi_\sigma(\mathbf{r}_2)d\mathbf{r}_1d\mathbf{r}_2

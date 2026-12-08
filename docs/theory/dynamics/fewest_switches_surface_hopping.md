@@ -19,7 +19,7 @@ The amplitudes obey the same equations as in Ehrenfest dynamics, $\dot{c}_j=-iE_
 With the nonadiabatic coupling vectors, $\sigma_{jk}=\dot{\mathbf{R}}\cdot\mathbf{d}_{jk}$. For a diabatic model Hamiltonian $\mathbf{V}(\mathbf{R})$ with adiabatic eigenvectors $\mathbf{U}$, differentiating $\mathbf{U}^T\mathbf{V}\mathbf{U}=\mathbf{E}$ gives the analytic coupling
 
 $$
-d_{jk,\alpha}=\frac{\left[\mathbf{U}^T(\partial\mathbf{V}/\partial R_\alpha)\mathbf{U}\right]_{jk}}{E_k-E_j},\quad j\neq k
+d_{jk,a}=\frac{\left[\mathbf{U}^T(\partial\mathbf{V}/\partial R_a)\mathbf{U}\right]_{jk}}{E_k-E_j},\quad j\neq k
 $$
 
 Without coupling vectors, $\boldsymbol{\sigma}$ follows from the overlaps of the states at consecutive steps, $S_{jk}=\langle\phi_j(t)|\phi_k(t-\Delta t)\rangle$. The central difference of $\langle\phi_j|\partial_t\phi_k\rangle$ at the midpoint $t-\frac{\Delta t}{2}$, antisymmetrized, is the Hammes-Schiffer–Tully scheme,
@@ -88,4 +88,4 @@ $$
 c_j'=c_je^{-\Delta t/(2\tau_j)},\quad c_c'=c_c\sqrt{\frac{N-\sum_{j\neq c}|c_j'|^2}{|c_c|^2}}
 $$
 
-where $N=\sum_k|c_k|^2$ is the total population before damping. The populations $|c_j|^2$ then decay with time constant $\tau_j$, the norm is preserved, and the phase of the active amplitude is kept.
+where $N=\sum_k|c_k|^2$ is the total population before damping. The populations $|c_j|^2$ then decay with time constant $\tau_j$, the norm is preserved, and the phase of the active amplitude is kept. The damping factor $e^{-\Delta t/\tau_j}$ printed in the original paper of Granucci and Persico is a mistake, because damping the amplitudes by it makes the populations decay with the time constant $\tau_j/2$ instead of the decoherence time $\tau_j$, so implementations that follow the paper literally decohere twice as fast for the same $\alpha$.

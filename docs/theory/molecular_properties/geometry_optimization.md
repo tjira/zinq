@@ -44,7 +44,7 @@ $$
 \mathbf{H}_{k+1}=\mathbf{H}_k+\frac{\mathbf{y}_k\mathbf{y}_k^T}{\mathbf{y}_k^T\mathbf{s}_k}-\frac{\mathbf{H}_k\mathbf{s}_k\mathbf{s}_k^T\mathbf{H}_k}{\mathbf{s}_k^T\mathbf{H}_k\mathbf{s}_k}
 $$
 
-Multiplying by $\mathbf{s}_k$ confirms the secant condition, because the last term returns $\mathbf{H}_k\mathbf{s}_k$ and cancels the first. If $\mathbf{H}_k$ is positive definite and the curvature condition $\mathbf{y}_k^T\mathbf{s}_k>0$ holds, $\mathbf{H}_{k+1}$ is positive definite. When the initial Hessian is the identity, it carries neither the units nor the magnitude of molecular force constants. It is therefore replaced before the first update by the mean curvature along the first step,
+Multiplying by $\mathbf{s}_k$ confirms the secant condition, because the last term returns $-\mathbf{H}_k\mathbf{s}_k$ and cancels the first. If $\mathbf{H}_k$ is positive definite and the curvature condition $\mathbf{y}_k^T\mathbf{s}_k>0$ holds, $\mathbf{H}_{k+1}$ is positive definite, so updates with $\mathbf{y}_k^T\mathbf{s}_k$ not safely positive, or with $\mathbf{y}_k$ nearly orthogonal to $\mathbf{s}_k$, are skipped. When the initial Hessian is the identity, it carries neither the units nor the magnitude of molecular force constants. It is therefore replaced before the first update by the curvature estimate of the first step,
 
 $$
 \mathbf{H}_0=\frac{\mathbf{y}_0^T\mathbf{y}_0}{\mathbf{y}_0^T\mathbf{s}_0}\mathbf{I}
@@ -52,13 +52,13 @@ $$
 
 ### Rational Function Optimization
 
-Rational function optimization (RFO) replaces the quadratic model by the rational function
+Rational function optimization (RFO) replaces the quadratic model of the energy change by the rational function
 
 $$
-r_k(\mathbf{p})=\frac{E_k+\mathbf{g}_k^T\mathbf{p}+\frac{1}{2}\mathbf{p}^T\mathbf{H}_k\mathbf{p}}{1+\mathbf{p}^T\mathbf{p}}
+r_k(\mathbf{p})=\frac{\mathbf{g}_k^T\mathbf{p}+\frac{1}{2}\mathbf{p}^T\mathbf{H}_k\mathbf{p}}{1+\mathbf{p}^T\mathbf{p}}
 $$
 
-whose stationarity condition is the eigenvalue problem of the augmented Hessian,
+whose stationarity condition is the eigenvalue problem of the augmented Hessian with the eigenvalue $\lambda=2r_k(\mathbf{p})$,
 
 $$
 \begin{pmatrix}\mathbf{H}_k&\mathbf{g}_k\\\mathbf{g}_k^T&0\end{pmatrix}\begin{pmatrix}\mathbf{v}\\v_0\end{pmatrix}=\lambda\begin{pmatrix}\mathbf{v}\\v_0\end{pmatrix},\quad\mathbf{p}=\frac{\mathbf{v}}{v_0}
@@ -82,7 +82,7 @@ $E$ is invariant under rigid translations and rotations, so the exact gradient i
 
 ### Redundant Internal Coordinates
 
-Primitive internal coordinates are the bond lengths, the bond angles between bonds sharing an atom, the dihedral angles of bonded chains $a$–$b$–$c$–$d$, and the improper torsions of atoms with three neighbors. Atoms are bonded when their distance is below $1.3$ times the sum of their Bragg–Slater radii, and disconnected fragments are joined through their closest atom pairs. For a nearly linear triple $a$–$b$–$c$ with unit vectors $\mathbf{u}$ and $\mathbf{v}$ from $b$ to $a$ and $c$, the angle is replaced by two linear bends
+Primitive internal coordinates are the bond lengths, the bond angles between bonds sharing an atom, the dihedral angles of bonded chains $a$–$b$–$c$–$d$, and the improper torsions of atoms with three neighbors. Atoms are bonded when their distance is below $1.3$ times the sum of their Bragg–Slater radii, and disconnected fragments are joined through their closest atom pairs. For a nearly linear triple $a$–$b$–$c$, with an angle above 175°, and unit vectors $\mathbf{u}$ and $\mathbf{v}$ from $b$ to $a$ and $c$, the angle is replaced by two linear bends
 
 $$
 q_n=\mathbf{w}_n^T(\mathbf{u}+\mathbf{v}),\quad n=1,2
@@ -136,8 +136,8 @@ $$
 k_{ab}=k_r\rho_{ab},\quad k_{abc}=k_\varphi\rho_{ab}\rho_{bc},\quad k_{abcd}=k_\tau\rho_{ab}\rho_{bc}\rho_{cd}
 $$
 
-for bonds, angles (and linear bends), and dihedrals, with $k_r=0.45$, $k_\varphi=0.15$, and $k_\tau=0.005$ in atomic units. Improper torsions use $k_\tau\rho_{ab}\rho_{bc}\rho_{bd}$. The model Hessian is the diagonal matrix $\mathbf{K}$ of these constants in internal coordinates and $\mathbf{B}^T\mathbf{K}\mathbf{B}$ in Cartesian coordinates.
+for bonds, angles (and linear bends), and dihedrals, with $k_r=0.45$, $k_\varphi=0.15$, and $k_\tau=0.005$ in atomic units. Improper torsions use $k_\tau\rho_{ab}\rho_{bc}\rho_{bd}$. Every constant is bounded from below by $k_{\min}=10^{-3}$. The model Hessian is the diagonal matrix $\mathbf{K}$ of these constants in internal coordinates and $\mathbf{B}^T\mathbf{K}\mathbf{B}+k_{\min}\mathbf{I}$ in Cartesian coordinates, where the shift gives the rigid motions a small positive curvature.
 
 ### Convergence
 
-A stationary point requires $\mathbf{g}=\mathbf{0}$, but a small gradient alone does not guarantee proximity to it on flat parts of the surface. Convergence is therefore assessed on both the maximum and root-mean-square components of the Cartesian gradient and of the last accepted Cartesian displacement.
+A stationary point requires $\mathbf{g}=\mathbf{0}$, but a small gradient alone does not guarantee proximity to it on flat parts of the surface. Convergence is therefore assessed on both the maximum and root-mean-square components of the Cartesian gradient and of the last accepted Cartesian displacement. A gradient whose maximum component is a hundred times below its limit is accepted regardless of the displacement.

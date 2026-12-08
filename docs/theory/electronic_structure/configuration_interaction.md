@@ -24,7 +24,7 @@ $$
 \mathbf{H}\mathbf{c}_K=E_K\mathbf{c}_K,\quad\mathbf{c}_K^T\mathbf{c}_L=\delta_{KL}
 $$
 
-By the Hylleraas–Undheim–MacDonald interlacing theorem, the $K$-th eigenvalue is an upper bound to the $K$-th exact eigenvalue of $\hat{H}$, and every eigenvalue decreases monotonically as the determinant space is enlarged.
+By the Hylleraas–Undheim–MacDonald interlacing theorem, the $K$-th eigenvalue is an upper bound to the $K$-th exact eigenvalue of $\hat{H}$, and no eigenvalue increases when the determinant space is enlarged.
 
 ### Determinant Spaces
 
@@ -34,7 +34,7 @@ $$
 |\Phi_{ij\cdots}^{ab\cdots}\rangle=a_a^\dagger a_b^\dagger\cdots a_j\cdots a_i|\Phi_0\rangle
 $$
 
-and a truncated CI space is the reference together with all excitations of selected levels, for example levels 1 and 2 in CISD. Because $N$ electrons in $M$ spin orbitals admit $\binom{N}{k}\binom{M-N}{k}$ excitations of level $k$, full CI is reached when all levels up to $\min(N,M-N)$ are included. A complete active space (CAS) keeps the lowest $n_{\text{core}}$ spatial orbitals doubly occupied, leaves the virtual orbitals above the active space empty, and distributes $N_{\text{act}}$ electrons over $n_{\text{act}}$ active spatial orbitals in all ways compatible with a fixed $M_S$. It is the direct product of $\binom{n_{\text{act}}}{N_\alpha}$ $\alpha$ strings and $\binom{n_{\text{act}}}{N_\beta}$ $\beta$ strings with $N_\alpha-N_\beta=2M_S$.
+and a truncated CI space is the reference together with all excitations of selected levels, for example levels 1 and 2 in CISD. Because $N$ electrons in $M$ spin orbitals admit $\binom{N}{k}\binom{M-N}{k}$ excitations of level $k$, full CI is reached when all levels up to $\min(N,M-N)$ are included. A complete active space (CAS) keeps the lowest $n_{\text{core}}$ spatial orbitals doubly occupied, leaves the virtual orbitals above the active space empty, and distributes $N_{\text{act}}$ electrons over $n_{\text{act}}$ active spatial orbitals in all ways compatible with a fixed $M_S$. It is the direct product of $\binom{n_{\text{act}}}{N_\alpha^{\text{act}}}$ $\alpha$ strings and $\binom{n_{\text{act}}}{N_\beta^{\text{act}}}$ $\beta$ strings of the active electrons with $N_\alpha^{\text{act}}-N_\beta^{\text{act}}=2M_S$.
 
 ### Slater–Condon Rules
 
@@ -56,7 +56,7 @@ $$
 H_{IJ}=\Gamma\langle pq||rs\rangle
 $$
 
-while all higher differences vanish because $\hat{H}$ is a two-body operator. The phase $\Gamma=(-1)^{n_{\text{perm}}}$ is the parity of the permutation that brings the annihilated and created operators into maximum coincidence, equal to the number of occupied orbitals passed over when applying $a_r^\dagger a_p$ to the ordered string of $|\Phi_I\rangle$. The constant $V_{\text{NN}}$ is added to every eigenvalue.
+while all higher differences vanish because $\hat{H}$ is a two-body operator. The phase $\Gamma=(-1)^{n_{\text{perm}}}$ is the parity of the permutation that brings the annihilated and created operators into maximum coincidence, where $n_{\text{perm}}$ is the number of occupied orbitals passed over when applying $a_r^\dagger a_p$ to the ordered string of $|\Phi_I\rangle$. The constant $V_{\text{NN}}$ is added to every eigenvalue.
 
 ### Direct Sigma Vectors
 
@@ -92,4 +92,4 @@ $$
 \langle\Phi_I|\hat{S}^2|\Phi_I\rangle=M_S(M_S+1)+N_\beta-N_{\text{pair}}
 $$
 
-where $N_{\text{pair}}$ counts doubly occupied spatial orbitals. The only off-diagonal elements connect determinants that differ by exchanging the spins of two singly occupied spatial orbitals, $\langle\Phi_J|\hat{S}^2|\Phi_I\rangle=\Gamma$, with the phase defined as in the Slater–Condon rules. The physical energy of each root is then reported as the penalty-free expectation value $\mathbf{c}_K^T\mathbf{H}\mathbf{c}_K$.
+where $N_{\text{pair}}$ counts doubly occupied spatial orbitals. The only off-diagonal elements connect determinants that differ by exchanging the spins of two singly occupied spatial orbitals, $\langle\Phi_J|\hat{S}^2|\Phi_I\rangle=\Gamma$, where $\Gamma$ is the Slater–Condon phase of the double replacement in which each annihilated spin orbital is paired with the created spin orbital of the same spatial orbital. The physical energy of each root is then reported as the penalty-free expectation value $\mathbf{c}_K^T\mathbf{H}\mathbf{c}_K$.

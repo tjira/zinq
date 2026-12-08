@@ -37,7 +37,7 @@ $$
 Differentiating the canonical condition $\mathbf{C}^T\mathbf{F}\mathbf{C}=\boldsymbol{\epsilon}$ gives, for every pair $p,q$,
 
 $$
-\epsilon_q^x\delta_{pq}=F_{pq}^x+V_{pq}[\mathbf{U}^x]+\epsilon_qU_{pq}^x+\epsilon_pU_{qp}^x
+\epsilon_q^x\delta_{pq}=F_{pq}^x+V_{pq}[\mathbf{U}^x]+\epsilon_qU_{qp}^x+\epsilon_pU_{pq}^x
 $$
 
 where $\mathbf{V}[\mathbf{U}^x]=\mathbf{C}^T\left(\mathbf{J}[\mathbf{P}^x]-c_{\text{x}}\mathbf{K}[\mathbf{P}^x]\right)\mathbf{C}$ is the two-electron response to the first-order density $\mathbf{P}^x=f(\mathbf{C}\mathbf{U}^x)_{\text{occ}}\mathbf{C}_{\text{occ}}^T+f\mathbf{C}_{\text{occ}}(\mathbf{C}\mathbf{U}^x)_{\text{occ}}^T$. Eliminating $U_{qp}^x=-S_{qp}^x-U_{pq}^x$ yields, for $p\neq q$,
@@ -72,7 +72,7 @@ $$
 \tilde{\mathbf{H}}=\mathbf{H}+\varepsilon\mathbf{H}^{(x)},\quad\tilde{\mathbf{g}}=\mathbf{g}+\varepsilon\mathbf{g}^{(x)},\quad\tilde{\mathbf{C}}=\mathbf{C}+\varepsilon\mathbf{C}\mathbf{U}^x,\quad\tilde{\boldsymbol{\epsilon}}=\boldsymbol{\epsilon}+\varepsilon\boldsymbol{\epsilon}^x
 $$
 
-and the energy is evaluated with the transformed dual integrals,
+and the energy is evaluated with the transformed dual integrals $\tilde{\mathbf{h}}=\tilde{\mathbf{C}}^T\tilde{\mathbf{H}}\tilde{\mathbf{C}}$ and $\tilde{\mathbf{g}}$ transformed in the same way,
 
 $$
 \frac{dE}{dx}=\frac{\partial V_{\text{NN}}}{\partial x}+\left[E(\tilde{\mathbf{h}},\tilde{\mathbf{g}},\tilde{\boldsymbol{\epsilon}})\right]_\varepsilon+\Delta_{\text{rel}}^x
@@ -108,13 +108,13 @@ where the symmetrization collects the four integral positions related by the per
 
 ### Density-Fitting Metric Derivative
 
-The fitted tensor $\mathbf{B}=\mathbf{I}\,f(\mathbf{V})$ uses the matrix function $f(w)=w^{-1/2}$ of the Coulomb metric $\mathbf{V}$, with $f(w)=0$ for eigenvalues below the linear-dependence cutoff. By the Daleckii–Krein theorem, with $\mathbf{V}=\mathbf{O}\text{diag}(w)\mathbf{O}^T$, the derivative is
+The fitted tensor $B_{\mu\nu}^Q=\sum_P(\mu\nu|P)\varphi(\mathbf{G})_{PQ}$ uses the matrix function $\varphi(w)=w^{-1/2}$ of the Coulomb metric $G_{PQ}=(P|Q)$ of the auxiliary functions $P,Q$, with $\varphi(w)=0$ for eigenvalues below the linear-dependence cutoff. By the Daleckii–Krein theorem, with $\mathbf{G}=\mathbf{O}\text{diag}(w)\mathbf{O}^T$, the derivative is
 
 $$
-f(\mathbf{V})^{(x)}=\mathbf{O}\left[\mathbf{K}\circ\left(\mathbf{O}^T\mathbf{V}^{(x)}\mathbf{O}\right)\right]\mathbf{O}^T,\quad K_{pq}=\frac{f(w_p)-f(w_q)}{w_p-w_q}
+\varphi(\mathbf{G})^{(x)}=\mathbf{O}\left[\boldsymbol{\Lambda}\circ\left(\mathbf{O}^T\mathbf{G}^{(x)}\mathbf{O}\right)\right]\mathbf{O}^T,\quad\Lambda_{kl}=\frac{\varphi(w_k)-\varphi(w_l)}{w_k-w_l}
 $$
 
-with $K_{pp}=f'(w_p)$ and the Hadamard product $\circ$. For two retained eigenvalues the divided difference simplifies to $-f(w_p)f(w_q)/(\sqrt{w_p}+\sqrt{w_q})$. The expression is valid while the retained rank is locally constant.
+with $\Lambda_{kk}=\varphi'(w_k)$ and the Hadamard product $\circ$. For two retained eigenvalues the divided difference simplifies to $-\varphi(w_k)\varphi(w_l)/(\sqrt{w_k}+\sqrt{w_l})$. The expression is valid while the retained rank is locally constant.
 
 ### Finite Differences
 

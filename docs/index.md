@@ -2,7 +2,7 @@
 
 Zinq is a lightweight, high-performance scientific computing library written entirely from scratch in the Zig programming language. It is designed for molecular electronic structure theory, quantum chemistry simulations, and quantum time-dependent propagation dynamics. By prioritizing mathematical clarity, physical rigor, and optimal memory management, the library provides an accessible, transparent, and highly optimized codebase for researchers and developers working in scientific computing.
 
-Whether you are a beginner looking to understand the core physics of molecular simulations or an expert developer looking for a fast, memory-safe library for quantum dynamics, Zinq is structured to be easy to read and modify. The codebase contains no hidden tricks or black-box components, as every algorithm, from simple matrix diagonalization to complex perturbation theories, is implemented from first principles.
+Whether you are a beginner looking to understand the core physics of molecular simulations or an expert developer looking for a fast, memory-safe library for quantum dynamics, Zinq is structured to be easy to read and modify. The codebase contains no hidden tricks, as every method, from the self-consistent field to complex perturbation theories, is implemented from first principles, with only the molecular integrals (Libint), exchange–correlation functionals (Libxc), and dense linear algebra (OpenBLAS) taken from established libraries.
 
 ## Structure of the Documentation
 

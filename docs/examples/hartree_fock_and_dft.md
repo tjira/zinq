@@ -4,7 +4,7 @@ This example computes the ground state of water with [Hartree–Fock](../theory/
 
 ## Hartree–Fock
 
-The simplest calculation needs only a molecule and a basis set, and is equivalent to `zinq hf example/molecule/water.xyz`.
+The simplest calculation needs only a molecule and a basis set and is equivalent to `zinq hf example/molecule/water.xyz`, while the four population keys of the input below add the analyses that the command-line tool does not print.
 
 ```json
 {

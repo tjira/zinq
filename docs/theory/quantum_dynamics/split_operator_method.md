@@ -81,10 +81,10 @@ $$
 has the eigenvalues as its frequencies, and its Fourier transform
 
 $$
-\sigma(E)=\frac{1}{2\pi}\int_{-\infty}^{\infty}C(t)e^{iEt}dt=\sum_n|b_n|^2\delta(E-E_n)
+I(E)=\frac{1}{2\pi}\int_{-\infty}^{\infty}C(t)e^{iEt}dt=\sum_n|b_n|^2\delta(E-E_n)
 $$
 
-is the spectrum weighted by the populations $|b_n|^2$ of the initial packet. For a real initial packet and a real symmetric Hamiltonian, $C(-t)=C(t)^*$, so the integral over negative times follows from the propagation forward in time. Truncating the integral at a finite time $T$ is smoothed by the Gaussian window $w(t)=e^{-\beta(t/T)^2}$, which broadens every line to a Gaussian.
+is the spectrum weighted by the populations $|b_n|^2$ of the initial packet. For a Hermitian Hamiltonian, $C(-t)=C(t)^*$, so the integral over negative times follows from the propagation forward in time. Truncating the integral at a finite time $T$ is smoothed by the Gaussian window $w(t)=e^{-\beta(t/T)^2}$, which broadens every line to a Gaussian.
 
 ### Energy-Resolved Flux
 
@@ -100,7 +100,7 @@ $$
 P(E)=\sum_d\frac{2\pi k_{\text{inc}}}{\mu_0\mu_d\,a(E)}\left(\int_{x_d=b_{d,1}}-\int_{x_d=b_{d,0}}\right)\text{Im}\left[\boldsymbol{\psi}^*(E,\mathbf{x})\partial_d\boldsymbol{\psi}(E,\mathbf{x})\right]dS_d
 $$
 
-For an initial Gaussian $\psi_0\propto e^{-\gamma_0(x_0-x_{0,0})^2/2+ik_0x_0}$ along the scattering coordinate $x_0$, the momentum density is normalized such that $a(k)=2\pi|\tilde{\psi}_0(k)|^2=\sqrt{4\pi/\gamma_0}\,e^{-(k-k_0)^2/\gamma_0}$, evaluated at the incident wavenumber $k_{\text{inc}}=\sqrt{2\mu_0(E-E_{\text{thr}})}$. The factor $k_{\text{inc}}/\mu_0$ is the Jacobian $dk/dE$ inverted. The reactant threshold $E_{\text{thr}}$ is the asymptotic potential together with the mean transverse kinetic energy $\sum_{d>0}\gamma_d/(4\mu_d)$ of the Gaussian. State-resolved probabilities replace $\boldsymbol{\psi}$ by the component of the desired state, and adiabatic components $(\mathbf{U}^T\boldsymbol{\psi})_k$ are formed pointwise. This neglects the derivative of $\mathbf{U}$, which vanishes on a dividing surface in the asymptotic region.
+For an initial Gaussian $\psi_0\propto e^{-\gamma_0(x_0-x_{0,0})^2/2+ik_0x_0}$ along the scattering coordinate $x_0$, the momentum density is normalized such that $a(k)=2\pi|\tilde{\psi}_0(k)|^2=\sqrt{4\pi/\gamma_0}\,e^{-(k-k_0)^2/\gamma_0}$, evaluated at the incident wavenumber $k_{\text{inc}}=\sqrt{2\mu_0(E-E_{\text{thr}})}$. The factor $k_{\text{inc}}/\mu_0$ is the Jacobian $dk/dE$ inverted. The reactant threshold $E_{\text{thr}}$ is the asymptotic potential together with the mean transverse kinetic energy $\sum_{d>0}\gamma_d/(4\mu_d)$ of the Gaussian, where the two-dimensional radial Gaussian of cylindrical coordinates contributes $\gamma_d/(2\mu_d)$. State-resolved probabilities replace $\boldsymbol{\psi}$ by the component of the desired state, and adiabatic components $(\mathbf{U}^T\boldsymbol{\psi})_k$ are formed pointwise. This neglects the derivative of $\mathbf{U}$, which vanishes on a dividing surface in the asymptotic region.
 
 ### Cylindrical Coordinates
 

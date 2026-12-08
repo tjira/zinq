@@ -34,7 +34,7 @@ $$
 f(a+b\varepsilon)=\sum_{n=0}^\infty\frac{f^{(n)}(a)}{n!}(b\varepsilon)^n=f(a)+f'(a)b\varepsilon
 $$
 
-which defines every elementary function on $\mathbb{D}$, for example $e^u=e^a+e^ab\varepsilon$ and $\sqrt{u}=\sqrt{a}+\frac{b}{2\sqrt{a}}\varepsilon$. For functions that are not differentiable at isolated points, such as $|u|$, the derivative part is taken from the one-sided derivative, $|u|=|a|+\text{sgn}(a)b\varepsilon$.
+which defines every elementary function on $\mathbb{D}$, for example $e^u=e^a+e^ab\varepsilon$ and $\sqrt{u}=\sqrt{a}+\frac{b}{2\sqrt{a}}\varepsilon$. For functions that are not differentiable at isolated points, such as $|u|$, the derivative part is taken from a one-sided derivative, $|u|=|a|+sb\varepsilon$ with $s=1$ for $a\ge0$ and $s=-1$ otherwise.
 
 ### Forward-Mode Differentiation
 

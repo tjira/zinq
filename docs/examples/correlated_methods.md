@@ -53,7 +53,7 @@ STATE  0 FINAL CI ENERGY: -75.01952908568713 Eh
 STATE  1 FINAL CI ENERGY: -74.56423838733030 Eh
 ```
 
-A space of determinants with $M_S=0$ contains singlets as well as triplets. The `spin_penalty` of 2 $E_h$ raises every state by $2\langle\hat{S}^2-S(S+1)\rangle$ relative to the target spin, so the lowest roots are the singlets of the reference multiplicity, or of the `multiplicity` set in the space. Replacing the space by `{"cas" : {"active_electrons" : 2, "active_orbitals" : 2}}` gives a complete active space CI (CASCI) in the two frontier orbitals, as in `casci.json`.
+A space of determinants with $M_S=0$ contains singlets as well as triplets. The `spin_penalty` of 2 $E_h$ raises every state by $2\langle\hat{S}^2-S(S+1)\rangle$ relative to the target spin, so the lowest roots have the multiplicity of the reference, or the `multiplicity` set in the space. Replacing the space by `{"cas" : {"active_electrons" : 2, "active_orbitals" : 2}}` gives a complete active space CI (CASCI) in the two frontier orbitals, as in `casci.json`.
 
 ## CASSCF
 

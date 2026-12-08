@@ -48,13 +48,13 @@ with $\mathbf{S}^{1/2}=\mathbf{O}\boldsymbol{\Lambda}^{1/2}\mathbf{O}^T$ obtaine
 
 ### Mayer Bond Orders
 
-For a single determinant, the spin-orbital density $\boldsymbol{\gamma}$ in an orthonormal basis is idempotent, $\boldsymbol{\gamma}^2=\boldsymbol{\gamma}$. In a non-orthogonal basis the corresponding statement is $(\mathbf{P}\mathbf{S})^2=\mathbf{P}\mathbf{S}$ for each spin, so that $N=\text{Tr}(\mathbf{P}\mathbf{S}\mathbf{P}\mathbf{S})$ as well. Partitioning this quadratic trace into atomic blocks,
+For a single determinant, the spin-orbital density $\boldsymbol{\gamma}$ in an orthonormal basis is idempotent, $\boldsymbol{\gamma}^2=\boldsymbol{\gamma}$. In a non-orthogonal basis the corresponding statement is $(\mathbf{P}^\sigma\mathbf{S})^2=\mathbf{P}^\sigma\mathbf{S}$ for the density $\mathbf{P}^\sigma$ of each spin, so that $N=\sum_\sigma\text{Tr}(\mathbf{P}^\sigma\mathbf{S}\mathbf{P}^\sigma\mathbf{S})$ as well. Partitioning this quadratic trace into atomic blocks,
 
 $$
-N=\sum_{AB}\sum_{\mu\in A}\sum_{\nu\in B}(\mathbf{P}\mathbf{S})_{\mu\nu}(\mathbf{P}\mathbf{S})_{\nu\mu}
+N=\sum_\sigma\sum_{AB}\sum_{\mu\in A}\sum_{\nu\in B}(\mathbf{P}^\sigma\mathbf{S})_{\mu\nu}(\mathbf{P}^\sigma\mathbf{S})_{\nu\mu}
 $$
 
-distributes the electrons into atomic ($A=B$) and shared ($A\neq B$) contributions. The shared terms define the Mayer bond order. For a closed shell with the spin-summed density $\mathbf{P}=\mathbf{P}^\alpha+\mathbf{P}^\beta$ and $\mathbf{P}^\alpha=\mathbf{P}^\beta=\frac{1}{2}\mathbf{P}$, the spin-resolved sum $2\sum_\sigma(\mathbf{P}^\sigma\mathbf{S})_{\mu\nu}(\mathbf{P}^\sigma\mathbf{S})_{\nu\mu}$ equals
+distributes the electrons into atomic ($A=B$) and shared ($A\neq B$) contributions. The shared terms of the blocks $AB$ and $BA$ together define the Mayer bond order. For a closed shell with the spin-summed density $\mathbf{P}=\mathbf{P}^\alpha+\mathbf{P}^\beta$ and $\mathbf{P}^\alpha=\mathbf{P}^\beta=\frac{1}{2}\mathbf{P}$, the spin-resolved sum $2\sum_\sigma(\mathbf{P}^\sigma\mathbf{S})_{\mu\nu}(\mathbf{P}^\sigma\mathbf{S})_{\nu\mu}$ equals
 
 $$
 B_{AB}=\sum_{\mu\in A}\sum_{\nu\in B}(\mathbf{P}\mathbf{S})_{\mu\nu}(\mathbf{P}\mathbf{S})_{\nu\mu}

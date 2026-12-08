@@ -31,7 +31,7 @@ The input `moller-plesset.json` combines an optimization, the gradient that driv
 }
 ```
 
-The same keys work for every electronic structure target. The `gradient` inside `optimize` selects the gradient used by the optimizer, analytic by default, while the top-level `gradient` is reported at the final geometry.
+The same keys work for every electronic structure target. The `gradient` inside `optimize` selects the gradient used by the optimizer, analytic by default, while the top-level `gradient` is reported at the final geometry. Kohn–Sham DFT has no analytic gradient and needs `{"numeric" : {}}` in both places.
 
 ## Optimization
 

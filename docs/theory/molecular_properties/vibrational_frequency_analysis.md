@@ -42,7 +42,7 @@ $$
 \mathbf{t}_\alpha=\left(\sqrt{M_A}\mathbf{e}_\alpha\right)_A,\quad\mathbf{r}_k=\left(\sqrt{M_A}\,\mathbf{a}_k\times\mathbf{r}_A\right)_A
 $$
 
-The translations are mutually orthogonal with $\|\mathbf{t}_\alpha\|^2=\sum_AM_A$, the rotations about different principal axes are mutually orthogonal with $\|\mathbf{r}_k\|^2=I_k$, and translations are orthogonal to rotations because the origin is the center of mass. A rotation is included only if its principal moment $I_k$ does not vanish, which removes the rotation about the axis of a linear molecule. With $\mathbf{U}$ the orthonormalized rigid vectors, the projector $\mathbf{P}=\mathbf{I}-\mathbf{U}\mathbf{U}^T$ yields the projected Hessian
+The translations are mutually orthogonal with $\|\mathbf{t}_\alpha\|^2=\sum_AM_A$, the rotations about different principal axes are mutually orthogonal with $\|\mathbf{r}_k\|^2=I_k$, and translations are orthogonal to rotations because the origin is the center of mass. A rotation is included only if its principal moment $I_k$ does not vanish, which removes the rotation about the axis of a linear molecule. With $\mathbf{U}$ the orthonormalized rigid vectors, the projector $\mathbf{P}=\mathbf{1}-\mathbf{U}\mathbf{U}^T$ yields the projected Hessian
 
 $$
 \tilde{\mathbf{H}}^{\text{proj}}=\mathbf{P}\tilde{\mathbf{H}}\mathbf{P}

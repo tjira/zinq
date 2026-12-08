@@ -66,7 +66,7 @@ The microcanonical ensemble conserves energy. A thermostat couples the trajector
 "thermostat" : {"berendsen" : {"temperature" : 300, "tau" : 100}}
 ```
 
-with the relaxation time `tau` in atomic units, or with the Langevin equation, which samples the canonical ensemble exactly through a friction `gamma` and a matching random force,
+with the relaxation time `tau` in atomic units, or with the Langevin equation, which samples the canonical ensemble up to the discretization error through a friction `gamma` and a matching random force,
 
 ```json
 "thermostat" : {"langevin" : {"temperature" : 300, "gamma" : 0.001}}

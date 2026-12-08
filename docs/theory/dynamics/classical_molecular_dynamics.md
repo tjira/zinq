@@ -44,7 +44,7 @@ $$
 \rho(\mathbf{P}_A)=\left(2\pi M_Ak_BT\right)^{-3/2}\exp\left(-\frac{\mathbf{P}_A^2}{2M_Ak_BT}\right)
 $$
 
-so every Cartesian component is drawn with zero mean and variance $M_Ak_BT$, and the positions start at the reference geometry. For molecules, the center-of-mass momentum and the rigid rotation $M_A\boldsymbol{\omega}\times(\mathbf{R}_A-\mathbf{R}_{\text{CM}})$ with $\boldsymbol{\omega}=\mathbf{I}^{-1}\mathbf{L}$ are projected out. In the mass-weighted metric $\mathbf{M}^{-1/2}\mathbf{P}$, in which the sampled distribution is isotropic, this projection is orthogonal, so the remaining $N_{\text{dof}}=3N-6$ components ($3N-5$ for a linear molecule) remain Maxwell–Boltzmann distributed with $\langle E_{\text{kin}}\rangle=\frac{1}{2}N_{\text{dof}}k_BT$. The finite-sample deviation of the ensemble mean is removed by one common factor for all trajectories,
+so every Cartesian component is drawn with zero mean and variance $M_Ak_BT$, and the positions start at the reference geometry. For molecules, the center-of-mass momentum and the rigid rotation $M_A\boldsymbol{\omega}\times(\mathbf{R}_A-\mathbf{R}_{\text{CM}})$ with $\boldsymbol{\omega}=\mathbf{I}^{-1}\mathbf{L}$ are projected out. In the mass-weighted metric $\mathbf{M}^{-1/2}\mathbf{P}$, in which the sampled distribution is isotropic, this projection is orthogonal, so the remaining $N_{\text{dof}}=3N-6$ components ($3N-5$ for a linear molecule) remain Maxwell–Boltzmann distributed with $\langle E_{\text{kin}}\rangle=\frac{1}{2}N_{\text{dof}}k_BT$. For molecules, the finite-sample deviation of the ensemble mean is also removed by one common factor for all trajectories,
 
 $$
 \lambda=\sqrt{\frac{N_{\text{dof}}k_BT}{2\bar{E}_{\text{kin}}}},\quad\bar{E}_{\text{kin}}=\frac{1}{N_{\text{traj}}}\sum_{k=1}^{N_{\text{traj}}}E_{\text{kin},k}
@@ -98,10 +98,10 @@ $$
 \dot{\mathbf{P}}_A=\mathbf{F}_A-\gamma\mathbf{P}_A+\boldsymbol{\xi}_A(t),\quad\langle\xi_{A\alpha}(t)\xi_{B\beta}(t')\rangle=2\gamma M_Ak_BT\delta_{AB}\delta_{\alpha\beta}\delta(t-t')
 $$
 
-where the fluctuation–dissipation relation makes the canonical distribution stationary. The friction and noise part alone is an Ornstein–Uhlenbeck process whose exact solution over a time $\tau$ is
+where the fluctuation–dissipation relation makes the canonical distribution stationary. The friction and noise part alone is an Ornstein–Uhlenbeck process whose exact solution over a time interval $h$ is
 
 $$
-\mathbf{P}_A(t+\tau)=c\,\mathbf{P}_A(t)+\sqrt{(1-c^2)M_Ak_BT}\,\boldsymbol{\zeta},\quad c=e^{-\gamma\tau}
+\mathbf{P}_A(t+h)=c\,\mathbf{P}_A(t)+\sqrt{(1-c^2)M_Ak_BT}\,\boldsymbol{\zeta},\quad c=e^{-\gamma h}
 $$
 
-with $\boldsymbol{\zeta}$ a vector of standard normal variates. Splitting the Langevin generator symmetrically into Ornstein–Uhlenbeck half steps of $\tau=\Delta t/2$ around the velocity Verlet step gives a second-order, time-symmetric integrator that samples the canonical distribution up to discretization error. For molecules, the rigid translation and rotation reintroduced by the noise are projected out after each half step, which leaves the canonical distribution of the $N_{\text{dof}}$ internal degrees of freedom unchanged because the projection is orthogonal in the mass-weighted metric.
+with $\boldsymbol{\zeta}$ a vector of standard normal variates. Splitting the Langevin generator symmetrically into Ornstein–Uhlenbeck half steps of $h=\Delta t/2$ around the velocity Verlet step gives a second-order, time-symmetric integrator that samples the canonical distribution up to discretization error. For molecules, the rigid translation and rotation reintroduced by the noise are projected out after each half step, which leaves the canonical distribution of the $N_{\text{dof}}$ internal degrees of freedom unchanged because the projection is orthogonal in the mass-weighted metric.

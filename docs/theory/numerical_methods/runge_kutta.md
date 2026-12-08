@@ -78,4 +78,4 @@ $$
 |R(iy)|^2=1-\frac{y^6}{72}+\frac{y^8}{576},\quad y=\omega h
 $$
 
-which is below one for $0<|y|<2\sqrt{2}$, so the norm decays by $\mathcal{O}((\omega h)^6)$ per step and the method is stable on the imaginary axis up to $|\omega h|=2\sqrt{2}$. Because neither method conserves the norm exactly, the deviation of $\|\mathbf{y}\|$ from one measures the integration error, and subdividing the nuclear step into electronic substeps reduces $\omega h$ for the fastest electronic phases.
+which is below one for $0<|y|<2\sqrt{2}$, so the norm decays by $\mathcal{O}((\omega h)^6)$ per step and the method is stable on the imaginary axis up to $|\omega h|=2\sqrt{2}$. Because neither method conserves the norm exactly, the deviation of $\|\mathbf{y}\|^2$ from one measures the integration error, the propagation stops with an error once it exceeds the `norm_tolerance` of the dynamics (0.05 by default), and subdividing the nuclear step into electronic substeps reduces $\omega h$ for the fastest electronic phases.

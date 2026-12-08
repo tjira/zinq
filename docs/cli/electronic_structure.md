@@ -30,7 +30,7 @@ The `mp` subcommand runs [Møller–Plesset perturbation theory](../theory/elect
 zinq mp water.xyz -b cc-pvdz -a cc-pvdz-rifit
 ```
 
-It accepts all options of `hf` and the perturbation order `-o`, `--order` (default 2). With an auxiliary basis set, both the Hartree–Fock reference and the second-order energy are evaluated with the resolution of the identity.
+It accepts all options of `hf` except `--direct`, because the correlated methods do not support integral-direct references, and adds the perturbation order `-o`, `--order` (default 2). With an auxiliary basis set, both the Hartree–Fock reference and the second-order energy are evaluated with the resolution of the identity.
 
 ## Molecular Integrals
 

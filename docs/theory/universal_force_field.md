@@ -2,7 +2,7 @@
 
 ## Algorithmic Overview
 
-The Universal Force Field (UFF) of Rappé, Casewit, Goddard, Skiff, and Rappé assigns every atom a type from its element, hybridization, and environment, and builds all force constants and reference geometries from a small set of atomic parameters by combination rules. To determine the types, covalent bonds and bond orders are inferred from the geometry, along with the steric numbers, aromatic rings, and resonant centers. The energy is a sum of bond stretching, angle bending, torsion, inversion, and van der Waals terms, and limited-memory BFGS minimizes it with respect to the Cartesian coordinates. The output is a chemically sensible structure for any element of the periodic table, suitable as the starting point of an electronic structure geometry optimization.
+The Universal Force Field (UFF) of Rappé, Casewit, Colwell, Goddard, and Skiff assigns every atom a type from its element, hybridization, and environment, and builds all force constants and reference geometries from a small set of atomic parameters by combination rules. To determine the types, covalent bonds and bond orders are inferred from the geometry, along with the steric numbers, aromatic rings, and resonant centers. The energy is a sum of bond stretching, angle bending, torsion, inversion, and van der Waals terms, and limited-memory BFGS minimizes it with respect to the Cartesian coordinates. The output is a chemically sensible structure for any element of the periodic table, suitable as the starting point of an electronic structure geometry optimization.
 
 ## Theoretical Derivation
 
@@ -70,7 +70,7 @@ $$
 E_\theta=\frac{K_{ijk}}{n^2}\left[1-\cos(n\theta)\right]
 $$
 
-with $n=3$ and $n=4$, respectively, whose minima at all multiples of $2\pi/n$ admit both the cis and trans arrangements.
+with $n=3$ and $n=4$, respectively, whose minima at all multiples of $2\pi/n$ admit both the cis (90°) and trans (180°) arrangements of square planar and octahedral centers.
 
 ### Torsions
 

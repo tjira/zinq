@@ -8,7 +8,7 @@ The Hartree–Fock orbitals, or the projected orbitals of a nearby geometry, are
 
 ### Notation
 
-Real orthonormal spatial molecular orbitals are labelled $i,j$ for the $n_{\text{core}}$ core orbitals, $u,v,w,x$ for the $n_{\text{act}}$ active orbitals, $a,b$ for the virtual orbitals, and $p,q,r,s$ in general. Molecular integrals are $h_{pq}$ and $(pq|rs)$ in chemists' notation. The singlet excitation operator is $\hat{E}_{pq}=\sum_\sigma a_{p\sigma}^\dagger a_{q\sigma}$. Spin is summed in all densities.
+Real orthonormal spatial molecular orbitals are labelled $i,j$ for the $n_{\text{core}}$ core orbitals, $u,v,x,y$ for the $n_{\text{act}}$ active orbitals, $a,b$ for the virtual orbitals, and $p,q,r,s$ in general. Molecular integrals are $h_{pq}$ and $(pq|rs)$ in chemists' notation. The singlet excitation operator is $\hat{E}_{pq}=\sum_\sigma a_{p\sigma}^\dagger a_{q\sigma}$. Spin is summed in all densities.
 
 ### Wavefunction
 
@@ -37,7 +37,7 @@ $$
 the energy reduces to an expression in which only active densities appear,
 
 $$
-E_K=\sum_i\left(h_{ii}+F_{ii}^{\text{I}}\right)+\sum_{uv}F_{uv}^{\text{I}}D_{uv}+\frac{1}{2}\sum_{uvwx}(uv|wx)d_{uvwx}+V_{\text{NN}}
+E_K=\sum_i\left(h_{ii}+F_{ii}^{\text{I}}\right)+\sum_{uv}F_{uv}^{\text{I}}D_{uv}+\frac{1}{2}\sum_{uvxy}(uv|xy)d_{uvxy}+V_{\text{NN}}
 $$
 
 The CI problem is therefore a CI in the active space with the one-electron operator $\mathbf{F}^{\text{I}}$ and the constant core energy.
@@ -69,7 +69,7 @@ $$
 With the core structure of the densities, the columns of $\mathbf{F}$ become
 
 $$
-F_{pi}=2\left(F_{pi}^{\text{I}}+F_{pi}^{\text{A}}\right),\quad F_{pu}=\sum_vF_{pv}^{\text{I}}D_{vu}+\sum_{vwx}(pv|wx)d_{uvwx},\quad F_{pa}=0
+F_{pi}=2\left(F_{pi}^{\text{I}}+F_{pi}^{\text{A}}\right),\quad F_{pu}=\sum_vF_{pv}^{\text{I}}D_{vu}+\sum_{vxy}(pv|xy)d_{uvxy},\quad F_{pa}=0
 $$
 
 where the active Fock matrix is $F_{pq}^{\text{A}}=\sum_{uv}D_{uv}\left[(pq|uv)-\frac{1}{2}(pu|vq)\right]$. The generalized Brillouin theorem states that the energy is stationary in the orbitals when $g_{pq}=0$ for all non-redundant pairs.
@@ -82,7 +82,7 @@ $$
 \begin{pmatrix}\mathbf{A}&\mathbf{g}\\\mathbf{g}^T&0\end{pmatrix}\begin{pmatrix}\boldsymbol{\kappa}\\1\end{pmatrix}=\epsilon\begin{pmatrix}\boldsymbol{\kappa}\\1\end{pmatrix}
 $$
 
-which yields $(\mathbf{A}-\epsilon\mathbf{I})\boldsymbol{\kappa}=-\mathbf{g}$ with $\epsilon\le0$, a level-shifted Newton step that always points downhill and reduces to the Newton step as $\mathbf{g}\to\mathbf{0}$. In the diagonal approximation, the Hessian elements become differences of diagonal Fock elements weighted by occupations, $A_{ai,ai}\approx4(F_{aa}-F_{ii})$, $A_{au,au}\approx2D_{uu}(F_{aa}-F_{uu})$, and $A_{ui,ui}\approx2(2-D_{uu})(F_{uu}-F_{ii})$, where the diagonal Fock elements are those of $\mathbf{F}^{\text{I}}+\mathbf{F}^{\text{A}}$.
+which yields $(\mathbf{A}-\epsilon\mathbf{I})\boldsymbol{\kappa}=-\mathbf{g}$ with $\epsilon\le0$, a level-shifted Newton step that always points downhill and reduces to the Newton step as $\mathbf{g}\to\mathbf{0}$ when $\mathbf{A}$ is positive definite. In the diagonal approximation, the Hessian elements become differences of diagonal Fock elements weighted by occupations, $A_{ai,ai}\approx4(F_{aa}-F_{ii})$, $A_{au,au}\approx2D_{uu}(F_{aa}-F_{uu})$, and $A_{ui,ui}\approx2(2-D_{uu})(F_{uu}-F_{ii})$, where the diagonal Fock elements are those of $\mathbf{F}^{\text{I}}+\mathbf{F}^{\text{A}}$.
 
 ### Cayley Transform
 
@@ -102,10 +102,10 @@ $$
 \mathcal{L}_K=E_K+\sum_{pq}z_{pq}g_{pq}^{\text{SA}}+\sum_{I<J}z_{IJ}\langle\Psi_I|\hat{H}|\Psi_J\rangle
 $$
 
-is made stationary with respect to all orbital and CI parameters. In the basis of CI eigenvectors, the CI–CI block of the SA Hessian is diagonal, with elements $2(w_I-w_J)(E_J-E_I)$ for the rotation between eigenvectors $I$ and $J$. Eliminating the CI multipliers by a Schur complement yields the orbital equations
+is made stationary with respect to all orbital and CI parameters. In the basis of CI eigenvectors, the CI–CI block of the SA Hessian is diagonal, with elements $2(w_I-w_J)(E_J-E_I)$ for the rotation between eigenvectors $I$ and $J$, and the block coupling this rotation to the orbitals is $2(w_I-w_J)\mathbf{g}^{IJ}$, where $\mathbf{g}^{IJ}$ is the orbital gradient of $\langle\Psi_I|\hat{H}|\Psi_J\rangle$ evaluated with the symmetrized transition densities of $I$ and $J$. Eliminating the CI multipliers by a Schur complement yields the orbital equations
 
 $$
-\left(\mathbf{A}+\sum_{I<J}\frac{2(w_I-w_J)}{E_J-E_I}\mathbf{g}^{IJ}\mathbf{g}^{IJT}\right)\mathbf{z}=-\mathbf{g}^K
+\left(\mathbf{A}-\sum_{I<J}\frac{2(w_I-w_J)}{E_J-E_I}\mathbf{g}^{IJ}\mathbf{g}^{IJT}\right)\mathbf{z}=-\mathbf{g}^K
 $$
 
-where $\mathbf{g}^{IJ}$ is the orbital gradient evaluated with the symmetrized transition densities of $I$ and $J$, and $\mathbf{g}^K$ is the orbital gradient of state $K$. The CI multipliers follow as $z_{IJ}=\mathbf{g}^{IJT}\mathbf{z}/(E_J-E_I)$. They enter the gradient as the relaxed CI density $\mathbf{c}_K\mathbf{c}_K^T+\sum_{I<J}z_{IJ}(w_I-w_J)(\mathbf{c}_I\mathbf{c}_J^T+\mathbf{c}_J\mathbf{c}_I^T)$, while $\mathbf{z}$ enters through the orbital term $\mathbf{z}\cdot\partial\mathbf{g}^{\text{SA}}/\partial X$.
+where $\mathbf{g}^K$ is the orbital gradient of state $K$. The subtracted term is the second-order change of the averaged eigenvalues when the CI vectors relax under the orbital rotation, which lowers the curvature of $E_{\text{SA}}$ when the weights do not increase with energy. The CI multipliers follow as $z_{IJ}=-2(w_I-w_J)\mathbf{g}^{IJT}\mathbf{z}/(E_J-E_I)$. They enter the gradient as the relaxed CI density $\mathbf{c}_K\mathbf{c}_K^T+\frac{1}{2}\sum_{I<J}z_{IJ}(\mathbf{c}_I\mathbf{c}_J^T+\mathbf{c}_J\mathbf{c}_I^T)$, while $\mathbf{z}$ enters through the orbital term $\mathbf{z}\cdot\partial\mathbf{g}^{\text{SA}}/\partial X$.
