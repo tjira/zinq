@@ -24,8 +24,8 @@ const syevd = @import("linear_algebra.zig").syevd;
 /// Davidson residual threshold of the augmented Hessian eigenvector relative to the orbital gradient norm.
 const AUGMENTED_RESIDUAL = 1e-3;
 
-/// Smallest Davidson residual threshold of the augmented Hessian, which keeps the target above floating-point resolution.
-const AUGMENTED_RESIDUAL_MIN = 1e-10;
+/// Smallest Davidson residual threshold of the augmented Hessian, kept near floating-point resolution so tiny gradients still yield steps.
+const AUGMENTED_RESIDUAL_MIN = 1e-14;
 
 /// Davidson iterations for the augmented Hessian, after which the best Ritz vector is taken as the step direction.
 const AUGMENTED_ITERATIONS = 50;
