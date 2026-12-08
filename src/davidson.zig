@@ -231,6 +231,27 @@ pub fn solve(comptime T: type, io: ?std.Io, op: anytype, diag: []const T, seed: 
 
 /// Finds the lowest eigenpairs and labels the iteration table with the operator or subspace being solved.
 pub fn solveWithLog(comptime T: type, log: ?Log, op: anytype, diag: []const T, seed: Guess(T), nroot: usize, opt: Options, gpa: Allocator) !Solution(T) {
+    var solution, const stopped = try iterate(T, log, op, diag, seed, nroot, opt, gpa);
+
+    const iterations = stopped orelse return solution;
+
+    solution[0].deinit(gpa);
+    solution[1].deinit(gpa);
+
+    const plural = if (iterations == 1) "" else "S";
+
+    std.log.err("DAVIDSON SOLVER STOPPED AFTER {d} ITERATION{s} WITHOUT CONVERGING", .{ iterations, plural });
+
+    return error.DavidsonNotConverged;
+}
+
+/// Returns the lowest Ritz pairs reached within the iteration limit, converged or not, for callers that only need an improving guess.
+pub fn solveBest(comptime T: type, op: anytype, diag: []const T, seed: Guess(T), nroot: usize, opt: Options, gpa: Allocator) !Solution(T) {
+    return (try iterate(T, null, op, diag, seed, nroot, opt, gpa))[0];
+}
+
+/// Runs the Davidson iterations and returns the Ritz pairs with null if they converged, or with the iteration count at which they stopped.
+fn iterate(comptime T: type, log: ?Log, op: anytype, diag: []const T, seed: Guess(T), nroot: usize, opt: Options, gpa: Allocator) !struct { Solution(T), ?u32 } {
     const n = diag.len;
 
     if (n <= nroot) return error.InvalidInput;
@@ -272,7 +293,7 @@ pub fn solveWithLog(comptime T: type, log: ?Log, op: anytype, diag: []const T, s
 
         if (log) |out| try logIteration(T, out.io, &timer.?, .{ iterations, nconv, sub.m }, max_res);
 
-        if (nconv == nroot) return try extractSolution(T, sub, gpa);
+        if (nconv == nroot) return .{ try extractSolution(T, sub, gpa), null };
 
         const start = expand(T, &sub, t, diag, .{ opt.threshold, nconv });
 
@@ -281,11 +302,7 @@ pub fn solveWithLog(comptime T: type, log: ?Log, op: anytype, diag: []const T, s
         try op.apply(sub.W.data[start * n .. sub.m * n], sub.V.data[start * n .. sub.m * n], gpa);
     }
 
-    const plural = if (iterations == 1) "" else "S";
-
-    std.log.err("DAVIDSON SOLVER STOPPED AFTER {d} ITERATION{s} WITHOUT CONVERGING", .{ iterations, plural });
-
-    return error.DavidsonNotConverged;
+    return .{ try extractSolution(T, sub, gpa), iterations };
 }
 
 /// Returns the largest residual norm of the Ritz pairs and the number of roots whose residual norm is below the threshold.

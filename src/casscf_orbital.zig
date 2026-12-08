@@ -6,6 +6,8 @@ const Allocator = std.mem.Allocator;
 
 const Matrix = @import("tensor.zig").Matrix;
 const Tensor = @import("tensor.zig").Tensor;
+const DavidsonGuess = @import("davidson.zig").Guess;
+const DavidsonOptions = @import("davidson.zig").Options;
 const FittingDeriv = @import("density_fitting.zig").FittingDeriv;
 const Vector = @import("tensor.zig").Vector;
 
@@ -13,15 +15,25 @@ const ao2mo1e = @import("integral_transform.zig").ao2mo1e;
 const ao2mo2e = @import("integral_transform.zig").ao2mo2e;
 const ao2mo3c = @import("integral_transform.zig").ao2mo3c;
 const copyBlock = @import("tensor.zig").copyBlock;
+const davidsonSolveBest = @import("davidson.zig").solveBest;
 const gemm = @import("linear_algebra.zig").gemm;
 const getrf = @import("linear_algebra.zig").getrf;
 const getrs = @import("linear_algebra.zig").getrs;
 const syevd = @import("linear_algebra.zig").syevd;
 
-/// Largest norm of an augmented Hessian orbital rotation step, which keeps the exponential parametrization accurate.
-const MAX_ROTATION = 0.3;
+/// Davidson residual threshold of the augmented Hessian eigenvector relative to the orbital gradient norm.
+const AUGMENTED_RESIDUAL = 1e-3;
 
-/// Floor of the diagonal orbital Hessian, which keeps near-degenerate orbital pairs from producing huge rotations.
+/// Smallest Davidson residual threshold of the augmented Hessian, which keeps the target above floating-point resolution.
+const AUGMENTED_RESIDUAL_MIN = 1e-10;
+
+/// Davidson iterations for the augmented Hessian, after which the best Ritz vector is taken as the step direction.
+const AUGMENTED_ITERATIONS = 50;
+
+/// Davidson subspace size for the single augmented Hessian root before the subspace collapses.
+const AUGMENTED_SUBSPACE = 30;
+
+/// Floor of the diagonal orbital Hessian magnitude, which keeps near-degenerate pairs from huge rotations and preconditioner corrections.
 const HESSIAN_DIAGONAL_FLOOR = 0.1;
 
 /// Largest single rotation angle of a diagonal Hessian orbital step.
@@ -173,6 +185,22 @@ pub fn GeneralizedFockRiWorkspace(comptime T: type) type {
     };
 }
 
+/// Slope g^T k, curvature k^T A k, and norm of the full augmented Hessian step k, which define the energy model of any shortened step.
+pub fn AugmentedStep(comptime T: type) type {
+    return struct {
+        slope: T,
+
+        curvature: T,
+
+        norm: T,
+
+        /// Returns the second-order model energy change g^T k + k^T A k / 2 of the step scaled by s.
+        pub fn predict(self: @This(), s: T) T {
+            return s * self.slope + 0.5 * s * s * self.curvature;
+        }
+    };
+}
+
 /// Two-electron integrals differentiated by the orbital rotation generator E_pq - E_qp, evaluated lazily from the unrotated tensor.
 fn RotatedIntegrals(comptime T: type) type {
     return struct {
@@ -206,6 +234,181 @@ fn RotatedIntegrals(comptime T: type) type {
             }
 
             return sum;
+        }
+    };
+}
+
+/// Two-electron integrals differentiated along a general antisymmetric rotation kappa, evaluated lazily from the unrotated tensor.
+fn KappaRotatedIntegrals(comptime T: type) type {
+    return struct {
+        g: Tensor(T, 4),
+        shape: [4]usize,
+
+        kappa: Matrix(T),
+
+        /// Returns the first-order change of g_pqrs, the sum over index positions of kappa_sp g with p replaced by s.
+        pub fn at(self: @This(), idx: [4]usize) T {
+            var sum: T = 0;
+
+            inline for (0..4) |k| for (0..self.shape[k]) |s| {
+                const val = self.kappa.at(s, idx[k]);
+
+                if (val == 0) continue;
+
+                var j = idx;
+
+                j[k] = s;
+
+                sum += val * self.g.at(j);
+            };
+
+            return sum;
+        }
+    };
+}
+
+/// Augmented orbital Hessian [[A, g], [g^T, 0]] applied to row vectors through integrals rotated by each trial step, never stored.
+fn AugmentedHessian(comptime T: type) type {
+    return struct {
+        space: CasSpace,
+
+        two_e: TwoElectron(T),
+
+        h: Matrix(T),
+        g: Matrix(T),
+
+        rdm: struct { Matrix(T), Tensor(T, 4) },
+
+        pairs: []const OrbitalPair,
+
+        /// Writes the products S = M C of the augmented Hessian M with the row vectors C.
+        pub fn apply(self: @This(), S: []T, C: []const T, gpa: Allocator) !void {
+            const n = self.pairs.len + 1;
+
+            for (0..C.len / n) |r| try self.sigma(S[r * n ..][0..n], C[r * n ..][0..n], gpa);
+        }
+
+        /// Writes the downhill step kappa = x / x_n of the eigenvector x and returns its slope, curvature, and norm, or null if unusable.
+        fn step(self: @This(), kappa: *Matrix(T), x: []T, sigma_x: []T, gpa: Allocator) !?AugmentedStep(T) {
+            const nrot = self.pairs.len;
+
+            if (!std.math.isNormal(x[nrot])) return null;
+
+            for (x[0..nrot]) |*x_i| x_i.* /= x[nrot];
+
+            x[nrot] = 0;
+
+            try self.sigma(sigma_x, x, gpa);
+
+            const sign: T = if (sigma_x[nrot] > 0) -1 else 1;
+
+            var curvature: T, var norm_squared: T = .{ 0, 0 };
+
+            for (self.pairs, x[0..nrot], sigma_x[0..nrot]) |pair, k_i, s_i| {
+                kappa.set(pair.p, pair.q, sign * k_i);
+
+                kappa.set(pair.q, pair.p, -sign * k_i);
+
+                curvature, norm_squared = .{ curvature + k_i * s_i, norm_squared + k_i * k_i };
+            }
+
+            if (!std.math.isFinite(curvature + norm_squared) or norm_squared == 0) return null;
+
+            return .{ .slope = -@abs(sigma_x[nrot]), .curvature = curvature, .norm = @sqrt(norm_squared) };
+        }
+
+        /// Fills the diagonal with floored occupation-weighted diagonal Fock differences and zero for the step row, returning |g|.
+        fn diagonal(self: @This(), diag: []T, F_diag: Vector(T)) T {
+            const nc, const nocc, const D_act = .{ self.space.ncore, self.space.nocc(), self.rdm[0] };
+
+            var norm_squared: T = 0;
+
+            for (self.pairs, 0..) |pair, i| {
+                const p, const q = .{ pair.p, pair.q };
+
+                const weight: T = if (q >= nc) 2 * D_act.at(q - nc, q - nc) else if (p < nocc) 2 * (2 - D_act.at(p - nc, p - nc)) else 4;
+
+                const value = weight * (F_diag.at(p) - F_diag.at(q));
+
+                diag[i] = std.math.copysign(@max(HESSIAN_DIAGONAL_FLOOR, @abs(value)), value);
+
+                norm_squared += self.g.at(p, q) * self.g.at(p, q);
+            }
+
+            diag[self.pairs.len] = 0;
+
+            return @sqrt(norm_squared);
+        }
+
+        /// Computes [A k + g c_n, g^T k] for one row c = [k, c_n], with A k the rotated gradient derivative minus [g, kappa] / 2.
+        fn sigma(self: @This(), s: []T, c: []const T, gpa: Allocator) !void {
+            const nrot, const nmo = .{ self.pairs.len, self.space.nmo };
+
+            var kappa = try Matrix(T).initZero(nmo, nmo, gpa);
+            defer kappa.deinit(gpa);
+
+            for (self.pairs, c[0..nrot]) |pair, c_i| {
+                kappa.set(pair.p, pair.q, c_i);
+
+                kappa.set(pair.q, pair.p, -c_i);
+            }
+
+            var dF = try Matrix(T).init(nmo, nmo, gpa);
+            defer dF.deinit(gpa);
+
+            try self.fockDerivative(&dF, kappa, gpa);
+
+            var comm = try Matrix(T).init(nmo, nmo, gpa);
+            defer comm.deinit(gpa);
+
+            gemm(T, &comm, self.g, kappa, 1, 0, false, false);
+
+            gemm(T, &comm, kappa, self.g, -1, 1, false, false);
+
+            s[nrot] = 0;
+
+            for (self.pairs, 0..) |pair, i| {
+                const p, const q, const g_i = .{ pair.p, pair.q, self.g.at(pair.p, pair.q) };
+
+                s[i] = 2 * (dF.at(p, q) - dF.at(q, p)) - 0.5 * comm.at(p, q) + g_i * c[nrot];
+
+                s[nrot] += g_i * c[i];
+            }
+        }
+
+        /// Builds the generalized Fock matrix at fixed densities from the integrals one-index transformed by kappa.
+        fn fockDerivative(self: @This(), dF: *Matrix(T), kappa: Matrix(T), gpa: Allocator) !void {
+            const nmo = self.space.nmo;
+
+            var dh = try Matrix(T).init(nmo, nmo, gpa);
+            defer dh.deinit(gpa);
+
+            gemm(T, &dh, kappa, self.h, 1, 0, true, false);
+
+            addTransposed(T, dh.data, nmo, 1);
+
+            switch (self.two_e) {
+                .ri => |B| {
+                    var dB = try Tensor(T, 3).init(B.shape, gpa);
+                    defer dB.deinit(gpa);
+
+                    var dB_mat = Matrix(T).fromSlice(nmo, nmo * B.shape[2], dB.data);
+
+                    gemm(T, &dB_mat, kappa, Matrix(T).fromSlice(nmo, nmo * B.shape[2], B.data), 1, 0, true, false);
+
+                    addTransposed(T, dB.data, nmo, B.shape[2]);
+
+                    var ws = try GeneralizedFockRiWorkspace(T).init(B, self.rdm[0], self.rdm[1], self.space, gpa);
+                    defer ws.deinit(gpa);
+
+                    try buildGeneralizedFockDerivRi(T, dF, dh, .{ .B = B, .dB = dB }, self.rdm, self.space, ws, gpa);
+                },
+                .full => |g| {
+                    const dg = KappaRotatedIntegrals(T){ .g = g, .kappa = kappa, .shape = g.shape };
+
+                    try buildGeneralizedFock(T, dF, dh, dg, self.rdm[0], self.rdm[1], self.space, gpa);
+                },
+            }
         }
     };
 }
@@ -281,66 +484,6 @@ pub fn buildCoreFock(comptime T: type, F_core: *Matrix(T), h_mo: Matrix(T), two_
 
         F_core.ptr(p, q).* = sum;
     };
-}
-
-/// Constructs diagonal Fock matrix elements for orbital rotation preconditioner from 4-center or 3-center integrals.
-pub fn buildDiagonalFock(comptime T: type, F_diag: *Vector(T), F_core: Matrix(T), two_e: anytype, D_act: Matrix(T), space: CasSpace, gpa: Allocator) !void {
-    const nmo, const nact = .{ space.nmo, space.nact };
-
-    if (two_e.shape.len == 4) {
-        for (0..nmo) |p| {
-            var sum_diag = F_core.at(p, p);
-
-            for (0..nact) |u| for (0..nact) |v| {
-                const U, const V = .{ space.ncore + u, space.ncore + v };
-
-                sum_diag += D_act.at(u, v) * (two_e.at(.{ p, U, p, V }) - 0.5 * two_e.at(.{ p, U, V, p }));
-            };
-
-            F_diag.ptr(p).* = sum_diag;
-        }
-
-        return;
-    }
-
-    const naux = two_e.shape[2];
-
-    var v_act = try Vector(T).initZero(naux, gpa);
-    defer v_act.deinit(gpa);
-
-    for (0..nact) |u| for (0..nact) |v| {
-        const val_D = D_act.at(u, v);
-
-        if (val_D == 0) continue;
-
-        const U, const V = .{ space.ncore + u, space.ncore + v };
-
-        for (0..naux) |P| {
-            v_act.ptr(P).* += val_D * two_e.at(.{ U, V, P });
-        }
-    };
-
-    for (0..nmo) |p| {
-        var sum_diag = F_core.at(p, p);
-
-        for (0..naux) |P| {
-            sum_diag += two_e.at(.{ p, p, P }) * v_act.at(P);
-        }
-
-        for (0..nact) |u| for (0..nact) |v| {
-            const val_D = D_act.at(u, v);
-
-            if (val_D == 0) continue;
-
-            const U, const V = .{ space.ncore + u, space.ncore + v };
-
-            for (0..naux) |P| {
-                sum_diag -= 0.5 * val_D * two_e.at(.{ p, U, P }) * two_e.at(.{ p, V, P });
-            }
-        };
-
-        F_diag.ptr(p).* = sum_diag;
-    }
 }
 
 /// Constructs generalized Fock matrix from active RDMs and 4-center or 3-center integrals.
@@ -463,101 +606,29 @@ pub fn buildOrbitalHessian(comptime T: type, A: *Matrix(T), h_mo: Matrix(T), two
     A.symmetrize();
 }
 
-/// Computes a bounded rotation from the fixed-density augmented Hessian and orbital gradient.
-pub fn buildAugmentedRotation(comptime T: type, kappa: *Matrix(T), mo: anytype, rdm: anytype, pairs: []const OrbitalPair, space: CasSpace, gpa: Allocator) !bool {
-    const nrot = pairs.len;
+/// Writes the augmented Hessian step to kappa and returns its energy model, or writes the diagonal Hessian step and returns null.
+pub fn buildOrbitalStep(comptime T: type, kappa: *Matrix(T), mo: anytype, space: CasSpace, augmented: bool, gpa: Allocator) !?AugmentedStep(T) {
+    const nmo, const D_act = .{ space.nmo, mo.rdm[0] };
 
-    var A = try Matrix(T).init(nrot, nrot, gpa);
-    defer A.deinit(gpa);
+    var F_core = try Matrix(T).init(nmo, nmo, gpa);
+    defer F_core.deinit(gpa);
+
+    var F_diag = try Vector(T).init(nmo, gpa);
+    defer F_diag.deinit(gpa);
 
     switch (mo.two_e) {
-        inline else => |t| try buildOrbitalHessian(T, &A, mo.h, t, rdm, pairs, space, gpa),
+        inline else => |t| {
+            try buildCoreFock(T, &F_core, mo.h, t, space, gpa);
+
+            try buildDiagonalFock(T, &F_diag, F_core, t, D_act, space, gpa);
+        },
     }
 
-    var augmented = try Matrix(T).init(nrot + 1, nrot + 1, gpa);
-    defer augmented.deinit(gpa);
+    const model = if (augmented) try buildAugmentedRotation(T, kappa, mo, F_diag, space, gpa) else null;
 
-    for (pairs, 0..) |pair, i| {
-        for (0..nrot) |j| augmented.set(i, j, -A.at(i, j));
+    if (model == null) buildOrbitalRotationGenerator(T, kappa, mo.gradient, F_diag, D_act, space);
 
-        const g = mo.gradient.at(pair.p, pair.q);
-
-        augmented.set(i, nrot, g);
-        augmented.set(nrot, i, g);
-    }
-
-    augmented.set(nrot, nrot, 0);
-
-    var values = try Vector(T).init(nrot + 1, gpa);
-    defer values.deinit(gpa);
-
-    var vectors = try Matrix(T).init(nrot + 1, nrot + 1, gpa);
-    defer vectors.deinit(gpa);
-
-    syevd(T, &values, &vectors, augmented) catch return false;
-
-    const reference = vectors.at(nrot, 0);
-
-    if (!std.math.isFinite(reference)) return false;
-
-    var norm_squared: T = 0;
-
-    for (0..nrot) |i| {
-        const component = vectors.at(i, 0);
-
-        norm_squared += component * component;
-    }
-
-    if (!std.math.isFinite(norm_squared) or norm_squared == 0) return false;
-
-    const norm = @sqrt(norm_squared);
-
-    const scale = if (norm <= MAX_ROTATION * @abs(reference)) 1 / reference else std.math.copysign(MAX_ROTATION / norm, reference);
-
-    for (pairs, 0..) |pair, i| {
-        const step = scale * vectors.at(i, 0);
-
-        kappa.set(pair.p, pair.q, 0 + step);
-        kappa.set(pair.q, pair.p, 0 - step);
-    }
-
-    return true;
-}
-
-/// Evaluates the anti-symmetric orbital rotation generator matrix kappa using a diagonal Hessian approximation.
-pub fn buildOrbitalRotationGenerator(comptime T: type, kappa: *Matrix(T), g_orb: Matrix(T), F_diag: Vector(T), D_act: Matrix(T), space: CasSpace) void {
-    for (0..space.ncore) |j| for (space.nocc()..space.nmo) |b| {
-        const denom = @max(HESSIAN_DIAGONAL_FLOOR, @abs(4 * (F_diag.at(b) - F_diag.at(j))));
-
-        const step = std.math.clamp(-g_orb.at(b, j) / denom, -MAX_DIAGONAL_STEP, MAX_DIAGONAL_STEP);
-
-        kappa.ptr(b, j).* = 0 + step;
-        kappa.ptr(j, b).* = 0 - step;
-    };
-
-    for (0..space.nact) |u_idx| {
-        const u = space.ncore + u_idx;
-
-        const Duu = D_act.at(u_idx, u_idx);
-
-        for (space.nocc()..space.nmo) |b| {
-            const denom = @max(HESSIAN_DIAGONAL_FLOOR, @abs(2 * Duu * (F_diag.at(b) - F_diag.at(u))));
-
-            const step = std.math.clamp(-g_orb.at(b, u) / denom, -MAX_DIAGONAL_STEP, MAX_DIAGONAL_STEP);
-
-            kappa.ptr(b, u).* = 0 + step;
-            kappa.ptr(u, b).* = 0 - step;
-        }
-
-        for (0..space.ncore) |j| {
-            const denom = @max(HESSIAN_DIAGONAL_FLOOR, @abs(2 * (2 - Duu) * (F_diag.at(u) - F_diag.at(j))));
-
-            const step = std.math.clamp(-g_orb.at(u, j) / denom, -MAX_DIAGONAL_STEP, MAX_DIAGONAL_STEP);
-
-            kappa.ptr(u, j).* = 0 + step;
-            kappa.ptr(j, u).* = 0 - step;
-        }
-    }
+    return model;
 }
 
 /// Canonicalizes core and virtual orbital blocks by diagonalizing their respective Fock matrices.
@@ -605,6 +676,140 @@ pub fn computeOrbitalGradient(comptime T: type, g_orb: *Matrix(T), F_gen: Matrix
     };
 
     return max_norm;
+}
+
+/// Finds the lowest augmented Hessian eigenvector by Davidson and writes the level-shifted Newton step to kappa, or null if it is unusable.
+fn buildAugmentedRotation(comptime T: type, kappa: *Matrix(T), mo: anytype, F_diag: Vector(T), space: CasSpace, gpa: Allocator) !?AugmentedStep(T) {
+    const pairs = try buildNonRedundantPairs(space, gpa);
+    defer gpa.free(pairs);
+
+    const nrot = pairs.len;
+
+    const op: AugmentedHessian(T) = .{ .h = mo.h, .g = mo.gradient, .two_e = mo.two_e, .rdm = mo.rdm, .pairs = pairs, .space = space };
+
+    const diag = try gpa.alloc(T, nrot + 1);
+    defer gpa.free(diag);
+
+    const g_norm = op.diagonal(diag, F_diag);
+
+    const threshold = @max(AUGMENTED_RESIDUAL * g_norm, AUGMENTED_RESIDUAL_MIN);
+
+    const dav_opt: DavidsonOptions = .{ .iterations = AUGMENTED_ITERATIONS, .subspace = AUGMENTED_SUBSPACE, .threshold = threshold };
+
+    const start = try gpa.alloc(T, nrot + 1);
+    defer gpa.free(start);
+
+    @memset(start, 0);
+
+    start[nrot] = 1;
+
+    const guess: DavidsonGuess(T) = .{ .rank = diag, .start = start };
+
+    var values, var vectors = try davidsonSolveBest(T, op, diag, guess, 1, dav_opt, gpa);
+
+    defer {
+        values.deinit(gpa);
+
+        vectors.deinit(gpa);
+    }
+
+    return try op.step(kappa, vectors.data, diag, gpa);
+}
+
+/// Constructs diagonal Fock matrix elements for orbital rotation preconditioner from 4-center or 3-center integrals.
+fn buildDiagonalFock(comptime T: type, F_diag: *Vector(T), F_core: Matrix(T), two_e: anytype, D_act: Matrix(T), space: CasSpace, gpa: Allocator) !void {
+    const nmo, const nact = .{ space.nmo, space.nact };
+
+    if (two_e.shape.len == 4) {
+        for (0..nmo) |p| {
+            var sum_diag = F_core.at(p, p);
+
+            for (0..nact) |u| for (0..nact) |v| {
+                const U, const V = .{ space.ncore + u, space.ncore + v };
+
+                sum_diag += D_act.at(u, v) * (two_e.at(.{ p, U, p, V }) - 0.5 * two_e.at(.{ p, U, V, p }));
+            };
+
+            F_diag.ptr(p).* = sum_diag;
+        }
+
+        return;
+    }
+
+    const naux = two_e.shape[2];
+
+    var v_act = try Vector(T).initZero(naux, gpa);
+    defer v_act.deinit(gpa);
+
+    for (0..nact) |u| for (0..nact) |v| {
+        const val_D = D_act.at(u, v);
+
+        if (val_D == 0) continue;
+
+        const U, const V = .{ space.ncore + u, space.ncore + v };
+
+        for (0..naux) |P| {
+            v_act.ptr(P).* += val_D * two_e.at(.{ U, V, P });
+        }
+    };
+
+    for (0..nmo) |p| {
+        var sum_diag = F_core.at(p, p);
+
+        for (0..naux) |P| {
+            sum_diag += two_e.at(.{ p, p, P }) * v_act.at(P);
+        }
+
+        for (0..nact) |u| for (0..nact) |v| {
+            const val_D = D_act.at(u, v);
+
+            if (val_D == 0) continue;
+
+            const U, const V = .{ space.ncore + u, space.ncore + v };
+
+            for (0..naux) |P| {
+                sum_diag -= 0.5 * val_D * two_e.at(.{ p, U, P }) * two_e.at(.{ p, V, P });
+            }
+        };
+
+        F_diag.ptr(p).* = sum_diag;
+    }
+}
+
+/// Evaluates the anti-symmetric orbital rotation generator matrix kappa using a diagonal Hessian approximation.
+fn buildOrbitalRotationGenerator(comptime T: type, kappa: *Matrix(T), g_orb: Matrix(T), F_diag: Vector(T), D_act: Matrix(T), space: CasSpace) void {
+    for (0..space.ncore) |j| for (space.nocc()..space.nmo) |b| {
+        const denom = @max(HESSIAN_DIAGONAL_FLOOR, @abs(4 * (F_diag.at(b) - F_diag.at(j))));
+
+        const step = std.math.clamp(-g_orb.at(b, j) / denom, -MAX_DIAGONAL_STEP, MAX_DIAGONAL_STEP);
+
+        kappa.ptr(b, j).* = 0 + step;
+        kappa.ptr(j, b).* = 0 - step;
+    };
+
+    for (0..space.nact) |u_idx| {
+        const u = space.ncore + u_idx;
+
+        const Duu = D_act.at(u_idx, u_idx);
+
+        for (space.nocc()..space.nmo) |b| {
+            const denom = @max(HESSIAN_DIAGONAL_FLOOR, @abs(2 * Duu * (F_diag.at(b) - F_diag.at(u))));
+
+            const step = std.math.clamp(-g_orb.at(b, u) / denom, -MAX_DIAGONAL_STEP, MAX_DIAGONAL_STEP);
+
+            kappa.ptr(b, u).* = 0 + step;
+            kappa.ptr(u, b).* = 0 - step;
+        }
+
+        for (0..space.ncore) |j| {
+            const denom = @max(HESSIAN_DIAGONAL_FLOOR, @abs(2 * (2 - Duu) * (F_diag.at(u) - F_diag.at(j))));
+
+            const step = std.math.clamp(-g_orb.at(u, j) / denom, -MAX_DIAGONAL_STEP, MAX_DIAGONAL_STEP);
+
+            kappa.ptr(u, j).* = 0 + step;
+            kappa.ptr(j, u).* = 0 - step;
+        }
+    }
 }
 
 /// Constructs active subspace columns of the generalized Fock matrix from active 1- and 2-RDM contractions.
@@ -880,5 +1085,14 @@ fn accumulateRdmAux(comptime T: type, Q: *Tensor(T, 3), B: Tensor(T, 3), d_act: 
         for (0..Q.shape[2]) |P| {
             Q.ptr(.{ u, v, P }).* += val_d * B.at(.{ space.ncore + w, space.ncore + x, P });
         }
+    };
+}
+
+/// Adds to an (n, n, inner) tensor its transpose in the two orbital indices, turning kappa^T X into kappa^T X + X kappa for symmetric X.
+fn addTransposed(comptime T: type, data: []T, n: usize, inner: usize) void {
+    for (0..n) |p| for (p..n) |q| for (0..inner) |P| {
+        const sum = data[(p * n + q) * inner + P] + data[(q * n + p) * inner + P];
+
+        data[(p * n + q) * inner + P], data[(q * n + p) * inner + P] = .{ sum, sum };
     };
 }

@@ -40,6 +40,16 @@ fn checkCasscf(opt: casscf.Options) !void {
 
     try checkActiveSpace("CASSCF", opt);
 
+    if (opt.active_indices) |indices| {
+        if (indices.len != opt.active_orbitals) return fail("CASSCF ACTIVE INDICES COUNT MUST MATCH ACTIVE ORBITALS");
+
+        for (indices, 0..) |index, i| {
+            if (index == 0) return fail("CASSCF ACTIVE INDICES MUST BE 1-BASED");
+
+            if (std.mem.indexOfScalar(u32, indices[0..i], index) != null) return fail("CASSCF ACTIVE INDICES MUST BE UNIQUE");
+        }
+    }
+
     const nt, const ni, const ns = .{ opt.nthreads == 0, opt.iterations == 0, opt.nstate == 0 };
 
     if (nt or ni or !isPositive(opt.threshold) or !isPositive(opt.orbital_threshold) or ns) {

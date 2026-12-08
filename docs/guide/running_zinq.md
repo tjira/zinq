@@ -89,6 +89,7 @@ The method-specific keys of the correlated targets are listed below.
 | `configuration_interaction` | `nstate` | 1 | Number of roots |
 | `configuration_interaction` | `davidson` | none | Davidson solver with `subspace`, `iterations`, `threshold`, and `coupling` |
 | `casscf` | `active_electrons`, `active_orbitals` | required | Size of the active space |
+| `casscf` | `active_indices` | frontier orbitals | 1-based Hartree–Fock orbitals forming the active space, half as many occupied ones as active electrons, the rest virtual |
 | `casscf` | `nstate`, `weights` | 1, equal | Number of averaged states and their weights |
 | `casscf` | `multiplicity` | 1 | Spin multiplicity of the CI states |
 | `casscf` | `iterations`, `threshold`, `orbital_threshold` | 100, 1e-8, 1e-6 | Macroiteration limit, energy and orbital gradient thresholds |

@@ -4,6 +4,7 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
+const AugmentedStep = @import("casscf_orbital.zig").AugmentedStep;
 const CasSpace = @import("casscf_orbital.zig").CasSpace;
 const CasState = @import("casscf_orbital.zig").CasState;
 const CubeWrite = @import("cube.zig").CubeWrite;
@@ -22,13 +23,9 @@ const Vector = @import("tensor.zig").Vector;
 
 const ao2mo1e = @import("integral_transform.zig").ao2mo1e;
 const applyCayleyTransform = @import("casscf_orbital.zig").applyCayleyTransform;
-const buildAugmentedRotation = @import("casscf_orbital.zig").buildAugmentedRotation;
-const buildCoreFock = @import("casscf_orbital.zig").buildCoreFock;
-const buildDiagonalFock = @import("casscf_orbital.zig").buildDiagonalFock;
 const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegrals;
 const buildGeneralizedFock = @import("casscf_orbital.zig").buildGeneralizedFock;
-const buildNonRedundantPairs = @import("casscf_orbital.zig").buildNonRedundantPairs;
-const buildOrbitalRotationGenerator = @import("casscf_orbital.zig").buildOrbitalRotationGenerator;
+const buildOrbitalStep = @import("casscf_orbital.zig").buildOrbitalStep;
 const buildStateAveragedActRdm = @import("reduced_density_matrix.zig").buildStateAveragedActRdm;
 const calculateCasscfGradient = @import("casscf_gradient.zig").calculateCasscfGradient;
 const canonicalizeOrbitals = @import("casscf_orbital.zig").canonicalizeOrbitals;
@@ -47,9 +44,31 @@ const printf = @import("read_write.zig").printf;
 const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
 const symmetricMatrixFunction = @import("linear_algebra.zig").symmetricMatrixFunction;
 
+/// Initial trust radius, the largest norm of the orbital rotation step, which keeps the quadratic model and Cayley transform accurate.
+const TRUST_RADIUS_INITIAL = 0.4;
+
+/// Lower bound of the trust radius, which keeps noise-level energy ratios near convergence from freezing the orbitals.
+const TRUST_RADIUS_MIN = 1e-3;
+
+/// Upper bound of the trust radius reached by repeated expansions after well-predicted steps.
+const TRUST_RADIUS_MAX = 1.0;
+
+/// Factor that shortens a rejected step and reduces the trust radius after a poorly predicted step.
+const TRUST_SHRINK = 0.7;
+
+/// Factor that enlarges the trust radius after a step whose energy change matches the quadratic model.
+const TRUST_GROW = 1.2;
+
+/// Multiple of the rounding tolerance allowed as energy rise for a step whose predicted change is below rounding, covering CI solver noise.
+const TRUST_NOISE = 1000;
+
+/// Shortened trial steps tried before a CASSCF orbital step is declared unable to lower the energy.
+const TRUST_ATTEMPTS = 20;
+
 /// Configurations for CASSCF active space dimensions, iterations, and derivative calculations.
 pub const Options = struct {
     active_electrons: u32,
+    active_indices: ?[]const u32 = null,
     active_orbitals: u32,
     aux_basis: ?[]const u8 = null,
     frequency: ?FrequencyOptions = null,
@@ -150,6 +169,8 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 
     if (guess == null) {
         C.copyFrom(hfres.C_mo);
+
+        if (opt.active_indices) |indices| try selectActiveOrbitals(T, &C, indices, .{ space, hfres.ints.sys.nel / 2 }, gpa);
     }
 
     const weights = try gpa.alloc(T, opt.nstate);
@@ -249,15 +270,14 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, cas: CasState(T), opt: Options, log: bool, gpa: Allocator) !void {
     const dets, const weights, const space = .{ cas.dets, cas.weights, cas.space };
 
-    const pairs = if (space.nrot() <= 256) try buildNonRedundantPairs(space, gpa) else &.{};
-    defer gpa.free(pairs);
-
     var accepted_ci: ?struct { Vector(T), Matrix(T) } = null;
 
     defer if (accepted_ci) |*ci| {
         ci[0].deinit(gpa);
         ci[1].deinit(gpa);
     };
+
+    var radius: T = TRUST_RADIUS_INITIAL;
 
     const nmo, var prev_energy: T = .{ space.nmo, 0 };
 
@@ -310,6 +330,31 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
 
         const grad_norm = computeOrbitalGradient(T, &g_orb, F_gen, space);
 
+        const converged = (space.nrot() == 0 or (iter > 0 and e_diff < opt.threshold)) and grad_norm < opt.orbital_threshold;
+
+        if (!converged and iter + 1 < opt.iterations) {
+            var kappa = try Matrix(T).init(nmo, nmo, gpa);
+            defer kappa.deinit(gpa);
+
+            const mo = .{ .h = h_mo, .two_e = two_e, .gradient = g_orb, .rdm = .{ D_act, d_act } };
+
+            for ([_]bool{ true, false }) |augmented| {
+                kappa.zero();
+
+                const model = try buildOrbitalStep(T, &kappa, mo, space, augmented, gpa);
+
+                accepted_ci = try trustStep(T, C, &kappa, ints, cas, opt, .{ sa_energy, model, &radius }, gpa);
+
+                if (accepted_ci != null or model == null) break;
+            }
+
+            if (accepted_ci == null) {
+                std.log.err("CASSCF ORBITAL STEP DID NOT LOWER THE ENERGY AFTER {d} SHORTENED TRIALS", .{TRUST_ATTEMPTS});
+
+                return error.CasscfDidNotConverge;
+            }
+        }
+
         if (log) {
             var time_buf: [32]u8 = undefined;
 
@@ -318,40 +363,7 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
             try printf(io, "{d:4} {d:20.14} {e:9.3} {e:9.3} {s:9}\n", .{ iter + 1, sa_energy, e_diff, grad_norm, time_str });
         }
 
-        if ((space.nrot() == 0 or (iter > 0 and e_diff < opt.threshold)) and grad_norm < opt.orbital_threshold) break;
-
-        if (iter == opt.iterations - 1) continue;
-
-        var kappa = try Matrix(T).initZero(nmo, nmo, gpa);
-        defer kappa.deinit(gpa);
-
-        if (pairs.len > 0 and grad_norm > 0) {
-            const mo = .{ .h = h_mo, .two_e = two_e, .gradient = g_orb };
-
-            if (try buildAugmentedRotation(T, &kappa, mo, .{ D_act, d_act }, pairs, space, gpa)) {
-                accepted_ci = try backtrackStep(T, C, &kappa, ints, cas, opt, sa_energy, gpa);
-
-                if (accepted_ci != null) continue;
-            }
-        }
-
-        var F_core = try Matrix(T).init(nmo, nmo, gpa);
-        defer F_core.deinit(gpa);
-
-        var F_diag = try Vector(T).init(nmo, gpa);
-        defer F_diag.deinit(gpa);
-
-        switch (two_e) {
-            inline else => |t| {
-                try buildCoreFock(T, &F_core, h_mo, t, space, gpa);
-
-                try buildDiagonalFock(T, &F_diag, F_core, t, D_act, space, gpa);
-            },
-        }
-
-        buildOrbitalRotationGenerator(T, &kappa, g_orb, F_diag, D_act, space);
-
-        try applyCayleyTransform(T, C, kappa, gpa);
+        if (converged) break;
     } else return error.CasscfDidNotConverge;
 }
 
@@ -364,21 +376,35 @@ fn stateAverageEnergy(comptime T: type, energies: Vector(T), weights: []const T)
     return energy;
 }
 
-/// Shortens an orbital rotation until the relaxed CAS-CI energy decreases within rounding error.
-fn backtrackStep(comptime T: type, C: *Matrix(T), kappa: *Matrix(T), ints: anytype, cas: CasState(T), opt: Options, energy: T, gpa: Allocator) !?struct { Vector(T), Matrix(T) } {
+/// Scales the step into the trust radius and shortens it until the relaxed CAS-CI energy does not rise, or returns null if it never does.
+fn trustStep(comptime T: type, C: *Matrix(T), kappa: *Matrix(T), ints: anytype, cas: CasState(T), opt: Options, ref: anytype, gpa: Allocator) !?struct { Vector(T), Matrix(T) } {
+    const energy: T, const model: ?AugmentedStep(T), const radius: *T = ref;
+
     var trial = try Matrix(T).init(C.nrow(), C.ncol(), gpa);
     defer trial.deinit(gpa);
 
     const roundoff = 8 * std.math.floatEps(T) * @max(1, @abs(energy));
 
-    for (0..5) |_| {
+    var scale: T = if (model) |m| @min(1, radius.* / m.norm) else 1;
+
+    kappa.muls(scale);
+
+    for (0..TRUST_ATTEMPTS) |_| {
         trial.copyFrom(C.*);
 
         try applyCayleyTransform(T, &trial, kappa.*, gpa);
 
         var ci = try computeCasCiInOrbitals(T, ints, trial, cas, opt, gpa);
 
-        if (stateAverageEnergy(T, ci[0], cas.weights) <= energy + roundoff) {
+        const change = stateAverageEnergy(T, ci[0], cas.weights) - energy;
+
+        const predicted: ?T = if (model) |m| m.predict(scale) else null;
+
+        const resolved = if (predicted) |p| p < -roundoff else true;
+
+        if (change <= if (resolved) roundoff else TRUST_NOISE * roundoff) {
+            if (predicted) |p| if (resolved) updateTrustRadius(T, radius, change / p);
+
             C.copyFrom(trial);
 
             return ci;
@@ -387,10 +413,21 @@ fn backtrackStep(comptime T: type, C: *Matrix(T), kappa: *Matrix(T), ints: anyty
         ci[0].deinit(gpa);
         ci[1].deinit(gpa);
 
-        kappa.muls(0.5);
+        if (model) |m| radius.* = @max(TRUST_SHRINK * scale * m.norm, TRUST_RADIUS_MIN);
+
+        kappa.muls(TRUST_SHRINK);
+
+        scale *= TRUST_SHRINK;
     }
 
     return null;
+}
+
+/// Shrinks the trust radius when the actual energy change is under a quarter of the predicted one and grows it above three quarters.
+fn updateTrustRadius(comptime T: type, radius: *T, ratio: T) void {
+    if (ratio < 0.25) radius.* = @max(TRUST_SHRINK * radius.*, TRUST_RADIUS_MIN);
+
+    if (ratio > 0.75) radius.* = @min(TRUST_GROW * radius.*, TRUST_RADIUS_MAX);
 }
 
 /// Solves CAS-CI in the core and active orbitals of C using integrals transformed only to that subspace.
@@ -435,4 +472,45 @@ fn projectOrbitals(comptime T: type, C: *Matrix(T), guess: Matrix(T), S: Matrix(
     defer S_inv_half.deinit(gpa);
 
     gemm(T, C, guess, S_inv_half, 1, 0, false, false);
+}
+
+/// Reorders the orbitals so the 1-based indices form the active space, the remaining occupied ones the core, and the rest the virtuals.
+fn selectActiveOrbitals(comptime T: type, C: *Matrix(T), indices: []const u32, ref: struct { CasSpace, usize }, gpa: Allocator) !void {
+    const space, const nocc, const nmo = .{ ref[0], ref[1], C.ncol() };
+
+    for (indices) |index| if (index > nmo) {
+        std.log.err("CASSCF ACTIVE ORBITAL INDEX {d} EXCEEDS THE {d} MOLECULAR ORBITALS", .{ index, nmo });
+
+        return error.InvalidInput;
+    };
+
+    var nsel_occ: usize = 0;
+
+    for (indices) |index| nsel_occ += @intFromBool(index <= nocc);
+
+    if (nsel_occ != nocc - space.ncore) {
+        const fmt = "CASSCF ACTIVE INDICES MUST SELECT {d} OCCUPIED AND {d} VIRTUAL HARTREE-FOCK ORBITALS, NOT {d} AND {d}";
+
+        std.log.err(fmt, .{ nocc - space.ncore, space.nact - (nocc - space.ncore), nsel_occ, space.nact - nsel_occ });
+
+        return error.InvalidInput;
+    }
+
+    const order = try gpa.alloc(usize, nmo);
+    defer gpa.free(order);
+
+    var next: usize = 0;
+
+    for (0..nmo) |p| if (std.mem.indexOfScalar(u32, indices, @intCast(p + 1)) == null) {
+        order[if (next < space.ncore) next else next + space.nact] = p;
+
+        next += 1;
+    };
+
+    for (indices, space.ncore..) |index, u| order[u] = index - 1;
+
+    var C_ref = try C.clone(gpa);
+    defer C_ref.deinit(gpa);
+
+    for (0..C.nrow()) |mu| for (order, 0..) |p, q| C.set(mu, q, C_ref.at(mu, p));
 }
