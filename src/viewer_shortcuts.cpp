@@ -182,14 +182,15 @@ const std::vector<ShortcutSpec>& shortcuts() {
         { A::FirstFrame,   traj, V, false, {{GLFW_KEY_HOME}},                                   "First Frame" },
         { A::LastFrame,    traj, V, false, {{GLFW_KEY_END}},                                     "Last Frame" },
 
-        { A::OpenFile,         files, M, false, {{GLFW_KEY_O, C}},             "Open File" },
-        { A::SearchPubChem,    files, M, false, {{GLFW_KEY_F, C}},        "Search PubChem" },
-        { A::SaveGeometry,     files, M, false, {{GLFW_KEY_S, C}},         "Save Geometry" },
-        { A::SaveTrajectory,   files, M, false, {{GLFW_KEY_S, C | H}},   "Save Trajectory" },
-        { A::ScreenshotDialog, files, M, false, {{GLFW_KEY_S, H}},     "Screenshot Dialog" },
-        { A::QuickScreenshot,  files, M, false, {{GLFW_KEY_F12}},              "Quick PNG" },
-        { A::Fullscreen,       files, G, false, {{GLFW_KEY_F11}},             "Fullscreen" },
-        { A::Quit,             files, M, false, {{GLFW_KEY_Q, C}},                  "Quit" },
+        { A::OpenFile,         files, M, false, {{GLFW_KEY_O, C}},             "Open File"        },
+        { A::SearchPubChem,    files, M, false, {{GLFW_KEY_F, C}},        "Search PubChem"        },
+        { A::RandomPubChem,    files, M, false, {{GLFW_KEY_F, C | H}},  "Random PubChem Compound" },
+        { A::SaveGeometry,     files, M, false, {{GLFW_KEY_S, C}},         "Save Geometry"        },
+        { A::SaveTrajectory,   files, M, false, {{GLFW_KEY_S, C | H}},   "Save Trajectory"        },
+        { A::ScreenshotDialog, files, M, false, {{GLFW_KEY_S, H}},     "Screenshot Dialog"        },
+        { A::QuickScreenshot,  files, M, false, {{GLFW_KEY_F12}},              "Quick PNG"        },
+        { A::Fullscreen,       files, G, false, {{GLFW_KEY_F11}},             "Fullscreen"        },
+        { A::Quit,             files, M, false, {{GLFW_KEY_Q, C}},                  "Quit"        },
     };
 
     return table;
@@ -285,6 +286,7 @@ static void runShortcut(Action action, ViewerState& s, bool r) {
 
         case Action::OpenFile:          s.gui.toggleDialog(FileDialogKind::OpenGeometry, s);   return;
         case Action::SearchPubChem:     s.gui.pubchem.show();                                  return;
+        case Action::RandomPubChem:     s.gui.surprise(s);                                     return;
         case Action::SaveGeometry:      s.gui.toggleDialog(FileDialogKind::SaveGeometry, s);   return;
         case Action::SaveTrajectory:    s.gui.toggleDialog(FileDialogKind::SaveTrajectory, s); return;
         case Action::ScreenshotDialog:  s.gui.toggleDialog(FileDialogKind::Screenshot, s);     return;

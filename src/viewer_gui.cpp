@@ -442,6 +442,12 @@ void ViewerGui::renderEmptyHint(ViewerState& state) {
         if (ImGui::SmallButton("Build Molecule")) state.add_mode = true;
 
         shortcutHint(Action::ToggleEdit);
+
+        ImGui::SameLine(); ImGui::BeginDisabled(pubchem.isLoading());
+
+        if (ImGui::SmallButton("Surprise Me")) surprise(state);
+
+        ImGui::SetItemTooltip("Loads a random compound from PubChem."); ImGui::EndDisabled();
     }
 
     ImGui::End();
@@ -455,13 +461,28 @@ void ViewerGui::renderPubChemSearch(ViewerState& state) {
 
     if (hint) return;
 
-    if (!pubchem.isOpen() || isAnyDialogOpen()) {
+    if (isAnyDialogOpen()) {
         pubchem.cancel(); return;
+    }
+
+    if (!pubchem.isOpen()) {
+        pubchem.finishRandom(state); return;
     }
 
     if (beginOverlay("##PubChemSearch", ImVec2(0.5f, 0.25f))) pubchem.render(state);
 
     ImGui::End();
+}
+
+/// Starts loading a random PubChem compound unless a structure download is running, announcing it when no start screen shows progress.
+void ViewerGui::surprise(ViewerState& state) {
+    const Geometry* geom = state.trajectory.currentGeometry();
+
+    if (pubchem.isLoading()) return;
+
+    pubchem.surprise(state);
+
+    if (geom && !geom->getAtoms().empty()) notify("A random compound is being loaded from PubChem, and 'Esc' cancels it.");
 }
 
 /// Draws the translucent rubber-band rectangle of an in-progress Ctrl+Drag box selection.
@@ -598,6 +619,8 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
         if (ImGui::MenuItem("Open Cube..."))                   openDialog(FileDialogKind::OpenCube,     state);
 
         if (ImGui::MenuItem("Search PubChem...", key(Action::SearchPubChem))) pubchem.show();
+
+        if (ImGui::MenuItem("Random PubChem Compound", key(Action::RandomPubChem), false, !pubchem.isLoading())) surprise(state);
 
         ImGui::Separator();
 

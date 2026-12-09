@@ -14,8 +14,17 @@ public:
     /// Draws the search box with a dropdown of suggestions below it and loads the chosen compound into the viewer once it is downloaded.
     void render(ViewerState& state);
 
+    /// Loads a finished random compound while the search is hidden, abandoning it on 'Esc' and abandoning any search download.
+    void finishRandom(ViewerState& state);
+
     /// Abandons a running structure download, so that it cannot replace a molecule opened in the meantime.
     void cancel() { structure.reset(); typing = false; }
+
+    /// Downloads the 3D structure of a randomly drawn PubChem compound, which the next render loads into the viewer.
+    void surprise(const ViewerState& state);
+
+    /// Returns whether a structure download is running, during which no other compound can be requested.
+    bool isLoading() const { return structure != nullptr; }
 
     /// Opens the search over a loaded molecule and focuses its text box.
     void show() { open = true; focus = true; }
@@ -29,7 +38,7 @@ public:
 private:
     /// Response of a download running on a detached thread, tagged with its query or name, with a negative status when it failed.
     struct Download {
-        std::string key, body; int status = -1; std::atomic<bool> done{false};
+        std::string key, body; int status = -1; bool random = false; std::atomic<bool> done{false};
     };
 
     char query[128] = ""; double edited = 0.0; int highlight = -1;

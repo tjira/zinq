@@ -83,6 +83,9 @@ public:
     /// Shows a short-lived toast at the top of the viewport for the given seconds, e.g. after a file was saved.
     void notify(const std::string& message, double seconds = kToastSeconds);
 
+    /// Starts loading a random PubChem compound unless a structure download is running, announcing it when no start screen shows progress.
+    void surprise(ViewerState& state);
+
 private:
     static constexpr float  kFontSize     = 15.0f;
     static constexpr double kToastSeconds =   3.0;

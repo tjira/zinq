@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <random>
 #include <sstream>
 #include <thread>
 
@@ -21,11 +22,24 @@ static constexpr double kRetryDelay = 2.0;
 /// Shortest query sent for suggestions, below which PubChem mostly returns noise.
 static constexpr size_t kMinQuery = 3;
 
+/// Largest compound ID drawn by the surprise button, as the early PubChem records are mostly well-known small molecules with common names.
+static constexpr int kRandomCids = 200000;
+
+/// Compound IDs tried by the surprise button before giving up, since some IDs are retired or lack a 3D conformer and answer 404.
+static constexpr int kRandomTries = 5;
+
 /// Base URL of the PubChem REST services for name suggestions and compound records.
 static const std::string kPubChem = "https://pubchem.ncbi.nlm.nih.gov/rest/";
 
 /// Viewer error shown when a PubChem request fails before any response arrives.
 static const char* const kOffline = "PubChem could not be reached, so the search needs an internet connection.";
+
+/// Downloads a URL into a string through the HTTPS client of the zinq host, returning the HTTP status or a negative value on failure.
+static int fetchUrl(const ViewerHost& host, const std::string& url, std::string& body) {
+    const auto append = [](void* user, const char* data, size_t len) { static_cast<std::string*>(user)->append(data, len); };
+
+    body.clear(); return host.fetch(host.ctx, url.c_str(), append, &body);
+}
 
 /// Percent-encodes text as a URL path segment, keeping only the unreserved ASCII characters.
 static std::string encodeUrl(const std::string& text) {
@@ -180,7 +194,9 @@ void PubChemSearch::render(ViewerState& state) {
 
         list_hovered = ImGui::IsMouseHoveringRect(corner, ImVec2(corner.x + size.x, corner.y + size.y), false);
 
-        if (structure) ImGui::TextDisabled("Loading '%s' from PubChem", structure->key.c_str());
+        if (structure && structure->random) ImGui::TextDisabled("Loading a Random Compound from PubChem");
+
+        else if (structure) ImGui::TextDisabled("Loading '%s' from PubChem", structure->key.c_str());
 
         else if (found == cache.end()) ImGui::TextDisabled("Searching PubChem");
 
@@ -198,6 +214,17 @@ void PubChemSearch::render(ViewerState& state) {
     if (!chosen.empty()) structure = start(state, chosen, kPubChem + "pug/compound/name/" + encodeUrl(chosen) + "/SDF?record_type=3d");
 }
 
+/// Loads a finished random compound while the search is hidden, abandoning it on 'Esc' and abandoning any search download.
+void PubChemSearch::finishRandom(ViewerState& state) {
+    if (!structure || !structure->random || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        cancel(); return;
+    }
+
+    if (structure->done) {
+        load(state, *structure); structure.reset();
+    }
+}
+
 /// Starts downloading a PubChem URL on a detached thread through the HTTPS client of the zinq host.
 std::shared_ptr<PubChemSearch::Download> PubChemSearch::start(const ViewerState& state, const std::string& key, const std::string& url) {
     auto download = std::make_shared<Download>(); download->key = key;
@@ -207,12 +234,35 @@ std::shared_ptr<PubChemSearch::Download> PubChemSearch::start(const ViewerState&
     }
 
     std::thread([download, host = *state.host, url]() {
-        const auto append = [](void* user, const char* data, size_t len) { static_cast<std::string*>(user)->append(data, len); };
-
-        download->status = host.fetch(host.ctx, url.c_str(), append, &download->body); download->done = true;
+        download->status = fetchUrl(host, url, download->body); download->done = true;
     }).detach();
 
     return download;
+}
+
+/// Downloads the 3D structure of a randomly drawn PubChem compound, which the next render loads into the viewer.
+void PubChemSearch::surprise(const ViewerState& state) {
+    structure = std::make_shared<Download>(); structure->random = true;
+
+    if (!state.host || !state.host->fetch) {
+        structure->done = true; return;
+    }
+
+    std::thread([download = structure, host = *state.host, seed = std::random_device{}()]() {
+        std::mt19937 rng(seed); std::uniform_int_distribution<int> draw(1, kRandomCids); std::string title;
+
+        for (int i = 0; i < kRandomTries && (i == 0 || download->status == 404); ++i) {
+            const std::string cid = std::to_string(draw(rng)), url = kPubChem + "pug/compound/cid/" + cid;
+
+            download->status = fetchUrl(host, url + "/SDF?record_type=3d", download->body); download->key = "CID " + cid;
+
+            if (download->status == 200 && fetchUrl(host, url + "/property/Title/TXT", title) == 200) {
+                title.erase(title.find_last_not_of(" \r\n") + 1); download->key = title.empty() ? download->key : title;
+            }
+        }
+
+        download->done = true;
+    }).detach();
 }
 
 /// Loads the 3D structure of a finished download into the viewer or reports why it is unavailable, returning whether it loaded.

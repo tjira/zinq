@@ -13,7 +13,7 @@ The viewer starts with `zinq view`, optionally followed by an `.xyz` or `.cube` 
 
 Trajectories written by the [dynamics targets](running_zinq.md#output-files) and cube files written by the electronic structure targets can be opened directly.
 
-The search box of the start screen, also opened over a loaded molecule with `Ctrl+F` or 'Search PubChem...' in the 'File' menu, looks up compounds in [PubChem](https://pubchem.ncbi.nlm.nih.gov) by name. Name suggestions appear after a short pause in typing, the arrow keys and `Enter` or a click load the 3D structure of a suggestion, `Enter` alone loads the typed name, which also accepts CAS numbers, and `Esc` cancels a running download, clears the box, and then closes the search. The search needs an internet connection, and compounds without a 3D structure in PubChem, such as salts and large biomolecules, cannot be loaded.
+The search box of the start screen, also opened over a loaded molecule with `Ctrl+F` or 'Search PubChem...' in the 'File' menu, looks up compounds in [PubChem](https://pubchem.ncbi.nlm.nih.gov) by name. Name suggestions appear after a short pause in typing, the arrow keys and `Enter` or a click load the 3D structure of a suggestion, `Enter` alone loads the typed name, which also accepts CAS numbers, and `Esc` cancels a running download, clears the box, and then closes the search. The search needs an internet connection, and compounds without a 3D structure in PubChem, such as salts and large biomolecules, cannot be loaded. The 'Surprise Me' button of the start screen, `Ctrl+Shift+F`, or 'Random PubChem Compound' in the 'File' menu loads a randomly drawn compound from the first 200000 PubChem records, which are mostly well-known small molecules with common names, and `Esc` cancels its download.
 
 ## Navigation and Display
 
@@ -65,3 +65,4 @@ The calculation panel (`F3`) sets up an electronic structure calculation for the
 | `F1`, `F2`, `F3`, `F4`, `F5` | Help, controls, calculation setup, calculation output, run |
 | `F11`, `F12` | Fullscreen, quick screenshot |
 | `Ctrl+O`, `Ctrl+S`, `Ctrl+Q` | Open, save geometry, quit |
+| `Ctrl+F`, `Ctrl+Shift+F` | Search PubChem, load a random PubChem compound |
