@@ -130,7 +130,7 @@ $$
 \rho_{ij}=\exp\left(\alpha_{ij}\left(r_{\text{ref},ij}^2-r_{ij}^2\right)\right)
 $$
 
-where $\alpha_{ij}$ and $r_{\text{ref},ij}$ depend on the periodic-table rows of the two atoms. The exponent is $\alpha=1.0$ bohr⁻² for two first-row atoms, $0.3949$ bohr⁻² for a first-row atom with a heavier one, and $0.28$ bohr⁻² otherwise, and $r_{\text{ref}}=1.35$, $2.10$, $2.53$, $2.87$, and $3.40$ bohr for the row pairs (1,1), (1,2), (1,3), (2,2), and (2,3) or (3,3). The force constants are
+where $\alpha_{ij}$ and $r_{\text{ref},ij}$ depend on the periodic-table rows of the two atoms. The exponent is $\alpha=1.0$ Bohr⁻² for two first-row atoms, $0.3949$ Bohr⁻² for a first-row atom with a heavier one, and $0.28$ Bohr⁻² otherwise, and $r_{\text{ref}}=1.35$, $2.10$, $2.53$, $2.87$, and $3.40$ Bohr for the row pairs (1,1), (1,2), (1,3), (2,2), and (2,3) or (3,3). The force constants are
 
 $$
 k_{ab}=k_r\rho_{ab},\quad k_{abc}=k_\varphi\rho_{ab}\rho_{bc},\quad k_{abcd}=k_\tau\rho_{ab}\rho_{bc}\rho_{cd}

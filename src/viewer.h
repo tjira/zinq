@@ -46,6 +46,12 @@ typedef struct ViewerHost {
 
     /// Downloads a URL over HTTPS, passing the response body to a callback and returning the HTTP status, or -1 when the request failed.
     int (*fetch)(void *ctx, const char *url, void (*append)(void *user, const char *data, size_t len), void *user);
+
+    /// Opens a URL in the default web browser of the operating system without waiting for the browser to close.
+    void (*open_url)(void *ctx, const char *url);
+
+    /// Null-terminated version string of the hosting zinq executable, shown in the about window of the viewer.
+    const char *version;
 } ViewerHost;
 
 /// Opens an interactive OpenGL viewport rendering the molecular system or trajectory at the given file path.

@@ -74,7 +74,7 @@ pub fn Thermochemistry(comptime T: type) type {
     };
 }
 
-/// Atomic masses, total mass, center of mass, and inertia tensor about the center of mass in amu and bohr.
+/// Atomic masses, total mass, center of mass, and inertia tensor about the center of mass in amu and Bohr.
 fn MassInertia(comptime T: type) type {
     return struct {
         masses: []T,

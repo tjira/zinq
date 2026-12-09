@@ -56,8 +56,8 @@ static void escape(ViewerState& s) {
 
     else if (s.gui.isAnyDialogOpen()) s.gui.closeDialog();
 
-    else if (s.gui.show_ptable || s.gui.show_help) {
-        s.gui.show_ptable = false; s.gui.show_help = false;
+    else if (s.gui.show_ptable || s.gui.show_help || s.gui.show_about) {
+        s.gui.show_ptable = false; s.gui.show_help = false; s.gui.show_about = false;
     }
 
     else if (s.element_prefix != 0) s.element_prefix = 0;
@@ -67,7 +67,7 @@ static void escape(ViewerState& s) {
     else if (s.isPlacing()) s.dropTool();
 
     else {
-        s.add_mode = false;
+        s.setEditMode(false);
     }
 }
 
@@ -148,9 +148,12 @@ const std::vector<ShortcutSpec>& shortcuts() {
 
         { A::ToggleEdit,      editing, V, false, {{GLFW_KEY_E}},                                                                             "Toggle Edit Mode" },
         { A::SelectAll,       editing, M, false, {{GLFW_KEY_A, C}},                                                                          "Select All Atoms" },
+        { A::InvertSelection, editing, M, false, {{GLFW_KEY_I, C}},                                                                          "Invert Selection" },
+        { A::SelectFragments, editing, M, false, {{GLFW_KEY_A, C | H}},                                                   "Extend Selection to Whole Fragments" },
         { A::DeleteSelection, editing, V, false, {{GLFW_KEY_DELETE}, {GLFW_KEY_BACKSPACE}},                          "Delete Selected Atoms and Their H (Edit)" },
         { A::DeleteAtomsOnly, editing, V, false, {{GLFW_KEY_DELETE, H}, {GLFW_KEY_BACKSPACE, H}},                           "Delete Selected Atoms Only (Edit)" },
         { A::AddHydrogens,    editing, M, false, {{GLFW_KEY_H, C}},                                            "Add Hydrogens to Selection or All Atoms (Edit)" },
+        { A::CleanUp,         editing, M, false, {{GLFW_KEY_L, C}},                                                    "Clean Up Geometry with the Force Field" },
         { A::Undo,            editing, M, true,  {{GLFW_KEY_Z, C}},                                                                        "Undo Geometry Edit" },
         { A::Redo,            editing, M, true,  {{GLFW_KEY_Y, C}, {GLFW_KEY_Z, C | H}},                                                   "Redo Geometry Edit" },
         { A::Escape,          editing, G, false, {{GLFW_KEY_ESCAPE}},                             "Cancel Drag, Close Panel, Deselect, Drop Element, Exit Edit" },
@@ -170,9 +173,11 @@ const std::vector<ShortcutSpec>& shortcuts() {
         { A::Controls,       display, G, false, {{GLFW_KEY_F2}},                            "Controls Panel" },
         { A::Fps,            display, G, false, {{GLFW_KEY_F6}},                               "FPS Counter" },
 
-        { A::Calculation,       calc, G, false, {{GLFW_KEY_F3}},                   "Calculation Setup" },
-        { A::CalculationOutput, calc, G, false, {{GLFW_KEY_F4}},                  "Calculation Output" },
-        { A::RunCalculation,    calc, M, false, {{GLFW_KEY_F5}, {GLFW_KEY_R, C}},    "Run Calculation" },
+        { A::Calculation,       calc, G, false, {{GLFW_KEY_F3}},                                               "Calculation Setup" },
+        { A::CalculationOutput, calc, G, false, {{GLFW_KEY_F4}},                                              "Calculation Output" },
+        { A::RunCalculation,    calc, M, false, {{GLFW_KEY_F5}, {GLFW_KEY_R, C}},                                "Run Calculation" },
+        { A::StopCalculation,   calc, M, false, {{GLFW_KEY_F5, H}},                                             "Stop Calculation" },
+        { A::OptimizeGeometry,  calc, M, false, {{GLFW_KEY_L, C | H}},             "Optimize Geometry with the Calculation Method" },
 
         { A::PlayPause,    traj, V, false, {{GLFW_KEY_SPACE}},                                 "Play / Pause" },
         { A::StepBackward, traj, V, true,  {{GLFW_KEY_LEFT}},   "Previous Frame (Edit: Nudge Selection Left)" },
@@ -182,15 +187,18 @@ const std::vector<ShortcutSpec>& shortcuts() {
         { A::FirstFrame,   traj, V, false, {{GLFW_KEY_HOME}},                                   "First Frame" },
         { A::LastFrame,    traj, V, false, {{GLFW_KEY_END}},                                     "Last Frame" },
 
-        { A::OpenFile,         files, M, false, {{GLFW_KEY_O, C}},             "Open File"        },
-        { A::SearchPubChem,    files, M, false, {{GLFW_KEY_F, C}},        "Search PubChem"        },
-        { A::RandomPubChem,    files, M, false, {{GLFW_KEY_F, C | H}},  "Random PubChem Compound" },
-        { A::SaveGeometry,     files, M, false, {{GLFW_KEY_S, C}},         "Save Geometry"        },
-        { A::SaveTrajectory,   files, M, false, {{GLFW_KEY_S, C | H}},   "Save Trajectory"        },
-        { A::ScreenshotDialog, files, M, false, {{GLFW_KEY_S, H}},     "Screenshot Dialog"        },
-        { A::QuickScreenshot,  files, M, false, {{GLFW_KEY_F12}},              "Quick PNG"        },
-        { A::Fullscreen,       files, G, false, {{GLFW_KEY_F11}},             "Fullscreen"        },
-        { A::Quit,             files, M, false, {{GLFW_KEY_Q, C}},                  "Quit"        },
+        { A::OpenFile,         files, M, false, {{GLFW_KEY_O, C}},             "Open File"                  },
+        { A::CloseMolecule,    files, M, false, {{GLFW_KEY_W, C}},             "Close and Return to Start"  },
+        { A::SearchPubChem,    files, M, false, {{GLFW_KEY_F, C}},        "Search PubChem"                  },
+        { A::RandomPubChem,    files, M, false, {{GLFW_KEY_F, C | H}},  "Random PubChem Compound"           },
+        { A::CopyXyz,          files, M, false, {{GLFW_KEY_C, C}},      "Copy Selection or Molecule as XYZ" },
+        { A::PasteXyz,         files, M, false, {{GLFW_KEY_V, C}},              "Paste XYZ as New Molecule" },
+        { A::SaveGeometry,     files, M, false, {{GLFW_KEY_S, C}},         "Save Geometry"                  },
+        { A::SaveTrajectory,   files, M, false, {{GLFW_KEY_S, C | H}},   "Save Trajectory"                  },
+        { A::ScreenshotDialog, files, M, false, {{GLFW_KEY_S, H}},     "Screenshot Dialog"                  },
+        { A::QuickScreenshot,  files, M, false, {{GLFW_KEY_F12}},              "Quick PNG"                  },
+        { A::Fullscreen,       files, G, false, {{GLFW_KEY_F11}},             "Fullscreen"                  },
+        { A::Quit,             files, M, false, {{GLFW_KEY_Q, C}},                  "Quit"                  },
     };
 
     return table;
@@ -248,14 +256,17 @@ static void runShortcut(Action action, ViewerState& s, bool r) {
         case Action::ZoomIn:            s.camera.zoom( 1.0f);                                      return;
         case Action::ZoomOut:           s.camera.zoom(-1.0f);                                      return;
 
-        case Action::ToggleEdit:        s.add_mode = !s.add_mode;  return;
-        case Action::SelectAll:         s.selectAllAtoms();        return;
-        case Action::DeleteSelection:   deleteSelection(s, true);  return;
-        case Action::DeleteAtomsOnly:   deleteSelection(s, false); return;
-        case Action::AddHydrogens:      addHydrogens(s);           return;
-        case Action::Undo:              s.undo();                  return;
-        case Action::Redo:              s.redo();                  return;
-        case Action::Escape:            escape(s);                 return;
+        case Action::ToggleEdit:        s.setEditMode(!s.add_mode); return;
+        case Action::SelectAll:         s.selectAllAtoms();         return;
+        case Action::InvertSelection:   s.invertSelection();        return;
+        case Action::SelectFragments:   s.selectFragments();        return;
+        case Action::DeleteSelection:   deleteSelection(s, true);   return;
+        case Action::DeleteAtomsOnly:   deleteSelection(s, false);  return;
+        case Action::AddHydrogens:      addHydrogens(s);            return;
+        case Action::CleanUp:           s.cleanUpGeometry();        return;
+        case Action::Undo:              s.undo();                   return;
+        case Action::Redo:              s.redo();                   return;
+        case Action::Escape:            escape(s);                  return;
 
         case Action::NextStyle:         s.cycleViewStyle( 1);                             return;
         case Action::PreviousStyle:     s.cycleViewStyle(-1);                             return;
@@ -275,6 +286,8 @@ static void runShortcut(Action action, ViewerState& s, bool r) {
         case Action::Calculation:       s.gui.calc.show_settings = !s.gui.calc.show_settings; return;
         case Action::CalculationOutput: s.gui.calc.show_output   = !s.gui.calc.show_output;   return;
         case Action::RunCalculation:    s.gui.calc.run(s);                                    return;
+        case Action::StopCalculation:   s.gui.calc.stop();                                    return;
+        case Action::OptimizeGeometry:  s.gui.calc.optimize(s);                               return;
 
         case Action::PlayPause:         s.trajectory.togglePause();                    return;
         case Action::StepBackward:      stepOrNudgeHorizontal(s, -1, r);               return;
@@ -285,8 +298,11 @@ static void runShortcut(Action action, ViewerState& s, bool r) {
         case Action::LastFrame:         jumpToFrame(s, s.trajectory.frameCount() - 1); return;
 
         case Action::OpenFile:          s.gui.toggleDialog(FileDialogKind::OpenGeometry, s);   return;
+        case Action::CloseMolecule:     s.closeMolecule();                                     return;
         case Action::SearchPubChem:     s.gui.pubchem.show();                                  return;
         case Action::RandomPubChem:     s.gui.surprise(s);                                     return;
+        case Action::CopyXyz:           s.copyXyz();                                           return;
+        case Action::PasteXyz:          s.pasteXyz();                                          return;
         case Action::SaveGeometry:      s.gui.toggleDialog(FileDialogKind::SaveGeometry, s);   return;
         case Action::SaveTrajectory:    s.gui.toggleDialog(FileDialogKind::SaveTrajectory, s); return;
         case Action::ScreenshotDialog:  s.gui.toggleDialog(FileDialogKind::Screenshot, s);     return;

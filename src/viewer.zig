@@ -95,6 +95,8 @@ pub fn openWindow(io: std.Io, filename: ?[]const u8, gpa: Allocator) !bool {
             .run = run,
             .kill = kill,
             .fetch = fetch,
+            .open_url = openUrl,
+            .version = std.fmt.comptimePrint("{s}", .{config.version}),
         };
 
         const path_c = if (filename) |name| try gpa.dupeSentinel(u8, name, 0) else null;
@@ -244,6 +246,25 @@ fn kill(ctx: ?*anyopaque, process: u64) callconv(.c) void {
     }
 }
 
+/// C callback opening a URL in the default browser through the shell on Windows or the 'open' and 'xdg-open' launchers elsewhere.
+fn openUrl(ctx: ?*anyopaque, url: [*c]const u8) callconv(.c) void {
+    const host: *Host = @ptrCast(@alignCast(ctx.?));
+
+    if (builtin.os.tag == .windows) {
+        _ = ShellExecuteA(null, "open", url, null, null, 1);
+
+        return;
+    }
+
+    const launcher = if (builtin.os.tag.isDarwin()) "open" else "xdg-open";
+
+    const argv: []const []const u8 = &.{ launcher, std.mem.span(url) };
+
+    var child = std.process.spawn(host.io, .{ .argv = argv, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return;
+
+    _ = child.wait(host.io) catch {};
+}
+
 /// C callback running a calculation to completion on the calling thread and reporting its output and exit code.
 fn run(ctx: ?*anyopaque, cwd: [*c]const u8, input: [*c]const u8, sink: [*c]const viewer.ViewerJobSink) callconv(.c) void {
     const host: *Host = @ptrCast(@alignCast(ctx.?));
@@ -313,6 +334,9 @@ extern "kernel32" fn GetConsoleWindow() callconv(.winapi) ?*anyopaque;
 
 /// Retrieves a handle to the specified Windows standard input, output, or error device.
 extern "kernel32" fn GetStdHandle(std_handle: u32) callconv(.winapi) ?*anyopaque;
+
+/// Performs a shell operation such as opening a URL in the default browser, returning a value above 32 on success.
+extern "shell32" fn ShellExecuteA(hwnd: ?*anyopaque, op: ?[*:0]const u8, file: [*c]const u8, args: ?[*:0]const u8, dir: ?[*:0]const u8, show: c_int) callconv(.winapi) ?*anyopaque;
 
 /// Terminates a Windows process by its handle with the given exit code.
 extern "kernel32" fn TerminateProcess(process: ?*anyopaque, code: u32) callconv(.winapi) c_int;

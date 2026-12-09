@@ -25,7 +25,7 @@ struct FunctionalPreset {
     const char* label; const char* xc; const char* exchange; const char* correlation;
 };
 
-/// Geometry optimization convergence preset scaling the gradient limits (Eh/bohr) and step limits (bohr) together, as in ORCA.
+/// Geometry optimization convergence preset scaling the gradient limits (Eh/Bohr) and step limits (Bohr) together, as in ORCA.
 struct ConvergencePreset {
     const char* label; double gradient_max; double gradient_rms; double step_max; double step_rms;
 };
@@ -1473,7 +1473,9 @@ void CalculationPanel::renderRunButton(ViewerState& state) {
 
         if (ImGui::Button("Optimize Geometry", half)) optimize(state);
 
-        ImGui::SetItemTooltip("Optimize the geometry with this method and basis, then update the molecule, which 'Undo' reverts.");
+        const char* optimize_key = shortcutLabel(Action::OptimizeGeometry);
+
+        ImGui::SetItemTooltip("Optimizes the geometry with this method and basis, which 'Undo' reverts, also with '%s'.", optimize_key);
 
         ImGui::EndDisabled();
     }
@@ -1555,7 +1557,7 @@ void CalculationPanel::renderScfSection() {
 
     hint("Threshold on the SCF energy and density change between iterations.");
 
-    if (ImGui::InputInt("Max Iterations", &settings.iterations)) clampInt(settings.iterations, 1, 100000);
+    if (ImGui::InputInt("Maximum Iterations", &settings.iterations)) clampInt(settings.iterations, 1, 100000);
 
     ImGui::Checkbox("DIIS", &settings.use_diis);
 
@@ -1673,7 +1675,7 @@ void CalculationPanel::renderCorrelationSection() {
 
     hint(settings.method == CalcMethod::Casscf ? "Number of equally weighted states in the state-averaged CASSCF." : "Number of CI roots.");
 
-    if (settings.method == CalcMethod::Casscf && ImGui::InputInt("Max Macro Iterations", &settings.casscf_iterations)) {
+    if (settings.method == CalcMethod::Casscf && ImGui::InputInt("Maximum Macro Iterations", &settings.casscf_iterations)) {
         clampInt(settings.casscf_iterations, 1, 100000);
     }
 }
@@ -1704,7 +1706,7 @@ void CalculationPanel::renderPropertiesSection() {
 
         ImGui::Combo("Optimizer", &settings.optimizer, kOptimizers, IM_ARRAYSIZE(kOptimizers));
 
-        if (ImGui::InputInt("Max Steps", &settings.opt_iterations)) clampInt(settings.opt_iterations, 1, 100000);
+        if (ImGui::InputInt("Maximum Steps", &settings.opt_iterations)) clampInt(settings.opt_iterations, 1, 100000);
 
         const auto presetLabel = [](void*, int i) { return kConvergencePresets[i].label; };
 
@@ -1756,8 +1758,8 @@ void CalculationPanel::renderOrbitalSection() {
     ImGui::Checkbox("Export Electron Density", &settings.export_density);
 
     if (settings.export_orbitals || settings.export_density) {
-        ImGui::SliderFloat("Grid Spacing (bohr)", &settings.spacing, 0.05f, 0.50f, "%.2f");
-        ImGui::SliderFloat("Padding (bohr)",      &settings.padding, 1.00f, 10.0f, "%.1f");
+        ImGui::SliderFloat("Grid Spacing (Bohr)", &settings.spacing, 0.05f, 0.50f, "%.2f");
+        ImGui::SliderFloat("Padding (Bohr)",      &settings.padding, 1.00f, 10.0f, "%.1f");
     }
 
     ImGui::Checkbox("Load Results Automatically", &settings.auto_load);

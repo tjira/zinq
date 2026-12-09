@@ -80,7 +80,7 @@ fn BfgsOptions(comptime GradOpt: type) type {
     };
 }
 
-/// Convergence limits on the gradient in Eh/bohr and on the Cartesian displacement of the last step in bohr.
+/// Convergence limits on the gradient in Eh/Bohr and on the Cartesian displacement of the last step in Bohr.
 const Convergence = struct {
     gradient_max: f64 = 3e-4,
     gradient_rms: f64 = 1e-4,

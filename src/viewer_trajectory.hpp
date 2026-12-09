@@ -81,6 +81,9 @@ public:
     /// Parses natoms XYZ atom lines from a stream, returning an empty geometry if any line is missing or malformed.
     static Geometry load(std::istream& is, int natoms);
 
+    /// Parses bare XYZ atom lines without the count and comment header, returning an empty geometry unless every symbol is an element.
+    static Geometry loadAtomLines(const std::string& text);
+
     /// Returns a constant reference to the collection of atoms in the geometry.
     const std::vector<Atom>& getAtoms() const { return atoms; }
 
@@ -119,6 +122,9 @@ public:
 
     /// Perceives the covalent neighbors and bond orders of every atom, cached until the atoms or the bond tolerance change.
     const Valence& perceiveValence(float tolerance) const;
+
+    /// Counts the drawn covalent bonds, which are the fixed bond list while it is frozen and the perceived bonded pairs otherwise.
+    size_t bondCount(float tolerance) const { return bonds_frozen ? frozen_bonds.size() : perceiveValence(tolerance).links.size(); }
 
     /// Replaces the element of an atom, updating its color and radii from the periodic table.
     void setElement(int index, const std::string& symbol);
@@ -221,6 +227,9 @@ public:
 
     /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
     static Trajectory load(const std::string& filename, const BondSettings& settings);
+
+    /// Reads the consecutive XYZ frames of a stream, naming the source in warnings, and calculates covalent connectivity.
+    static Trajectory load(std::istream& is, const std::string& source, const BondSettings& settings);
 
     /// Centers a single molecular geometry and wraps it into a single-frame trajectory with connectivity.
     static Trajectory fromGeometry(Geometry geom, const BondSettings& settings);

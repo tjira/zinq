@@ -422,7 +422,7 @@ const AuxIntegral = enum {
     c3d1,
 };
 
-/// Builds the libint system from an XYZ file or from inline atoms, converting angstrom to bohr exactly as the XYZ reader does.
+/// Builds the libint system from an XYZ file or from inline atoms, converting angstrom to Bohr exactly as the XYZ reader does.
 fn initLibint(system: System, basis: [:0]const u8, gpa: Allocator) !*libint.SystemData {
     if (system == .path) {
         const path = try gpa.dupeSentinel(u8, system.path, 0);

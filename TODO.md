@@ -106,9 +106,9 @@
 - [x] Extend dihedrals through linear atom chains in the redundant internal coordinates so near-linear hydrogen bonds keep their torsion instead of falling back to Cartesians.
 - [x] Rebuild the redundant internal coordinates and carry the learned Hessian over via Cartesians when an angle crosses 175 degrees or the back-transformation falls back.
 - [x] Skip the BFGS trust radius growth after a backtracked step so that the radius does not double back to the rejected step length.
-- [x] Floor the BFGS trust radius at the smaller of `TRUST_MIN` and the `trust_radius` option so that radii below 0.01 bohr are respected.
+- [x] Floor the BFGS trust radius at the smaller of `TRUST_MIN` and the `trust_radius` option so that radii below 0.01 Bohr are respected.
 - [x] Fall back to the linear step when the internal coordinate back-transformation exhausts its iterations, as the documentation describes.
-- [ ] Benchmark larger BFGS trust radii and per-atom RMS limits on larger molecules before changing the 0.3 bohr default.
+- [ ] Benchmark larger BFGS trust radii and per-atom RMS limits on larger molecules before changing the 0.3 Bohr default.
 - [ ] Implement SCF stability analysis using orbital Hessian eigenvalues and check whether the higher-energy RHF O₂ solution from the core guess is unstable.
 - [x] Replace the dense determinant Hamiltonian of CI and MP3+ by a direct sigma build and a Davidson CI solver, as CISD on water/cc-pVDZ took minutes and MP3 ran out of memory.
 - [ ] Detect the rotational symmetry number automatically by counting the proper rotations that map the molecule onto itself instead of defaulting `symmetry_number` to 1.

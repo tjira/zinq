@@ -27,7 +27,7 @@ const G_CUTOFF = 1e-8;
 /// Largest number of iterations of the back-transformation before it falls back to the linear step.
 const BACKTRANSFORM_ITERATIONS = 50;
 
-/// RMS Cartesian change in bohr below which the iterative back-transformation of an internal step is converged.
+/// RMS Cartesian change in Bohr below which the iterative back-transformation of an internal step is converged.
 const BACKTRANSFORM_THRESHOLD = 1e-7;
 
 /// Primitive internal coordinate on up to four atoms with a fixed reference direction orthogonal to the axis for linear bends.

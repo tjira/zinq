@@ -118,7 +118,7 @@ All electronic structure targets share the following keys.
 | `optimize` | `{"bfgs" : {}}` or `{"steepest_descent" : {}}` | Geometry optimization |
 | `frequency` | `{"temperature" : 298.15, "pressure" : 101325, "symmetry_number" : 1}` | Harmonic frequencies and thermochemistry, requires `hessian` |
 
-Multistate methods accept a `states` list in `gradient` and `hessian` and a `pairs` list in `nacv` to restrict the derivatives to selected states, which are counted from zero. The `bfgs` optimizer accepts `coordinates` (`"internal"` or `"cartesian"`), the initial `hessian` (`"lindh"` or `"identity"`), `trust_radius` (0.3 bohr), `iterations` (100), the `gradient` method, and a `convergence` object with the limits `gradient_max` (3e-4), `gradient_rms` (1e-4), `step_max` (4e-3), and `step_rms` (2e-3) in atomic units.
+Multistate methods accept a `states` list in `gradient` and `hessian` and a `pairs` list in `nacv` to restrict the derivatives to selected states, which are counted from zero. The `bfgs` optimizer accepts `coordinates` (`"internal"` or `"cartesian"`), the initial `hessian` (`"lindh"` or `"identity"`), `trust_radius` (0.3 Bohr), `iterations` (100), the `gradient` method, and a `convergence` object with the limits `gradient_max` (3e-4), `gradient_rms` (1e-4), `step_max` (4e-3), and `step_rms` (2e-3) in atomic units.
 
 ## Output Files
 

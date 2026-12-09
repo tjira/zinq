@@ -24,13 +24,13 @@ const printf = @import("read_write.zig").printf;
 /// Quoted Cartesian axis names used in derivative log messages.
 const axis_labels = [_][]const u8{ "'x'", "'y'", "'z'" };
 
-/// Target accuracy in Eh/bohr of numerical gradients, whose error from displaced energies converged to delta is about delta / h.
+/// Target accuracy in Eh/Bohr of numerical gradients, whose error from displaced energies converged to delta is about delta / h.
 const GRADIENT_ACCURACY = 1e-5;
 
-/// Target accuracy in Eh/bohr^2 of numerical Hessians, whose error from displaced energies converged to delta is about 4 delta / h^2.
+/// Target accuracy in Eh/Bohr^2 of numerical Hessians, whose error from displaced energies converged to delta is about 4 delta / h^2.
 const HESSIAN_ACCURACY = 1e-4;
 
-/// Target accuracy in 1/bohr of numerical NACVs, whose error from displaced wavefunctions converged to delta is about delta / h.
+/// Target accuracy in 1/Bohr of numerical NACVs, whose error from displaced wavefunctions converged to delta is about delta / h.
 const NACV_ACCURACY = 1e-5;
 
 /// Smallest automatic convergence threshold, below which the round-off of double precision total energies dominates.

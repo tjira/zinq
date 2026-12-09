@@ -31,6 +31,7 @@ public:
     bool show_ptable   = false;
     bool show_fps      = false;
     bool show_help     = false;
+    bool show_about    = false;
     bool show_hud      =  true;
 
     CalculationPanel calc; PubChemSearch pubchem; ImFont* mono_font = nullptr;
@@ -119,8 +120,17 @@ private:
     /// Constructs parameter tuning and camera optics control panels.
     void renderControls(ViewerState& state);
 
-    /// Constructs the File / Edit / View / Help menu bar of the controls panel, listing each action's keyboard shortcut.
+    /// Constructs the File / Edit / View / Calculation / Help menu bar of the controls panel, listing each action's keyboard shortcut.
     void renderMenuBar(ViewerState& state);
+
+    /// Constructs the selection commands of the Edit menu: whole molecule, inverse, connected fragments, single elements, and clearing.
+    void renderSelectMenuItems(ViewerState& state);
+
+    /// Constructs the Style submenu of the View menu with the molecular drawing styles, the bond styles, and the bond coloring.
+    void renderStyleMenu(ViewerState& state);
+
+    /// Renders the about window with the version of zinq, the scope of the viewer, and a link to the documentation.
+    void renderAboutWindow(const ViewerState& state);
 
     /// Constructs the View tab grouping molecular style, viewport overlays, and camera framing controls.
     void renderViewTab(ViewerState& state);

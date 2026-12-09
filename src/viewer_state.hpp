@@ -18,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -535,18 +536,60 @@ struct ViewerState {
             return false;
         }
 
-        trajectory = std::move(new_traj);
-
-        clearCube();
-
-        resetViewportForTrajectory(new_path);
+        openTrajectory(std::move(new_traj), new_path);
 
         return true;
     }
 
     /// Opens a single structure under a display name, recentering the viewport and clearing previous orbital grids.
     void openGeometry(Geometry geom, const std::string& name) {
-        trajectory = Trajectory::fromGeometry(std::move(geom), bonds); clearCube(); resetViewportForTrajectory(name);
+        openTrajectory(Trajectory::fromGeometry(std::move(geom), bonds), name);
+    }
+
+    /// Replaces the displayed trajectory under a display name, recentering the viewport and clearing previous orbital grids.
+    void openTrajectory(Trajectory new_traj, const std::string& name) {
+        trajectory = std::move(new_traj); clearCube(); resetViewportForTrajectory(name);
+    }
+
+    /// Closes the molecule, trajectory, and cube, which empties the undo history and returns to the start screen.
+    void closeMolecule() {
+        if (!trajectory.empty()) openTrajectory(Trajectory{}, "");
+    }
+
+    /// Copies the selected atoms, or the whole active frame without a selection, as XYZ text in file coordinates to the clipboard.
+    void copyXyz() {
+        const Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom || geom->getAtoms().empty()) return;
+
+        const int natoms = static_cast<int>(geom->getAtoms().size()); std::vector<size_t> order; std::ostringstream os;
+
+        for (int idx : selected_atoms) if (idx >= 0 && idx < natoms) order.push_back(static_cast<size_t>(idx));
+
+        geom->save(os, -trajectory.getCenterOffset(), order); glfwSetClipboardString(window, os.str().c_str());
+
+        const size_t count = order.empty() ? geom->getAtoms().size() : order.size();
+
+        gui.notify("The XYZ coordinates of " + std::to_string(count) + " atoms were copied to the clipboard.");
+    }
+
+    /// Opens XYZ frames, or bare atom lines without the count and comment header, from the clipboard as a new molecule.
+    void pasteXyz() {
+        const char* text = glfwGetClipboardString(window);
+
+        std::istringstream is(text ? text : ""); Trajectory pasted = Trajectory::load(is, "Clipboard", bonds);
+
+        if (pasted.empty()) {
+            Geometry geom = Geometry::loadAtomLines(text ? text : "");
+
+            if (!geom.getAtoms().empty()) pasted = Trajectory::fromGeometry(std::move(geom), bonds);
+        }
+
+        if (pasted.empty()) {
+            gui.notify("The clipboard holds no XYZ coordinates to paste."); return;
+        }
+
+        openTrajectory(std::move(pasted), "Clipboard"); gui.notify("The XYZ coordinates were pasted from the clipboard.");
     }
 
     /// Formats GLFW window title string with active frame index, playback cadence, and timing metrics.
@@ -1451,6 +1494,44 @@ struct ViewerState {
         for (size_t i = 0; i < n; ++i) selected_atoms[i] = static_cast<int>(i);
     }
 
+    /// Selects every atom that is not selected and deselects the selected ones.
+    void invertSelection() {
+        const Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom) return;
+
+        const int natoms = static_cast<int>(geom->getAtoms().size()); std::vector<bool> selected(natoms, false);
+
+        for (int idx : selected_atoms) if (idx >= 0 && idx < natoms) selected[idx] = true;
+
+        clearSelection();
+
+        for (int i = 0; i < natoms; ++i) if (!selected[i]) selected_atoms.push_back(i);
+    }
+
+    /// Extends the selection to every atom covalently connected to a selected atom, which selects whole molecules or fragments.
+    void selectFragments() {
+        const Geometry* geom = trajectory.currentGeometry();
+
+        if (geom && !selected_atoms.empty()) selected_atoms = geom->getConnectedSubtree(selected_atoms, {}, bonds.tolerance);
+    }
+
+    /// Selects every atom of the given element in the active frame.
+    void selectElement(const std::string& symbol) {
+        const Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom) return;
+
+        clearSelection(); const auto& atoms = geom->getAtoms();
+
+        for (size_t i = 0; i < atoms.size(); ++i) if (atoms[i].symbol == symbol) selected_atoms.push_back(static_cast<int>(i));
+    }
+
+    /// Enters or leaves the edit mode, discarding a partially typed element symbol on leaving.
+    void setEditMode(bool enabled) {
+        add_mode = enabled; if (!enabled) element_prefix = 0;
+    }
+
     /// Restores illumination intensities, shading parameters, and light direction offset to default presets.
     void resetLighting() {
         lighting = {}; lighting.depth_cueing = defaultDepthCueing();
@@ -1747,7 +1828,7 @@ private:
 
         last_reported_frame = -1;
 
-        add_mode = false;
+        setEditMode(false);
 
         clearHistory(); clearSelection();
     }

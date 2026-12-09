@@ -15,11 +15,12 @@ enum class KeyScope {
 /// Enumerates every keyboard-triggered viewer action so menus and tooltips can query their key labels.
 enum class Action {
     ResetCamera, FitCamera, FocusSelection, ViewXY, ViewXZ, ViewYZ, ToggleProjection, ToggleTurntable, ZoomIn, ZoomOut,
-    ToggleEdit, SelectAll, DeleteSelection, DeleteAtomsOnly, AddHydrogens, Undo, Redo, Escape,
+    ToggleEdit, SelectAll, InvertSelection, SelectFragments, DeleteSelection, DeleteAtomsOnly, AddHydrogens, CleanUp, Undo, Redo, Escape,
     NextStyle, PreviousStyle, CycleBondStyle, GradientBonds, Background, Hud, Labels, Measurements, Orbital, PreviousField, NextField,
-    Controls, Fps, Help, Calculation, CalculationOutput, RunCalculation,
+    Controls, Fps, Help, Calculation, CalculationOutput, RunCalculation, StopCalculation, OptimizeGeometry,
     PlayPause, StepBackward, StepForward, Faster, Slower, FirstFrame, LastFrame,
-    OpenFile, SearchPubChem, RandomPubChem, SaveGeometry, SaveTrajectory, ScreenshotDialog, QuickScreenshot, Fullscreen, Quit
+    OpenFile, CloseMolecule, SearchPubChem, RandomPubChem, CopyXyz, PasteXyz,
+    SaveGeometry, SaveTrajectory, ScreenshotDialog, QuickScreenshot, Fullscreen, Quit
 };
 
 /// A GLFW key code with the exact Ctrl, Shift, Alt, and Super modifier mask that must be held.

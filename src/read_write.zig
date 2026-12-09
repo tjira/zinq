@@ -21,7 +21,7 @@ pub const XyzQuantity = enum {
     momentum,
     position,
 
-    /// Returns the factor converting bohr to Å or a.u. momentum to amu Å/fs.
+    /// Returns the factor converting Bohr to Å or a.u. momentum to amu Å/fs.
     fn factor(self: @This()) f64 {
         return switch (self) {
             .position => 1.0 / A2BOHR,

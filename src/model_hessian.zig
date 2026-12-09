@@ -12,10 +12,10 @@ const gemm = @import("linear_algebra.zig").gemm;
 /// Lower bound of the model force constants and Cartesian curvatures in atomic units, so that soft and rigid modes stay bounded.
 pub const K_MIN = 1e-3;
 
-/// Exponents alpha_ij in bohr^-2 of the Lindh decay factor for the periodic table row pairs (H-He, Li-Ne, beyond).
+/// Exponents alpha_ij in Bohr^-2 of the Lindh decay factor for the periodic table row pairs (H-He, Li-Ne, beyond).
 const ALPHA = [3][3]f64{ .{ 1.0, 0.3949, 0.3949 }, .{ 0.3949, 0.28, 0.28 }, .{ 0.3949, 0.28, 0.28 } };
 
-/// Reference distances r_ref,ij in bohr of the Lindh decay factor for the periodic table row pairs.
+/// Reference distances r_ref,ij in Bohr of the Lindh decay factor for the periodic table row pairs.
 const R_REF = [3][3]f64{ .{ 1.35, 2.10, 2.53 }, .{ 2.10, 2.87, 3.40 }, .{ 2.53, 3.40, 3.40 } };
 
 /// Lindh force constant prefactor k_r of bond stretches in atomic units.

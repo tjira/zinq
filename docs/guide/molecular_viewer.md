@@ -4,7 +4,7 @@ The molecular viewer is an interactive OpenGL application built into the Zinq ex
 
 ## Opening Files
 
-The viewer starts with `zinq view`, optionally followed by an `.xyz` or `.cube` file. On Windows, it also opens when the executable is started without arguments, for example by a double click, or when an `.xyz` or `.cube` file is opened with it. Within the viewer, files are opened with `Ctrl+O` or by dropping them onto the window.
+The viewer starts with `zinq view`, optionally followed by an `.xyz` or `.cube` file. On Windows, it also opens when the executable is started without arguments, for example by a double click, or when an `.xyz` or `.cube` file is opened with it. Within the viewer, files are opened with `Ctrl+O` or by dropping them onto the window. `Ctrl+C` copies the selected atoms, or the whole molecule without a selection, as XYZ text, and `Ctrl+V` opens XYZ text from the clipboard, including bare atom lines without the atom count and comment, as a new molecule. `Ctrl+W` or 'Close' in the 'File' menu closes the molecule and returns to the start screen.
 
 | Format | Content |
 | --- | --- |
@@ -23,7 +23,7 @@ The molecule is drawn in one of four styles (Ball and Stick, Space Filling, Wire
 
 ## Selection and Measurement
 
-The 'Selection' tab shows the formula, the number of atoms and bonds, and the centroid of the molecule, and a click on an atom inspects it. With `Shift+Click`, two, three, or four atoms are selected, which displays their distance, angle, or dihedral angle. In the edit mode these values can also be typed in exactly, and `M` shows these measurements in the 3D view. `Ctrl+Drag` selects all atoms in a rectangle.
+The 'Selection' tab shows the formula, the number of atoms and bonds, the molecular mass, and the centroid of the molecule, and a click on an atom inspects it. With `Shift+Click`, two, three, or four atoms are selected, which displays their distance, angle, or dihedral angle. In the edit mode these values can also be typed in exactly, and `M` shows these measurements in the 3D view. `Ctrl+Drag` selects all atoms in a rectangle, `Ctrl+A` selects all atoms, `Ctrl+I` inverts the selection, and `Ctrl+Shift+A` extends it to the whole molecules or fragments bonded to it. 'Select Element' in the 'Edit' menu selects every atom of one element.
 
 ## Trajectories
 
@@ -37,13 +37,13 @@ For a cube file, `O` toggles the isosurface of the active field, whose positive 
 
 The edit mode, entered and left with `E`, turns the viewer into a molecule builder. An element or fragment (phenyl, carboxyl, aldehyde, amide, nitrile, and others) is chosen in the edit panel or in the periodic table, and a click on an atom bonds a new atom to it at a chemically sensible angle, while a click on a hydrogen replaces that hydrogen. Atoms are moved by dragging, a selected distance, angle, or dihedral is changed with `Ctrl+Wheel`, and with two atoms selected the keys `1`, `2`, and `3` set a single, double, or triple bond length.
 
-The 'Add H' button (`Ctrl+H`) fills the open valences with hydrogens, and 'Clean Up' relaxes the structure with the [Universal Force Field](../theory/universal_force_field.md), which makes it a reasonable starting point for a quantum chemical optimization. Every change can be undone with `Ctrl+Z` and redone with `Ctrl+Y`, and `Ctrl+S` saves the geometry as an `.xyz` file.
+The 'Add H' button (`Ctrl+H`) fills the open valences with hydrogens, and 'Clean Up' (`Ctrl+L`) relaxes the structure with the [Universal Force Field](../theory/universal_force_field.md), which makes it a reasonable starting point for a quantum chemical optimization. Every change can be undone with `Ctrl+Z` and redone with `Ctrl+Y`, and `Ctrl+S` saves the geometry as an `.xyz` file.
 
 ## Calculations
 
 The calculation panel (`F3`) sets up an electronic structure calculation for the displayed molecule. It offers Hartree–Fock and Kohn–Sham DFT, Møller–Plesset perturbation theory, configuration interaction, and CASSCF with the basis set, charge, multiplicity, and method options, together with gradients, geometry optimization, harmonic frequencies, population analyses, and the export of orbitals and the electron density. The panel shows the generated JSON input with the displayed geometry written inline, so it can be edited by hand, copied, or saved as an input file for the command line that needs no separate geometry file. When an edited input runs, the displayed geometry replaces the values of its `system` keys.
 
-`F5` starts the calculation in a background process in the chosen output directory, and `F4` shows its output while it runs. When the calculation finishes, the optimized geometry and the exported orbitals are loaded into the viewer automatically. An input that fails validation is reported with the error message of Zinq.
+`F5` starts the calculation in a background process in the chosen output directory, `Shift+F5` stops it, and `F4` shows its output while it runs. `Ctrl+Shift+L` or 'Optimize Geometry' optimizes the geometry with the chosen method and basis, the electronic structure counterpart of the force field clean-up with `Ctrl+L`. When the calculation finishes, the optimized geometry and the exported orbitals are loaded into the viewer automatically. An input that fails validation is reported with the error message of Zinq.
 
 ## Screenshots
 
@@ -51,7 +51,7 @@ The calculation panel (`F3`) sets up an electronic structure calculation for the
 
 ## Shortcuts
 
-`F1` shows the complete list of keyboard and mouse shortcuts, of which the most common are listed below.
+`F1` shows the complete list of keyboard and mouse shortcuts, of which the most common are listed below. The 'Help' menu also opens this documentation and shows the version of Zinq.
 
 | Key | Action |
 | --- | --- |
@@ -64,5 +64,6 @@ The calculation panel (`F3`) sets up an electronic structure calculation for the
 | `Space`, `Left`, `Right` | Play or pause, previous and next frame |
 | `F1`, `F2`, `F3`, `F4`, `F5` | Help, controls, calculation setup, calculation output, run |
 | `F11`, `F12` | Fullscreen, quick screenshot |
-| `Ctrl+O`, `Ctrl+S`, `Ctrl+Q` | Open, save geometry, quit |
+| `Ctrl+O`, `Ctrl+W`, `Ctrl+S`, `Ctrl+Q` | Open, close, save geometry, quit |
+| `Ctrl+C`, `Ctrl+V` | Copy the selection or molecule as XYZ, paste XYZ as a new molecule |
 | `Ctrl+F`, `Ctrl+Shift+F` | Search PubChem, load a random PubChem compound |

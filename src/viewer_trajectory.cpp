@@ -359,6 +359,21 @@ Geometry Geometry::load(std::istream& is, int natoms) {
     return valid ? geom : Geometry{};
 }
 
+/// Parses bare XYZ atom lines without the count and comment header, returning an empty geometry unless every symbol is an element.
+Geometry Geometry::loadAtomLines(const std::string& text) {
+    std::istringstream is(text); std::string line, lines; int natoms = 0;
+
+    while (std::getline(is, line)) {
+        if (line.find_first_not_of(" \t\r") != std::string::npos) { lines += line + '\n'; ++natoms; }
+    }
+
+    std::istringstream atom_lines(lines); Geometry geom = load(atom_lines, natoms);
+
+    for (const Atom& atom : geom.atoms) if (get_atom_info(atom.symbol).z == 0) return Geometry{};
+
+    return geom;
+}
+
 /// Replaces the atom collection in the geometry and marks cached GPU instance buffers dirty.
 void Geometry::setAtoms(std::vector<Atom> new_atoms) {
     atoms = std::move(new_atoms); thawBonds();
@@ -760,15 +775,16 @@ bool Geometry::save(const std::string& filename, const vec3& shift, const std::v
 
 /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
 Trajectory Trajectory::load(const std::string& filename, const BondSettings& settings) {
-    Trajectory traj;
-
     std::ifstream file(filename);
 
-    if (!file) return traj;
+    return file ? load(file, filename, settings) : Trajectory{};
+}
 
-    std::string line;
+/// Reads the consecutive XYZ frames of a stream, naming the source in warnings, and calculates covalent connectivity.
+Trajectory Trajectory::load(std::istream& is, const std::string& source, const BondSettings& settings) {
+    Trajectory traj; std::string line;
 
-    while (std::getline(file, line)) {
+    while (std::getline(is, line)) {
         std::istringstream iss(line);
 
         int natoms = 0;
@@ -777,12 +793,12 @@ Trajectory Trajectory::load(const std::string& filename, const BondSettings& set
 
         std::string comment;
 
-        if (!std::getline(file, comment)) break;
+        if (!std::getline(is, comment)) break;
 
-        Geometry geom = Geometry::load(file, natoms);
+        Geometry geom = Geometry::load(is, natoms);
 
         if (static_cast<int>(geom.getAtoms().size()) != natoms) {
-            std::cerr << "SKIPPING MALFORMED FRAME '" << traj.geoms.size() + 1 << "' IN '" << filename << "' STRUCTURE FILE" << std::endl;
+            std::cerr << "SKIPPING MALFORMED FRAME " << traj.geoms.size() + 1 << " IN '" << source << "' STRUCTURE FILE" << std::endl;
 
             continue;
         }

@@ -21,6 +21,15 @@
 #include <string>
 #include <utility>
 
+/// Documentation URL for the molecular viewer, shown in the Help menu and About window.
+static constexpr const char* kDocumentationUrl = "https://tjira.github.io/zinq";
+
+/// Default view style and bond style names for the controls panel, used in the View tab and the File / View menu.
+static constexpr const char* kViewStyles[] = { "Ball and Stick", "Space Filling", "Wireframe", "Licorice" };
+
+/// Default view style and bond style names for the controls panel, used in the View tab and the File / View menu.
+static constexpr const char* kBondStyles[] = { "Single", "Multiple (Inferred)", "Dashed" };
+
 /// Defines configuration parameters for each modal file browser dialog.
 struct FileDialogSpec {
     const char* key; const char* title; const char* filter; const char* default_name; ImGuiFileDialogFlags flags;
@@ -353,7 +362,7 @@ bool ViewerGui::isVisible(const ViewerState* state) const {
 
     bool calculation = calc.show_settings || calc.show_output;
 
-    return show_controls || show_ptable || show_fps || show_help || show_hud || calculation || overlays;
+    return show_controls || show_ptable || show_fps || show_help || show_about || show_hud || calculation || overlays;
 }
 
 /// Shows a short-lived toast at the top of the viewport for the given seconds, e.g. after a file was saved.
@@ -382,7 +391,9 @@ void ViewerGui::render(ViewerState& state, float fps) {
 
     renderEditOverlay(state);
 
-    renderControls(state); calc.render(state); renderFileDialogs(state); renderPeriodicTable(state); renderHelpOverlay();
+    renderControls(state); calc.render(state); renderFileDialogs(state); renderPeriodicTable(state);
+
+    renderHelpOverlay(); renderAboutWindow(state);
 
     if (!state.last_error.empty()) ImGui::OpenPopup("Error");
 
@@ -391,7 +402,7 @@ void ViewerGui::render(ViewerState& state, float fps) {
 
         ImGui::Spacing();
 
-        if (ImGui::Button("OK", ImVec2(120.0f, 0.0f))) {
+        if (ImGui::Button("OK", ImVec2(px(120.0f), 0.0f))) {
             state.last_error.clear(); ImGui::CloseCurrentPopup();
         }
 
@@ -439,7 +450,7 @@ void ViewerGui::renderEmptyHint(ViewerState& state) {
 
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("Build Molecule")) state.add_mode = true;
+        if (ImGui::SmallButton("Build Molecule")) state.setEditMode(true);
 
         shortcutHint(Action::ToggleEdit);
 
@@ -604,7 +615,7 @@ void ViewerGui::renderControls(ViewerState& state) {
     ImGui::End();
 }
 
-/// Constructs the File / Edit / View / Help menu bar of the controls panel, listing each action's keyboard shortcut.
+/// Constructs the File / Edit / View / Calculation / Help menu bar of the controls panel, listing each action's keyboard shortcut.
 void ViewerGui::renderMenuBar(ViewerState& state) {
     if (!ImGui::BeginMenuBar()) return;
 
@@ -618,9 +629,22 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
         if (ImGui::MenuItem("Open...", key(Action::OpenFile))) openDialog(FileDialogKind::OpenGeometry, state);
         if (ImGui::MenuItem("Open Cube..."))                   openDialog(FileDialogKind::OpenCube,     state);
 
+        if (ImGui::MenuItem("Clear Cube", nullptr, false, !state.cube.empty())) state.clearCube();
+
+        if (ImGui::MenuItem("Close", key(Action::CloseMolecule), false, !state.trajectory.empty())) state.closeMolecule();
+
+        ImGui::SetItemTooltip("Closes the molecule and its cube and returns to the start screen, which 'Undo' cannot revert.");
+
+        ImGui::Separator();
+
         if (ImGui::MenuItem("Search PubChem...", key(Action::SearchPubChem))) pubchem.show();
 
         if (ImGui::MenuItem("Random PubChem Compound", key(Action::RandomPubChem), false, !pubchem.isLoading())) surprise(state);
+
+        ImGui::Separator();
+
+        if (ImGui::MenuItem(has_sel ? "Copy Selection as XYZ" : "Copy as XYZ", key(Action::CopyXyz ), false, has_atoms))  state.copyXyz();
+        if (ImGui::MenuItem("Paste XYZ",                                       key(Action::PasteXyz)                  )) state.pasteXyz();
 
         ImGui::Separator();
 
@@ -650,17 +674,19 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem("Edit Mode",         key(Action::ToggleEdit),    state.add_mode)) state.add_mode = !state.add_mode;
-        if (ImGui::MenuItem("Periodic Table...", nullptr,                    show_ptable   ))  show_ptable   =    !show_ptable;
+        if (ImGui::MenuItem("Edit Mode",         key(Action::ToggleEdit), state.add_mode)) state.setEditMode(!state.add_mode);
+        if (ImGui::MenuItem("Periodic Table...", nullptr,                 show_ptable   ))         show_ptable = !show_ptable;
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem("Select All",      key(Action::SelectAll),       false, has_atoms                  ))      state.selectAllAtoms();
-        if (ImGui::MenuItem("Clear Selection", key(Action::Escape),          false, has_sel                    ))      state.clearSelection();
+        renderSelectMenuItems(state);
+
+        ImGui::Separator();
+
         if (ImGui::MenuItem("Delete Selected", key(Action::DeleteSelection), false, has_sel && state.add_mode  )) state.deleteSelectedAtoms();
         if (ImGui::MenuItem("Add Hydrogens",   key(Action::AddHydrogens),    false, has_atoms && state.add_mode))        state.addHydrogens();
 
-        if (ImGui::MenuItem("Clean Up Geometry", nullptr, false, has_atoms)) state.cleanUpGeometry();
+        if (ImGui::MenuItem("Clean Up Geometry", key(Action::CleanUp), false, has_atoms)) state.cleanUpGeometry();
 
         ImGui::SetItemTooltip("Relaxes bond lengths, angles, torsions, and clashes with a simple force field, which 'Undo' reverts.");
 
@@ -672,10 +698,23 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
     if (ImGui::BeginMenu("View")) {
         bool ortho = state.camera.projection == ProjectionMode::Orthographic;
 
-        if (ImGui::MenuItem("Reset Camera",    key(Action::ResetCamera))                   )             state.resetCamera();
-        if (ImGui::MenuItem("Fit Molecule",    key(Action::FitCamera))                     )               state.fitCamera();
-        if (ImGui::MenuItem("Focus Selection", key(Action::FocusSelection), false, has_sel))          state.focusSelection();
-        if (ImGui::MenuItem("Orthographic",    key(Action::ToggleProjection), ortho)       ) state.camera.toggleProjection();
+        renderStyleMenu(state);
+
+        ImGui::Separator();
+
+        if (ImGui::MenuItem("Reset Camera",    key(Action::ResetCamera))                   )    state.resetCamera();
+        if (ImGui::MenuItem("Fit Molecule",    key(Action::FitCamera))                     )      state.fitCamera();
+        if (ImGui::MenuItem("Focus Selection", key(Action::FocusSelection), false, has_sel)) state.focusSelection();
+
+        if (ImGui::BeginMenu("Align View")) {
+            if (ImGui::MenuItem("XY Plane (+Z)", key(Action::ViewXY))) state.camera.setViewPreset(0);
+            if (ImGui::MenuItem("XZ Plane (+Y)", key(Action::ViewXZ))) state.camera.setViewPreset(1);
+            if (ImGui::MenuItem("YZ Plane (+X)", key(Action::ViewYZ))) state.camera.setViewPreset(2);
+
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::MenuItem("Orthographic", key(Action::ToggleProjection), ortho)) state.camera.toggleProjection();
 
         ImGui::MenuItem("Turntable Orbit", key(Action::ToggleTurntable), &state.camera.turntable);
 
@@ -683,7 +722,6 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
         ImGui::MenuItem("Atom Labels",     key(Action::Labels),        &state.show_atom_labels                 );
         ImGui::MenuItem("3D Measurements", key(Action::Measurements),  &state.show_measurements_3d             );
-        ImGui::MenuItem("Gradient Bonds",  key(Action::GradientBonds), &state.bonds.gradient                   );
         ImGui::MenuItem("Orbital",         key(Action::Orbital),       &state.show_orbital, !state.cube.empty());
 
         ImGui::Separator();
@@ -707,14 +745,30 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem("Run",  key(Action::RunCalculation), false, calc.canRun(state))) calc.run(state);
-        if (ImGui::MenuItem("Stop", nullptr,                      false, calc.isRunning() ))      calc.stop();
+        if (ImGui::MenuItem("Run",  key(Action::RunCalculation),  false, calc.canRun(state))) calc.run(state);
+        if (ImGui::MenuItem("Stop", key(Action::StopCalculation), false, calc.isRunning() ))      calc.stop();
+
+        ImGui::Separator();
+
+        if (ImGui::MenuItem("Optimize Geometry", key(Action::OptimizeGeometry), false, calc.canRun(state))) calc.optimize(state);
+
+        ImGui::SetItemTooltip("Optimizes the geometry with the method and basis of the setup, which 'Undo' reverts.");
 
         ImGui::EndMenu();
     }
 
     if (ImGui::BeginMenu("Help")) {
         ImGui::MenuItem("Keyboard & Mouse Shortcuts", key(Action::Help), &show_help);
+
+        if (ImGui::MenuItem("Documentation", nullptr, false, state.host && state.host->open_url)) {
+            state.host->open_url(state.host->ctx, kDocumentationUrl);
+        }
+
+        ImGui::SetItemTooltip("Opens the documentation of zinq in the web browser.");
+
+        ImGui::Separator();
+
+        ImGui::MenuItem("About Zinq", nullptr, &show_about);
 
         ImGui::EndMenu();
     }
@@ -731,13 +785,90 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
     ImGui::PushStyleColor(ImGuiCol_Text, state.add_mode ? editAccent() : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 
-    if (ImGui::MenuItem(mode.c_str())) state.add_mode = !state.add_mode;
+    if (ImGui::MenuItem(mode.c_str())) state.setEditMode(!state.add_mode);
 
     ImGui::PopStyleColor();
 
     ImGui::SetItemTooltip("Toggles the edit mode, also with '%s'.", shortcutLabel(Action::ToggleEdit));
 
     ImGui::EndMenuBar();
+}
+
+/// Constructs the selection commands of the Edit menu: whole molecule, inverse, connected fragments, single elements, and clearing.
+void ViewerGui::renderSelectMenuItems(ViewerState& state) {
+    const Geometry* geom = state.trajectory.currentGeometry();
+
+    const bool has_atoms = geom && !geom->getAtoms().empty(), has_sel = !state.selected_atoms.empty();
+
+    if (ImGui::MenuItem("Select All",       shortcutLabel(Action::SelectAll),       false, has_atoms))  state.selectAllAtoms();
+    if (ImGui::MenuItem("Invert Selection", shortcutLabel(Action::InvertSelection), false, has_atoms)) state.invertSelection();
+    if (ImGui::MenuItem("Select Fragments", shortcutLabel(Action::SelectFragments), false, has_sel  )) state.selectFragments();
+
+    ImGui::SetItemTooltip("Extends the selection to every atom bonded to it, which selects whole molecules.");
+
+    if (ImGui::BeginMenu("Select Element", has_atoms)) {
+        std::map<std::string, int> counts;
+
+        for (const Geometry::Atom& atom : geom->getAtoms()) counts[atom.symbol]++;
+
+        for (const auto& [symbol, count] : counts) {
+            if (ImGui::MenuItem((symbol + " (" + std::to_string(count) + ")").c_str())) state.selectElement(symbol);
+        }
+
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::MenuItem("Clear Selection", shortcutLabel(Action::Escape), false, has_sel)) state.clearSelection();
+}
+
+/// Constructs the Style submenu of the View menu with the molecular drawing styles, the bond styles, and the bond coloring.
+void ViewerGui::renderStyleMenu(ViewerState& state) {
+    if (!ImGui::BeginMenu("Style")) return;
+
+    for (int k = 0; k < static_cast<int>(ViewStyle::Count); ++k) {
+        if (ImGui::MenuItem(kViewStyles[k], nullptr, state.style == static_cast<ViewStyle>(k))) {
+            state.style = static_cast<ViewStyle>(k); state.refreshAutomaticOrbitalIsovalue();
+        }
+    }
+
+    ImGui::Separator();
+
+    for (int k = 0; k < static_cast<int>(BondStyle::Count); ++k) {
+        if (ImGui::MenuItem(kBondStyles[k], nullptr, state.bonds.style == static_cast<BondStyle>(k))) {
+            state.bonds.style = static_cast<BondStyle>(k); state.trajectory.rebind(state.bonds);
+        }
+    }
+
+    ImGui::Separator();
+
+    ImGui::MenuItem("Gradient Bonds", shortcutLabel(Action::GradientBonds), &state.bonds.gradient);
+
+    ImGui::EndMenu();
+}
+
+/// Renders the about window with the version of zinq, the scope of the viewer, and a link to the documentation.
+void ViewerGui::renderAboutWindow(const ViewerState& state) {
+    if (!show_about) return;
+
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+
+    if (ImGui::Begin("About Zinq", &show_about, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
+        ImGui::Text("Zinq %s", state.host && state.host->version ? state.host->version : "");
+
+        ImGui::TextDisabled("Molecular Viewer, Builder, and Electronic Structure Front End");
+
+        ImGui::Spacing();
+
+        ImGui::BeginDisabled(!state.host || !state.host->open_url);
+
+        if (ImGui::Button("Open Documentation")) state.host->open_url(state.host->ctx, kDocumentationUrl);
+
+        ImGui::EndDisabled();
+
+        ImGui::SetItemTooltip("Opens '%s' in the web browser.", kDocumentationUrl);
+    }
+
+    ImGui::End();
 }
 
 /// Constructs the View tab grouping molecular style, viewport overlays, and camera framing controls.
@@ -755,11 +886,9 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
     float sp = ImGui::GetStyle().ItemSpacing.x, w2 = (ImGui::GetContentRegionAvail().x - sp) * 0.5f;
 
     if (ImGui::CollapsingHeader("Molecule & Bonds", ImGuiTreeNodeFlags_DefaultOpen)) {
-        const char* styles[] = { "Ball and Stick", "Space Filling", "Wireframe", "Licorice" };
-
         int style_idx = static_cast<int>(state.style);
 
-        if (ImGui::Combo("Style", &style_idx, styles, static_cast<int>(ViewStyle::Count))) {
+        if (ImGui::Combo("Style", &style_idx, kViewStyles, static_cast<int>(ViewStyle::Count))) {
             state.style = static_cast<ViewStyle>(style_idx);
 
             state.refreshAutomaticOrbitalIsovalue();
@@ -777,11 +906,9 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
 
         if (is_licorice) ImGui::EndDisabled();
 
-        const char* bond_styles[] = { "Single", "Multiple (Inferred)", "Dashed" };
-
         int bstyle_idx = static_cast<int>(state.bonds.style);
 
-        if (ImGui::Combo("Bond Style", &bstyle_idx, bond_styles, static_cast<int>(BondStyle::Count))) {
+        if (ImGui::Combo("Bond Style", &bstyle_idx, kBondStyles, static_cast<int>(BondStyle::Count))) {
             state.bonds.style = static_cast<BondStyle>(bstyle_idx);
 
             state.trajectory.rebind(state.bonds);
@@ -850,7 +977,7 @@ void ViewerGui::renderMeshSection(ViewerState& state) {
 
         const ImGuiSliderFlags clamp = ImGuiSliderFlags_AlwaysClamp;
 
-        if (ImGui::SliderInt("Sphere Subdiv", &state.sphere_subdivisions, 2, 4, "%d", clamp)) state.mesh_dirty = true;
+        if (ImGui::SliderInt("Sphere Subdivisions", &state.sphere_subdivisions, 2, 4, "%d", clamp)) state.mesh_dirty = true;
 
         ImGui::SetItemTooltip("Sets how often the icosahedron of mesh atoms is subdivided, where each step makes it rounder.");
 
@@ -1172,7 +1299,7 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
     }
 
     if (nfields > 1) {
-        if (ImGui::Button(" < Prev Field ")) state.stepCubeField(-1);
+        if (ImGui::Button(" < Previous Field ")) state.stepCubeField(-1);
 
         ImGui::SetItemTooltip("Shows the previous field, also with '%s'.", shortcutLabel(Action::PreviousField));
 
@@ -1267,7 +1394,11 @@ void ViewerGui::renderFrontierButtons(ViewerState& state) {
 
     ImGui::EndDisabled();
 
-    ImGui::SetItemTooltip(homo_mo > 0 ? "MO %d (%d e-)" : "No Occupied MO", homo_mo, n_elec);
+    if (homo_mo > 0) ImGui::SetItemTooltip("Shows MO %d, the highest occupied orbital of the %d electrons.", homo_mo, n_elec);
+
+    else {
+        ImGui::SetItemTooltip("No orbital is occupied by the %d electrons.", n_elec);
+    }
 
     ImGui::SameLine(); ImGui::BeginDisabled(lumo_idx < 0);
 
@@ -1275,7 +1406,7 @@ void ViewerGui::renderFrontierButtons(ViewerState& state) {
 
     ImGui::EndDisabled();
 
-    ImGui::SetItemTooltip("MO %d (%d e-)", homo_mo + 1, n_elec);
+    ImGui::SetItemTooltip("Shows MO %d, the lowest unoccupied orbital of the %d electrons.", homo_mo + 1, n_elec);
 }
 
 /// Manages structure loading and export file browser modals.
@@ -1293,8 +1424,8 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
 
         const float width = std::max(1.0f, ImGui::GetIO().DisplaySize.x - px(16.0f));
 
-        const ImVec2 min_size(xyz_export ? std::min(px(760.0f),  width) :  500.0f, 350.0f);
-        const ImVec2 max_size(xyz_export ? std::min(px(1200.0f), width) : 1000.0f, 700.0f);
+        const ImVec2 min_size(std::min(px(xyz_export ?  760.0f :  500.0f), width), px(350.0f));
+        const ImVec2 max_size(std::min(px(xyz_export ? 1200.0f : 1000.0f), width), px(700.0f));
 
         if (xyz_export) {
             ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -1558,13 +1689,15 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
 
         ImGui::Text("Formula: %s", formula.c_str());
 
-        size_t nbonds = 0;
+        double mass = 0.0;
 
-        for (const std::vector<int>& neighbors : geom->perceiveValence(state.bonds.tolerance).neighbors) nbonds += neighbors.size();
+        for (const Geometry::Atom& atom : atoms) mass += get_atom_info(atom.symbol).mass;
 
         const vec3 file_center = center - state.trajectory.getCenterOffset();
 
-        ImGui::Text("Atoms: %zu   Bonds: %zu", atoms.size(), nbonds / 2);
+        ImGui::Text("Atoms: %zu   Bonds: %zu", atoms.size(), geom->bondCount(state.bonds.tolerance));
+
+        ImGui::Text("Molecular Mass: %.3f u", mass);
 
         ImGui::Text("Centroid: (%.3f, %.3f, %.3f) A", file_center.x, file_center.y, file_center.z);
 
@@ -1583,8 +1716,6 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
         if (state.selected_atoms[k] < 0 || state.selected_atoms[k] >= static_cast<int>(atoms.size())) valid = false;
     }
 
-    ImGui::BeginDisabled(!state.add_mode);
-
     if (valid) {
         const vec3& p1 = atoms[state.selected_atoms[0]].position;
         const vec3& p2 = atoms[state.selected_atoms[1]].position;
@@ -1592,11 +1723,15 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
         if (count == 2) {
             float d = length(p2 - p1);
 
-            ImGui::Text("Bond Distance (1-2): %.4f A (%.4f Bohr)", d, d / kBohr2Ang);
+            ImGui::Text("Distance (1-2): %.4f A (%.4f Bohr)", d, d / kBohr2Ang);
+
+            ImGui::BeginDisabled(!state.add_mode);
 
             if (ImGui::InputFloat("Set Distance (A)", &d, 0.0f, 0.0f, "%.4f", ImGuiInputTextFlags_EnterReturnsTrue)) {
                 state.setBondDistance(state.selected_atoms[0], state.selected_atoms[1], d);
             }
+
+            ImGui::EndDisabled();
         }
 
         else if (count == 3) {
@@ -1604,9 +1739,13 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
 
             ImGui::Text("Bond Angle (1-2-3): %.2f deg (%.4f rad)", th_deg, radians(th_deg));
 
+            ImGui::BeginDisabled(!state.add_mode);
+
             if (ImGui::InputFloat("Set Angle (deg)", &th_deg, 0.0f, 0.0f, "%.2f", ImGuiInputTextFlags_EnterReturnsTrue)) {
                 state.setBondAngle(state.selected_atoms[0], state.selected_atoms[1], state.selected_atoms[2], th_deg);
             }
+
+            ImGui::EndDisabled();
         }
 
         else {
@@ -1618,9 +1757,13 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
 
                 ImGui::Text("Dihedral Angle (1-2-3-4): %.2f deg (%.4f rad)", dih_deg, torsion->angle);
 
+                ImGui::BeginDisabled(!state.add_mode);
+
                 if (ImGui::InputFloat("Set Dihedral (deg)", &dih_deg, 0.0f, 0.0f, "%.2f", ImGuiInputTextFlags_EnterReturnsTrue)) {
                     state.setDihedralAngle(state.selected_atoms[0], state.selected_atoms[1], state.selected_atoms[2], state.selected_atoms[3], dih_deg);
                 }
+
+                ImGui::EndDisabled();
             }
 
             else {
@@ -1628,12 +1771,12 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
             }
         }
 
+        ImGui::BeginDisabled(!state.add_mode);
+
         ImGui::Checkbox("Move Connected", &state.move_connected);
 
-        ImGui::Separator();
+        ImGui::EndDisabled(); ImGui::Separator();
     }
-
-    ImGui::EndDisabled();
 
     ImGui::TextDisabled("Selected Atoms (%zu)%s", count, state.add_mode ? " - Enter to Commit" : "");
 
@@ -1704,7 +1847,7 @@ void ViewerGui::renderSelectionTable(ViewerState& state, const Geometry& geom) {
 
             ImGui::TableSetColumnIndex(1); ImGui::Text("%s%d", a.symbol.c_str(), idx + 1);
 
-            ImGui::SetItemTooltip("Atom #%d (%s) | r_cov: %.1f pm", idx + 1, a.symbol.c_str(), a.covalent);
+            ImGui::SetItemTooltip("Atom %d of the element '%s' has a covalent radius of %.0f pm.", idx + 1, a.symbol.c_str(), a.covalent);
 
             ImGui::TableSetColumnIndex(2); ImGui::SetNextItemWidth(-FLT_MIN);
 
@@ -1798,13 +1941,15 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
                         state.setActiveElement(info->symbol);
                     }
 
-                    state.add_mode = true; show_ptable = false;
+                    state.setEditMode(true); show_ptable = false;
                 }
 
                 ImGui::PopStyleVar(); ImGui::PopStyleColor(4);
 
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("%s (Z=%d) | r_cov: %.0f pm | m: %.3f u", info->symbol, info->z, info->covalent, info->mass);
+                    const char* tip = "The element '%s' has the atomic number %d, a covalent radius of %.0f pm, and a mass of %.3f u.";
+
+                    ImGui::SetTooltip(tip, info->symbol, info->z, info->covalent, info->mass);
                 }
             }
         }
@@ -1815,7 +1960,7 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
             ImGui::Spacing();
 
             if (ImGui::Button("Exit Edit Mode")) {
-                state.add_mode = false; show_ptable = false;
+                state.setEditMode(false); show_ptable = false;
             }
 
             shortcutHint(Action::Escape, Action::ToggleEdit);
@@ -1832,8 +1977,6 @@ void ViewerGui::renderHelpOverlay() {
     ImVec2 center(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
 
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-
-    ImGui::SetNextWindowSize(ImVec2(520.0f, 0.0f), ImGuiCond_Appearing);
 
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, 0.9f * ImGui::GetIO().DisplaySize.y));
 
@@ -1981,11 +2124,7 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
 
         ImGui::PushStyleColor(ImGuiCol_Text, state.add_mode ? editAccent() : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 
-        if (ImGui::SmallButton(mode_label.c_str())) {
-            state.add_mode = !state.add_mode;
-
-            if (!state.add_mode) state.element_prefix = 0;
-        }
+        if (ImGui::SmallButton(mode_label.c_str())) state.setEditMode(!state.add_mode);
 
         ImGui::PopStyleColor();
 
@@ -2274,7 +2413,9 @@ void ViewerGui::renderEditActions(ViewerState& state) {
 
     if (ImGui::Button("Clean Up")) state.cleanUpGeometry();
 
-    ImGui::SetItemTooltip("Relaxes bond lengths, angles, torsions, and clashes with a simple force field, which 'Undo' reverts.");
+    const char* clean_key = shortcutLabel(Action::CleanUp);
+
+    ImGui::SetItemTooltip("Relaxes bond lengths, angles, torsions, and clashes with a simple force field, also with '%s'.", clean_key);
 
     ImGui::SameLine(); ImGui::BeginDisabled(!state.canUndo());
 
@@ -2286,9 +2427,7 @@ void ViewerGui::renderEditActions(ViewerState& state) {
 
     ImGui::EndDisabled(); shortcutHint(Action::Redo); ImGui::SameLine();
 
-    if (ImGui::Button("Done")) {
-        state.add_mode = false; state.element_prefix = 0;
-    }
+    if (ImGui::Button("Done")) state.setEditMode(false);
 
     shortcutHint(Action::ToggleEdit);
 }
