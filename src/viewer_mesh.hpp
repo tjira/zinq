@@ -45,6 +45,9 @@ public:
     /// Procedurally generates a cylindrical polygonal mesh for molecular bonds.
     static Mesh Cylinder(int sectors, bool smooth);
 
+    /// Generates the closed unit cube [-1,1]^3 that bounds ray-cast sphere and cylinder impostors of an instance transform.
+    static Mesh Box();
+
     /// Procedurally generates an icosphere mesh for spherical atom centers.
     static Mesh Icosphere(int subdivisions, bool smooth);
 

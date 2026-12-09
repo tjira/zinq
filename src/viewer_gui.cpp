@@ -618,7 +618,7 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
         if (ImGui::MenuItem("Clean Up Geometry", nullptr, false, has_atoms)) state.cleanUpGeometry();
 
-        ImGui::SetItemTooltip("Relax bond lengths, angles, torsions, and clashes with a simple force field, which 'Undo' reverts.");
+        ImGui::SetItemTooltip("Relaxes bond lengths, angles, torsions, and clashes with a simple force field, which 'Undo' reverts.");
 
         if (ImGui::MenuItem("Reset Geometry", nullptr, false, state.add_mode && geom && geom->canReset())) state.resetGeometry();
 
@@ -691,7 +691,7 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
     ImGui::PopStyleColor();
 
-    ImGui::SetItemTooltip("Toggle the edit mode with '%s'.", shortcutLabel(Action::ToggleEdit));
+    ImGui::SetItemTooltip("Toggles the edit mode, also with '%s'.", shortcutLabel(Action::ToggleEdit));
 
     ImGui::EndMenuBar();
 }
@@ -729,7 +729,7 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
 
         if (ImGui::SliderFloat("Atom Scale", &state.atom_scale, 0.2f, 3.0f, "%.2f")) state.refreshAutomaticOrbitalIsovalue();
 
-        ImGui::SetItemTooltip("Scale the drawn atom sphere radii.");
+        ImGui::SetItemTooltip("Scales the radii of the drawn atom spheres.");
 
         if (is_licorice) ImGui::EndDisabled();
 
@@ -753,7 +753,7 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
 
         ImGui::SliderFloat("Bond Color Blend", &state.bonds.blend, 0.0f, 1.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Blend between sharp half-bonds and a smooth gradient across each bond.");
+        ImGui::SetItemTooltip("Blends between sharp half-bonds and a smooth gradient across each bond.");
 
         if (!state.bonds.gradient) ImGui::EndDisabled();
 
@@ -761,11 +761,11 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
             state.trajectory.rebind(state.bonds);
         }
 
-        ImGui::SetItemTooltip("Adjust the extra covalent distance allowed when detecting bonds.");
+        ImGui::SetItemTooltip("Sets the extra distance beyond the covalent radii up to which atoms count as bonded.");
 
         if (ImGui::Checkbox("Lock Bonds of First Frame", &state.bonds.lock_first)) state.trajectory.rebind(state.bonds);
 
-        ImGui::SetItemTooltip("Draw the bonds of the first frame in every frame, which stops bonds from flickering during playback.");
+        ImGui::SetItemTooltip("Draws the bonds of the first frame in every frame, which stops bonds from flickering during playback.");
 
         if (ImGui::SliderFloat("Bond Radius", &state.bonds.radius, 0.01f, 0.30f, "%.3f")) {
             state.trajectory.rebind(state.bonds);
@@ -773,7 +773,7 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
             if (state.style == ViewStyle::Licorice) state.refreshAutomaticOrbitalIsovalue();
         }
 
-        ImGui::SetItemTooltip("Set the cylinder radius of drawn bonds.");
+        ImGui::SetItemTooltip("Sets the cylinder radius of the drawn bonds.");
 
         if (state.bonds.gradient) ImGui::BeginDisabled();
 
@@ -792,9 +792,29 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
 /// Constructs the collapsible sphere and cylinder tessellation quality section.
 void ViewerGui::renderMeshSection(ViewerState& state) {
     if (ImGui::CollapsingHeader("Mesh & Quality")) {
-        if (ImGui::SliderInt("Sphere Subdiv", &state.sphere_subdivisions, 0, 4)) state.mesh_dirty = true;
+        const char* geometries[] = { "Ray-Cast", "Smooth Mesh", "Flat Mesh" }; int geometry_idx = static_cast<int>(state.geometry);
 
-        if (ImGui::SliderInt("Cylinder Sectors", &state.cylinder_sectors, 4, 48)) state.mesh_dirty = true;
+        if (ImGui::Combo("Geometry", &geometry_idx, geometries, static_cast<int>(AtomGeometry::Count))) {
+            state.geometry = static_cast<AtomGeometry>(geometry_idx); state.mesh_dirty = true;
+        }
+
+        ImGui::SetItemTooltip("Draws atoms and bonds as exact spheres and cylinders, or as meshes with smooth or faceted shading.");
+
+        const bool meshes = state.geometry != AtomGeometry::RayCast || state.style == ViewStyle::Wireframe;
+
+        if (!meshes) ImGui::BeginDisabled();
+
+        const ImGuiSliderFlags clamp = ImGuiSliderFlags_AlwaysClamp;
+
+        if (ImGui::SliderInt("Sphere Subdiv", &state.sphere_subdivisions, 2, 4, "%d", clamp)) state.mesh_dirty = true;
+
+        ImGui::SetItemTooltip("Sets how often the icosahedron of mesh atoms is subdivided, where each step makes it rounder.");
+
+        if (ImGui::SliderInt("Cylinder Sectors", &state.cylinder_sectors, 4, 48, "%d", clamp)) state.mesh_dirty = true;
+
+        ImGui::SetItemTooltip("Sets the number of sides of bonds drawn as meshes.");
+
+        if (!meshes) ImGui::EndDisabled();
     }
 }
 
@@ -834,7 +854,7 @@ void ViewerGui::renderBackgroundSection(ViewerState& state) {
 
         ImGui::Checkbox("Fog Matches Background", &state.background.fog_matches);
 
-        ImGui::SetItemTooltip("Depth cueing fades distant atoms toward this color; a mid gray reads as depth on light backgrounds.");
+        ImGui::SetItemTooltip("Makes depth cueing fade toward the background, while a separate gray fog suits light backgrounds.");
 
         if (!state.background.fog_matches) ImGui::ColorEdit3("Fog Color", &state.background.fog.x);
 
@@ -842,18 +862,23 @@ void ViewerGui::renderBackgroundSection(ViewerState& state) {
 
         shortcutHint(Action::Background);
 
-        ImGui::ColorEdit3("Outline Color", &state.background.outline.x);
+        ImGui::ColorEdit3("Selection Color", &state.background.selection.x);
+
+        ImGui::SetItemTooltip("Sets the color of the halo around selected atoms.");
 
         ImGui::Separator();
 
         ImGui::Checkbox("Transparent Background", &state.background.transparent);
 
-        ImGui::SliderFloat("Screenshot Scale", &state.background.screenshot_scale, 1.0f, 8.0f, "%.2fx");
+        ImGui::SetItemTooltip("Saves screenshots with a transparent background, while the window keeps showing the background color.");
 
-        state.background.screenshot_scale = std::clamp(state.background.screenshot_scale, 0.25f, 16.0f);
+        const float max_scale = BackgroundSettings::kMaxScreenshotScale; int shot_w = 0, shot_h = 0;
 
-        int shot_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(state.width)  * state.background.screenshot_scale)));
-        int shot_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(state.height) * state.background.screenshot_scale)));
+        ImGui::SliderFloat("Screenshot Scale", &state.background.screenshot_scale, 1.0f, max_scale, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+
+        ImGui::SetItemTooltip("Renders screenshots at this multiple of the window size, up to the largest image the GPU supports.");
+
+        state.screenshotSize(shot_w, shot_h);
 
         ImGui::TextDisabled("Screenshot Output: %d x %d px", shot_w, shot_h);
 
@@ -887,7 +912,7 @@ void ViewerGui::renderTrajectoryTab(ViewerState& state) {
         state.trajectory.setFrame(0); state.trajectory.setPaused(true);
     }
 
-    ImGui::SetItemTooltip("Go to the first frame with '%s'.", shortcutLabel(Action::FirstFrame));
+    ImGui::SetItemTooltip("Goes to the first frame, also with '%s'.", shortcutLabel(Action::FirstFrame));
 
     ImGui::SameLine();
 
@@ -895,13 +920,13 @@ void ViewerGui::renderTrajectoryTab(ViewerState& state) {
         state.trajectory.stepFrame(-1); state.trajectory.setPaused(true);
     }
 
-    ImGui::SetItemTooltip("Step to the previous frame with '%s'.", shortcutLabel(Action::StepBackward));
+    ImGui::SetItemTooltip("Steps to the previous frame, also with '%s'.", shortcutLabel(Action::StepBackward));
 
     ImGui::SameLine();
 
     if (ImGui::Button(state.trajectory.isPaused() ? " Play " : " Pause ")) state.trajectory.togglePause();
 
-    ImGui::SetItemTooltip("Play or pause the trajectory with '%s'.", shortcutLabel(Action::PlayPause));
+    ImGui::SetItemTooltip("Plays or pauses the trajectory, also with '%s'.", shortcutLabel(Action::PlayPause));
 
     ImGui::SameLine();
 
@@ -909,7 +934,7 @@ void ViewerGui::renderTrajectoryTab(ViewerState& state) {
         state.trajectory.stepFrame(1); state.trajectory.setPaused(true);
     }
 
-    ImGui::SetItemTooltip("Step to the next frame with '%s'.", shortcutLabel(Action::StepForward));
+    ImGui::SetItemTooltip("Steps to the next frame, also with '%s'.", shortcutLabel(Action::StepForward));
 
     ImGui::SameLine();
 
@@ -917,7 +942,7 @@ void ViewerGui::renderTrajectoryTab(ViewerState& state) {
         state.trajectory.setFrame(total - 1); state.trajectory.setPaused(true);
     }
 
-    ImGui::SetItemTooltip("Go to the last frame with '%s'.", shortcutLabel(Action::LastFrame));
+    ImGui::SetItemTooltip("Goes to the last frame, also with '%s'.", shortcutLabel(Action::LastFrame));
 
     int fps = static_cast<int>(std::round(1000.0f / wait_ms));
 
@@ -934,22 +959,78 @@ void ViewerGui::renderTrajectoryTab(ViewerState& state) {
     }
 }
 
-/// Constructs the collapsible Phong, hemisphere, rim, and depth-cueing lighting section.
+/// Constructs the collapsible lighting section: material presets, environment, key light, shadows, occlusion, and depth cueing.
 void ViewerGui::renderLightingSection(ViewerState& state) {
     if (ImGui::CollapsingHeader("Lighting & Shading", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::Checkbox("Smooth Shading", &state.smooth_shading)) state.mesh_dirty = true;
+        const float half_w = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
 
-        ImGui::SliderFloat("Ambient",         &state.lighting.ambient,      0.0f,   1.0f, "%.2f");
-        ImGui::SliderFloat("Diffuse",         &state.lighting.diffuse,      0.0f,   1.0f, "%.2f");
-        ImGui::SliderFloat("Specular",        &state.lighting.specular,     0.0f,   1.0f, "%.2f");
-        ImGui::SliderFloat("Shininess",       &state.lighting.shininess,    1.0f, 128.0f, "%.1f");
-        ImGui::SliderFloat("Hemisphere Fill", &state.lighting.hemi,         0.0f,   1.0f, "%.2f");
-        ImGui::SliderFloat("Rim Light",       &state.lighting.rim,          0.0f,   1.0f, "%.2f");
-        ImGui::SliderFloat("Depth Cueing",    &state.lighting.depth_cueing, 0.0f,   1.0f, "%.2f");
+        LightingSettings& light = state.lighting;
 
-        ImGui::DragFloat3("Light Offset", &state.lighting.offset.x, 0.01f, -2.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SeparatorText("Material");
 
-        ImGui::SetItemTooltip("Drag to adjust, or double-click a component to type an exact value.");
+        if (ImGui::Button("Matte", ImVec2(half_w, 0.0f))) { light.specular = 0.35f; light.roughness = 0.70f; }
+
+        ImGui::SetItemTooltip("Sets a rough, dull surface with broad, faint highlights.");
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("Glossy", ImVec2(half_w, 0.0f))) { light.specular = 0.60f; light.roughness = 0.20f; }
+
+        ImGui::SetItemTooltip("Sets a smooth, polished surface with small, bright highlights.");
+
+        ImGui::SliderFloat("Specular", &light.specular, 0.0f, 1.0f, "%.2f");
+
+        ImGui::SetItemTooltip("Sets the reflectance at normal incidence, where 0.5 is 4% like plastic or glass.");
+
+        ImGui::SliderFloat("Roughness", &light.roughness, 0.0f, 1.0f, "%.2f");
+
+        ImGui::SetItemTooltip("Spreads highlights and reflections from a mirror-like 0 to a fully matte 1.");
+
+        ImGui::SeparatorText("Light");
+
+        ImGui::SliderFloat("Ambient", &light.ambient, 0.0f, 1.0f, "%.2f");
+
+        ImGui::SetItemTooltip("Sets the brightness of the surrounding sky and ground light.");
+
+        ImGui::SliderFloat("Hemisphere Fill", &light.hemi, 0.0f, 1.0f, "%.2f");
+
+        ImGui::SetItemTooltip("Tints the surrounding light from a bright sky above to a dark ground below.");
+
+        ImGui::SliderFloat("Key Light", &light.key, 0.0f, 1.0f, "%.2f");
+
+        ImGui::SetItemTooltip("Sets the brightness of the main light, whose direction the 'Light Offset' sets.");
+
+        ImGui::DragFloat3("Light Offset", &light.offset.x, 0.01f, -2.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+
+        ImGui::SetItemTooltip("Moves the main light right (X), up (Y), and toward the viewer (Z).");
+
+        ImGui::SeparatorText("Shadows & Occlusion");
+
+        ImGui::SliderFloat("Shadows", &light.shadow, 0.0f, 1.0f, "%.2f");
+
+        ImGui::SetItemTooltip("Blends in the soft shadows that atoms and bonds cast from the main light.");
+
+        ImGui::SliderFloat("Shadow Softness (deg)", &light.softness, 0.0f, 15.0f, "%.1f");
+
+        ImGui::SetItemTooltip("Sets the angular radius of the main light, which widens the penumbrae of the shadows and the highlights.");
+
+        ImGui::SliderFloat("Ambient Occlusion", &light.occlusion, 0.0f, 3.0f, "%.2f");
+
+        ImGui::SetItemTooltip("Darkens crevices and contacts that surrounding atoms shield from the surrounding light.");
+
+        ImGui::SliderFloat("Occlusion Radius (A)", &light.occlusion_radius, 0.2f, 5.0f, "%.2f");
+
+        ImGui::SetItemTooltip("Sets the distance in angstrom up to which neighboring atoms and bonds occlude the surrounding light.");
+
+        ImGui::SeparatorText("Effects");
+
+        ImGui::SliderFloat("Depth Cueing", &light.depth_cueing, 0.0f, 1.0f, "%.2f");
+
+        ImGui::SetItemTooltip("Fades distant geometry toward the fog color, or toward transparency in transparent exports.");
+
+        ImGui::SliderFloat("Contour Outline", &light.outline, 0.0f, 1.0f, "%.2f");
+
+        ImGui::SetItemTooltip("Draws dark contour lines where nearer geometry overlaps more distant geometry.");
 
         if (ImGui::Button("Reset Lighting", ImVec2(-1.0f, 0.0f))) state.resetLighting();
     }
@@ -974,19 +1055,19 @@ void ViewerGui::renderCameraSection(ViewerState& state) {
 
         if (ImGui::Button("XY (+Z)", ImVec2(w3, 0.0f))) state.camera.setViewPreset(0);
 
-        ImGui::SetItemTooltip("Align the camera to the XY plane with '%s'.", shortcutLabel(Action::ViewXY));
+        ImGui::SetItemTooltip("Aligns the camera to the XY plane, also with '%s'.", shortcutLabel(Action::ViewXY));
 
         ImGui::SameLine();
 
         if (ImGui::Button("XZ (+Y)", ImVec2(w3, 0.0f))) state.camera.setViewPreset(1);
 
-        ImGui::SetItemTooltip("Align the camera to the XZ plane with '%s'.", shortcutLabel(Action::ViewXZ));
+        ImGui::SetItemTooltip("Aligns the camera to the XZ plane, also with '%s'.", shortcutLabel(Action::ViewXZ));
 
         ImGui::SameLine();
 
         if (ImGui::Button("YZ (+X)", ImVec2(w3, 0.0f))) state.camera.setViewPreset(2);
 
-        ImGui::SetItemTooltip("Align the camera to the YZ plane with '%s'.", shortcutLabel(Action::ViewYZ));
+        ImGui::SetItemTooltip("Aligns the camera to the YZ plane, also with '%s'.", shortcutLabel(Action::ViewYZ));
 
         const char* proj_modes[] = { "Perspective", "Orthographic" };
 
@@ -1002,7 +1083,7 @@ void ViewerGui::renderCameraSection(ViewerState& state) {
 
         const char* turntable_key = shortcutLabel(Action::ToggleTurntable);
 
-        ImGui::SetItemTooltip("Orbit about the vertical axis instead of a free trackball, toggled with '%s'.", turntable_key);
+        ImGui::SetItemTooltip("Orbits about the vertical axis instead of a free trackball, toggled with '%s'.", turntable_key);
 
         ImGui::SliderFloat("Field of View", &state.camera.fov_deg, 10.0f,   120.0f, "%.1f deg");
         ImGui::SliderFloat("Near Plane",    &state.camera.z_near,   0.01f,   10.0f, "%.2f"    );
@@ -1049,13 +1130,13 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
     if (nfields > 1) {
         if (ImGui::Button(" < Prev Field ")) state.stepCubeField(-1);
 
-        ImGui::SetItemTooltip("Show the previous field with '%s'.", shortcutLabel(Action::PreviousField));
+        ImGui::SetItemTooltip("Shows the previous field, also with '%s'.", shortcutLabel(Action::PreviousField));
 
         ImGui::SameLine();
 
         if (ImGui::Button(" Next Field > ")) state.stepCubeField(1);
 
-        ImGui::SetItemTooltip("Show the next field with '%s'.", shortcutLabel(Action::NextField));
+        ImGui::SetItemTooltip("Shows the next field, also with '%s'.", shortcutLabel(Action::NextField));
 
         bool has_mo_ids = std::any_of(state.cube.fields.begin(), state.cube.fields.end(), [](const CubeField& f) {
             return f.mo_index > 0;
@@ -1087,7 +1168,7 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
 
         edited = ImGui::SliderScalar("Isovalue", ImGuiDataType_Double, &exact, &lower, &upper, "%.9g", flags);
 
-        ImGui::SetItemTooltip("Hold 'Ctrl' and click to enter an exact isovalue.");
+        ImGui::SetItemTooltip("A click with 'Ctrl' held enters an exact isovalue.");
     }
 
     else {
@@ -1099,6 +1180,20 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
     }
 
     ImGui::SliderFloat("Opacity", &state.orbital_style.opacity, 0.05f, 1.00f, "%.2f");
+
+    ImGui::SetItemTooltip("Sets the opacity of the lobes, which are drawn solid at 1.");
+
+    ImGui::BeginDisabled(state.orbital_style.opacity >= OrbitalStyle::kOpaque);
+
+    ImGui::SliderFloat("Edge Opacity", &state.orbital_style.edge_opacity, 0.0f, 1.0f, "%.2f");
+
+    ImGui::SetItemTooltip("Makes translucent lobes more opaque where the surface turns away from the view, outlining their shape.");
+
+    ImGui::SliderFloat("Absorption (1/A)", &state.orbital_style.absorption, 0.0f, 2.0f, "%.2f");
+
+    ImGui::SetItemTooltip("Tints what is seen through translucent lobes by their color, more strongly where the lobes are thicker.");
+
+    ImGui::EndDisabled();
 
     ImGui::ColorEdit3("Positive Lobe", &state.orbital_style.pos_color.x);
     ImGui::ColorEdit3("Negative Lobe", &state.orbital_style.neg_color.x);
@@ -1325,7 +1420,7 @@ void ViewerGui::renderExportOrder() {
 
             if (ImGui::Button("X", ImVec2(height, height))) removed = row;
 
-            ImGui::SetItemTooltip("Remove the atom '%s%zu' from the export.", symbol, index + 1);
+            ImGui::SetItemTooltip("Removes the atom '%s%zu' from the export.", symbol, index + 1);
 
             ImGui::EndDisabled();
 
@@ -1506,7 +1601,7 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
 
     const char* focus_key = shortcutLabel(Action::FocusSelection);
 
-    ImGui::SetItemTooltip("Center the camera and orbit pivot on the selection with '%s' or a double-click.", focus_key);
+    ImGui::SetItemTooltip("Centers the camera and orbit pivot on the selection, also with '%s' or a double-click.", focus_key);
 
     ImGui::SameLine();
 
@@ -1834,7 +1929,7 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
 
         if (ImGui::SmallButton("x")) show_hud = false;
 
-        ImGui::SetItemTooltip("Hide this bar with '%s'.", shortcutLabel(Action::Hud));
+        ImGui::SetItemTooltip("Hides this bar, also with '%s'.", shortcutLabel(Action::Hud));
 
         ImGui::SameLine();
 
@@ -1850,7 +1945,7 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
 
         ImGui::PopStyleColor();
 
-        ImGui::SetItemTooltip("Toggle the edit mode with '%s'.", shortcutLabel(Action::ToggleEdit));
+        ImGui::SetItemTooltip("Toggles the edit mode, also with '%s'.", shortcutLabel(Action::ToggleEdit));
 
         if (!state.selected_atoms.empty()) {
             ImGui::SameLine(); ImGui::TextDisabled("| %zu Selected", state.selected_atoms.size());
@@ -2033,7 +2128,7 @@ void ViewerGui::renderEditTools(ViewerState& state) {
 
     if (selecting) ImGui::PopStyleColor();
 
-    ImGui::SetItemTooltip("Click atoms to select them instead of placing new ones, also with '%s'.", shortcutLabel(Action::Escape));
+    ImGui::SetItemTooltip("Makes clicks select atoms instead of placing new ones, also with '%s'.", shortcutLabel(Action::Escape));
 
     for (size_t i = 0; i < state.recent_elements.size(); ++i) {
         const std::string symbol = state.recent_elements[i];
@@ -2057,11 +2152,11 @@ void ViewerGui::renderEditTools(ViewerState& state) {
         ImGui::EndCombo();
     }
 
-    ImGui::SetItemTooltip("Attach a functional group to the clicked atom, or put it in place of a clicked hydrogen.");
+    ImGui::SetItemTooltip("Attaches a functional group to the clicked atom, or puts it in place of a clicked hydrogen.");
 
     ImGui::SameLine(); if (ImGui::Button("Table...")) show_ptable = true;
 
-    ImGui::SetItemTooltip("Pick any element from the periodic table.");
+    ImGui::SetItemTooltip("Picks any element from the periodic table.");
 }
 
 /// Renders the measurement of 2 to 4 selected atoms with bond order buttons for a pair, and the delete and hydrogen actions.
@@ -2099,7 +2194,7 @@ void ViewerGui::renderEditSelection(ViewerState& state) {
     for (int k = 0; sel.size() == 2 && k < 3; ++k) {
         ImGui::SameLine(); if (ImGui::Button(kOrders[k])) state.setSelectedBondOrder(k + 1);
 
-        ImGui::SetItemTooltip("Set the typical '%s' bond length so that the bond order is perceived.", kOrders[k]);
+        ImGui::SetItemTooltip("Sets the typical '%s' bond length so that the bond order is perceived.", kOrders[k]);
     }
 
     if (ImGui::Button("Delete")) state.deleteSelectedAtoms(true);
@@ -2125,17 +2220,17 @@ void ViewerGui::renderEditActions(ViewerState& state) {
 
     const char* hydrogen_key = shortcutLabel(Action::AddHydrogens);
 
-    ImGui::SetItemTooltip("Fill the open valences of the selection, or of all atoms, with hydrogens using '%s'.", hydrogen_key);
+    ImGui::SetItemTooltip("Fills the open valences of the selection, or of all atoms, with hydrogens, also with '%s'.", hydrogen_key);
 
     ImGui::SameLine(); ImGui::Checkbox("Auto H", &state.auto_hydrogens);
 
-    ImGui::SetItemTooltip("Fill the open valences of every newly placed element with hydrogens.");
+    ImGui::SetItemTooltip("Fills the open valences of every newly placed element with hydrogens.");
 
     ImGui::SameLine();
 
     if (ImGui::Button("Clean Up")) state.cleanUpGeometry();
 
-    ImGui::SetItemTooltip("Relax bond lengths, angles, torsions, and clashes with a simple force field, which 'Undo' reverts.");
+    ImGui::SetItemTooltip("Relaxes bond lengths, angles, torsions, and clashes with a simple force field, which 'Undo' reverts.");
 
     ImGui::SameLine(); ImGui::BeginDisabled(!state.canUndo());
 

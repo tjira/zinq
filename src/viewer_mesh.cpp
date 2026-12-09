@@ -188,6 +188,21 @@ Mesh Mesh::Cylinder(int sectors, bool smooth) {
     return Mesh(data);
 }
 
+/// Generates the closed unit cube [-1,1]^3 that bounds ray-cast sphere and cylinder impostors of an instance transform.
+Mesh Mesh::Box() {
+    std::vector<Vertex> vertices;
+
+    for (int i = 0; i < 8; ++i) {
+        vertices.push_back({ vec3((i & 1) ? 1.0f : -1.0f, (i & 2) ? 1.0f : -1.0f, (i & 4) ? 1.0f : -1.0f) });
+    }
+
+    std::vector<unsigned int> indices = {
+        0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6
+    };
+
+    return Mesh(vertices, indices);
+}
+
 /// Procedurally generates an icosphere mesh for spherical atom centers.
 Mesh Mesh::Icosphere(int subdivisions, bool smooth) {
     std::vector<vec3> positions;

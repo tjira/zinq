@@ -22,6 +22,15 @@ public:
     /// Sets a floating-point scalar uniform variable in the shader program.
     void set(const std::string& name, float value) const;
 
+    /// Sets an integer uniform variable, such as a texture unit index or a sample count, in the shader program.
+    void set(const std::string& name, int value) const;
+
+    /// Sets a 2D vector uniform variable, such as a viewport size in pixels, in the shader program.
+    void set(const std::string& name, float x, float y) const;
+
+    /// Sets a 3D integer vector uniform variable, such as the cell counts of a lookup grid, in the shader program.
+    void set(const std::string& name, int x, int y, int z) const;
+
     /// Sets a 3D Cartesian vector uniform variable in the shader program.
     void set(const std::string& name, const vec3& value) const;
 

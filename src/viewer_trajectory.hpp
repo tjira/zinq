@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <istream>
 #include <string>
 #include <vector>
@@ -143,8 +144,20 @@ public:
     /// Saves a shifted XYZ frame in the requested atom order at 20.14 precision.
     bool save(const std::string& filename, const vec3& shift = vec3(0.0f), const std::vector<size_t>& atom_order = {}) const;
 
-    /// Renders atoms as spheres and covalent bonds as cylinders using instanced draw calls.
-    void render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params) const;
+    /// Rebuilds the cached atom and bond instance transforms when the atoms, bonds, or rendering parameters changed.
+    void prepareInstances(const RenderParams& params) const;
+
+    /// Returns the cached atom sphere instances in atom order, valid after preparing the instances.
+    const std::vector<InstanceData>& atomInstances() const { return cached_atom_instances; }
+
+    /// Returns the cached bond cylinder instances in bond order, valid after preparing the instances with bonds shown.
+    const std::vector<InstanceData>& bondInstances() const { return cached_bond_instances; }
+
+    /// Returns a revision, unique across all geometries, that changes whenever the cached instances are rebuilt.
+    uint64_t instanceRevision() const { return instance_revision; }
+
+    /// Renders atoms as spheres and covalent bonds as cylinders using instanced draw calls, invoking the callback before the bonds.
+    void render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params, const std::function<void()>& before_bonds = {}) const;
 
 private:
     /// Atom pair and bond order of a covalent bond kept fixed while atoms are dragged or the bonds are locked to the first frame.
@@ -173,6 +186,11 @@ private:
 
     mutable bool atoms_dirty = true;
     mutable bool bonds_dirty = true;
+
+    mutable bool atoms_upload = true;
+    mutable bool bonds_upload = true;
+
+    mutable uint64_t instance_revision = 0;
 
     uint64_t revision = 0;
 

@@ -17,7 +17,7 @@ Trajectories written by the [dynamics targets](running_zinq.md#output-files) and
 
 The left mouse button orbits the camera, `Shift` with the left button or the right button pans it, and the wheel zooms toward the cursor. A double click focuses the camera on an atom, or fits the molecule into the view when it lands on empty space. The orbit follows the trackball or turntable model, toggled with `T`, and `P` switches between perspective and orthographic projection.
 
-The molecule is drawn in one of four styles (Ball and Stick, Space Filling, Wireframe, and Licorice), cycled with `Tab`, with single, inferred multiple, or dashed bonds, cycled with `K`. Bonds are perceived from interatomic distances, and the 'Controls' panel (`F2`) adjusts the bond detection, colors, lighting, fog, background, and labels.
+The molecule is drawn in one of four styles (Ball and Stick, Space Filling, Wireframe, and Licorice), cycled with `Tab`, with single, inferred multiple, or dashed bonds, cycled with `K`. Bonds are perceived from interatomic distances, and the 'Controls' panel (`F2`) adjusts the bond detection, colors, lighting, fog, background, and labels. Atoms and bonds are ray-cast as exact spheres and cylinders, or drawn as smooth or flat meshes with the 'Geometry' option of the 'Mesh & Quality' section, and lit by a soft key light, whose analytic penumbra shadows they cast on each other and on the orbital surfaces, and by a sky and ground environment, which analytic ambient occlusion darkens at the contacts between atoms. The 'Lighting & Shading' section groups the 'Specular' reflectance and 'Roughness' of the surface material with 'Matte' and 'Glossy' presets under 'Material', the light strengths and the 'Light Offset' of the key light under 'Light', the shadows and ambient occlusion under 'Shadows & Occlusion', and the depth cueing and dark contour outlines under 'Effects'.
 
 ## Selection and Measurement
 
@@ -29,7 +29,7 @@ A file with several frames is played back as an animation. `Space` starts and pa
 
 ## Volumetric Data
 
-For a cube file, `O` toggles the isosurface of the active field, whose positive and negative lobes are drawn in different colors, and `[` and `]` step through the fields of the file. The 'Orbitals' tab sets the isovalue, chosen automatically unless 'Auto Isovalue' is cleared, and the opacity and, from the charge and spin of the molecule, labels each molecular orbital relative to the frontier orbitals, for example 'MO 4 (HOMO-1)', with buttons that jump to the HOMO and LUMO.
+For a cube file, `O` toggles the isosurface of the active field, whose positive and negative lobes are drawn in different colors, and `[` and `]` step through the fields of the file. The 'Orbitals' tab sets the isovalue, chosen automatically unless 'Auto Isovalue' is cleared, the opacity, the 'Edge Opacity' that makes translucent lobes more opaque where their surface turns away from the view, the 'Absorption' that tints whatever is seen through a lobe by its color in proportion to the traversed thickness, and, from the charge and spin of the molecule, labels each molecular orbital relative to the frontier orbitals, for example 'MO 4 (HOMO-1)', with buttons that jump to the HOMO and LUMO.
 
 ## Building Molecules
 
@@ -45,7 +45,7 @@ The calculation panel (`F3`) sets up an electronic structure calculation for the
 
 ## Screenshots
 
-`F12` saves a PNG screenshot of the current view, and `Shift+S` opens a dialog to choose the file name. The 'Render' tab sets the 'Screenshot Scale' of up to eight times the window resolution and a transparent background.
+`F12` saves a PNG screenshot of the current view, and `Shift+S` opens a dialog to choose the file name. The 'Render' tab sets the 'Screenshot Scale' of up to eight times the window resolution, limited by the largest image the graphics card renders, and a transparent background, in which depth cueing fades distant geometry toward transparency while the fog matches the background.
 
 ## Shortcuts
 

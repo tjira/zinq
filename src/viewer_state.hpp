@@ -31,6 +31,14 @@ enum class ViewStyle {
     Count
 };
 
+/// Selects how atoms and bonds are drawn: as exact ray-cast spheres and cylinders, or as tessellated meshes with smooth or flat normals.
+enum class AtomGeometry {
+    RayCast    = 0,
+    SmoothMesh = 1,
+    FlatMesh   = 2,
+    Count
+};
+
 /// Specifies the geometric projection mapping for 3D viewport rendering.
 enum class ProjectionMode {
     Perspective  = 0,
@@ -214,25 +222,30 @@ struct HistorySnapshot {
     int frame_index = -1; std::vector<Geometry::Atom> atoms; std::vector<int> selected_atoms;
 };
 
-/// Phong, hemisphere, and rim illumination coefficients with depth-cueing fog and a camera-relative key-light offset.
+/// Sky-ground environment and a camera-relative disk key light on a GGX material, with soft shadows, occlusion, fog, and outlines.
 struct LightingSettings {
-    float ambient      = 0.12f;
-    float diffuse      = 0.72f;
-    float specular     = 0.24f;
-    float shininess    = 64.0f;
-    float hemi         = 0.55f;
-    float rim          = 0.14f;
-    float depth_cueing = 0.40f;
+    float ambient          = 0.40f;
+    float key              = 0.55f;
+    float specular         = 0.50f;
+    float roughness        = 0.30f;
+    float hemi             = 0.70f;
+    float shadow           = 1.00f;
+    float softness         = 6.00f;
+    float depth_cueing     = 0.40f;
+    float occlusion        = 2.00f;
+    float occlusion_radius = 1.80f;
+    float outline          = 0.55f;
 
-    vec3 offset = vec3(0.45f, 0.75f, 0.15f);
+    vec3 offset = vec3(0.90f, 1.10f, -0.10f);
 };
 
-/// Viewport clear color, depth-cueing fog color, selection outline color, and PNG export transparency and supersampling factor.
+/// Viewport clear color, depth-cueing fog color, selection halo color, and PNG export transparency and supersampling factor.
 struct BackgroundSettings {
-    vec3 color   = vec3(0.075f, 0.085f, 0.110f);
-    vec3 fog     = vec3(0.700f, 0.720f, 0.760f);
+    static constexpr float kMaxScreenshotScale = 8.0f;
 
-    vec3 outline = vec3(1.0f);
+    vec3 color     = vec3(0.075f, 0.085f, 0.110f);
+    vec3 fog       = vec3(0.700f, 0.720f, 0.760f);
+    vec3 selection = vec3(1.0f);
 
     bool fog_matches = true;
 
@@ -240,9 +253,13 @@ struct BackgroundSettings {
     float screenshot_scale = 2.0f;
 };
 
-/// Opacity and signed-lobe colors of the rendered orbital or density isosurfaces.
+/// Face-on and grazing-angle opacity, interior absorption per angstrom, and signed-lobe colors of the orbital or density isosurfaces.
 struct OrbitalStyle {
-    float opacity = 0.55f;
+    static constexpr float kOpaque = 0.999f;
+
+    float opacity      = 0.55f;
+    float edge_opacity = 0.60f;
+    float absorption   = 0.50f;
 
     vec3 pos_color = vec3(0.23f, 0.53f, 1.00f);
     vec3 neg_color = vec3(1.00f, 0.30f, 0.43f);
@@ -261,6 +278,8 @@ struct ViewerState {
 
     int width = 1280;
     int height = 720;
+
+    int max_image_size = 16384;
 
     int win_width  = 1280;
     int win_height =  720;
@@ -287,8 +306,9 @@ struct ViewerState {
     int sphere_subdivisions =  3;
     int cylinder_sectors    = 24;
 
-    bool smooth_shading =  true;
-    bool mesh_dirty     = false;
+    AtomGeometry geometry = AtomGeometry::RayCast;
+
+    bool mesh_dirty = false;
 
     bool show_atom_labels     = false;
     bool show_measurements_3d =  true;
@@ -557,13 +577,33 @@ struct ViewerState {
 
     /// Toggles between the dark slate preset, fogging toward the background, and the off-white preset, fogging toward a mid gray.
     void toggleBackground() {
-        const bool was_dark = (background.color.x + background.color.y + background.color.z) < 1.5f; const BackgroundSettings dark;
+        const bool was_dark = !lightBackground(); const BackgroundSettings dark;
 
         background.color   = was_dark ? vec3(0.94f, 0.95f, 0.97f) :   dark.color;
         background.fog     = was_dark ? vec3(0.70f, 0.72f, 0.76f) :     dark.fog;
-        background.outline = was_dark ? vec3(0.10f)               : dark.outline;
+        background.selection = was_dark ? vec3(0.10f) : dark.selection;
 
-        background.fog_matches = !was_dark; lighting.depth_cueing = was_dark ? 0.25f : LightingSettings{}.depth_cueing;
+        background.fog_matches = !was_dark; lighting.depth_cueing = defaultDepthCueing();
+    }
+
+    /// Computes the screenshot size of the framebuffer supersampled by the scale, shrunk to the largest image the GPU renders.
+    void screenshotSize(int& out_w, int& out_h) const {
+        const float s = std::clamp(background.screenshot_scale, 1.0f, BackgroundSettings::kMaxScreenshotScale), limit = max_image_size;
+
+        const float fit = std::min({ 1.0f, limit / (static_cast<float>(width) * s), limit / (static_cast<float>(height) * s) });
+
+        out_w = std::clamp(static_cast<int>(std::lround(static_cast<float>(width)  * s * fit)), 1, max_image_size);
+        out_h = std::clamp(static_cast<int>(std::lround(static_cast<float>(height) * s * fit)), 1, max_image_size);
+    }
+
+    /// Returns whether the background is light, judged by the sum of its color channels.
+    bool lightBackground() const {
+        return background.color.x + background.color.y + background.color.z >= 1.5f;
+    }
+
+    /// Returns the default depth cueing, which a light background lowers because fading toward its gray fog reads more strongly.
+    float defaultDepthCueing() const {
+        return lightBackground() ? 0.25f : LightingSettings{}.depth_cueing;
     }
 
     /// Returns the color that distant geometry fades toward, the background itself unless a separate fog color is set.
@@ -1408,11 +1448,7 @@ struct ViewerState {
 
     /// Restores illumination intensities, shading parameters, and light direction offset to default presets.
     void resetLighting() {
-        lighting = {};
-
-        if (!smooth_shading) {
-            smooth_shading = true; mesh_dirty = true;
-        }
+        lighting = {}; lighting.depth_cueing = defaultDepthCueing();
     }
 
     /// Restores representation style, atom scale, mesh tessellation, background, and screenshot defaults.
@@ -1423,8 +1459,8 @@ struct ViewerState {
 
         background = {}; lighting.depth_cueing = LightingSettings{}.depth_cueing;
 
-        if (sphere_subdivisions != 3 || cylinder_sectors != 24) {
-            sphere_subdivisions = 3; cylinder_sectors = 24; mesh_dirty = true;
+        if (geometry != AtomGeometry::RayCast || sphere_subdivisions != 3 || cylinder_sectors != 24) {
+            geometry = AtomGeometry::RayCast; sphere_subdivisions = 3; cylinder_sectors = 24; mesh_dirty = true;
         }
 
         refreshAutomaticOrbitalIsovalue();

@@ -663,60 +663,59 @@ void Geometry::rebind(const BondSettings& settings) {
     }
 }
 
-/// Renders atoms as spheres and covalent bonds as cylinders using instanced draw calls.
-void Geometry::render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params) const {
-    if (!atoms.empty()) {
-        bool scale_changed = (cached_atom_scale != params.atom_scale) || (cached_fixed_atom_radius != params.fixed_atom_radius);
+/// Rebuilds the cached atom and bond instance transforms when the atoms, bonds, or rendering parameters changed.
+void Geometry::prepareInstances(const RenderParams& params) const {
+    static uint64_t next_revision = 0;
 
-        bool atom_dirty = atoms_dirty || scale_changed || (cached_atom_instances.size() != atoms.size());
+    const bool scale_changed = (cached_atom_scale != params.atom_scale) || (cached_fixed_atom_radius != params.fixed_atom_radius);
 
-        if (atom_dirty) {
-            cached_atom_instances.clear();
+    if (atoms_dirty || scale_changed || cached_atom_instances.size() != atoms.size()) {
+        cached_atom_instances.clear(); cached_atom_instances.reserve(atoms.size());
 
-            cached_atom_instances.reserve(atoms.size());
+        for (const auto& atom : atoms) {
+            const float r = params.fixed_atom_radius > 0.0f ? params.fixed_atom_radius : atom.radius * params.atom_scale;
 
-            for (const auto& atom : atoms) {
-                float r = params.fixed_atom_radius > 0.0f ? params.fixed_atom_radius : atom.radius * params.atom_scale;
-
-                mat4 model = scale(translate(mat4(1.0f), atom.position), vec3(r));
-
-                cached_atom_instances.push_back({ model, atom.color, atom.color });
-            }
-
-            cached_atom_scale        =        params.atom_scale;
-            cached_fixed_atom_radius = params.fixed_atom_radius;
-
-            atoms_dirty = false;
+            cached_atom_instances.push_back({ scale(translate(mat4(1.0f), atom.position), vec3(r)), atom.color, atom.color });
         }
 
-        sphere.renderInstanced(cached_atom_instances.data(), cached_atom_instances.size(), atom_dirty);
+        cached_atom_scale = params.atom_scale; cached_fixed_atom_radius = params.fixed_atom_radius;
+
+        atoms_dirty = false; atoms_upload = true; instance_revision = ++next_revision;
     }
 
-    if (params.show_bonds && !bonds.empty()) {
-        bool style_changed = (cached_gradient_bonds != params.gradient_bonds) || (cached_bond_color != params.bond_color);
+    if (!params.show_bonds) return;
 
-        bool bond_dirty = bonds_dirty || style_changed || (cached_bond_instances.size() != bonds.size());
+    const bool style_changed = (cached_gradient_bonds != params.gradient_bonds) || (cached_bond_color != params.bond_color);
 
-        if (bond_dirty) {
-            cached_bond_instances.clear();
+    if (bonds_dirty || style_changed || cached_bond_instances.size() != bonds.size()) {
+        cached_bond_instances.clear(); cached_bond_instances.reserve(bonds.size());
 
-            cached_bond_instances.reserve(bonds.size());
+        for (const auto& bond : bonds) {
+            const vec3 ca = params.gradient_bonds ? bond.color_a : params.bond_color;
+            const vec3 cb = params.gradient_bonds ? bond.color_b : params.bond_color;
 
-            for (const auto& bond : bonds) {
-                vec3 ca = params.gradient_bonds ? bond.color_a : params.bond_color;
-                vec3 cb = params.gradient_bonds ? bond.color_b : params.bond_color;
-
-                cached_bond_instances.push_back({ bond.model, ca, cb });
-            }
-
-            cached_gradient_bonds = params.gradient_bonds;
-            cached_bond_color     =     params.bond_color;
-
-            bonds_dirty = false;
+            cached_bond_instances.push_back({ bond.model, ca, cb });
         }
 
-        cylinder.renderInstanced(cached_bond_instances.data(), cached_bond_instances.size(), bond_dirty);
+        cached_gradient_bonds = params.gradient_bonds; cached_bond_color = params.bond_color;
+
+        bonds_dirty = false; bonds_upload = true; instance_revision = ++next_revision;
     }
+}
+
+/// Renders atoms as spheres and covalent bonds as cylinders using instanced draw calls, invoking the callback before the bonds.
+void Geometry::render(const Mesh& sphere, const Mesh& cylinder, const RenderParams& params, const std::function<void()>& before_bonds) const {
+    prepareInstances(params);
+
+    if (!atoms.empty()) sphere.renderInstanced(cached_atom_instances.data(), cached_atom_instances.size(), atoms_upload);
+
+    atoms_upload = false;
+
+    if (!params.show_bonds || bonds.empty()) return;
+
+    if (before_bonds) before_bonds();
+
+    cylinder.renderInstanced(cached_bond_instances.data(), cached_bond_instances.size(), bonds_upload); bonds_upload = false;
 }
 
 /// Exports the shifted Cartesian coordinates of the requested atoms to an XYZ stream.
