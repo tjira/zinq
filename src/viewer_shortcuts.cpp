@@ -50,6 +50,8 @@ static void addHydrogens(ViewerState& s) {
 
 /// Unwinds the innermost interaction layer: atom drag, dialog, help windows, element prefix, selection, element, and finally edit mode.
 static void escape(ViewerState& s) {
+    if (s.gui.pubchem.capturesEscape()) return;
+
     if (s.mouse.dragging_atoms) s.cancelAtomDrag();
 
     else if (s.gui.isAnyDialogOpen()) s.gui.closeDialog();
@@ -181,6 +183,7 @@ const std::vector<ShortcutSpec>& shortcuts() {
         { A::LastFrame,    traj, V, false, {{GLFW_KEY_END}},                                     "Last Frame" },
 
         { A::OpenFile,         files, M, false, {{GLFW_KEY_O, C}},             "Open File" },
+        { A::SearchPubChem,    files, M, false, {{GLFW_KEY_F, C}},        "Search PubChem" },
         { A::SaveGeometry,     files, M, false, {{GLFW_KEY_S, C}},         "Save Geometry" },
         { A::SaveTrajectory,   files, M, false, {{GLFW_KEY_S, C | H}},   "Save Trajectory" },
         { A::ScreenshotDialog, files, M, false, {{GLFW_KEY_S, H}},     "Screenshot Dialog" },
@@ -281,6 +284,7 @@ static void runShortcut(Action action, ViewerState& s, bool r) {
         case Action::LastFrame:         jumpToFrame(s, s.trajectory.frameCount() - 1); return;
 
         case Action::OpenFile:          s.gui.toggleDialog(FileDialogKind::OpenGeometry, s);   return;
+        case Action::SearchPubChem:     s.gui.pubchem.show();                                  return;
         case Action::SaveGeometry:      s.gui.toggleDialog(FileDialogKind::SaveGeometry, s);   return;
         case Action::SaveTrajectory:    s.gui.toggleDialog(FileDialogKind::SaveTrajectory, s); return;
         case Action::ScreenshotDialog:  s.gui.toggleDialog(FileDialogKind::Screenshot, s);     return;

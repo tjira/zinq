@@ -43,6 +43,9 @@ typedef struct ViewerHost {
 
     /// Forcibly terminates a running calculation by the process handle reported through the sink.
     void (*kill)(void *ctx, uint64_t process);
+
+    /// Downloads a URL over HTTPS, passing the response body to a callback and returning the HTTP status, or -1 when the request failed.
+    int (*fetch)(void *ctx, const char *url, void (*append)(void *user, const char *data, size_t len), void *user);
 } ViewerHost;
 
 /// Opens an interactive OpenGL viewport rendering the molecular system or trajectory at the given file path.

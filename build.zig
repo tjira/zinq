@@ -123,6 +123,7 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
             "src/viewer_gui.cpp",
             "src/viewer_isosurface.cpp",
             "src/viewer_ptable.cpp",
+            "src/viewer_pubchem.cpp",
             "src/viewer_render.cpp",
             "src/viewer_shader.cpp",
             "src/viewer_shortcuts.cpp",

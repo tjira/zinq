@@ -349,6 +349,8 @@ bool ViewerGui::isVisible(const ViewerState* state) const {
 
     bool overlays = transient || has_sel || add_active || labels_active || empty_scene || isToastActive() || isAnyDialogOpen();
 
+    overlays = overlays || pubchem.isOpen();
+
     bool calculation = calc.show_settings || calc.show_output;
 
     return show_controls || show_ptable || show_fps || show_help || show_hud || calculation || overlays;
@@ -398,7 +400,7 @@ void ViewerGui::render(ViewerState& state, float fps) {
 
     renderCornerHint(state); renderTrajectoryBar(state); renderNavigationHint(state); renderAddModeBanner(state);
 
-    renderEditFrame(state); renderSelectionBox(state); renderEmptyHint(state); renderToast();
+    renderEditFrame(state); renderSelectionBox(state); renderEmptyHint(state); renderPubChemSearch(state); renderToast();
 
     if (show_fps) renderFpsOverlay(fps);
 }
@@ -418,7 +420,7 @@ void ViewerGui::renderToast() {
     ImGui::End(); ImGui::PopStyleVar();
 }
 
-/// Renders a centered getting-started hint when no molecule is loaded.
+/// Renders a centered getting-started hint with a PubChem search when no molecule is loaded.
 void ViewerGui::renderEmptyHint(ViewerState& state) {
     const Geometry* geom = state.trajectory.currentGeometry();
 
@@ -429,7 +431,7 @@ void ViewerGui::renderEmptyHint(ViewerState& state) {
 
         ImGui::TextDisabled("Drop an '.xyz' or '.cube' file here to open it.");
 
-        ImGui::Spacing();
+        ImGui::Spacing(); pubchem.render(state); ImGui::Spacing();
 
         if (ImGui::SmallButton("Open File...")) openDialog(FileDialogKind::OpenGeometry, state);
 
@@ -441,6 +443,23 @@ void ViewerGui::renderEmptyHint(ViewerState& state) {
 
         shortcutHint(Action::ToggleEdit);
     }
+
+    ImGui::End();
+}
+
+/// Renders the PubChem search as an overlay over a loaded molecule, abandoning a download whose search is no longer shown.
+void ViewerGui::renderPubChemSearch(ViewerState& state) {
+    const Geometry* geom = state.trajectory.currentGeometry();
+
+    const bool hint = (!geom || geom->getAtoms().empty()) && !state.add_mode && !isAnyDialogOpen();
+
+    if (hint) return;
+
+    if (!pubchem.isOpen() || isAnyDialogOpen()) {
+        pubchem.cancel(); return;
+    }
+
+    if (beginOverlay("##PubChemSearch", ImVec2(0.5f, 0.25f))) pubchem.render(state);
 
     ImGui::End();
 }
@@ -577,6 +596,8 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("Open...", key(Action::OpenFile))) openDialog(FileDialogKind::OpenGeometry, state);
         if (ImGui::MenuItem("Open Cube..."))                   openDialog(FileDialogKind::OpenCube,     state);
+
+        if (ImGui::MenuItem("Search PubChem...", key(Action::SearchPubChem))) pubchem.show();
 
         ImGui::Separator();
 
@@ -980,7 +1001,7 @@ void ViewerGui::renderLightingSection(ViewerState& state) {
 
         ImGui::SliderFloat("Specular", &light.specular, 0.0f, 1.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Sets the reflectance at normal incidence, where 0.5 is 4% like plastic or glass.");
+        ImGui::SetItemTooltip("Sets the reflectance at normal incidence, where 0.5 is 4%% like plastic or glass.");
 
         ImGui::SliderFloat("Roughness", &light.roughness, 0.0f, 1.0f, "%.2f");
 

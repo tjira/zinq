@@ -94,6 +94,7 @@ pub fn openWindow(io: std.Io, filename: ?[]const u8, gpa: Allocator) !bool {
             .count_basis = countBasis,
             .run = run,
             .kill = kill,
+            .fetch = fetch,
         };
 
         const path_c = if (filename) |name| try gpa.dupeSentinel(u8, name, 0) else null;
@@ -213,6 +214,23 @@ fn countBasis(ctx: ?*anyopaque, atoms: [*c]const u8, basis: [*c]const u8, charge
     const host: *Host = @ptrCast(@alignCast(ctx.?));
 
     return captureLog(err, err_len, countSystemBasis, .{ host, std.mem.span(atoms), std.mem.span(basis), charge, multiplicity });
+}
+
+/// C callback downloading a URL over HTTPS into a sink, returning the HTTP status code or -1 when the server could not be reached.
+fn fetch(ctx: ?*anyopaque, url: [*c]const u8, append: ?*const fn (?*anyopaque, [*c]const u8, usize) callconv(.c) void, user: ?*anyopaque) callconv(.c) c_int {
+    const host: *Host = @ptrCast(@alignCast(ctx.?));
+
+    var client: std.http.Client = .{ .allocator = host.gpa, .io = host.io };
+    defer client.deinit();
+
+    var body: std.Io.Writer.Allocating = .init(host.gpa);
+    defer body.deinit();
+
+    const result = client.fetch(.{ .location = .{ .url = std.mem.span(url) }, .response_writer = &body.writer }) catch return -1;
+
+    append.?(user, body.written().ptr, body.written().len);
+
+    return @intFromEnum(result.status);
 }
 
 /// C callback forcibly terminating a running calculation process by its handle.

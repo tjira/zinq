@@ -2,6 +2,7 @@
 #pragma once
 
 #include "viewer_calc.hpp"
+#include "viewer_pubchem.hpp"
 #include "viewer_trajectory.hpp"
 
 #include <GLFW/glfw3.h>
@@ -32,7 +33,7 @@ public:
     bool show_help     = false;
     bool show_hud      =  true;
 
-    CalculationPanel calc; ImFont* mono_font = nullptr;
+    CalculationPanel calc; PubChemSearch pubchem; ImFont* mono_font = nullptr;
 
     /// Constructs an uninitialized viewer GUI manager.
     ViewerGui() = default;
@@ -102,6 +103,9 @@ private:
 
     /// Renders a centered getting-started hint when no molecule is loaded.
     void renderEmptyHint(ViewerState& state);
+
+    /// Renders the PubChem search as an overlay over a loaded molecule, abandoning a download whose search is no longer shown.
+    void renderPubChemSearch(ViewerState& state);
 
     /// Draws the translucent rubber-band rectangle of an in-progress Ctrl+Drag box selection.
     void renderSelectionBox(const ViewerState& state);

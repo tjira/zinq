@@ -19,7 +19,7 @@ enum class Action {
     NextStyle, PreviousStyle, CycleBondStyle, GradientBonds, Background, Hud, Labels, Measurements, Orbital, PreviousField, NextField,
     Controls, Fps, Help, Calculation, CalculationOutput, RunCalculation,
     PlayPause, StepBackward, StepForward, Faster, Slower, FirstFrame, LastFrame,
-    OpenFile, SaveGeometry, SaveTrajectory, ScreenshotDialog, QuickScreenshot, Fullscreen, Quit
+    OpenFile, SearchPubChem, SaveGeometry, SaveTrajectory, ScreenshotDialog, QuickScreenshot, Fullscreen, Quit
 };
 
 /// A GLFW key code with the exact Ctrl, Shift, Alt, and Super modifier mask that must be held.

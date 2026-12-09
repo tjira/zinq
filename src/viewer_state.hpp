@@ -544,6 +544,11 @@ struct ViewerState {
         return true;
     }
 
+    /// Opens a single structure under a display name, recentering the viewport and clearing previous orbital grids.
+    void openGeometry(Geometry geom, const std::string& name) {
+        trajectory = Trajectory::fromGeometry(std::move(geom), bonds); clearCube(); resetViewportForTrajectory(name);
+    }
+
     /// Formats GLFW window title string with active frame index, playback cadence, and timing metrics.
     void updateTitle(GLFWwindow* window) {
         int cur_frame = trajectory.currentFrame();

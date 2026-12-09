@@ -13,6 +13,8 @@ The viewer starts with `zinq view`, optionally followed by an `.xyz` or `.cube` 
 
 Trajectories written by the [dynamics targets](running_zinq.md#output-files) and cube files written by the electronic structure targets can be opened directly.
 
+The search box of the start screen, also opened over a loaded molecule with `Ctrl+F` or 'Search PubChem...' in the 'File' menu, looks up compounds in [PubChem](https://pubchem.ncbi.nlm.nih.gov) by name. Name suggestions appear after a short pause in typing, the arrow keys and `Enter` or a click load the 3D structure of a suggestion, `Enter` alone loads the typed name, which also accepts CAS numbers, and `Esc` cancels a running download, clears the box, and then closes the search. The search needs an internet connection, and compounds without a 3D structure in PubChem, such as salts and large biomolecules, cannot be loaded.
+
 ## Navigation and Display
 
 The left mouse button orbits the camera, `Shift` with the left button or the right button pans it, and the wheel zooms toward the cursor. A double click focuses the camera on an atom, or fits the molecule into the view when it lands on empty space. The orbit follows the trackball or turntable model, toggled with `T`, and `P` switches between perspective and orthographic projection.
