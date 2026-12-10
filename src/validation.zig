@@ -185,7 +185,9 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
                 switch (mopt) {
                     inline .configuration_interaction, .casscf => |m| {
-                        const states = m.hessian.?.numeric.states orelse &[_]u32{0};
+                        const states = switch (m.hessian.?) {
+                            inline else => |h| h.states orelse &[_]u32{0},
+                        };
 
                         if (states.len != 1 or states[0] >= m.nstate) {
                             return fail("WIGNER SAMPLING REQUIRES EXACTLY ONE AVAILABLE HESSIAN STATE");
@@ -497,6 +499,8 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
 
         if (opt.gradient) |g| if (g == .analytic) return fail("ANALYTIC GRADIENTS ARE NOT SUPPORTED FOR DFT CALCULATIONS");
 
+        if (opt.hessian) |h| if (h == .seminumeric) return fail("SEMINUMERIC HESSIANS ARE NOT SUPPORTED FOR DFT CALCULATIONS");
+
         if (opt.response != null) return fail("CPKS RESPONSE PROPERTIES ARE NOT SUPPORTED FOR DFT CALCULATIONS");
 
         if (d.grid.radial == 0) return fail("DFT RADIAL GRID POINTS MUST BE GREATER THAN 0");
@@ -710,6 +714,10 @@ fn checkFiniteDifference(numeric: anytype) !void {
 fn checkNumericDerivatives(opt: anytype) !void {
     inline for (.{ "gradient", "hessian", "nacv" }) |field| if (comptime @hasField(@TypeOf(opt), field)) {
         if (@field(opt, field)) |derivative| if (derivative == .numeric) try checkFiniteDifference(derivative.numeric);
+    };
+
+    if (comptime @hasField(@TypeOf(opt), "hessian")) if (opt.hessian) |hessopt| {
+        if (hessopt == .seminumeric) try checkFiniteDifference(hessopt.seminumeric);
     };
 }
 

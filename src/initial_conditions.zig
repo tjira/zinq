@@ -59,7 +59,11 @@ pub fn getWignerMethod(opt: anytype) MethodOptions {
     var method = stripSecondaryOptions(opt.potential.ab_initio, .{});
 
     switch (method) {
-        inline else => |*m| m.hessian = .{ .numeric = .{} },
+        inline else => |*m| {
+            const has_dft = if (comptime @hasField(@TypeOf(m.*), "dft")) m.dft != null else false;
+
+            m.hessian = if (has_dft) .{ .numeric = .{} } else .{ .seminumeric = .{} };
+        },
     }
 
     return method;

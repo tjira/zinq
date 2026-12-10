@@ -87,7 +87,7 @@ By default the active space consists of the highest occupied and lowest virtual 
 
 ## Derivatives
 
-Every correlated target accepts the derivative keys of the [input reference](../guide/running_zinq.md#derivatives-optimization-and-frequencies). The inputs `configuration-interaction.json`, `casci.json`, and `casscf.json` in the repository add analytic gradients, numerical Hessians and frequencies, a geometry optimization of the ground state, and the nonadiabatic coupling vector between the two states.
+Every correlated target accepts the derivative keys of the [input reference](../guide/running_zinq.md#derivatives-optimization-and-frequencies). The inputs `configuration-interaction.json`, `casci.json`, and `casscf.json` in the repository add analytic gradients, seminumerical Hessians and frequencies, a geometry optimization of the ground state, and the nonadiabatic coupling vector between the two states.
 
 ```json
 "gradient" : {"analytic" : {}},

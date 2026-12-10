@@ -113,7 +113,7 @@ All electronic structure targets share the following keys.
 | Key | Values | Meaning |
 | --- | --- | --- |
 | `gradient` | `{"analytic" : {}}` or `{"numeric" : {"step" : 1e-4}}` | Nuclear gradient |
-| `hessian` | `{"numeric" : {"step" : 1e-3}}` | Nuclear Hessian by central second differences of energies |
+| `hessian` | `{"seminumeric" : {"step" : 1e-3}}` or `{"numeric" : {"step" : 1e-3}}` | Nuclear Hessian by central differences of analytic gradients (recommended) or of energies (required for DFT) |
 | `nacv` | `{"numeric" : {"step" : 1e-4}}` | Nonadiabatic coupling vectors (CI and CASSCF) |
 | `optimize` | `{"bfgs" : {}}` or `{"steepest_descent" : {}}` | Geometry optimization |
 | `frequency` | `{"temperature" : 298.15, "pressure" : 101325, "symmetry_number" : 1}` | Harmonic frequencies and thermochemistry, requires `hessian` |

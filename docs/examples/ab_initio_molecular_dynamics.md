@@ -43,7 +43,7 @@ The `ab_initio` potential accepts any electronic structure target, and the gradi
 
 ## Initial Conditions
 
-Before the propagation, Zinq computes the Hessian at the geometry of the `system` file, which should therefore be a minimum, and samples positions and momenta of every normal mode from the Wigner distribution of its vibrational ground state. Each sample starts with the zero-point energy on average, without overall translation or rotation. A thermal ensemble is obtained by adding `"temperature"` to the `wigner` object, or by replacing it with `{"maxwell_boltzmann" : {"temperature" : 300}}`, which samples momenta at the reference geometry.
+Before the propagation, Zinq computes the Hessian at the geometry of the `system` file, which should therefore be a minimum, from finite differences of analytic gradients, or of energies for DFT, and samples positions and momenta of every normal mode from the Wigner distribution of its vibrational ground state. Each sample starts with the zero-point energy on average, without overall translation or rotation. A thermal ensemble is obtained by adding `"temperature"` to the `wigner` object, or by replacing it with `{"maxwell_boltzmann" : {"temperature" : 300}}`, which samples momenta at the reference geometry.
 
 ## Output
 

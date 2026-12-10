@@ -10,6 +10,22 @@ The Cartesian Hessian of the energy at a stationary geometry is mass-weighted, t
 
 Atoms are labelled $A,B$ with masses $M_A$ and Cartesian components $\alpha,\beta\in\{x,y,z\}$. The Cartesian Hessian at the reference geometry $\mathbf{x}_0$ is $H_{A\alpha,B\beta}=\partial^2E/\partial x_{A\alpha}\partial x_{B\beta}$, and $\mathbf{M}$ is the diagonal $3N\times3N$ matrix of atomic masses. Atomic units are used throughout.
 
+### Finite Difference Hessian
+
+The Hessian is evaluated by central finite differences with the step $h$ along the Cartesian unit vectors $\mathbf{e}_a$. The `numeric` variant differentiates the energy twice,
+
+$$
+H_{aa}=\frac{E(\mathbf{x}_0+h\mathbf{e}_a)-2E(\mathbf{x}_0)+E(\mathbf{x}_0-h\mathbf{e}_a)}{h^2},\qquad H_{ab}=\frac{E_{++}-E_{+-}-E_{-+}+E_{--}}{4h^2},
+$$
+
+where $E_{\pm\pm}=E(\mathbf{x}_0\pm h\mathbf{e}_a\pm h\mathbf{e}_b)$, which costs $2\cdot3N+4\binom{3N}{2}$ energies. The `seminumeric` variant differentiates the analytic gradient $\mathbf{g}$ once,
+
+$$
+H_{ab}=\frac{g_b(\mathbf{x}_0+h\mathbf{e}_a)-g_b(\mathbf{x}_0-h\mathbf{e}_a)}{2h},
+$$
+
+and symmetrizes the result as $\frac{1}{2}(\mathbf{H}+\mathbf{H}^T)$, which costs only $2\cdot3N$ gradients. Both variants default to the step 1e-3 bohr and balance two errors. The truncation error of the central differences grows as $h^2$ with the anharmonicity of the surface, while the convergence error of the displaced calculations is amplified as $1/h$ for gradients and $1/h^2$ for energies, which is compensated by tightening their convergence threshold in proportion to $h$ and $h^2$, respectively. Stiff or strongly anharmonic modes, as in excited states of multistate methods, deviate visibly already at 5e-3 bohr, so the frequencies of sensitive states should be checked by repeating the calculation with a smaller step.
+
 ### Harmonic Nuclear Motion
 
 Expanding the potential to second order around a stationary point, where $\mathbf{g}=\mathbf{0}$, gives the classical Lagrangian of the displacements $\boldsymbol{\xi}=\mathbf{x}-\mathbf{x}_0$,

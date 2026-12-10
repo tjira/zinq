@@ -17,7 +17,7 @@
                     "analytic" : {}
                 },
                 "hessian" : {
-                    "numeric" : {}
+                    "seminumeric" : {}
                 },
                 "nacv" : {
                     "numeric" : {}

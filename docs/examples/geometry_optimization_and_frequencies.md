@@ -22,7 +22,7 @@ The input `moller-plesset.json` combines an optimization, the gradient that driv
                     "analytic" : {}
                 },
                 "hessian" : {
-                    "numeric" : {}
+                    "seminumeric" : {}
                 },
                 "frequency" : {}
             }
@@ -31,7 +31,7 @@ The input `moller-plesset.json` combines an optimization, the gradient that driv
 }
 ```
 
-The same keys work for every electronic structure target. The `gradient` inside `optimize` selects the gradient used by the optimizer, analytic by default, while the top-level `gradient` is reported at the final geometry. Kohn–Sham DFT has no analytic gradient and needs `{"numeric" : {}}` in both places.
+The same keys work for every electronic structure target. The `gradient` inside `optimize` selects the gradient used by the optimizer, analytic by default, while the top-level `gradient` is reported at the final geometry. Kohn–Sham DFT has no analytic gradient and needs `{"numeric" : {}}` in both places and in `hessian`.
 
 ## Optimization
 
@@ -50,7 +50,7 @@ The starting geometry is the Hartree–Fock minimum, and in three steps the opti
 
 ## Frequencies
 
-The Hessian is obtained by finite differences of energies and transformed to mass-weighted coordinates. Its eigenvalues give the harmonic frequencies, of which the six translations and rotations are zero to numerical precision at a stationary point and the remaining three are the bending and the two stretching modes.
+The Hessian is obtained by finite differences of analytic gradients, or with `{"numeric" : {}}` by much more expensive finite differences of energies, and transformed to mass-weighted coordinates. Its eigenvalues give the harmonic frequencies, of which the six translations and rotations are zero to numerical precision at a stationary point and the remaining three are the bending and the two stretching modes.
 
 ```
 MP2 HARMONIC VIBRATIONAL FREQUENCIES (cm^-1)
@@ -58,8 +58,8 @@ MODE 01:       -0.0000
 ...
 MODE 06:        0.0001
 MODE 07:     2075.4064
-MODE 08:     3799.3308
-MODE 09:     4058.4806
+MODE 08:     3799.3303
+MODE 09:     4058.4801
 ```
 
 Imaginary frequencies are printed as negative numbers. A negative frequency of a vibrational mode indicates a saddle point instead of a minimum, while small values of the rigid-body modes only reflect the remaining gradient.
@@ -70,17 +70,17 @@ The frequency analysis ends with the partition functions of an ideal gas at the 
 
 ```
 HARTREE-FOCK THERMAL CORRECTIONS
-E_ZPVE:     0.02437893387569 Eh
-E_THRM:     0.02721176855095 Eh
-H_CORR:     0.02815595341859 Eh
-G_CORR:     0.00598679571239 Eh
+E_ZPVE:     0.02437893727257 Eh
+E_THRM:     0.02721177194654 Eh
+H_CORR:     0.02815595681418 Eh
+G_CORR:     0.00598679910940 Eh
 
 HARTREE-FOCK ENTROPIES (cal/(mol K))
 S_TRAN:    34.60827313595063
 S_ROTA:    12.04999942350239
-S_VIBR:     0.00064574555656
+S_VIBR:     0.00064574255202
 S_ELEC:     0.00000000000000
-S_TOTL:    46.65891830500959
+S_TOTL:    46.65891830200504
 ```
 
 where `E_ZPVE` is the zero-point vibrational energy, `E_THRM` the thermal correction to the energy, and `H_CORR` and `G_CORR` the corrections to the enthalpy and the Gibbs free energy. The final block adds them to the electronic energy. The rotational entropy depends on the symmetry number, which is 1 by default and 2 for water, set by `"frequency" : {"symmetry_number" : 2}`.

@@ -20,6 +20,7 @@ const System = @import("molecular_system.zig").System;
 const calculateHarmonicFrequencies = @import("frequency_analysis.zig").calculateHarmonicFrequencies;
 const calculateNumericalGradient = @import("nuclear_derivative.zig").calculateNumericalGradient;
 const calculateNumericalHessian = @import("nuclear_derivative.zig").calculateNumericalHessian;
+const calculateSeminumericalHessian = @import("nuclear_derivative.zig").calculateSeminumericalHessian;
 const calculateNumericalNacv = @import("nuclear_derivative.zig").calculateNumericalNacv;
 const calculateThermochemistry = @import("frequency_analysis.zig").calculateThermochemistry;
 const exportCubes = @import("cube.zig").exportCubes;
@@ -266,7 +267,7 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: anytype, sys: anytype, g
     return result;
 }
 
-/// Strips secondary calculation blocks and property requests from electronic structure options.
+/// Strips secondary calculation blocks and property requests, keeping the CPHF settings of a reference for its analytic gradients.
 pub fn stripSecondaryOptions(opt: anytype, preserve: anytype) @TypeOf(opt) {
     if (@typeInfo(@TypeOf(opt)) == .@"union") {
         return switch (opt) {
@@ -276,11 +277,11 @@ pub fn stripSecondaryOptions(opt: anytype, preserve: anytype) @TypeOf(opt) {
 
     var clean = opt;
 
-    inline for (.{ "frequency", "optimize", "response" }) |field| {
+    inline for (.{ "frequency", "optimize" }) |field| {
         if (comptime @hasField(@TypeOf(clean), field)) @field(clean, field) = null;
     }
 
-    inline for (.{ "gradient", "hessian", "nacv" }) |field| {
+    inline for (.{ "gradient", "hessian", "nacv", "response" }) |field| {
         const keep = if (comptime @hasField(@TypeOf(preserve), field)) @field(preserve, field) else false;
 
         if (!keep and comptime @hasField(@TypeOf(clean), field)) @field(clean, field) = null;
@@ -293,29 +294,29 @@ pub fn stripSecondaryOptions(opt: anytype, preserve: anytype) @TypeOf(opt) {
     if (comptime @hasField(@TypeOf(clean), "write")) clean.write = .{};
 
     if (comptime @hasField(@TypeOf(clean), "hartree_fock")) {
-        clean.hartree_fock = stripSecondaryOptions(clean.hartree_fock, .{});
+        clean.hartree_fock = stripSecondaryOptions(clean.hartree_fock, .{ .response = true });
     }
 
     return clean;
 }
 
-/// Evaluates baseline Hartree-Fock molecular orbitals and density matrices for correlated methods.
+/// Evaluates the Hartree-Fock reference of a correlated method, solving the CPHF equations only when its analytic gradient needs them.
 fn computeHfReference(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSystem(T), Pg: ?Matrix(T), log: bool, gpa: Allocator) !hartree_fock.Result(T) {
     var hf_opt = opt.hartree_fock;
 
     hf_opt.optimize, hf_opt.hessian, hf_opt.frequency, hf_opt.write.hessian = .{ null, null, null, null };
 
-    if (opt.gradient) |g| if (g == .analytic) {
-        if (comptime getMethodKind(@TypeOf(opt)) == .moller_plesset) hf_opt.gradient = .{ .analytic = .{} };
+    const analytic = if (opt.gradient) |g| g == .analytic else false;
 
-        const needs_cphf = switch (comptime getMethodKind(@TypeOf(opt))) {
-            .casscf => false,
-            .configuration_interaction => opt.space == .cas,
-            else => true,
-        };
+    if (analytic and comptime getMethodKind(@TypeOf(opt)) == .moller_plesset) hf_opt.gradient = .{ .analytic = .{} };
 
-        if (needs_cphf and hf_opt.response == null) hf_opt.response = .{};
+    const needs_cphf = analytic and switch (comptime getMethodKind(@TypeOf(opt))) {
+        .casscf => false,
+        .configuration_interaction => opt.space == .cas,
+        else => true,
     };
+
+    hf_opt.response = if (needs_cphf) hf_opt.response orelse .{} else null;
 
     const hfres = try runFromSystem(T, io, hf_opt, sys, .{ .Pg = Pg }, log, gpa);
 
@@ -367,7 +368,7 @@ fn evaluateGradients(comptime T: type, io: std.Io, opt: anytype, sys: *Molecular
     }
 }
 
-/// Computes numerical nuclear Hessians, harmonic vibrational frequencies, and thermochemistry.
+/// Computes nuclear Hessians by finite differences of energies or analytic gradients, harmonic frequencies, and thermochemistry.
 fn evaluateHessians(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSystem(T), result: anytype, log: bool, gpa: Allocator) !void {
     if (opt.hessian == null) return;
 
@@ -375,7 +376,10 @@ fn evaluateHessians(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularS
 
     const ctx = derivativeContext(T, io, sys, result, log, gpa);
 
-    const hess = try calculateNumericalHessian(T, ctx, runFromSystem, opt, hess_states);
+    const hess = switch (opt.hessian.?) {
+        .numeric => try calculateNumericalHessian(T, ctx, runFromSystem, opt, hess_states),
+        .seminumeric => try calculateSeminumericalHessian(T, ctx, runFromSystem, opt, hess_states),
+    };
 
     errdefer freeMatrices(T, hess, gpa);
 

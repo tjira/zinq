@@ -54,6 +54,9 @@ const writeMatrix = @import("read_write.zig").writeMatrix;
 /// Number of incremental Fock builds from the density difference after which the Fock matrix is rebuilt to purge accumulated error.
 const FOCK_REBUILD_PERIOD = 20;
 
+/// Smallest accepted overlap eigenvalue s, below which orbitals along the near-null direction amplify integral round-off as 1/s^2.
+const LINEAR_DEPENDENCE = 1e-7;
+
 /// Parameters governing the self-consistent field (SCF) calculation convergence and method options.
 pub const Options = struct {
     aux_basis: ?[]const u8 = null,
@@ -184,6 +187,8 @@ fn ScfWorkspace(comptime T: type) type {
         C: *Matrix(T),
         e: *Vector(T),
 
+        orth: *Orthogonalizer(T),
+
         ri: ?*RiWorkspace(T) = null,
 
         cosx: ?*ChainOfSpheres(T) = null,
@@ -243,6 +248,70 @@ fn DirectFock(comptime T: type) type {
             F.addScaled(self.fock_G, 1);
 
             self.builds += 1;
+        }
+    };
+}
+
+/// Canonical orthogonalizer X = U s^{-1/2} of the overlap S = U s U^T, turning FC = SCE into the standard problem (X^T F X) C' = C' E.
+fn Orthogonalizer(comptime T: type) type {
+    return struct {
+        X: Matrix(T),
+        A: Matrix(T),
+        W: Matrix(T),
+
+        /// Diagonalizes the overlap once and scales its eigenvectors by s^{-1/2}, rejecting a numerically linearly dependent basis.
+        fn init(S: Matrix(T), gpa: Allocator) !@This() {
+            const n = S.nrow();
+
+            var X = try Matrix(T).init(n, n, gpa);
+            errdefer X.deinit(gpa);
+
+            var s = try Vector(T).init(n, gpa);
+            defer s.deinit(gpa);
+
+            try syevd(T, &s, &X, S);
+
+            const s_min = if (n > 0) s.at(0) else 1;
+
+            if (!(s_min > LINEAR_DEPENDENCE)) {
+                std.log.err("BASIS SET IS LINEARLY DEPENDENT WITH SMALLEST OVERLAP EIGENVALUE {e:.3}", .{s_min});
+
+                return error.InvalidInput;
+            }
+
+            for (0..n) |mu| for (X.rowSlice(mu), s.data) |*x, s_k| {
+                x.* /= @sqrt(s_k);
+            };
+
+            var A = try Matrix(T).init(n, n, gpa);
+            errdefer A.deinit(gpa);
+
+            return .{ .X = X, .A = A, .W = try Matrix(T).init(n, n, gpa) };
+        }
+
+        /// Frees the orthogonalizer and its two work matrices.
+        fn deinit(self: *@This(), gpa: Allocator) void {
+            self.X.deinit(gpa);
+            self.A.deinit(gpa);
+            self.W.deinit(gpa);
+        }
+
+        /// Solves the Roothaan-Hall equations FC = SCE by diagonalizing X^T F X and back-transforming the eigenvectors C = X C'.
+        fn diagonalize(self: *@This(), e: *Vector(T), C: *Matrix(T), F: Matrix(T)) !void {
+            self.A.copyFrom(F);
+
+            self.transform(&self.A);
+
+            try syevd(T, e, &self.W, self.A);
+
+            gemm(T, C, self.X, self.W, 1, 0, false, false);
+        }
+
+        /// Transforms the AO matrix M in place to the orthonormal basis, M <- X^T M X.
+        fn transform(self: *@This(), M: *Matrix(T)) void {
+            gemm(T, &self.W, M.*, self.X, 1, 0, false, false);
+
+            gemm(T, M, self.X, self.W, 1, 0, true, false);
         }
     };
 }
@@ -378,9 +447,6 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         try printf(io, "\nNUMBER OF BASIS FUNCTIONS: {d}, NUMBER OF OCCUPIED ORBITALS: {d}\n", .{ nbf, nocc });
     }
 
-    var B = try Matrix(T).init(nbf, nbf, gpa);
-    defer B.deinit(gpa);
-
     var C = try Matrix(T).init(nbf, nbf, gpa);
     errdefer C.deinit(gpa);
 
@@ -392,6 +458,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     var e = try Vector(T).init(nbf, gpa);
     errdefer e.deinit(gpa);
+
+    var orth = try Orthogonalizer(T).init(ints.S.?, gpa);
+    defer orth.deinit(gpa);
 
     var dft: ?DftPotential(T) = null;
 
@@ -411,14 +480,14 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         P.copyFrom(p);
 
         if (ints.B != null) {
-            try extractOrbitalsFromDensity(T, &C, &e, p, ints.S.?, &B);
+            try extractOrbitalsFromDensity(T, &C, &e, p, ints.S.?, &orth);
         }
     }
 
     if (guess == null) {
         switch (opt.guess) {
-            .core => try buildCoreGuess(T, &P, &C, &e, ints, &B, opt, nocc, gpa),
-            .sad => try buildSadGuess(T, io, &P, &C, &e, ints, &B, opt, nocc, gpa),
+            .core => try buildCoreGuess(T, &P, &C, &e, ints, &orth, opt, gpa),
+            .sad => try buildSadGuess(T, io, &P, &C, &e, ints, &orth, opt, gpa),
         }
     }
 
@@ -445,6 +514,8 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         .F = &F,
         .C = &C,
         .e = &e,
+
+        .orth = &orth,
 
         .ri = if (ri_ws) |*w| w else null,
 
@@ -507,11 +578,11 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 }
 
 /// Constructs the initial density and orbitals from the core Hamiltonian, for GHF filling N_a alpha and N_b beta spatial orbitals.
-fn buildCoreGuess(comptime T: type, P: *Matrix(T), C: *Matrix(T), e: *Vector(T), ints: Integrals(T), B: *Matrix(T), opt: Options, nocc: usize, gpa: Allocator) !void {
+fn buildCoreGuess(comptime T: type, P: *Matrix(T), C: *Matrix(T), e: *Vector(T), ints: Integrals(T), orth: *Orthogonalizer(T), opt: Options, gpa: Allocator) !void {
     if (!opt.generalized) {
-        try solveRoothaanHall(T, e, C, ints.H.?, ints.S.?, B);
+        try orth.diagonalize(e, C, ints.H.?);
 
-        return buildDensityMatrix(T, P, C.*, nocc, false);
+        return buildDensityMatrix(T, P, C.*, occupiedCount(false, ints.sys.nel), false);
     }
 
     const n = ints.sys.nbf;
@@ -536,7 +607,7 @@ fn buildCoreGuess(comptime T: type, P: *Matrix(T), C: *Matrix(T), e: *Vector(T),
         for (0..count) |k| P.ptr(s * n + mu, s * n + nu).* += C_s.at(mu, k) * C_s.at(nu, k);
     };
 
-    try extractOrbitalsFromDensity(T, C, e, P.*, ints.S.?, B);
+    try extractOrbitalsFromDensity(T, C, e, P.*, ints.S.?, orth);
 }
 
 /// Constructs the one-particle reduced density matrix in the atomic basis from molecular orbital coefficients.
@@ -615,8 +686,8 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
 }
 
 /// Constructs the initial density matrix by projecting spherically averaged atomic electron densities onto the molecular basis.
-fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: *Vector(T), ints: Integrals(T), B: *Matrix(T), opt: Options, nocc: usize, gpa: Allocator) !void {
-    if (!libint.libint_soad_supported(ints.sys.ptr)) return buildCoreGuess(T, P, C, e, ints, B, opt, nocc, gpa);
+fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: *Vector(T), ints: Integrals(T), orth: *Orthogonalizer(T), opt: Options, gpa: Allocator) !void {
+    if (!libint.libint_soad_supported(ints.sys.ptr)) return buildCoreGuess(T, P, C, e, ints, orth, opt, gpa);
 
     var neutral_nel: usize = 0;
 
@@ -627,7 +698,7 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
     const min_mult: u32 = if (neutral_nel % 2 == 0) 1 else 2;
 
     var sys_min = MolecularSystem(T).init(io, opt.system, "builtin:sto-3g", 0, min_mult, gpa) catch {
-        return buildCoreGuess(T, P, C, e, ints, B, opt, nocc, gpa);
+        return buildCoreGuess(T, P, C, e, ints, orth, opt, gpa);
     };
 
     defer sys_min.deinit(gpa);
@@ -697,13 +768,13 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
         var C_sp = try Matrix(T).init(n, n, gpa);
         defer C_sp.deinit(gpa);
 
-        var B_sp = try Matrix(T).init(n, n, gpa);
-        defer B_sp.deinit(gpa);
+        var orth_sp = try Orthogonalizer(T).init(S_spatial, gpa);
+        defer orth_sp.deinit(gpa);
 
         var e_sp = try Vector(T).init(n, gpa);
         defer e_sp.deinit(gpa);
 
-        try extractOrbitalsFromDensity(T, &C_sp, &e_sp, P_target, S_spatial, &B_sp);
+        try extractOrbitalsFromDensity(T, &C_sp, &e_sp, P_target, S_spatial, &orth_sp);
 
         C.zero();
 
@@ -733,7 +804,7 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
     if (!opt.generalized) {
         P.copyFrom(P_target);
 
-        try extractOrbitalsFromDensity(T, C, e, P.*, ints.S.?, B);
+        try extractOrbitalsFromDensity(T, C, e, P.*, ints.S.?, orth);
     }
 }
 
@@ -792,7 +863,7 @@ fn computeElectronicProperties(comptime T: type, io: std.Io, opt: Options, sys: 
 }
 
 /// Evaluates the DIIS orbital gradient error matrix representing the commutator [F, P] in the non-orthogonal AO basis.
-fn computeDiisError(comptime T: type, err: *Matrix(T), FP: *Matrix(T), F: Matrix(T), P: Matrix(T), S: Matrix(T)) void {
+fn computeDiisError(comptime T: type, err: *Matrix(T), FP: *Matrix(T), F: Matrix(T), P: Matrix(T), S: Matrix(T), orth: *Orthogonalizer(T)) void {
     const nbf = F.shape[0];
 
     std.debug.assert(F.shape[1] == nbf);
@@ -813,6 +884,8 @@ fn computeDiisError(comptime T: type, err: *Matrix(T), FP: *Matrix(T), F: Matrix
 
         err.ptr(mu, nu).*, err.ptr(nu, mu).* = .{ a - b, b - a };
     };
+
+    orth.transform(err);
 }
 
 /// Exports SCF result matrices to files if corresponding paths are provided.
@@ -837,19 +910,15 @@ fn fockExchangeFactor(comptime T: type, generalized: bool, dft: anytype) T {
     return if (dft) |pot| base * pot.a_x else base;
 }
 
-/// Extracts natural orbitals ordered by decreasing occupation from a density guess by solving SPS C = S C n.
-fn extractOrbitalsFromDensity(comptime T: type, C: *Matrix(T), e: *Vector(T), P: Matrix(T), S: Matrix(T), B: *Matrix(T)) !void {
+/// Extracts natural orbitals ordered by decreasing occupation from a density guess by solving SPS C = S C n in the orthonormal basis.
+fn extractOrbitalsFromDensity(comptime T: type, C: *Matrix(T), e: *Vector(T), P: Matrix(T), S: Matrix(T), orth: *Orthogonalizer(T)) !void {
     const n = C.shape[0];
 
-    gemm(T, C, P, S, 1, 0, false, false);
+    gemm(T, &orth.W, P, S, 1, 0, false, false);
 
-    gemm(T, B, S, C.*, 1, 0, false, false);
+    gemm(T, C, S, orth.W, 1, 0, false, false);
 
-    C.copyFrom(B.*);
-
-    B.copyFrom(S);
-
-    try sygvd(T, e, C, C.*, B);
+    try orth.diagonalize(e, C, C.*);
 
     for (0..n / 2) |j| {
         std.mem.swap(T, e.ptr(j), e.ptr(n - 1 - j));
@@ -873,9 +942,6 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
 
     var e_old: T = VN;
     var e_new: T = VN;
-
-    var B = try Matrix(T).init(nbf, nbf, gpa);
-    defer B.deinit(gpa);
 
     var P_old = try Matrix(T).init(nbf, nbf, gpa);
     defer P_old.deinit(gpa);
@@ -903,12 +969,12 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
         e_new = calculateElectronicEnergy(T, ints, ws.F.*, ws.P.*, dft) + VN;
 
         if (diis_acc) |*d| if (i > 0) {
-            computeDiisError(T, &e_diis, &FP, ws.F.*, ws.P.*, ints.S.?);
+            computeDiisError(T, &e_diis, &FP, ws.F.*, ws.P.*, ints.S.?, ws.orth);
 
             try d.update(ws.F, e_diis, true, gpa);
         };
 
-        try solveRoothaanHall(T, ws.e, ws.C, ws.F.*, ints.S.?, &B);
+        try ws.orth.diagonalize(ws.e, ws.C, ws.F.*);
 
         P_old.copyFrom(ws.P.*);
 
@@ -945,14 +1011,14 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
                 var e_check = try Vector(T).init(nbf, gpa);
                 defer e_check.deinit(gpa);
 
-                try solveRoothaanHall(T, &e_check, &FP, ws.F.*, ints.S.?, &B);
+                try ws.orth.diagonalize(&e_check, &FP, ws.F.*);
 
                 buildDensityMatrix(T, &e_diis, FP, nocc, opt.generalized);
 
                 e_diis.addScaled(ws.P.*, -1);
 
                 if (e_diis.rms() < opt.threshold) {
-                    try canonicalizeSubspaces(T, ws.C, ws.e, ws.F.*, nocc, &FP, &B, gpa);
+                    try canonicalizeSubspaces(T, ws.C, ws.e, ws.F.*, nocc, &FP, &e_diis, gpa);
 
                     return e_final;
                 }
@@ -961,7 +1027,7 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
     } else return error.ScfDidNotConverge;
 }
 
-/// Diagonalizes occupied and virtual MO blocks of the Fock matrix separately without altering the density matrix.
+/// Diagonalizes the occupied and virtual MO blocks of the Fock matrix and rotates C by the block-diagonal U, leaving the density intact.
 fn canonicalizeSubspaces(comptime T: type, C: *Matrix(T), e: *Vector(T), F: Matrix(T), nocc: usize, tmp1: *Matrix(T), tmp2: *Matrix(T), gpa: Allocator) !void {
     const nbf = C.nrow();
 
@@ -969,16 +1035,12 @@ fn canonicalizeSubspaces(comptime T: type, C: *Matrix(T), e: *Vector(T), F: Matr
 
     gemm(T, tmp2, C.*, tmp1.*, 1, 0, true, false);
 
+    tmp1.zero();
+
     for ([2][2]usize{ .{ 0, nocc }, .{ nocc, nbf - nocc } }) |block| {
         const off, const dim = block;
 
         if (dim == 0) continue;
-
-        if (dim == 1) {
-            e.ptr(off).* = tmp2.at(off, off);
-
-            continue;
-        }
 
         var F_sub = try Matrix(T).init(dim, dim, gpa);
         defer F_sub.deinit(gpa);
@@ -986,31 +1048,20 @@ fn canonicalizeSubspaces(comptime T: type, C: *Matrix(T), e: *Vector(T), F: Matr
         var U_sub = try Matrix(T).init(dim, dim, gpa);
         defer U_sub.deinit(gpa);
 
-        var e_sub = try Vector(T).init(dim, gpa);
-        defer e_sub.deinit(gpa);
-
-        for (0..dim) |r| for (r..dim) |c| {
-            const sym = 0.5 * (tmp2.at(off + r, off + c) + tmp2.at(off + c, off + r));
-
-            F_sub.ptr(r, c).*, F_sub.ptr(c, r).* = .{ sym, sym };
+        for (0..dim) |r| for (0..dim) |c| {
+            F_sub.ptr(r, c).* = 0.5 * (tmp2.at(off + r, off + c) + tmp2.at(off + c, off + r));
         };
+
+        var e_sub = Vector(T).fromSlice(e.data[off .. off + dim]);
 
         try syevd(T, &e_sub, &U_sub, F_sub);
 
-        @memcpy(e.data[off .. off + dim], e_sub.data);
-
-        for (0..nbf) |mu| {
-            for (0..dim) |q| {
-                var sum: T = 0;
-
-                for (0..dim) |p| sum += C.at(mu, off + p) * U_sub.at(p, q);
-
-                tmp1.ptr(mu, off + q).* = sum;
-            }
-
-            @memcpy(C.rowSlice(mu)[off .. off + dim], tmp1.rowSlice(mu)[off .. off + dim]);
-        }
+        for (0..dim) |r| @memcpy(tmp1.rowSlice(off + r)[off .. off + dim], U_sub.rowSlice(r));
     }
+
+    gemm(T, tmp2, C.*, tmp1.*, 1, 0, false, false);
+
+    C.copyFrom(tmp2.*);
 }
 
 /// Prints one formatted SCF iteration summary row to the output stream.
@@ -1020,13 +1071,6 @@ fn logScfIteration(io: std.Io, iter: usize, energy: anytype, de: anytype, p_rm: 
     var time_buf: [32]u8 = undefined;
 
     try printf(io, fmt, .{ iter, energy, de, p_rm, formatElapsed(&time_buf, elapsed), tag });
-}
-
-/// Solves the generalized Roothaan-Hall eigenvalue problem FC = SCE for molecular orbital coefficients and energies.
-fn solveRoothaanHall(comptime T: type, e: *Vector(T), C: *Matrix(T), F: Matrix(T), S: Matrix(T), B: *Matrix(T)) !void {
-    B.copyFrom(S);
-
-    try sygvd(T, e, C, F, B);
 }
 
 /// Returns a copy of the leading n x n spatial alpha block of a spin-blocked one-electron matrix.
