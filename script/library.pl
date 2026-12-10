@@ -22,6 +22,9 @@ my $host_arch = qx(uname -m); chomp $host_arch; $host_arch =~ s/^arm64$/aarch64/
 # MAP PERL OS NAME TO ZIG OS TAG
 my $host_os = $^O eq "darwin" ? "macos" : $^O eq "MSWin32" ? "windows" : $^O; my $target = "$host_arch-$host_os";
 
+# DEFINE DEFAULT CPU MODEL, WHERE BASELINE OMITS THE ARCHITECTURE FLAG
+my $cpu = "x86_64_v3";
+
 # GET THE NUMBER OF CPU CORES
 my $cores = qx(nproc --all); chomp $cores; $cores ||= 1;
 
@@ -29,6 +32,7 @@ my $cores = qx(nproc --all); chomp $cores; $cores ||= 1;
 GetOptions(
     (map {$_ => \$build{$_}} @lib_names),
     "target=s"  => \$target,
+    "cpu=s"     => \$cpu,
     "cores|j=i" => \$cores,
 );
 
@@ -154,7 +158,7 @@ sub create_compiler_wrappers {
     my $zig = -f "$pwd/.zig-bin/zig.exe" ? "$pwd/.zig-bin/zig.exe" : -f "$pwd/.zig-bin/zig" ? "$pwd/.zig-bin/zig" : "zig";
 
     # DETERMINE CPU ARCHITECTURE FLAG
-    my $cpu_flag = $target =~ /^x86_64/ ? "-march=x86_64_v3" : "";
+    my $cpu_flag = $target =~ /^x86_64/ && $cpu ne "baseline" ? "-march=$cpu" : "";
 
     # DEFINE WRAPPER CONTENTS
     my %wrappers = (

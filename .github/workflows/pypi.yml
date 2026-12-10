@@ -18,12 +18,20 @@ jobs:
       matrix:
         include:
           - target: x86_64-linux
+            abi: gnu.2.17
+            plat_name: manylinux_2_17_x86_64.manylinux2014_x86_64
+            cpu: x86_64_v3
+          - target: x86_64-linux
             abi: musl
-            plat_name: manylinux_2_17_x86_64
+            plat_name: manylinux_2_5_x86_64.manylinux1_x86_64.musllinux_1_2_x86_64
             cpu: x86_64_v3
           - target: aarch64-linux
+            abi: gnu.2.17
+            plat_name: manylinux_2_17_aarch64.manylinux2014_aarch64
+            cpu: baseline
+          - target: aarch64-linux
             abi: musl
-            plat_name: manylinux_2_17_aarch64
+            plat_name: musllinux_1_2_aarch64
             cpu: baseline
           - target: x86_64-macos
             abi: none
@@ -56,7 +64,7 @@ jobs:
           version: 0.17.1
 
       - name: Install Build Tools
-        run: pip install build jinja2
+        run: pip install build jinja2 wheel
 
       - name: Cache Compiled Libraries
         id: cache-libs
@@ -81,7 +89,7 @@ jobs:
         if: steps.cache-libs.outputs.cache-hit != 'true'
         env:
           BOOST_ROOT: ${{steps.install-boost.outputs.BOOST_ROOT}}
-        run: ./script/library.pl --target ${{matrix.target}}
+        run: ./script/library.pl --target ${{matrix.target}} --cpu ${{matrix.cpu}}
 
       - name: Compile Zinq
         run: zig build --release=fast -Dtarget=${{matrix.target}}-${{matrix.abi}} -Dcpu=${{matrix.cpu}}
@@ -93,7 +101,10 @@ jobs:
           shopt -s nullglob && mkdir -p zinq/bin && cd zig-out && for FOLDER in *64*windows*; do cp $FOLDER/zinq.exe ../zinq/bin/zinq.exe; done && cd -
 
       - name: Build Wheel
-        run: python -m build --wheel -C--build-option=--plat-name=${{matrix.plat_name}}
+        run: python -m build --wheel
+
+      - name: Tag Wheel with Platforms
+        run: python -m wheel tags --remove --platform-tag ${{matrix.plat_name}} dist/*.whl
 
       - name: Publish Package Distributions to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

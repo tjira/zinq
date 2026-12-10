@@ -10,7 +10,7 @@ The simplest installation uses `pip`, which places the `zinq` command on the `PA
 pip install zinq
 ```
 
-The package contains only the native executable and a thin launcher, so Python is not involved in any calculation.
+The package contains only the native executable and a thin launcher, so Python is not involved in any calculation. On Linux, `pip` selects the build that matches the system. Systems with glibc 2.17 or newer, which includes every distribution released since 2014, receive the glibc build, which includes the molecular viewer on x86_64. Systems with an older glibc and musl-based distributions such as Alpine receive a statically linked build without the viewer, which runs everywhere.
 
 ## Prebuilt Binaries
 
@@ -18,9 +18,11 @@ Every release on [GitHub](https://github.com/tjira/zinq/releases/latest) provide
 
 | Operating System | Architectures | Notes |
 | --- | --- | --- |
-| Linux | x86_64, aarch64 | glibc builds include the viewer, static musl builds do not |
-| macOS | x86_64, aarch64 | |
-| Windows | x86_64, aarch64 | |
+| Linux | x86_64, aarch64 | glibc builds require glibc 2.17 and include the viewer on x86_64, static musl builds run on any Linux without the viewer |
+| macOS | x86_64, aarch64 | without the viewer |
+| Windows | x86_64, aarch64 | include the viewer |
+
+The x86_64 executables require a processor with the x86-64-v3 extensions (AVX2 and FMA), which Intel introduced with Haswell in 2013 and AMD with Excavator in 2015. Older processors stop with an illegal instruction error, which the `pip` launcher reports with an explanation. For these processors, every release also provides x86_64 builds with the `-baseline` suffix, such as `zinq-x86_64-linux-gnu-baseline`, that run on any x86_64 processor at a lower speed.
 
 After downloading, place the executable in a directory on the `PATH` and, on Linux and macOS, make it executable with `chmod +x zinq`.
 
