@@ -1,6 +1,6 @@
 # Scattering Cross Sections
 
-A single wavepacket contains a range of collision energies, and the [energy-resolved flux analysis](../theory/quantum_dynamics/split_operator_method.md#energy-resolved-flux) extracts the reaction probability at every energy from one propagation. This example computes the state-resolved transmission probabilities of the Tully model with a single avoided crossing as functions of the collision energy.
+A single wavepacket contains a range of collision energies, and the [energy-resolved flux analysis](../../theory/quantum_dynamics/split_operator_method.md#energy-resolved-flux) extracts the reaction probability at every energy from one propagation. This example computes the state-resolved transmission probabilities of the Tully model with a single avoided crossing as functions of the collision energy.
 
 ## Input
 

@@ -1,6 +1,6 @@
 # Ab Initio Molecular Dynamics
 
-This example propagates an ensemble of classical trajectories of water on the Hartree–Fock ground-state surface, with forces from analytic gradients evaluated at every step. The method is described in [classical molecular dynamics](../theory/dynamics/classical_molecular_dynamics.md).
+This example propagates an ensemble of classical trajectories of water on the Hartree–Fock ground-state surface, with forces from analytic gradients evaluated at every step. The method is described in [classical molecular dynamics](../../theory/dynamics/classical_molecular_dynamics.md).
 
 ## Input
 

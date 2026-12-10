@@ -1,6 +1,6 @@
 # Ab Initio Nonadiabatic Dynamics
 
-This example runs [fewest switches surface hopping](../theory/dynamics/fewest_switches_surface_hopping.md) of water on the two lowest singlet states of a state-averaged [CASSCF](../theory/electronic_structure/casscf.md) calculation. Energies, gradients, and couplings are computed at every step of every trajectory, which combines the [correlated methods](correlated_methods.md) with the [classical dynamics](ab_initio_molecular_dynamics.md) of the previous examples.
+This example runs [fewest switches surface hopping](../../theory/dynamics/fewest_switches_surface_hopping.md) of water on the two lowest singlet states of a state-averaged [CASSCF](../../theory/electronic_structure/casscf.md) calculation. Energies, gradients, and couplings are computed at every step of every trajectory, which combines the [correlated methods](correlated_methods.md) with the [classical dynamics](ab_initio_molecular_dynamics.md) of the previous examples.
 
 ## Input
 
@@ -79,4 +79,4 @@ The potential energy is that of the active state, about 0.43 $E_h$ above the gro
 
 ## Other Methods
 
-The same input runs [Landau–Zener surface hopping](../theory/dynamics/landau_zener_surface_hopping.md) with `{"surface_hopping" : {"landau_zener" : {}}}`, which needs only the adiabatic energies and no couplings, and [Ehrenfest dynamics](../theory/dynamics/ehrenfest_dynamics.md) with `{"ehrenfest" : {"coupling" : {"nacv" : {}}}}`, which moves the nuclei on the average of all states. CASCI potentials are selected by replacing the `casscf` block with the `configuration_interaction` target of `casci.json`, as in the inputs `fewest-switches_casci.json`, `landau-zener_casci.json`, and `ehrenfest_casci.json`.
+The same input runs [Landau–Zener surface hopping](../../theory/dynamics/landau_zener_surface_hopping.md) with `{"surface_hopping" : {"landau_zener" : {}}}`, which needs only the adiabatic energies and no couplings, and [Ehrenfest dynamics](../../theory/dynamics/ehrenfest_dynamics.md) with `{"ehrenfest" : {"coupling" : {"nacv" : {}}}}`, which moves the nuclei on the average of all states. CASCI potentials are selected by replacing the `casscf` block with the `configuration_interaction` target of `casci.json`, as in the inputs `fewest-switches_casci.json`, `landau-zener_casci.json`, and `ehrenfest_casci.json`.

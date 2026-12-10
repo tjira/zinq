@@ -1,6 +1,6 @@
 # Nonadiabatic Dynamics on Model Potentials
 
-This example compares the three trajectory methods for nonadiabatic dynamics on Tully's simple avoided crossing, a one-dimensional two-state model whose exact solution is available from [wavepacket propagation](wavepacket_dynamics_and_spectra.md). The methods are described in [Ehrenfest dynamics](../theory/dynamics/ehrenfest_dynamics.md), [fewest switches surface hopping](../theory/dynamics/fewest_switches_surface_hopping.md), and [Landau–Zener surface hopping](../theory/dynamics/landau_zener_surface_hopping.md).
+This example compares the three trajectory methods for nonadiabatic dynamics on Tully's simple avoided crossing, a one-dimensional two-state model whose exact solution is available from [wavepacket propagation](wavepacket_dynamics_and_spectra.md). The methods are described in [Ehrenfest dynamics](../../theory/dynamics/ehrenfest_dynamics.md), [fewest switches surface hopping](../../theory/dynamics/fewest_switches_surface_hopping.md), and [Landau–Zener surface hopping](../../theory/dynamics/landau_zener_surface_hopping.md).
 
 ## Model
 

@@ -1,6 +1,6 @@
 # Wavepacket Dynamics and Spectra
 
-This example solves the time-dependent Schrödinger equation for nuclear wavepackets on a grid with the [split-operator method](../theory/quantum_dynamics/split_operator_method.md). It computes vibrational eigenstates by imaginary-time propagation, a spectrum from the autocorrelation function, and the exact nonadiabatic dynamics on a model with two electronic states.
+This example solves the time-dependent Schrödinger equation for nuclear wavepackets on a grid with the [split-operator method](../../theory/quantum_dynamics/split_operator_method.md). It computes vibrational eigenstates by imaginary-time propagation, a spectrum from the autocorrelation function, and the exact nonadiabatic dynamics on a model with two electronic states.
 
 ## Vibrational Eigenstates
 

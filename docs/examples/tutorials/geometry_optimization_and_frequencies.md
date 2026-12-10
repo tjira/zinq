@@ -1,6 +1,6 @@
 # Geometry Optimization and Frequencies
 
-This example optimizes the geometry of water at the MP2/STO-3G level, computes its harmonic vibrational frequencies, and evaluates the thermochemical corrections of the rigid-rotor harmonic-oscillator model. The methods are described in [geometry optimization](../theory/molecular_properties/geometry_optimization.md), [analytic gradients](../theory/molecular_properties/analytic_gradient.md), and [vibrational frequency analysis](../theory/molecular_properties/vibrational_frequency_analysis.md).
+This example optimizes the geometry of water at the MP2/STO-3G level, computes its harmonic vibrational frequencies, and evaluates the thermochemical corrections of the rigid-rotor harmonic-oscillator model. The methods are described in [geometry optimization](../../theory/molecular_properties/geometry_optimization.md), [analytic gradients](../../theory/molecular_properties/analytic_gradient.md), and [vibrational frequency analysis](../../theory/molecular_properties/vibrational_frequency_analysis.md).
 
 ## Input
 

@@ -1,6 +1,6 @@
 # Hartree–Fock and DFT Energies
 
-This example computes the ground state of water with [Hartree–Fock](../theory/electronic_structure/hartree_fock.md) and [Kohn–Sham DFT](../theory/electronic_structure/density_functional_theory.md), together with atomic charges and bond orders from [population analysis](../theory/molecular_properties/population_analysis.md). All input files of the examples are in the `example/input` directory of the repository and are run from the repository root, since the paths to the molecules are relative to it.
+This example computes the ground state of water with [Hartree–Fock](../../theory/electronic_structure/hartree_fock.md) and [Kohn–Sham DFT](../../theory/electronic_structure/density_functional_theory.md), together with atomic charges and bond orders from [population analysis](../../theory/molecular_properties/population_analysis.md). All input files of the examples are in the `example/input` directory of the repository and are run from the repository root, since the paths to the molecules are relative to it.
 
 ## Hartree–Fock
 
@@ -82,7 +82,7 @@ Three keys reduce the cost of large calculations without changing the method. `"
 
 ## Orbitals and Densities
 
-The orbitals and the electron density are written as Gaussian cube files for the [molecular viewer](../guide/molecular_viewer.md) by
+The orbitals and the electron density are written as Gaussian cube files for the [molecular viewer](../../guide/molecular_viewer.md) by
 
 ```json
 "write" : {

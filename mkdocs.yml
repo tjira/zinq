@@ -14,6 +14,7 @@ extra_javascript:
   - https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js
 
 markdown_extensions:
+  - attr_list
   - pymdownx.arithmatex:
       generic: true
 
@@ -29,14 +30,17 @@ nav:
       - Matrix Tools: cli/matrix_tools.md
       - Viewer: cli/viewer.md
   - Examples:
-      - Hartree–Fock and DFT Energies: examples/hartree_fock_and_dft.md
-      - Correlated Methods: examples/correlated_methods.md
-      - Geometry Optimization and Frequencies: examples/geometry_optimization_and_frequencies.md
-      - Ab Initio Molecular Dynamics: examples/ab_initio_molecular_dynamics.md
-      - Nonadiabatic Dynamics on Model Potentials: examples/nonadiabatic_model_dynamics.md
-      - Ab Initio Nonadiabatic Dynamics: examples/ab_initio_nonadiabatic_dynamics.md
-      - Wavepacket Dynamics and Spectra: examples/wavepacket_dynamics_and_spectra.md
-      - Scattering Cross Sections: examples/scattering_cross_sections.md
+      - Tutorials:
+          - Hartree–Fock and DFT Energies: examples/tutorials/hartree_fock_and_dft.md
+          - Correlated Methods: examples/tutorials/correlated_methods.md
+          - Geometry Optimization and Frequencies: examples/tutorials/geometry_optimization_and_frequencies.md
+          - Ab Initio Molecular Dynamics: examples/tutorials/ab_initio_molecular_dynamics.md
+          - Nonadiabatic Dynamics on Model Potentials: examples/tutorials/nonadiabatic_model_dynamics.md
+          - Ab Initio Nonadiabatic Dynamics: examples/tutorials/ab_initio_nonadiabatic_dynamics.md
+          - Wavepacket Dynamics and Spectra: examples/tutorials/wavepacket_dynamics_and_spectra.md
+          - Scattering Cross Sections: examples/tutorials/scattering_cross_sections.md
+      - Case Studies:
+          - Ne²⁺ + H⁺ Collision Cross Sections: examples/case_studies/neon_hydrogen_collision.md
   - Theory:
       - Electronic Structure Methods:
           - Hartree–Fock Method: theory/electronic_structure/hartree_fock.md

@@ -190,7 +190,7 @@ The `quantum_dynamics` target propagates a Gaussian wavepacket on a uniform grid
 | `imaginary` | none | `{"nstate" : 1, "tolerance" : 1e-3}` relaxes to the lowest eigenstates |
 | `absorbing_potential` | none | `bounds` of the interior region, `exponent`, `stop_norm`, and `track_population` |
 | `spectrum` | none | Spectrum from the autocorrelation function with zero `padding` and window `threshold` |
-| `flux_analysis` | none | `flux_bounds`, energy range `e_min` to `e_max`, `npoint`, and `asymptotic_offset` |
+| `flux_analysis` | none | `flux_bounds`, energy range `e_min` to `e_max`, `npoint`, `logarithmic`, and `asymptotic_offset`, the potential at the initial position above the asymptote |
 | `partial_waves` | none | Partial wave summation up to `max` in increments of `step` |
 | `write` | none | `population`, `position`, `momentum`, `norm`, energies, `acf`, and `wavefunction` |
 

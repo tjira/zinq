@@ -218,13 +218,13 @@ pub fn PartialWaveContext(comptime T: type) type {
     };
 }
 
-/// Evaluates the maximum partial wave from the peak of the interaction potential barrier referenced to the reactant asymptote.
+/// Estimates the largest partial wave from the most restrictive barrier passed before the classical turning point, else from k r_0.
 pub fn estimateMaxJ(comptime T: type, io: std.Io, opt: anytype, gpa: Allocator) !u32 {
     const fa, const npoint = .{ opt.flux_analysis.?, opt.grid.npoint };
 
     const dr = (opt.grid.bounds[0][1] - opt.grid.bounds[0][0]) / @as(f64, @floatFromInt(npoint));
 
-    const r_0 = opt.initial_conditions.position[0];
+    const r_0, const e_avail = .{ opt.initial_conditions.position[0], ENERGY_MARGIN * fa.e_max };
 
     var pot = try Potential(T).init(io, opt.potential, gpa);
     defer pot.deinit(gpa);
@@ -244,33 +244,29 @@ pub fn estimateMaxJ(comptime T: type, io: std.Io, opt: anytype, gpa: Allocator) 
 
     const r_target = if (opt.initial_conditions.momentum[0] < 0) fa.flux_bounds[0][0] else fa.flux_bounds[0][1];
 
-    const r_min, const r_max = .{ @min(r_0, r_target), @max(r_0, r_target) };
+    const sign: f64, const nstep: usize = .{ if (r_target < r_0) -1 else 1, @intFromFloat(@abs(r_target - r_0) / dr) };
 
-    const state = opt.initial_conditions.state;
+    var j_lim: f64, var v_prev: [2]f64 = .{ 0, .{ std.math.inf(f64), std.math.inf(f64) } };
 
-    var v_peak: f64, var r_peak: f64 = .{ -std.math.inf(f64), @abs(r_target) };
-
-    for (0..npoint) |i| {
-        const r = opt.grid.bounds[0][0] + @as(f64, @floatFromInt(i)) * dr;
-
-        if (r < r_min or r > r_max) continue;
+    for (0..nstep + 1) |i| {
+        const r = r_0 + sign * @as(f64, @floatFromInt(i)) * dr;
 
         try pot.evaluate(T, V.data, &.{@as(T, @floatCast(r))}, 0);
 
-        const v = try statePotential(T, V, &U, &W, state, opt.initial_conditions.adiabatic);
+        const v = try statePotential(T, V, &U, &W, opt.initial_conditions.state, opt.initial_conditions.adiabatic) - v_ref;
 
-        if (v > v_peak) v_peak, r_peak = .{ v, @max(@abs(r), dr) };
+        if (i == 0) j_lim = classicalMaxJ(opt.mass[0], e_avail - v, @max(@abs(r_0), dr));
+
+        if (v > e_avail) break;
+
+        if (v_prev[0] > v_prev[1] and v_prev[0] >= v) {
+            j_lim = @min(j_lim, classicalMaxJ(opt.mass[0], e_avail - v_prev[0], @max(@abs(r - sign * dr), dr)));
+        }
+
+        v_prev = .{ v, v_prev[0] };
     }
 
-    if (v_peak == -std.math.inf(f64)) {
-        try pot.evaluate(T, V.data, &.{@as(T, @floatCast(r_0))}, 0);
-
-        v_peak, r_peak = .{ try statePotential(T, V, &U, &W, state, opt.initial_conditions.adiabatic), @max(@abs(r_0), dr) };
-    }
-
-    const k_eff = std.math.sqrt(2 * opt.mass[0] * @max(ENERGY_MARGIN * fa.e_max - (v_peak - v_ref), 0));
-
-    return @max(@as(u32, @intFromFloat(@ceil(k_eff * r_peak))) + EXTRA_PARTIAL_WAVES, 1);
+    return @max(@as(u32, @intFromFloat(@ceil(j_lim))) + EXTRA_PARTIAL_WAVES, 1);
 }
 
 /// Injects the J partial wave index into output filenames.
@@ -289,4 +285,9 @@ fn statePotential(comptime T: type, V: Matrix(T), U: *Matrix(T), W: *Vector(T), 
     try syevd(T, W, U, V);
 
     return @floatCast(W.at(state));
+}
+
+/// Returns the classical angular momentum r sqrt(2 mu E) whose centrifugal barrier at r equals the available kinetic energy E.
+fn classicalMaxJ(mass: f64, e_kin: f64, r: f64) f64 {
+    return r * std.math.sqrt(2 * mass * @max(e_kin, 0));
 }

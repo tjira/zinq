@@ -1,0 +1,48 @@
+{
+    "zinq": [
+        {
+            "quantum_dynamics": {
+                "grid": {
+                    "bounds": [[0.1, 20]],
+                    "npoint": 2048
+                },
+                "initial_conditions": {
+                    "position": [12],
+                    "momentum": [-140],
+                    "gamma": [400],
+                    "state": 0
+                },
+                "potential": {
+                    "file": {
+                        "ndim": 1,
+                        "path": "U_3S_1D.mat"
+                    }
+                },
+                "mass": [1748.99],
+                "iterations": 5000,
+                "time_step": 0.8,
+                "absorbing_potential": {
+                    "bounds": [[0.1, 16]],
+                    "exponent": 0.1,
+                    "stop_norm": 1e-03
+                },
+                "flux_analysis": {
+                    "flux_bounds": [[0.1, 14]],
+                    "e_min": 5,
+                    "e_max": 10,
+                    "npoint": 6,
+                    "logarithmic": true,
+                    "asymptotic_offset": 0.1668
+                },
+                "partial_waves": {
+                    "max": 800,
+                    "step": 10,
+                    "threads": 8,
+                    "write": {
+                        "cross_section": "CROSS.mat"
+                    }
+                }
+            }
+        }
+    ]
+}
