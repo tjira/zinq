@@ -92,7 +92,7 @@ $$
 q_{\text{rot}}^{\text{lin}}=\frac{8\pi^2Ik_BT}{\sigma h^2},\quad q_{\text{rot}}^{\text{nl}}=\frac{\sqrt{\pi}}{\sigma}\left(\frac{8\pi^2k_BT}{h^2}\right)^{3/2}\sqrt{I_AI_BI_C}
 $$
 
-where the symmetry number $\sigma$ counts the indistinguishable orientations reached by proper rotations. Since $q_{\text{rot}}\propto T$ or $T^{3/2}$, $U_{\text{rot}}=k_BT$ or $\frac{3}{2}k_BT$, and
+where the symmetry number $\sigma$ counts the indistinguishable orientations reached by proper rotations. Unless given explicitly, $\sigma$ is the order of the proper rotation group of the geometry, found by enumerating the rotations that take the farthest atom from the center of mass and a second atom off its axis onto atoms of the same elements and accepting those that map every atom onto an equivalent atom within 0.05 Bohr. A linear molecule has $\sigma=2$ if it is centrosymmetric and $\sigma=1$ otherwise. Since $q_{\text{rot}}\propto T$ or $T^{3/2}$, $U_{\text{rot}}=k_BT$ or $\frac{3}{2}k_BT$, and
 
 $$
 S_{\text{rot}}^{\text{lin}}=k_B\left(\ln q_{\text{rot}}+1\right),\quad S_{\text{rot}}^{\text{nl}}=k_B\left(\ln q_{\text{rot}}+\frac{3}{2}\right)

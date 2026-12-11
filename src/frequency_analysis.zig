@@ -38,10 +38,13 @@ const BOLTZMANN_EXPONENT_MAX = 100.0;
 /// Norm below which a Gram-Schmidt orthogonalized rigid-body column is linearly dependent on the previous ones.
 const COLUMN_NORM_MIN = 1e-6;
 
+/// Largest distance in Bohr between a symmetry-transformed atom and its equivalent atom, tolerating slightly distorted geometries.
+const SYMMETRY_TOLERANCE = 0.05;
+
 /// Options for thermochemical analysis specifying the thermodynamic temperature and pressure.
 pub const Options = struct {
     pressure: f64 = 101325.0,
-    symmetry_number: u32 = 1,
+    symmetry_number: ?u32 = null,
     temperature: f64 = 298.15,
 };
 
@@ -62,6 +65,8 @@ pub fn NormalModes(comptime T: type) type {
 /// Thermodynamic state functions derived from molecular partition functions under the RRHO approximation.
 pub fn Thermochemistry(comptime T: type) type {
     return struct {
+        N_symm: u32,
+
         E_thrm: T,
         E_zpve: T,
         G_corr: T,
@@ -212,7 +217,7 @@ pub fn calculateNormalModes(comptime T: type, hessian: Matrix(T), sys: Molecular
 pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSystem(T), freqs: Vector(T), multiplicity: u32, gpa: Allocator) !Thermochemistry(T) {
     const temp, const pres = .{ opt.temperature, opt.pressure };
 
-    if (opt.symmetry_number == 0 or !std.math.isFinite(temp) or !(temp > 0) or !std.math.isFinite(pres) or !(pres > 0)) {
+    if ((opt.symmetry_number orelse 1) == 0 or !std.math.isFinite(temp) or !(temp > 0) or !std.math.isFinite(pres) or !(pres > 0)) {
         return error.InvalidInput;
     }
 
@@ -233,7 +238,9 @@ pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSy
     const I1 = inertia_ev[1] * conv_I;
     const I2 = inertia_ev[2] * conv_I;
 
-    var E_rot: T, var S_rota_over_kB: T, const sigma_rot: T = .{ 0, 0, @floatFromInt(opt.symmetry_number) };
+    const N_symm = opt.symmetry_number orelse symmetryNumber(T, sys, mi, rotationalAxes(T, inertia_ev));
+
+    var E_rot: T, var S_rota_over_kB: T, const sigma_rot: T = .{ 0, 0, @floatFromInt(N_symm) };
 
     if (sys.atoms.len > 1) {
         const is_linear = rotationalAxes(T, inertia_ev) < 3;
@@ -288,6 +295,7 @@ pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSy
     return .{
         .M_mass = total_mass,
 
+        .N_symm = N_symm,
         .E_thrm = E_thrm,
         .E_zpve = E_zpve,
         .H_corr = H_corr,
@@ -323,7 +331,7 @@ pub fn printThermochemistry(comptime T: type, io: std.Io, opt: Options, th: Ther
 
     try printf(io, fmt, .{ opt.temperature, opt.pressure / 1000, th.M_mass });
 
-    try printf(io, "N_SYMM: {d:20}\n", .{opt.symmetry_number});
+    try printf(io, "N_SYMM: {d:20}\n", .{th.N_symm});
 
     try printf(io, "\n{s} THERMAL CORRECTIONS\n", .{method_str});
 
@@ -369,4 +377,89 @@ fn orthonormalizeColumn(comptime T: type, U: *Matrix(T), k: usize) bool {
     for (0..U.nrow()) |r| U.ptr(r, k).* = if (norm > COLUMN_NORM_MIN) U.at(r, k) / norm else 0;
 
     return norm > COLUMN_NORM_MIN;
+}
+
+/// Returns the cross product u x v of two Cartesian vectors.
+fn cross(comptime T: type, u: @Vector(3, T), v: @Vector(3, T)) @Vector(3, T) {
+    return .{ u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0] };
+}
+
+/// Returns the dot product u . v of two Cartesian vectors.
+fn dot(comptime T: type, u: @Vector(3, T), v: @Vector(3, T)) T {
+    return @reduce(.Add, u * v);
+}
+
+/// Returns the right-handed orthonormal frame spanned by u and the part of v orthogonal to u, which fixes a proper rotation.
+fn frame(comptime T: type, u: @Vector(3, T), v: @Vector(3, T)) [3]@Vector(3, T) {
+    const e1 = u / @as(@Vector(3, T), @splat(@sqrt(dot(T, u, u))));
+
+    const w = v - @as(@Vector(3, T), @splat(dot(T, v, e1))) * e1;
+
+    const e2 = w / @as(@Vector(3, T), @splat(@sqrt(dot(T, w, w))));
+
+    return .{ e1, e2, cross(T, e1, e2) };
+}
+
+/// Returns true if the points u and v lie within SYMMETRY_TOLERANCE of each other.
+fn isClose(comptime T: type, u: @Vector(3, T), v: @Vector(3, T)) bool {
+    return dot(T, u - v, u - v) < SYMMETRY_TOLERANCE * SYMMETRY_TOLERANCE;
+}
+
+/// Returns true if the orthogonal map from frame F to frame G moves every atom onto an atom of the same element.
+fn isSymmetryOperation(comptime T: type, sys: MolecularSystem(T), mi: MassInertia(T), F: [3]@Vector(3, T), G: [3]@Vector(3, T)) bool {
+    for (0..sys.atoms.len) |i| {
+        const image = transform(T, F, G, mi.relative(sys, i));
+
+        var found = false;
+
+        for (0..sys.atoms.len) |j| found = found or (sys.atoms[j] == sys.atoms[i] and isClose(T, image, mi.relative(sys, j)));
+
+        if (!found) return false;
+    }
+
+    return true;
+}
+
+/// Returns the rotational symmetry number, the order of the proper rotation group, with 2 for centrosymmetric linear molecules.
+fn symmetryNumber(comptime T: type, sys: MolecularSystem(T), mi: MassInertia(T), axes: usize) u32 {
+    const I: [3]@Vector(3, T) = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
+
+    if (axes < 3) return if (axes == 2 and isSymmetryOperation(T, sys, mi, I, .{ -I[0], -I[1], -I[2] })) 2 else 1;
+
+    var r_a: @Vector(3, T), var r_b: @Vector(3, T), var a: usize, var b: usize = .{ @splat(0), @splat(0), 0, 0 };
+
+    for (0..sys.atoms.len) |i| if (dot(T, mi.relative(sys, i), mi.relative(sys, i)) > dot(T, r_a, r_a)) {
+        r_a, a = .{ mi.relative(sys, i), i };
+    };
+
+    for (0..sys.atoms.len) |i| {
+        const r_a_x_r_i, const r_a_x_r_b = .{ cross(T, r_a, mi.relative(sys, i)), cross(T, r_a, r_b) };
+
+        if (dot(T, r_a_x_r_i, r_a_x_r_i) > dot(T, r_a_x_r_b, r_a_x_r_b)) r_b, b = .{ mi.relative(sys, i), i };
+    }
+
+    const F = frame(T, r_a, r_b);
+
+    var count: u32 = 0;
+
+    for (0..sys.atoms.len) |c| if (sys.atoms[c] == sys.atoms[a]) for (0..sys.atoms.len) |d| if (sys.atoms[d] == sys.atoms[b]) {
+        const r_c: @Vector(3, T), const r_d: @Vector(3, T) = .{ mi.relative(sys, c), mi.relative(sys, d) };
+
+        const G = frame(T, r_c, r_d);
+
+        const maps_ab = isClose(T, transform(T, F, G, r_a), r_c) and isClose(T, transform(T, F, G, r_b), r_d);
+
+        if (maps_ab and isSymmetryOperation(T, sys, mi, F, G)) count += 1;
+    };
+
+    return @max(count, 1);
+}
+
+/// Applies the orthogonal map sum_k e'_k e_k^T, which takes the axes e_k of frame F to the axes e'_k of frame G, to the point r.
+fn transform(comptime T: type, F: [3]@Vector(3, T), G: [3]@Vector(3, T), r: @Vector(3, T)) @Vector(3, T) {
+    var image: @Vector(3, T) = @splat(0);
+
+    for (F, G) |e, e_prime| image += @as(@Vector(3, T), @splat(dot(T, e, r))) * e_prime;
+
+    return image;
 }

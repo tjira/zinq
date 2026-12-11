@@ -73,14 +73,14 @@ HARTREE-FOCK THERMAL CORRECTIONS
 E_ZPVE:     0.02437893727257 Eh
 E_THRM:     0.02721177194654 Eh
 H_CORR:     0.02815595681418 Eh
-G_CORR:     0.00598679910940 Eh
+G_CORR:     0.00664125818831 Eh
 
 HARTREE-FOCK ENTROPIES (cal/(mol K))
 S_TRAN:    34.60827313595063
-S_ROTA:    12.04999942350239
+S_ROTA:    10.67257439442878
 S_VIBR:     0.00064574255202
 S_ELEC:     0.00000000000000
-S_TOTL:    46.65891830200504
+S_TOTL:    45.28149327293147
 ```
 
-where `E_ZPVE` is the zero-point vibrational energy, `E_THRM` the thermal correction to the energy, and `H_CORR` and `G_CORR` the corrections to the enthalpy and the Gibbs free energy. The final block adds them to the electronic energy. The rotational entropy depends on the symmetry number, which is 1 by default and 2 for water, set by `"frequency" : {"symmetry_number" : 2}`.
+where `E_ZPVE` is the zero-point vibrational energy, `E_THRM` the thermal correction to the energy, and `H_CORR` and `G_CORR` the corrections to the enthalpy and the Gibbs free energy. The final block adds them to the electronic energy. The rotational entropy depends on the symmetry number, printed as `N_SYMM`, which is detected from the geometry as 2 for water and can be set explicitly by `"frequency" : {"symmetry_number" : 2}`.

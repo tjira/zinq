@@ -939,7 +939,7 @@ fn checkThermochemistry(freq: anytype) !void {
         return fail("THERMOCHEMISTRY PRESSURE MUST BE FINITE AND GREATER THAN 0");
     }
 
-    if (freq.symmetry_number == 0) return fail("ROTATIONAL SYMMETRY NUMBER MUST BE GREATER THAN 0");
+    if ((freq.symmetry_number orelse 1) == 0) return fail("ROTATIONAL SYMMETRY NUMBER MUST BE GREATER THAN 0");
 }
 
 /// Returns true if the model potential depends explicitly on time, so its couplings are not captured by the velocity-NACV product.

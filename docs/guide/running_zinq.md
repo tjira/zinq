@@ -116,7 +116,7 @@ All electronic structure targets share the following keys.
 | `hessian` | `{"seminumeric" : {"step" : 1e-3}}` or `{"numeric" : {"step" : 1e-3}}` | Nuclear Hessian by central differences of analytic gradients (recommended) or of energies (required for DFT) |
 | `nacv` | `{"numeric" : {"step" : 1e-4}}` | Nonadiabatic coupling vectors (CI and CASSCF) |
 | `optimize` | `{"bfgs" : {}}` or `{"steepest_descent" : {}}` | Geometry optimization |
-| `frequency` | `{"temperature" : 298.15, "pressure" : 101325, "symmetry_number" : 1}` | Harmonic frequencies and thermochemistry, requires `hessian` |
+| `frequency` | `{"temperature" : 298.15, "pressure" : 101325, "symmetry_number" : null}` | Harmonic frequencies and thermochemistry, requires `hessian`, with the symmetry number detected from the geometry when null |
 
 Multistate methods accept a `states` list in `gradient` and `hessian` and a `pairs` list in `nacv` to restrict the derivatives to selected states, which are counted from zero. The `bfgs` optimizer accepts `coordinates` (`"internal"` or `"cartesian"`), the initial `hessian` (`"lindh"` or `"identity"`), `trust_radius` (0.3 Bohr), `iterations` (100), the `gradient` method, and a `convergence` object with the limits `gradient_max` (3e-4), `gradient_rms` (1e-4), `step_max` (4e-3), and `step_rms` (2e-3) in atomic units.
 
