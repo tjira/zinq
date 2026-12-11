@@ -10,7 +10,7 @@ The simplest installation uses `pip`, which places the `zinq` command on the `PA
 pip install zinq
 ```
 
-The package contains only the native executable and a thin launcher, so Python is not involved in any calculation. On Linux, `pip` selects the build that matches the system. Systems with glibc 2.17 or newer, which includes every distribution released since 2014, receive the glibc build, which includes the molecular viewer on x86_64. Systems with an older glibc and musl-based distributions such as Alpine receive a statically linked build without the viewer, which runs everywhere.
+The package contains only the native executable and a thin launcher, so Python is not involved in any calculation. On Linux, `pip` selects the build that matches the system. Systems with glibc 2.17 or newer receive the glibc build, which includes the molecular viewer on x86_64. Systems with an older glibc and musl-based distributions such as Alpine receive a statically linked build without the viewer.
 
 ## Prebuilt Binaries
 
