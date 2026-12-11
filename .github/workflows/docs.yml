@@ -6,8 +6,12 @@ on:
       - 'master'
 
 permissions:
+  contents: read
   id-token: write
   pages: write
+
+env:
+  ZIG_VERSION: 0.17.1
 
 jobs:
   build:
@@ -25,7 +29,7 @@ jobs:
       - name: Setup Zig
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.17.1
+          version: ${{env.ZIG_VERSION}}
 
       - name: Install Build Tools
         run: pip install mkdocs-material
@@ -35,24 +39,14 @@ jobs:
         uses: actions/cache@v5
         with:
           path: external-x86_64-linux
-          key: libs-x86_64-linux-${{hashFiles('script/library.pl')}}
+          key: libs-x86_64-linux-zig${{env.ZIG_VERSION}}-${{hashFiles('script/library.pl')}}
 
       - name: Install Dependencies
         if: steps.cache-libs.outputs.cache-hit != 'true'
-        run: sudo apt update && sudo apt-get install xorg-dev
-
-      - name: Install Boost
-        id: install-boost
-        if: steps.cache-libs.outputs.cache-hit != 'true'
-        uses: MarkusJx/install-boost@v2
-        with:
-          boost_version: 1.83.0
-          platform_version: 22.04
+        run: sudo apt update && sudo apt-get install -y libboost-dev xorg-dev
 
       - name: Compile Libraries
         if: steps.cache-libs.outputs.cache-hit != 'true'
-        env:
-          BOOST_ROOT: ${{ steps.install-boost.outputs.BOOST_ROOT }}
         run: ./script/library.pl --target x86_64-linux
 
       - name: Compile Code Documentation

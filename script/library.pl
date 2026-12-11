@@ -25,8 +25,8 @@ my $host_os = $^O eq "darwin" ? "macos" : $^O eq "MSWin32" ? "windows" : $^O; my
 # DEFINE DEFAULT CPU MODEL, WHERE BASELINE OMITS THE ARCHITECTURE FLAG
 my $cpu = "x86_64_v3";
 
-# GET THE NUMBER OF CPU CORES
-my $cores = qx(nproc --all); chomp $cores; $cores ||= 1;
+# GET THE NUMBER OF CPU CORES, FALLING BACK TO SYSCTL ON MACOS WHERE NPROC IS NOT AVAILABLE
+my $cores = qx(nproc --all 2>/dev/null) || qx(sysctl -n hw.ncpu 2>/dev/null); chomp $cores; $cores ||= 1;
 
 # PARSE COMMAND-LINE OPTIONS
 GetOptions(
@@ -66,6 +66,9 @@ compile_imgui   ($prefix, $cores, $pwd) if $build{imgui};
 compile_stb     ($prefix,         $pwd) if $build{stb};
 compile_libint  ($prefix, $cores, $pwd) if $build{libint};
 compile_libxc   ($prefix, $cores, $pwd) if $build{libxc};
+
+# RECORD THE INSTRUCTION SET, WHERE ONLY X86_64 TARGETS RECEIVE THE ARCHITECTURE FLAG
+$versions{cpu} = $target =~ /^x86_64/ ? $cpu : "baseline";
 
 # WRITE LIBRARY VERSIONS METADATA
 write_versions_json($prefix, \%versions);

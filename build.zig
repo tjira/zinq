@@ -2,8 +2,13 @@
 
 const std = @import("std");
 
-/// Stores version metadata for third-party quantum chemical and numerical libraries.
-const LibraryVersions = struct { libint: []const u8 = "UNKNOWN", libxc: []const u8 = "UNKNOWN", openblas: []const u8 = "UNKNOWN" };
+/// Stores the instruction set and version metadata of the third-party quantum chemical and numerical libraries.
+const LibraryVersions = struct {
+    cpu: []const u8 = "UNKNOWN",
+    libint: []const u8 = "UNKNOWN",
+    libxc: []const u8 = "UNKNOWN",
+    openblas: []const u8 = "UNKNOWN",
+};
 
 /// Entry point of the build graph configuring the zinq executable, documentation, and unit test steps for the target.
 pub fn build(b: *std.Build) !void {
@@ -14,11 +19,27 @@ pub fn build(b: *std.Build) !void {
     setupTests(b, zinq_module);
 }
 
+/// Rejects libraries compiled for the x86-64-v3 instruction set when the target CPU lacks these instructions, preventing SIGILL at runtime.
+fn checkLibraryCpu(target: std.Target, lib_cpu: []const u8, ext: []const u8) !void {
+    if (target.cpu.arch != .x86_64 or !std.mem.eql(u8, lib_cpu, "x86_64_v3")) return;
+
+    var required = std.Target.x86.cpu.x86_64_v3.features;
+
+    required.populateDependencies(&std.Target.x86.all_features);
+
+    if (target.cpu.features.isSuperSetOf(required)) return;
+
+    std.log.err("LIBRARIES IN '{s}' REQUIRE THE 'x86_64_v3' CPU BUT THE TARGET CPU IS '{s}'", .{ ext, target.cpu.model.name });
+
+    return error.IncompatibleLibraryCpu;
+}
+
 /// Extracts numerical library version identifiers from target dependency metadata.
 fn getLibraryVersions(b: *std.Build, ext: []const u8) LibraryVersions {
-    const path = std.fmt.allocPrint(b.allocator, "{s}/versions.json", .{ext}) catch return .{};
+    const dir = b.root.openDir(b.graph.io, ext, .{}) catch return .{};
+    defer dir.close(b.graph.io);
 
-    const content = std.Io.Dir.cwd().readFileAlloc(b.graph.io, path, b.allocator, .unlimited) catch return .{};
+    const content = dir.readFileAlloc(b.graph.io, "versions.json", b.allocator, .unlimited) catch return .{};
 
     const options: std.json.ParseOptions = .{ .ignore_unknown_fields = true };
 
@@ -53,7 +74,7 @@ fn getVersion(b: *std.Build) []const u8 {
 
 /// Configures native C/C++ dependencies, compiler flags, and translated headers, returning whether graphics are enabled.
 fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !bool {
-    std.Io.Dir.cwd().access(b.graph.io, ext, .{}) catch |err| {
+    b.root.access(b.graph.io, ext, .{}) catch |err| {
         if (err == error.FileNotFound) {
             std.log.err("REQUIRED DEPENDENCIES DIRECTORY '{s}' DOES NOT EXIST", .{ext});
         }
@@ -65,13 +86,13 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
 
     const inc_dir = try std.fmt.allocPrint(b.allocator, "{s}/include", .{ext});
 
-    module.addLibraryPath(.{ .cwd_relative = lib_dir });
-    module.addIncludePath(.{ .cwd_relative = inc_dir });
+    module.addLibraryPath(b.path(lib_dir));
+    module.addIncludePath(b.path(inc_dir));
 
     module.addIncludePath(b.path("src"));
 
     inline for (.{ "include/eigen3", "include/imgui" }) |sub| {
-        module.addIncludePath(.{ .cwd_relative = try std.fmt.allocPrint(b.allocator, "{s}/{s}", .{ ext, sub }) });
+        module.addIncludePath(b.path(try std.fmt.allocPrint(b.allocator, "{s}/{s}", .{ ext, sub })));
     }
 
     const target = module.resolved_target.?.result;
@@ -99,7 +120,7 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
             break;
         };
 
-        std.Io.Dir.cwd().access(b.graph.io, path, .{}) catch {
+        b.root.access(b.graph.io, path, .{}) catch {
             has_graphics = false;
 
             break;
@@ -161,7 +182,7 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
     }
 
     inline for (.{ "cblas", "exprtk", "lapacke", "libint", "libxc", "viewer" }) |name| {
-        module.addImport(name, translateHeader(b, module, b.path("src/" ++ name ++ ".h"), inc_dir));
+        module.addImport(name, translateHeader(b, module, b.path("src/" ++ name ++ ".h"), b.path(inc_dir)));
     }
 
     return has_graphics;
@@ -217,6 +238,8 @@ fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.Res
 
     const options, const lib_versions = .{ b.addOptions(), getLibraryVersions(b, ext) };
 
+    try checkLibraryCpu(target.result, lib_versions.cpu, ext);
+
     options.addOption([]const u8, "version", getVersion(b));
 
     options.addOption([]const u8, "libint_version", lib_versions.libint);
@@ -265,7 +288,7 @@ fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.Res
 }
 
 /// Configures a C translation build step for an external library header and returns the resulting module.
-fn translateHeader(b: *std.Build, module: *std.Build.Module, file: std.Build.LazyPath, inc_dir: []const u8) *std.Build.Module {
+fn translateHeader(b: *std.Build, module: *std.Build.Module, file: std.Build.LazyPath, inc_dir: std.Build.LazyPath) *std.Build.Module {
     const trans = b.addTranslateC(.{
         .root_source_file = file,
         .target = module.resolved_target.?,
@@ -273,7 +296,7 @@ fn translateHeader(b: *std.Build, module: *std.Build.Module, file: std.Build.Laz
         .link_libc = true,
     });
 
-    trans.addIncludePath(.{ .cwd_relative = inc_dir });
+    trans.addIncludePath(inc_dir);
 
     return trans.createModule();
 }
