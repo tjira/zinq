@@ -73,8 +73,8 @@ jobs:
         id: cache-libs
         uses: actions/cache@v5
         with:
-          path: external-${{matrix.target}}
-          key: libs-${{matrix.target}}-zig${{env.ZIG_VERSION}}-${{hashFiles('script/library.pl')}}
+          path: external-${{matrix.target}}-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}
+          key: libs-${{matrix.target}}-${{matrix.abi}}-zig${{env.ZIG_VERSION}}-${{hashFiles('script/library.pl')}}
 
       - name: Install Dependencies
         if: steps.cache-libs.outputs.cache-hit != 'true'
@@ -82,7 +82,7 @@ jobs:
 
       - name: Compile Libraries
         if: steps.cache-libs.outputs.cache-hit != 'true'
-        run: ./script/library.pl --target ${{matrix.target}} --cpu ${{matrix.cpu}}
+        run: ./script/library.pl --target ${{matrix.target}}-${{matrix.abi}} --cpu ${{matrix.cpu}}
 
       - name: Compile Zinq
         run: zig build --release=fast -Dtarget=${{matrix.target}}-${{matrix.abi}} -Dcpu=${{matrix.cpu}}

@@ -38,8 +38,8 @@ jobs:
         id: cache-libs
         uses: actions/cache@v5
         with:
-          path: external-x86_64-linux
-          key: libs-x86_64-linux-zig${{env.ZIG_VERSION}}-${{hashFiles('script/library.pl')}}
+          path: external-x86_64-linux-gnu
+          key: libs-x86_64-linux-gnu.2.17-zig${{env.ZIG_VERSION}}-${{hashFiles('script/library.pl')}}
 
       - name: Install Dependencies
         if: steps.cache-libs.outputs.cache-hit != 'true'
@@ -47,7 +47,7 @@ jobs:
 
       - name: Compile Libraries
         if: steps.cache-libs.outputs.cache-hit != 'true'
-        run: ./script/library.pl --target x86_64-linux
+        run: ./script/library.pl --target x86_64-linux-gnu.2.17
 
       - name: Compile Code Documentation
         run: zig build docs

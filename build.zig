@@ -19,15 +19,13 @@ pub fn build(b: *std.Build) !void {
     setupTests(b, zinq_module);
 }
 
-/// Rejects libraries compiled for the x86-64-v3 instruction set when the target CPU lacks these instructions, preventing SIGILL at runtime.
+/// Rejects libraries compiled for the x86-64-v3 instruction set when the target CPU lacks its extensions, preventing SIGILL at runtime.
 fn checkLibraryCpu(target: std.Target, lib_cpu: []const u8, ext: []const u8) !void {
     if (target.cpu.arch != .x86_64 or !std.mem.eql(u8, lib_cpu, "x86_64_v3")) return;
 
-    var required = std.Target.x86.cpu.x86_64_v3.features;
+    const required = .{ .avx, .avx2, .bmi, .bmi2, .cx16, .f16c, .fma, .lzcnt, .movbe, .popcnt, .sahf, .sse4_2, .ssse3, .xsave };
 
-    required.populateDependencies(&std.Target.x86.all_features);
-
-    if (target.cpu.features.isSuperSetOf(required)) return;
+    if (std.Target.x86.featureSetHasAll(target.cpu.features, required)) return;
 
     std.log.err("LIBRARIES IN '{s}' REQUIRE THE 'x86_64_v3' CPU BUT THE TARGET CPU IS '{s}'", .{ ext, target.cpu.model.name });
 
@@ -232,7 +230,7 @@ fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.Res
 
     const arch, const os = .{ @tagName(target.result.cpu.arch), @tagName(target.result.os.tag) };
 
-    const ext = try std.fmt.allocPrint(b.allocator, "external-{s}-{s}", .{ arch, os });
+    const ext = try std.fmt.allocPrint(b.allocator, "external-{s}-{s}-{s}", .{ arch, os, @tagName(target.result.abi) });
 
     const has_graphics = try linkDependencies(b, zinq_module, ext);
 

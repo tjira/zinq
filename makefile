@@ -10,6 +10,10 @@ SHELL := $(if $(filter $(OS),Windows_NT),powershell.exe,sh)
 ARCH := $(if $(filter $(OS),Windows_NT),x86_64,$(shell uname -m | tr '[:upper:]' '[:lower:]' | sed 's/arm64/aarch64/'))
 OS   := $(if $(filter $(OS),Windows_NT),windows,$(shell uname -s | tr '[:upper:]' '[:lower:]' | sed 's/darwin/macos/'))
 
+ABI := $(if $(filter linux,$(OS)),$(if $(shell ldd --version 2>&1 | grep -i musl),musl,gnu),$(if $(filter macos,$(OS)),none,gnu))
+
+EXT := external-$(ARCH)-$(OS)-$(ABI)
+
 ZIG_VERSION := 0.17.1
 
 HAS_ZIG := $(shell $(if $(filter windows,$(OS)),(Get-Command zig -ErrorAction SilentlyContinue).Path,command -v zig 2> /dev/null))
@@ -22,29 +26,29 @@ all: .env.fish .env.ps1 .env.sh zinq
 
 # ZINQ BUILDING TARGETS ========================================================================================================================================
 
-zinq: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) external-$(ARCH)-$(OS)
+zinq: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) $(EXT)
 	@$(COMPILER) build $(if $(filter 0,$(DEBUG)),--release=fast)
 
-docs: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) external-$(ARCH)-$(OS)
+docs: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) $(EXT)
 	@$(COMPILER) build docs
 
-fmt: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) external-$(ARCH)-$(OS)
+fmt: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) $(EXT)
 	@$(COMPILER) fmt src test build.zig
 
-run: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) external-$(ARCH)-$(OS)
+run: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) $(EXT)
 	@$(COMPILER) build $(if $(filter 0,$(DEBUG)),--release=fast) run $(if $(strip $(ARGS)),-- $(ARGS))
 
-test: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) external-$(ARCH)-$(OS)
+test: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) $(EXT)
 	@$(COMPILER) build $(if $(filter 0,$(DEBUG)),--release=fast) test
 
 # LIBRARY INSTALLATION TARGETS =================================================================================================================================
 
 ifeq ($(OS),windows)
-external-$(ARCH)-$(OS):
-	@curl.exe -L# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/external-$(ARCH)-$(OS).zip ; tar -xf external.zip ; rm external.zip
+$(EXT):
+	@curl.exe -L# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/$(EXT).zip ; tar -xf external.zip ; rm external.zip
 else
-external-$(ARCH)-$(OS):
-	@curl -L# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/external-$(ARCH)-$(OS).zip ; unzip -q external.zip ; rm external.zip
+$(EXT):
+	@curl -L# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/$(EXT).zip ; unzip -q external.zip ; rm external.zip
 endif
 
 # ENVIRONMENT SCRIPTS ==========================================================================================================================================

@@ -10,15 +10,15 @@ setup:libs:
     key:
       files:
         - script/library.pl
-      prefix: libs-x86_64-linux
+      prefix: libs-x86_64-linux-gnu
     paths:
-      - external-x86_64-linux
+      - external-x86_64-linux-gnu
 
   before_script:
     - apt update && apt install curl make unzip -y
 
   script:
-    - rm -rf external-x86_64-linux && make external-x86_64-linux
+    - rm -rf external-x86_64-linux-gnu && make external-x86_64-linux-gnu
 
 setup:zig:
   stage: setup
@@ -46,9 +46,9 @@ test:
     - key:
         files:
           - script/library.pl
-        prefix: libs-x86_64-linux
+        prefix: libs-x86_64-linux-gnu
       paths:
-        - external-x86_64-linux
+        - external-x86_64-linux-gnu
       policy: pull
     - key:
         files:

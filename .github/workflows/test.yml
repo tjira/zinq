@@ -17,25 +17,15 @@ env:
 
 jobs:
   test:
-    name: ${{matrix.os}} / ${{matrix.mode_name}}
-    runs-on: ${{matrix.os}}
+    name: ubuntu-latest / ${{matrix.mode}} (${{matrix.abi}}, ${{matrix.cpu}})
+    runs-on: ubuntu-latest
 
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            mode_name: Debug
-            build_flags: "--color off --summary all --verbose"
-          - os: ubuntu-latest
-            mode_name: ReleaseFast
-            build_flags: "--release=fast --color off --summary all --verbose"
-          - os: ubuntu-latest
-            mode_name: ReleaseSafe
-            build_flags: "--release=safe --color off --summary all --verbose"
-          - os: ubuntu-latest
-            mode_name: ReleaseSmall
-            build_flags: "--release=small --color off --summary all --verbose"
+        abi: [gnu.2.17, musl]
+        cpu: [x86_64_v3, baseline]
+        mode: [Debug, ReleaseFast, ReleaseSafe, ReleaseSmall]
 
     steps:
       - uses: actions/checkout@v7
@@ -49,8 +39,8 @@ jobs:
         id: cache-libs
         uses: actions/cache@v5
         with:
-          path: external-x86_64-linux
-          key: libs-x86_64-linux-zig${{env.ZIG_VERSION}}-${{hashFiles('script/library.pl')}}
+          path: external-x86_64-linux-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}
+          key: libs-x86_64-linux-${{matrix.abi}}${{matrix.cpu == 'baseline' && '-baseline' || ''}}-zig${{env.ZIG_VERSION}}-${{hashFiles('script/library.pl')}}
 
       - name: Install Dependencies
         if: steps.cache-libs.outputs.cache-hit != 'true'
@@ -58,7 +48,7 @@ jobs:
 
       - name: Compile Libraries
         if: steps.cache-libs.outputs.cache-hit != 'true'
-        run: ./script/library.pl --target x86_64-linux
+        run: ./script/library.pl --target x86_64-linux-${{matrix.abi}} --cpu ${{matrix.cpu}}
 
-      - name: Run Tests in ${{matrix.mode_name}} Mode
-        run: zig build ${{matrix.build_flags}} test
+      - name: Run Tests in ${{matrix.mode}} Mode
+        run: zig build -Doptimize=${{matrix.mode}} -Dtarget=x86_64-linux-${{matrix.abi}} -Dcpu=${{matrix.cpu}} --color off --summary all --verbose test

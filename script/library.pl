@@ -41,8 +41,17 @@ if (!grep {$build{$_}} @lib_names) {
     $build{$_} = 1 for @lib_names;
 }
 
+# DETERMINE LINUX ABI, DEFAULTING TO MUSL IF LDD OUTPUT INDICATES MUSL, OTHERWISE GNU.2.17
+my $linux_abi = qx(ldd --version 2>&1) =~ /musl/i ? "musl" : "gnu.2.17";
+
+# APPEND THE DEFAULT ABI TO TARGETS WITHOUT ONE, USING THE HOST C LIBRARY ON LINUX SINCE ZIG WOULD OTHERWISE SILENTLY SELECT MUSL
+$target .= "-" . ($target =~ /linux/ ? $linux_abi : $target =~ /macos/ ? "none" : "gnu") if $target =~ /^[^-]+-[^-]+$/;
+
+# NAME THE PREFIX AFTER THE FULL TARGET WITHOUT THE C LIBRARY VERSION
+my $dir = $target =~ s/\.[\d.]+$//r;
+
 # GET CWD AND PREFIX
-my $pwd = getcwd(); my $prefix = "$pwd/external-$target";
+my $pwd = getcwd(); my $prefix = "$pwd/external-$dir";
 
 # CLEAN PREVIOUS INSTALLATION ONLY IF BUILDING EVERYTHING
 if ((grep {$build{$_}} @lib_names) == @lib_names) {
@@ -559,6 +568,11 @@ sub compile_glfw {
 
     # MAP TARGET ARCHITECTURE TO CMAKE CONVENTIONS
     my $system_proc = $target =~ /aarch64/i ? "arm64" : "x86_64";
+
+    # SKIP MUSL TARGETS, WHOSE STATIC BINARIES CANNOT LOAD THE SYSTEM OPENGL AND X11 LIBRARIES THE VIEWER NEEDS
+    if ($target =~ /musl/) {
+        warn "SKIPPING GLFW FOR '$target' SINCE STATIC MUSL BUILDS HAVE NO VIEWER\n"; return;
+    }
 
     # CHECK IF CROSS-COMPILING FOR MACOS ON NON-DARWIN HOST WITHOUT SDK
     if ($system_name eq "Darwin" && $^O ne "darwin" && !$ENV{SDKROOT}) {
