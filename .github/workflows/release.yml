@@ -158,19 +158,6 @@ jobs:
           name: bin-${{matrix.artifact}}
           path: bin
 
-      - name: Diagnose the macOS Crash
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          chmod +x bin/zinq*
-          uname -m; sysctl -n machdep.cpu.brand_string; sysctl -n sysctl.proc_translated || true
-          sysctl -n machdep.cpu.leaf7_features || true
-          OPENBLAS_VERBOSE=2 bin/zinq* hf example/molecule/water.xyz || true
-          for core in Haswell Sandybridge Nehalem; do
-            echo "== OPENBLAS_CORETYPE=$core"; OPENBLAS_CORETYPE=$core bin/zinq* hf example/molecule/water.xyz && break || true
-          done
-          lldb --batch -o run -o bt -o 'x/4i $pc' -o 'image lookup -a $pc' -- bin/zinq* hf example/molecule/water.xyz || true
-
       - name: Run a Hartree-Fock Calculation
         shell: bash
         run: chmod +x bin/zinq* && bin/zinq* hf example/molecule/water.xyz

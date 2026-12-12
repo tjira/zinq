@@ -190,6 +190,12 @@ fn setupTests(b: *std.Build, zinq_module: *std.Build.Module) void {
         .use_llvm = true,
     });
 
+    const target = zinq_module.resolved_target.?.result;
+
+    if (target.os.tag == .macos and target.cpu.arch == .x86_64) {
+        exe_test.link_gc_sections = false;
+    }
+
     const run_exe_test = b.addRunArtifact(exe_test);
 
     b.step("test", "Run unit tests").dependOn(&run_exe_test.step);
