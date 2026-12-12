@@ -47,8 +47,8 @@ my $linux_abi = qx(ldd --version 2>&1) =~ /musl/i ? "musl" : "gnu.2.17";
 # APPEND THE DEFAULT ABI TO TARGETS WITHOUT ONE, USING THE HOST C LIBRARY ON LINUX SINCE ZIG WOULD OTHERWISE SILENTLY SELECT MUSL
 $target .= "-" . ($target =~ /linux/ ? $linux_abi : $target =~ /macos/ ? "none" : "gnu") if $target =~ /^[^-]+-[^-]+$/;
 
-# NAME THE PREFIX AFTER THE FULL TARGET WITHOUT THE C LIBRARY VERSION
-my $dir = $target =~ s/\.[\d.]+$//r;
+# NAME THE PREFIX AFTER THE FULL TARGET WITHOUT THE C LIBRARY VERSION, MARKING X86_64 BASELINE BUILDS SINCE ONLY THEY HAVE TWO VARIANTS
+my $dir = ($target =~ s/\.[\d.]+$//r) . ($target =~ /^x86_64/ && $cpu eq "baseline" ? "-baseline" : "");
 
 # GET CWD AND PREFIX
 my $pwd = getcwd(); my $prefix = "$pwd/external-$dir";

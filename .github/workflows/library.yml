@@ -89,7 +89,7 @@ jobs:
         id: cache-libs
         uses: actions/cache@v5
         with:
-          path: external-${{matrix.target}}-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}
+          path: external-${{matrix.target}}-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}${{matrix.suffix}}
           key: libs-${{matrix.target}}-${{matrix.abi}}${{matrix.suffix}}-zig${{env.ZIG_VERSION}}-${{hashFiles('script/library.pl')}}
 
       - name: Install Dependencies
@@ -100,19 +100,19 @@ jobs:
         run: ./script/library.pl --target ${{matrix.target}}-${{matrix.abi}} --cpu ${{matrix.cpu}}
 
       - name: Remove Unnecessary Files
-        working-directory: external-${{matrix.target}}-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}
+        working-directory: external-${{matrix.target}}-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}${{matrix.suffix}}
         run: rm -rf bin share lib/cmake lib/pkgconfig include/*.bib include/*.f03 lib/*.la
 
       - name: Remove Eigen Signature File
-        working-directory: external-${{matrix.target}}-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}
+        working-directory: external-${{matrix.target}}-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}${{matrix.suffix}}
         run: rm -f include/eigen3/signature_of_eigen3_matrix_library
 
       - name: Strip Debug Symbols
-        working-directory: external-${{matrix.target}}-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}
+        working-directory: external-${{matrix.target}}-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}${{matrix.suffix}}
         run: llvm-strip --strip-debug --remove-section=.llvm_addrsig lib/*.a
 
       - name: Prepare Artifact Directory
-        run: mkdir -p staging && cp -r external-${{matrix.target}}-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}} staging
+        run: mkdir -p staging && cp -r external-${{matrix.target}}-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}${{matrix.suffix}} staging
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v7

@@ -39,7 +39,7 @@ jobs:
         id: cache-libs
         uses: actions/cache@v5
         with:
-          path: external-x86_64-linux-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}
+          path: external-x86_64-linux-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}${{matrix.cpu == 'baseline' && '-baseline' || ''}}
           key: libs-x86_64-linux-${{matrix.abi}}${{matrix.cpu == 'baseline' && '-baseline' || ''}}-zig${{env.ZIG_VERSION}}-${{hashFiles('script/library.pl')}}
 
       - name: Install Dependencies

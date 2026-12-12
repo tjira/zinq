@@ -216,7 +216,11 @@ fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.Res
 
     const arch, const os = .{ @tagName(target.result.cpu.arch), @tagName(target.result.os.tag) };
 
-    const ext = try std.fmt.allocPrint(b.allocator, "external-{s}-{s}-{s}", .{ arch, os, @tagName(target.result.abi) });
+    const baseline = target.result.cpu.model == std.Target.Cpu.Model.baseline(.x86_64, target.result.os);
+
+    const suffix = if (baseline) "-baseline" else "";
+
+    const ext = try std.fmt.allocPrint(b.allocator, "external-{s}-{s}-{s}{s}", .{ arch, os, @tagName(target.result.abi), suffix });
 
     const has_graphics = try linkDependencies(b, zinq_module, ext);
 

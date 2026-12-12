@@ -3,8 +3,8 @@
 ARGS  ?=
 NODE  ?=
 
-DEBUG ?=         0
-CPU   ?= x86_64_v3
+DEBUG ?=      0
+CPU   ?= native
 
 ZIG_VERSION := 0.17.1
 
@@ -16,9 +16,9 @@ ARCH := $(if $(filter windows,$(OS)),$(if $(filter ARM64,$(PROCESSOR_ARCHITECTUR
 
 ABI := $(if $(filter linux,$(OS)),$(if $(shell ldd --version 2>&1 | grep -i musl),musl,gnu),$(if $(filter macos,$(OS)),none,gnu))
 
-EXT := external-$(ARCH)-$(OS)-$(ABI)
+EXT := external-$(ARCH)-$(OS)-$(ABI)$(filter -baseline,-$(CPU))
 
-TARGET := $(if $(filter command line,$(origin ABI)),-Dtarget=$(ARCH)-$(OS)-$(ABI) -Dcpu=native)
+TARGET := -Dcpu=$(CPU) $(if $(filter command line,$(origin ABI)),-Dtarget=$(ARCH)-$(OS)-$(ABI))
 
 HAS_ZIG := $(shell $(if $(filter windows,$(OS)),(Get-Command zig -ErrorAction SilentlyContinue).Path,command -v zig 2> /dev/null))
 
@@ -49,10 +49,10 @@ test: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) $(EXT)
 
 ifeq ($(OS),windows)
 $(EXT):
-	@curl.exe -fL# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/$(EXT)$(filter -baseline,-$(CPU)).zip ; tar -xf external.zip ; rm external.zip
+	@curl.exe -fL# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/$(EXT).zip ; tar -xf external.zip ; rm external.zip
 else
 $(EXT):
-	@curl -fL# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/$(EXT)$(filter -baseline,-$(CPU)).zip && unzip -q external.zip && rm external.zip
+	@curl -fL# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/$(EXT).zip && unzip -q external.zip && rm external.zip
 endif
 
 # ENVIRONMENT SCRIPTS ==========================================================================================================================================
