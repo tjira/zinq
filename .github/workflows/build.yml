@@ -30,3 +30,6 @@ jobs:
 
       - name: Build the Project in Debug Mode
         run: make DEBUG=1
+
+      - name: Run a Hartree-Fock Calculation
+        run: ./zig-out/bin/zinq hf example/molecule/water.xyz

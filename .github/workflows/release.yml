@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v**'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -114,9 +115,57 @@ jobs:
           path: bin
           if-no-files-found: error
 
+  smoke:
+    name: ${{matrix.artifact}} / Smoke Test
+    runs-on: ${{matrix.os}}
+    needs: build
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: x86_64-linux-gnu.2.17
+          - os: ubuntu-latest
+            artifact: x86_64-linux-gnu.2.17-baseline
+          - os: ubuntu-latest
+            artifact: x86_64-linux-musl
+          - os: ubuntu-latest
+            artifact: x86_64-linux-musl-baseline
+          - os: ubuntu-24.04-arm
+            artifact: aarch64-linux-gnu.2.17
+          - os: ubuntu-24.04-arm
+            artifact: aarch64-linux-musl
+          - os: macos-15-intel
+            artifact: x86_64-macos-none
+          - os: macos-15-intel
+            artifact: x86_64-macos-none-baseline
+          - os: macos-latest
+            artifact: aarch64-macos-none
+          - os: windows-latest
+            artifact: x86_64-windows-gnu
+          - os: windows-latest
+            artifact: x86_64-windows-gnu-baseline
+          - os: windows-11-arm
+            artifact: aarch64-windows-gnu
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download Binary
+        uses: actions/download-artifact@v8
+        with:
+          name: bin-${{matrix.artifact}}
+          path: bin
+
+      - name: Run a Hartree-Fock Calculation
+        shell: bash
+        run: chmod +x bin/zinq* && bin/zinq* hf example/molecule/water.xyz
+
   release:
     runs-on: ubuntu-latest
-    needs: build
+    needs: smoke
+    if: github.ref_type == 'tag'
 
     permissions:
       contents: write

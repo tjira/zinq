@@ -16,7 +16,7 @@ ARCH := $(if $(filter windows,$(OS)),$(if $(filter ARM64,$(PROCESSOR_ARCHITECTUR
 
 ABI := $(if $(filter linux,$(OS)),$(if $(shell ldd --version 2>&1 | grep -i musl),musl,gnu),$(if $(filter macos,$(OS)),none,gnu))
 
-EXT := external-$(ARCH)-$(OS)-$(ABI)$(filter -baseline,-$(CPU))
+EXT := external-$(ARCH)-$(OS)-$(ABI)$(if $(filter x86_64,$(ARCH)),$(filter -baseline,-$(CPU)))
 
 TARGET := -Dcpu=$(CPU) $(if $(filter command line,$(origin ABI)),-Dtarget=$(ARCH)-$(OS)-$(ABI))
 
