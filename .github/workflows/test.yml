@@ -17,7 +17,7 @@ env:
 
 jobs:
   test:
-    name: ubuntu-latest / ${{matrix.mode}} (${{matrix.abi}}, ${{matrix.cpu}})
+    name: ${{matrix.mode}} (${{matrix.abi}}, ${{matrix.cpu}})
     runs-on: ubuntu-latest
 
     strategy:

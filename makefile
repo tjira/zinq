@@ -3,52 +3,56 @@
 ARGS  ?=
 NODE  ?=
 
-DEBUG   ?= 0
+DEBUG ?=         0
+CPU   ?= x86_64_v3
+
+ZIG_VERSION := 0.17.1
 
 SHELL := $(if $(filter $(OS),Windows_NT),powershell.exe,sh)
 
-ARCH := $(if $(filter $(OS),Windows_NT),x86_64,$(shell uname -m | tr '[:upper:]' '[:lower:]' | sed 's/arm64/aarch64/'))
-OS   := $(if $(filter $(OS),Windows_NT),windows,$(shell uname -s | tr '[:upper:]' '[:lower:]' | sed 's/darwin/macos/'))
+OS := $(if $(filter $(OS),Windows_NT),windows,$(shell uname -s | tr '[:upper:]' '[:lower:]' | sed 's/darwin/macos/'))
+
+ARCH := $(if $(filter windows,$(OS)),$(if $(filter ARM64,$(PROCESSOR_ARCHITECTURE)),aarch64,x86_64),$(shell uname -m | tr '[:upper:]' '[:lower:]' | sed 's/arm64/aarch64/'))
 
 ABI := $(if $(filter linux,$(OS)),$(if $(shell ldd --version 2>&1 | grep -i musl),musl,gnu),$(if $(filter macos,$(OS)),none,gnu))
 
 EXT := external-$(ARCH)-$(OS)-$(ABI)
 
-ZIG_VERSION := 0.17.1
+TARGET := $(if $(filter command line,$(origin ABI)),-Dtarget=$(ARCH)-$(OS)-$(ABI) -Dcpu=native)
 
 HAS_ZIG := $(shell $(if $(filter windows,$(OS)),(Get-Command zig -ErrorAction SilentlyContinue).Path,command -v zig 2> /dev/null))
 
 COMPILER := $(if $(HAS_ZIG),zig,./.zig-bin/zig$(if $(filter $(OS),windows),.exe))
 
-.PHONY: all basis zinq docs fmt molecule run test $(if $(filter linux,$(OS)),callgrind profile)
+.PHONY: all basis clean zinq docs fmt molecule run test $(if $(filter linux,$(OS)),callgrind profile)
 
 all: .env.fish .env.ps1 .env.sh zinq
 
 # ZINQ BUILDING TARGETS ========================================================================================================================================
 
 zinq: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) $(EXT)
-	@$(COMPILER) build $(if $(filter 0,$(DEBUG)),--release=fast)
+	@$(COMPILER) build $(TARGET) $(if $(filter 0,$(DEBUG)),--release=fast)
 
 docs: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) $(EXT)
-	@$(COMPILER) build docs
+	@$(COMPILER) build $(TARGET) docs
 
 fmt: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) $(EXT)
 	@$(COMPILER) fmt src test build.zig
 
 run: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) $(EXT)
-	@$(COMPILER) build $(if $(filter 0,$(DEBUG)),--release=fast) run $(if $(strip $(ARGS)),-- $(ARGS))
+	@$(COMPILER) build $(TARGET) $(if $(filter 0,$(DEBUG)),--release=fast) run $(if $(strip $(ARGS)),-- $(ARGS))
 
 test: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(OS),windows),.exe)) $(EXT)
-	@$(COMPILER) build $(if $(filter 0,$(DEBUG)),--release=fast) test
+	@$(COMPILER) build $(TARGET) $(if $(filter 0,$(DEBUG)),--release=fast) test
 
 # LIBRARY INSTALLATION TARGETS =================================================================================================================================
 
 ifeq ($(OS),windows)
 $(EXT):
-	@curl.exe -L# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/$(EXT).zip ; tar -xf external.zip ; rm external.zip
+	@curl.exe -fL# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/$(EXT)$(filter -baseline,-$(CPU)).zip ; tar -xf external.zip ; rm external.zip
 else
 $(EXT):
-	@curl -L# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/$(EXT).zip ; unzip -q external.zip ; rm external.zip
+	@curl -fL# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/$(EXT)$(filter -baseline,-$(CPU)).zip && unzip -q external.zip && rm external.zip
 endif
 
 # ENVIRONMENT SCRIPTS ==========================================================================================================================================
@@ -66,10 +70,10 @@ endif
 
 ifeq ($(OS),windows)
 .zig-bin/zig.exe: | .zig-bin
-	@curl.exe -L# -o zig.zip https://ziglang.org/download/$(ZIG_VERSION)/zig-$(ARCH)-$(OS)-$(ZIG_VERSION).zip ; tar -xf zig.zip -C .zig-bin --strip-components=1 ; rm zig.zip
+	@curl.exe -fL# -o zig.zip https://ziglang.org/download/$(ZIG_VERSION)/zig-$(ARCH)-$(OS)-$(ZIG_VERSION).zip ; tar -xf zig.zip -C .zig-bin --strip-components=1 ; rm zig.zip
 else
 .zig-bin/zig: | .zig-bin
-	@curl -L# https://ziglang.org/download/$(ZIG_VERSION)/zig-$(ARCH)-$(OS)-$(ZIG_VERSION).tar.xz | tar -Jx -C .zig-bin --strip-components=1
+	@curl -fL# https://ziglang.org/download/$(ZIG_VERSION)/zig-$(ARCH)-$(OS)-$(ZIG_VERSION).tar.xz | tar -Jx -C .zig-bin --strip-components=1
 endif
 
 # DIRECTORY CREATION TARGETS ===================================================================================================================================

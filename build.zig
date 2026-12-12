@@ -2,9 +2,8 @@
 
 const std = @import("std");
 
-/// Stores the instruction set and version metadata of the third-party quantum chemical and numerical libraries.
+/// Stores the version metadata of the third-party quantum chemical and numerical libraries.
 const LibraryVersions = struct {
-    cpu: []const u8 = "UNKNOWN",
     libint: []const u8 = "UNKNOWN",
     libxc: []const u8 = "UNKNOWN",
     openblas: []const u8 = "UNKNOWN",
@@ -17,19 +16,6 @@ pub fn build(b: *std.Build) !void {
     const zinq_module = try setupZinq(b, b.standardOptimizeOption(.{}), target);
 
     setupTests(b, zinq_module);
-}
-
-/// Rejects libraries compiled for the x86-64-v3 instruction set when the target CPU lacks its extensions, preventing SIGILL at runtime.
-fn checkLibraryCpu(target: std.Target, lib_cpu: []const u8, ext: []const u8) !void {
-    if (target.cpu.arch != .x86_64 or !std.mem.eql(u8, lib_cpu, "x86_64_v3")) return;
-
-    const required = .{ .avx, .avx2, .bmi, .bmi2, .cx16, .f16c, .fma, .lzcnt, .movbe, .popcnt, .sahf, .sse4_2, .ssse3, .xsave };
-
-    if (std.Target.x86.featureSetHasAll(target.cpu.features, required)) return;
-
-    std.log.err("LIBRARIES IN '{s}' REQUIRE THE 'x86_64_v3' CPU BUT THE TARGET CPU IS '{s}'", .{ ext, target.cpu.model.name });
-
-    return error.IncompatibleLibraryCpu;
 }
 
 /// Extracts numerical library version identifiers from target dependency metadata.
@@ -235,8 +221,6 @@ fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.Res
     const has_graphics = try linkDependencies(b, zinq_module, ext);
 
     const options, const lib_versions = .{ b.addOptions(), getLibraryVersions(b, ext) };
-
-    try checkLibraryCpu(target.result, lib_versions.cpu, ext);
 
     options.addOption([]const u8, "version", getVersion(b));
 

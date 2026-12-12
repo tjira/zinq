@@ -17,7 +17,7 @@ env:
 
 jobs:
   compile:
-    name: ${{matrix.os}} / ${{matrix.target}}-${{matrix.abi}}${{matrix.suffix}}
+    name: ${{matrix.target}}-${{matrix.abi}}${{matrix.suffix}}
     runs-on: ${{matrix.os}}
 
     strategy:

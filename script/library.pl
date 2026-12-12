@@ -76,9 +76,6 @@ compile_stb     ($prefix,         $pwd) if $build{stb};
 compile_libint  ($prefix, $cores, $pwd) if $build{libint};
 compile_libxc   ($prefix, $cores, $pwd) if $build{libxc};
 
-# RECORD THE INSTRUCTION SET, WHERE ONLY X86_64 TARGETS RECEIVE THE ARCHITECTURE FLAG
-$versions{cpu} = $target =~ /^x86_64/ ? $cpu : "baseline";
-
 # WRITE LIBRARY VERSIONS METADATA
 write_versions_json($prefix, \%versions);
 
@@ -616,9 +613,19 @@ sub compile_glfw {
         push @args, "-DCMAKE_LIBRARY_PATH=/usr/lib/$triplet" if -d "/usr/lib/$triplet";
     }
 
-    # PASS INCLUDE PATHS FOR CROSS-COMPILING ON LINUX HOSTS
+    # STAGE ONLY THE X11 HEADERS PRIVATELY, SO HOST C LIBRARY HEADERS NEVER SHADOW THE ONES ZIG PROVIDES FOR THE TARGET C LIBRARY
     if ($system_name eq "Linux") {
-        push @args, "-DCMAKE_C_FLAGS=-I/usr/include/$triplet" if -d "/usr/include/$triplet";
+        # DEFINE SOURCE AND DESTINATION PATHS FOR X11 HEADERS
+        my $x11_src = $target =~ /^$host_arch/ ? "/usr/include/X11" : "/usr/$triplet/include/X11"; my $x11_inc = "$pwd/lib/x11/include";
+
+        # CHECK IF THE SOURCE DIRECTORY EXISTS, OTHERWISE DIE WITH AN ERROR MESSAGE
+        die "X11 HEADERS NOT FOUND IN '$x11_src'" unless -d $x11_src; make_path($x11_inc);
+
+        # COPY X11 HEADERS TO PRIVATE INCLUDE DIRECTORY, FOLLOWING SYMBOLIC LINKS
+        system("cp", "-rL", $x11_src, $x11_inc) == 0 or die "FAILED TO COPY X11 HEADERS FROM '$x11_src'";
+
+        # ADD X11 INCLUDE PATHS TO CMAKE CONFIGURATION
+        push @args, map {"-DX11_${_}_INCLUDE_PATH=$x11_inc"} qw(X11 Xrandr Xinerama Xkb Xcursor Xi Xshape);
     }
 
     # RUN CONFIGURE
