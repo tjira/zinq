@@ -248,6 +248,10 @@ fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.Res
         exe_zinq.lto = .thin;
     }
 
+    if (target.result.os.tag == .macos and target.result.cpu.arch == .x86_64) {
+        exe_zinq.link_gc_sections = false;
+    }
+
     if (target.query.cpu_arch == null) {
         b.installArtifact(exe_zinq);
     }
