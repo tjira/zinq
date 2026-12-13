@@ -8,9 +8,13 @@
 /external-aarch64-macos-none/
 /external-aarch64-windows-gnu/
 /external-x86_64-linux-gnu/
+/external-x86_64-linux-gnu-baseline/
 /external-x86_64-linux-musl/
+/external-x86_64-linux-musl-baseline/
 /external-x86_64-macos-none/
+/external-x86_64-macos-none-baseline/
 /external-x86_64-windows-gnu/
+/external-x86_64-windows-gnu-baseline/
 /lib/
 /orca/
 /site/

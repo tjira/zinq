@@ -44,6 +44,18 @@ zig build --release=fast
 
 The unit tests run with `zig build --release=fast test` and the API reference is generated with `zig build docs`.
 
+### Cross-Compilation
+
+Because Zig cross-compiles to every supported platform and the external libraries are precompiled for each of them, an executable for another system is built on any machine by naming the target operating system `OS` (`linux`, `macos`, or `windows`), the architecture `ARCH` (`x86_64` or `aarch64`), and optionally the C library `ABI` (`gnu` or `musl` on Linux).
+
+```bash
+make OS=linux ABI=musl
+make OS=macos ARCH=aarch64
+make OS=windows
+```
+
+Omitted values default to the build machine, and the compiler is always the one for the build machine. A native build optimizes for the processor of the build machine, while a cross build targets the processors of the release binaries, which are the x86-64-v3 extensions on x86_64 and the baseline processor on aarch64. Both defaults are overridden by `CPU`, e.g. `make OS=linux CPU=baseline` for x86_64 processors without AVX2.
+
 ## Verifying the Installation
 
 Running `zinq --help` prints the versions of Zig, Zinq, OpenBLAS, Libint, and Libxc followed by the list of subcommands. A first calculation is the Hartree–Fock energy of a molecule in an `.xyz` file.
