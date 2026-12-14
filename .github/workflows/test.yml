@@ -63,7 +63,7 @@ jobs:
           path: staging
 
   test:
-    name: ${{matrix.mode.name}} (${{matrix.variant.target}}-${{matrix.variant.abi}}, ${{matrix.variant.cpu}})
+    name: Tests (${{matrix.variant.target}}-${{matrix.variant.abi}}, ${{matrix.variant.cpu}})
     runs-on: ${{matrix.variant.runner}}
     needs: compile
 
@@ -71,11 +71,6 @@ jobs:
       fail-fast: false
       matrix:
         variant: *variants
-        mode:
-          - {name: Debug,        release: none }
-          - {name: ReleaseFast,  release: fast }
-          - {name: ReleaseSafe,  release: safe }
-          - {name: ReleaseSmall, release: small}
 
     steps:
       - uses: actions/checkout@v7
@@ -89,9 +84,23 @@ jobs:
         with: {target: "${{matrix.variant.target}}", abi: "${{matrix.variant.abi}}", cpu: "${{matrix.variant.cpu}}"}
 
       - name: Download Libraries
+        id: libraries
         uses: actions/download-artifact@v8
         with:
           name: external-${{steps.variant.outputs.name}}
 
-      - name: Run Tests in ${{matrix.mode.name}} Mode
-        run: make test ABI=${{matrix.variant.abi}} CPU=${{matrix.variant.cpu}} RELEASE=${{matrix.mode.release}}
+      - name: Run Tests in Debug Mode
+        if: ${{!cancelled() && steps.libraries.outcome == 'success'}}
+        run: make test ABI=${{matrix.variant.abi}} CPU=${{matrix.variant.cpu}} RELEASE=none
+
+      - name: Run Tests in ReleaseFast Mode
+        if: ${{!cancelled() && steps.libraries.outcome == 'success'}}
+        run: make test ABI=${{matrix.variant.abi}} CPU=${{matrix.variant.cpu}} RELEASE=fast
+
+      - name: Run Tests in ReleaseSafe Mode
+        if: ${{!cancelled() && steps.libraries.outcome == 'success'}}
+        run: make test ABI=${{matrix.variant.abi}} CPU=${{matrix.variant.cpu}} RELEASE=safe
+
+      - name: Run Tests in ReleaseSmall Mode
+        if: ${{!cancelled() && steps.libraries.outcome == 'success'}}
+        run: make test ABI=${{matrix.variant.abi}} CPU=${{matrix.variant.cpu}} RELEASE=small
