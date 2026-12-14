@@ -13,7 +13,7 @@ SHELL := $(if $(HOST_OS),powershell.exe,sh)
 
 HOST_OS := $(or $(HOST_OS),$(shell uname -s | tr '[:upper:]' '[:lower:]' | sed 's/darwin/macos/'))
 
-HOST_ARCH := $(if $(filter windows,$(HOST_OS)),$(if $(filter ARM64,$(PROCESSOR_ARCHITECTURE)),aarch64,x86_64),$(shell uname -m | sed 's/arm64/aarch64/'))
+HOST_ARCH := $(if $(filter windows,$(HOST_OS)),$(if $(filter ARM64,$(PROCESSOR_ARCHITECTURE) $(PROCESSOR_ARCHITEW6432)),aarch64,x86_64),$(shell uname -m | sed 's/arm64/aarch64/'))
 
 OS   :=   $(HOST_OS)
 ARCH := $(HOST_ARCH)
