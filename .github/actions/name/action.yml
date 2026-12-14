@@ -1,4 +1,4 @@
-name: Variant Name
+name: Derive Variant Name
 description: Derives the name of a build variant, dropping the C library version and marking the x86_64 baseline builds
 
 inputs:

@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   compile:
-    name: Libraries (${{matrix.variant.target}}-${{matrix.variant.abi}}, ${{matrix.variant.cpu}})
+    name: ${{matrix.variant.target}}-${{matrix.variant.abi}} (${{matrix.variant.cpu}}) / Library
     runs-on: ubuntu-24.04
 
     strategy:
@@ -63,7 +63,7 @@ jobs:
           path: staging
 
   test:
-    name: Tests (${{matrix.variant.target}}-${{matrix.variant.abi}}, ${{matrix.variant.cpu}})
+    name: ${{matrix.variant.target}}-${{matrix.variant.abi}} (${{matrix.variant.cpu}}) / Test
     runs-on: ${{matrix.variant.runner}}
     needs: compile
 
@@ -78,7 +78,7 @@ jobs:
       - name: Setup Zig
         uses: ./.github/actions/zig
 
-      - name: Derive the Variant Name
+      - name: Derive Variant Name
         id: variant
         uses: ./.github/actions/name
         with: {target: "${{matrix.variant.target}}", abi: "${{matrix.variant.abi}}", cpu: "${{matrix.variant.cpu}}"}

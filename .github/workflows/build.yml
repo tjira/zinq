@@ -28,8 +28,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build the Project in Debug Mode
+      - name: Build Project in Debug Mode
         run: make RELEASE=none
 
-      - name: Run a Hartree-Fock Calculation
+      - name: Run Hartree-Fock Calculation
         run: ./zig-out/bin/zinq hf example/molecule/water.xyz
