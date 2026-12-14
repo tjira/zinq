@@ -1,0 +1,19 @@
+name: Setup Zig
+description: Installs the Zig compiler version pinned in the makefile
+
+outputs:
+  version:
+    description: Installed Zig version
+    value: ${{steps.version.outputs.version}}
+
+runs:
+  using: composite
+
+  steps:
+    - id: version
+      shell: bash
+      run: echo "version=$(sed -n 's/^ZIG_VERSION := //p' makefile)" >> "$GITHUB_OUTPUT"
+
+    - uses: mlugg/setup-zig@v2
+      with:
+        version: ${{steps.version.outputs.version}}

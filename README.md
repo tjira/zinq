@@ -17,8 +17,8 @@
     <a href="https://github.com/tjira/zinq/blob/master/LICENSE">
         <img src="https://img.shields.io/github/license/tjira/zinq?style=for-the-badge"/>
     </a>
-    <a href="https://github.com/tjira/zinq/actions/workflows/test.yml">
-        <img src="https://img.shields.io/github/actions/workflow/status/tjira/zinq/test.yml?style=for-the-badge&label=test"/>
+    <a href="https://github.com/tjira/zinq/actions/workflows/library.yml">
+        <img src="https://img.shields.io/github/actions/workflow/status/tjira/zinq/library.yml?style=for-the-badge&label=test"/>
     </a>
     <a href="https://pypi.org/project/zinq">
         <img src="https://img.shields.io/pypi/v/zinq?style=for-the-badge"/>

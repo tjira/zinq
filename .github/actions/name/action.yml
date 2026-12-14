@@ -1,0 +1,27 @@
+name: Variant Name
+description: Derives the name of a build variant, dropping the C library version and marking the x86_64 baseline builds
+
+inputs:
+  target:
+    description: Architecture and operating system, e.g. 'x86_64-linux' or 'aarch64-windows'
+    required: true
+  abi:
+    description: C library ABI, e.g. 'gnu.2.17', 'musl', 'none', or 'gnu'
+    required: true
+  cpu:
+    description: CPU model, e.g. 'x86_64_v3' or 'baseline'
+    required: true
+
+outputs:
+  name:
+    description: Variant name, e.g. 'x86_64-linux-gnu-baseline'
+    value: ${{steps.name.outputs.name}}
+
+runs:
+  using: composite
+
+  steps:
+    - id: name
+      shell: bash
+      env: {TARGET: "${{inputs.target}}", LIBC: "${{inputs.abi}}", MODEL: "${{inputs.cpu}}"}
+      run: echo "name=$TARGET-${LIBC%%.*}$([[ $TARGET == x86_64-* && $MODEL == baseline ]] && echo -baseline)" >> "$GITHUB_OUTPUT"

@@ -58,5 +58,8 @@ test:
         - .zig-bin
       policy: pull
 
+  before_script:
+    - apt update && apt install make -y
+
   script:
-    - .zig-bin/zig build --release=fast --color off --summary all --verbose test
+    - make test

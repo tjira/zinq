@@ -9,162 +9,175 @@ on:
 permissions:
   contents: read
 
-env:
-  ZIG_VERSION: 0.17.1
-
 jobs:
   build:
-    name: ${{matrix.target}}-${{matrix.abi}}${{matrix.suffix}}
-    runs-on: ${{matrix.os}}
+    name: ${{matrix.variant.target}}-${{matrix.variant.abi}} (${{matrix.variant.cpu}})
+    runs-on: ubuntu-latest
 
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-linux
-            abi: musl
-            cpu: x86_64_v3
-          - os: ubuntu-latest
-            target: x86_64-linux
-            abi: gnu.2.17
-            cpu: x86_64_v3
-          - os: ubuntu-latest
-            target: x86_64-linux
-            abi: musl
-            cpu: baseline
-            suffix: -baseline
-          - os: ubuntu-latest
-            target: x86_64-linux
-            abi: gnu.2.17
-            cpu: baseline
-            suffix: -baseline
-          - os: ubuntu-latest
-            target: aarch64-linux
-            abi: musl
-            cpu: baseline
-          - os: ubuntu-latest
-            target: aarch64-linux
-            abi: gnu.2.17
-            cpu: baseline
-          - os: ubuntu-latest
-            target: x86_64-macos
-            abi: none
-            cpu: x86_64_v3
-          - os: ubuntu-latest
-            target: x86_64-macos
-            abi: none
-            cpu: baseline
-            suffix: -baseline
-          - os: ubuntu-latest
-            target: aarch64-macos
-            abi: none
-            cpu: baseline
-          - os: ubuntu-latest
-            target: x86_64-windows
-            abi: gnu
-            cpu: x86_64_v3
-          - os: ubuntu-latest
-            target: x86_64-windows
-            abi: gnu
-            cpu: baseline
-            suffix: -baseline
-          - os: ubuntu-latest
-            target: aarch64-windows
-            abi: gnu
-            cpu: baseline
+        variant: &variants
+          - {runner: ubuntu-latest,    target: x86_64-linux,    abi: gnu.2.17, cpu: x86_64_v3}
+          - {runner: ubuntu-latest,    target: x86_64-linux,    abi: gnu.2.17, cpu: baseline }
+          - {runner: ubuntu-latest,    target: x86_64-linux,    abi: musl,     cpu: x86_64_v3}
+          - {runner: ubuntu-latest,    target: x86_64-linux,    abi: musl,     cpu: baseline }
+          - {runner: ubuntu-24.04-arm, target: aarch64-linux,   abi: gnu.2.17, cpu: baseline }
+          - {runner: ubuntu-24.04-arm, target: aarch64-linux,   abi: musl,     cpu: baseline }
+          - {runner: macos-15-intel,   target: x86_64-macos,    abi: none,     cpu: x86_64_v3}
+          - {runner: macos-15-intel,   target: x86_64-macos,    abi: none,     cpu: baseline }
+          - {runner: macos-latest,     target: aarch64-macos,   abi: none,     cpu: baseline }
+          - {runner: windows-latest,   target: x86_64-windows,  abi: gnu,      cpu: x86_64_v3}
+          - {runner: windows-latest,   target: x86_64-windows,  abi: gnu,      cpu: baseline }
+          - {runner: windows-11-arm,   target: aarch64-windows, abi: gnu,      cpu: baseline }
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Zig
-        uses: mlugg/setup-zig@v2
-        with:
-          version: ${{env.ZIG_VERSION}}
-
-      - name: Cache Compiled Libraries
-        id: cache-libs
-        uses: actions/cache@v5
-        with:
-          path: external-${{matrix.target}}-${{matrix.abi == 'gnu.2.17' && 'gnu' || matrix.abi}}${{matrix.suffix}}
-          key: libs-${{matrix.target}}-${{matrix.abi}}${{matrix.suffix}}-zig${{env.ZIG_VERSION}}-${{hashFiles('script/library.pl')}}
-
-      - name: Install Dependencies
-        if: steps.cache-libs.outputs.cache-hit != 'true'
-        run: sudo apt update && sudo apt-get install -y libboost-dev xorg-dev
-
       - name: Compile Libraries
-        if: steps.cache-libs.outputs.cache-hit != 'true'
-        run: ./script/library.pl --target ${{matrix.target}}-${{matrix.abi}} --cpu ${{matrix.cpu}}
+        id: libraries
+        uses: ./.github/actions/libraries
+        with: {target: "${{matrix.variant.target}}", abi: "${{matrix.variant.abi}}", cpu: "${{matrix.variant.cpu}}"}
 
       - name: Compile Zinq
-        run: zig build --release=fast -Dtarget=${{matrix.target}}-${{matrix.abi}} -Dcpu=${{matrix.cpu}}
+        run: T=${{matrix.variant.target}} && make ARCH=${T%-*} OS=${T#*-} ABI=${{matrix.variant.abi}} CPU=${{matrix.variant.cpu}}
 
       - name: Move Binary
-        run: |
-          shopt -s nullglob && mkdir -p bin && cd zig-out
-
-          for FOLDER in *64*linux*;   do mv $FOLDER/zinq     ../bin/zinq-$FOLDER${{matrix.suffix}};     done
-          for FOLDER in *64*macos*;   do mv $FOLDER/zinq     ../bin/zinq-$FOLDER${{matrix.suffix}};     done
-          for FOLDER in *64*windows*; do mv $FOLDER/zinq.exe ../bin/zinq-$FOLDER${{matrix.suffix}}.exe; done
+        run: N=${{steps.libraries.outputs.name}} && mkdir -p bin && for F in zig-out/${N%-baseline}/zinq*; do mv $F bin/zinq-$N${F##*/zinq}; done
 
       - name: Upload Binary
         uses: actions/upload-artifact@v7
         with:
-          name: bin-${{matrix.target}}-${{matrix.abi}}${{matrix.suffix}}
+          name: bin-${{steps.libraries.outputs.name}}
           path: bin
           if-no-files-found: error
 
   smoke:
-    name: ${{matrix.artifact}} / Smoke Test
-    runs-on: ${{matrix.os}}
+    name: ${{matrix.variant.target}}-${{matrix.variant.abi}} (${{matrix.variant.cpu}}) / Smoke Test
+    runs-on: ${{matrix.variant.runner}}
     needs: build
 
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            artifact: x86_64-linux-gnu.2.17
-          - os: ubuntu-latest
-            artifact: x86_64-linux-gnu.2.17-baseline
-          - os: ubuntu-latest
-            artifact: x86_64-linux-musl
-          - os: ubuntu-latest
-            artifact: x86_64-linux-musl-baseline
-          - os: ubuntu-24.04-arm
-            artifact: aarch64-linux-gnu.2.17
-          - os: ubuntu-24.04-arm
-            artifact: aarch64-linux-musl
-          - os: macos-15-intel
-            artifact: x86_64-macos-none
-          - os: macos-15-intel
-            artifact: x86_64-macos-none-baseline
-          - os: macos-latest
-            artifact: aarch64-macos-none
-          - os: windows-latest
-            artifact: x86_64-windows-gnu
-          - os: windows-latest
-            artifact: x86_64-windows-gnu-baseline
-          - os: windows-11-arm
-            artifact: aarch64-windows-gnu
+        variant: *variants
 
     steps:
       - uses: actions/checkout@v7
 
+      - name: Derive the Variant Name
+        id: variant
+        uses: ./.github/actions/name
+        with: {target: "${{matrix.variant.target}}", abi: "${{matrix.variant.abi}}", cpu: "${{matrix.variant.cpu}}"}
+
       - name: Download Binary
         uses: actions/download-artifact@v8
         with:
-          name: bin-${{matrix.artifact}}
+          name: bin-${{steps.variant.outputs.name}}
           path: bin
 
       - name: Run a Hartree-Fock Calculation
         shell: bash
         run: chmod +x bin/zinq* && bin/zinq* hf example/molecule/water.xyz
 
+  wheel:
+    name: ${{matrix.variant.target}}-${{matrix.variant.abi}} / Wheel
+    runs-on: ubuntu-latest
+    needs: build
+
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: &wheels
+          - {runner: ubuntu-latest,    target: x86_64-linux,    abi: gnu.2.17, cpu: x86_64_v3, platform: manylinux_2_17_x86_64.manylinux2014_x86_64                 }
+          - {runner: ubuntu-latest,    target: x86_64-linux,    abi: musl,     cpu: x86_64_v3, platform: manylinux_2_5_x86_64.manylinux1_x86_64.musllinux_1_2_x86_64}
+          - {runner: ubuntu-24.04-arm, target: aarch64-linux,   abi: gnu.2.17, cpu: baseline,  platform: manylinux_2_17_aarch64.manylinux2014_aarch64               }
+          - {runner: ubuntu-24.04-arm, target: aarch64-linux,   abi: musl,     cpu: baseline,  platform: musllinux_1_2_aarch64                                      }
+          - {runner: macos-15-intel,   target: x86_64-macos,    abi: none,     cpu: x86_64_v3, platform: macosx_11_0_x86_64                                         }
+          - {runner: macos-latest,     target: aarch64-macos,   abi: none,     cpu: baseline,  platform: macosx_11_0_arm64                                          }
+          - {runner: windows-latest,   target: x86_64-windows,  abi: gnu,      cpu: x86_64_v3, platform: win_amd64                                                  }
+          - {runner: windows-11-arm,   target: aarch64-windows, abi: gnu,      cpu: baseline,  platform: win_arm64                                                  }
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: 3.14
+
+      - name: Install Build Tools
+        run: pip install build jinja2 wheel
+
+      - name: Derive the Variant Name
+        id: variant
+        uses: ./.github/actions/name
+        with: {target: "${{matrix.variant.target}}", abi: "${{matrix.variant.abi}}", cpu: "${{matrix.variant.cpu}}"}
+
+      - name: Download Binary
+        uses: actions/download-artifact@v8
+        with:
+          name: bin-${{steps.variant.outputs.name}}
+          path: bin
+
+      - name: Copy Binary
+        run: N=${{steps.variant.outputs.name}} && mkdir -p zinq/bin && for F in bin/zinq-$N*; do install -m 755 $F zinq/bin/zinq${F#bin/zinq-$N}; done
+
+      - name: Build Wheel
+        run: python -m build --wheel
+
+      - name: Tag Wheel with Platforms
+        run: python -m wheel tags --remove --platform-tag ${{matrix.variant.platform}} dist/*.whl
+
+      - name: Upload Wheel
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheel-${{steps.variant.outputs.name}}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  wheel-smoke:
+    name: ${{matrix.variant.target}}-${{matrix.variant.abi}} / Wheel Smoke Test
+    runs-on: ${{matrix.variant.runner}}
+    needs: wheel
+
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: *wheels
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Python
+        if: matrix.variant.abi != 'musl'
+        uses: actions/setup-python@v6
+        with:
+          python-version: 3.14
+
+      - name: Derive the Variant Name
+        id: variant
+        uses: ./.github/actions/name
+        with: {target: "${{matrix.variant.target}}", abi: "${{matrix.variant.abi}}", cpu: "${{matrix.variant.cpu}}"}
+
+      - name: Download Wheel
+        uses: actions/download-artifact@v8
+        with:
+          name: wheel-${{steps.variant.outputs.name}}
+          path: dist
+
+      - name: Run a Hartree-Fock Calculation
+        if: matrix.variant.abi != 'musl'
+        shell: bash
+        run: python -m pip install dist/*.whl && zinq hf example/molecule/water.xyz
+
+      - name: Run a Hartree-Fock Calculation in Alpine Linux
+        if: matrix.variant.abi == 'musl'
+        run: docker run --rm -v "$PWD:/work" -w /work python:3.14-alpine sh -c "pip install dist/*.whl && zinq hf example/molecule/water.xyz"
+
   release:
     runs-on: ubuntu-latest
-    needs: smoke
+    needs: [smoke, wheel-smoke]
     if: github.ref_type == 'tag'
 
     permissions:
@@ -185,3 +198,22 @@ jobs:
           file_glob: true
           file: bin/zinq*
           tag: ${{github.ref}}
+
+  publish:
+    runs-on: ubuntu-latest
+    needs: [smoke, wheel-smoke]
+    if: github.ref_type == 'tag'
+
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download Wheels
+        uses: actions/download-artifact@v8
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish Package Distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

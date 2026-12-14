@@ -1,0 +1,43 @@
+name: Compile Libraries
+description: Installs Zig and restores the external libraries of a build variant from the cache, compiling them on a cache miss
+
+inputs:
+  target:
+    description: Architecture and operating system, e.g. 'x86_64-linux' or 'aarch64-windows'
+    required: true
+  abi:
+    description: C library ABI, e.g. 'gnu.2.17', 'musl', 'none', or 'gnu'
+    required: true
+  cpu:
+    description: CPU model, e.g. 'x86_64_v3' or 'baseline'
+    required: true
+
+outputs:
+  name:
+    description: Variant name, the libraries are in 'external-<name>'
+    value: ${{steps.name.outputs.name}}
+
+runs:
+  using: composite
+
+  steps:
+    - id: name
+      uses: ./.github/actions/name
+      with: {target: "${{inputs.target}}", abi: "${{inputs.abi}}", cpu: "${{inputs.cpu}}"}
+
+    - id: zig
+      uses: ./.github/actions/zig
+
+    - id: cache
+      uses: actions/cache@v5
+      with:
+        path: external-${{steps.name.outputs.name}}
+        key: external-${{steps.name.outputs.name}}-zig${{steps.zig.outputs.version}}-${{hashFiles('script/library.pl')}}
+
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: sudo apt update && sudo apt-get install -y libboost-dev xorg-dev
+
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: ./script/library.pl --target ${{inputs.target}}-${{inputs.abi}} --cpu ${{inputs.cpu}}

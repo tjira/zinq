@@ -5,7 +5,7 @@ HOST_OS := $(if $(or $(filter Windows_NT,$(OS)),$(filter Windows32 %-mingw32 %-m
 ARGS  ?=
 NODE  ?=
 
-DEBUG ?= 0
+RELEASE ?= fast
 
 ZIG_VERSION := 0.17.1
 
@@ -13,7 +13,7 @@ SHELL := $(if $(HOST_OS),powershell.exe,sh)
 
 HOST_OS := $(or $(HOST_OS),$(shell uname -s | tr '[:upper:]' '[:lower:]' | sed 's/darwin/macos/'))
 
-HOST_ARCH := $(if $(filter windows,$(HOST_OS)),$(if $(filter ARM64,$(PROCESSOR_ARCHITECTURE)),aarch64,x86_64),$(shell uname -m | tr '[:upper:]' '[:lower:]' | sed 's/arm64/aarch64/'))
+HOST_ARCH := $(if $(filter windows,$(HOST_OS)),$(if $(filter ARM64,$(PROCESSOR_ARCHITECTURE)),aarch64,x86_64),$(shell uname -m | sed 's/arm64/aarch64/'))
 
 OS   :=   $(HOST_OS)
 ARCH := $(HOST_ARCH)
@@ -24,7 +24,7 @@ CROSS := $(filter-out $(HOST_ARCH)-$(HOST_OS),$(ARCH)-$(OS))
 
 CPU ?= $(if $(CROSS),$(if $(filter x86_64,$(ARCH)),x86_64_v3,baseline),native)
 
-EXT := external-$(ARCH)-$(OS)-$(ABI)$(if $(filter x86_64,$(ARCH)),$(filter -baseline,-$(CPU)))
+EXT := external-$(ARCH)-$(OS)-$(firstword $(subst ., ,$(ABI)))$(if $(filter x86_64,$(ARCH)),$(filter -baseline,-$(CPU)))
 
 TARGET := -Dcpu=$(CPU) $(if $(or $(CROSS),$(filter command line,$(origin ABI))),-Dtarget=$(ARCH)-$(OS)-$(ABI))
 
@@ -39,7 +39,7 @@ all: .env.fish .env.ps1 .env.sh zinq
 # ZINQ BUILDING TARGETS ========================================================================================================================================
 
 zinq: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(HOST_OS),windows),.exe)) $(EXT)
-	@$(COMPILER) build $(TARGET) $(if $(filter 0,$(DEBUG)),--release=fast)
+	@$(COMPILER) build $(TARGET) $(if $(filter-out none,$(RELEASE)),--release=$(RELEASE))
 
 docs: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(HOST_OS),windows),.exe)) $(EXT)
 	@$(COMPILER) build $(TARGET) docs
@@ -48,10 +48,10 @@ fmt: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(HOST_OS),windows),.exe)) $(EXT
 	@$(COMPILER) fmt src test build.zig
 
 run: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(HOST_OS),windows),.exe)) $(EXT)
-	@$(COMPILER) build $(TARGET) $(if $(filter 0,$(DEBUG)),--release=fast) run $(if $(strip $(ARGS)),-- $(ARGS))
+	@$(COMPILER) build $(TARGET) $(if $(filter-out none,$(RELEASE)),--release=$(RELEASE)) run $(if $(strip $(ARGS)),-- $(ARGS))
 
 test: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(HOST_OS),windows),.exe)) $(EXT)
-	@$(COMPILER) build $(TARGET) $(if $(filter 0,$(DEBUG)),--release=fast) test
+	@$(COMPILER) build $(TARGET) $(if $(filter-out none,$(RELEASE)),--release=$(RELEASE)) test
 
 # LIBRARY INSTALLATION TARGETS =================================================================================================================================
 
@@ -183,8 +183,8 @@ endif
 # PROFILE TARGETS ==============================================================================================================================================
 
 ifeq ($(HOST_OS),linux)
-callgrind: DEBUG := 1
-profile:   DEBUG := 1
+callgrind: RELEASE := none
+profile:   RELEASE := none
 
 callgrind: zinq
 	@valgrind -q --tool=callgrind --callgrind-out-file=callgrind.data ./zig-out/bin/zinq $(ARGS)
