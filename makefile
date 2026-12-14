@@ -13,9 +13,11 @@ SHELL := $(if $(HOST_OS),powershell.exe,sh)
 
 HOST_OS := $(or $(HOST_OS),$(shell uname -s | tr '[:upper:]' '[:lower:]' | sed 's/darwin/macos/'))
 
-ARCH_CMD := $(if $(filter windows,$(HOST_OS)),[Runtime.InteropServices.RuntimeInformation]::OSArchitecture,uname -m)
+ARCH_REG := 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
 
-HOST_ARCH := $(if $(filter Arm64 arm64 aarch64,$(shell $(ARCH_CMD))),aarch64,x86_64)
+ARCH_CMD := $(if $(filter windows,$(HOST_OS)),(Get-ItemProperty $(ARCH_REG)).PROCESSOR_ARCHITECTURE,uname -m)
+
+HOST_ARCH := $(if $(filter ARM64 arm64 aarch64,$(shell $(ARCH_CMD))),aarch64,x86_64)
 
 OS   :=   $(HOST_OS)
 ARCH := $(HOST_ARCH)
