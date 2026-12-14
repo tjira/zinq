@@ -57,10 +57,10 @@ test: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(HOST_OS),windows),.exe)) $(EX
 
 ifeq ($(HOST_OS),windows)
 $(EXT):
-	@curl.exe -fL# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/$(EXT).zip ; tar -xf external.zip ; rm external.zip
+	@curl.exe -fL# -o external.zip https://nightly.link/tjira/zinq/workflows/test/master/$(EXT).zip ; tar -xf external.zip ; rm external.zip
 else
 $(EXT):
-	@curl -fL# -o external.zip https://nightly.link/tjira/zinq/workflows/library/master/$(EXT).zip && unzip -q external.zip && rm external.zip
+	@curl -fL# -o external.zip https://nightly.link/tjira/zinq/workflows/test/master/$(EXT).zip && unzip -q external.zip && rm external.zip
 endif
 
 # ENVIRONMENT SCRIPTS ==========================================================================================================================================
