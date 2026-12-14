@@ -7,7 +7,7 @@ on:
 
 jobs:
   codeberg:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout Full History
@@ -21,7 +21,7 @@ jobs:
         run: git push --force --prune https://tjira:$CODEBERG_TOKEN@codeberg.org/tjira/zinq "refs/remotes/origin/*:refs/heads/*" "refs/tags/*:refs/tags/*"
 
   gitea:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout Full History
@@ -35,7 +35,7 @@ jobs:
         run: git push --force --prune https://tjira:$GITEA_TOKEN@gitea.com/tjira/zinq "refs/remotes/origin/*:refs/heads/*" "refs/tags/*:refs/tags/*"
 
   gitlab:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout Full History

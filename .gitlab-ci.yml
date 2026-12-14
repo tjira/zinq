@@ -1,7 +1,7 @@
 stages: [setup, test]
 
 default:
-  image: ubuntu:latest
+  image: ubuntu:24.04
 
 setup:libs:
   stage: setup
