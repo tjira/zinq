@@ -743,8 +743,10 @@ pub const Parser = struct {
         }
     }
 
-    /// Dispatches a parsed subcommand to the function that runs it.
+    /// Dispatches a parsed subcommand to the function that runs it, defaulting BLAS to one thread only once real work begins.
     pub fn runSubcommand(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
+        threading.setBlasThreads(1);
+
         switch (sub.name) {
             .eig => try runEig(io, gpa, arena, sub),
             .fft => try runFft(io, gpa, arena, sub),

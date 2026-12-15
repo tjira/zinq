@@ -97,9 +97,15 @@ pub const Options = struct {
     },
 };
 
+/// Physical memory of this process in bytes, the current resident set and its peak since exec, as reported by the kernel.
+const ResidentMemory = struct {
+    current: u64,
+    peak: u64,
+};
+
 /// Main entry point printing library versions and executing molecular simulation targets.
 pub fn main(init: std.process.Init) !void {
-    threading.setBlasThreads(1);
+    const baseline = residentMemory(init.io);
 
     const args = try init.minimal.args.toSlice(init.arena.allocator());
 
@@ -123,12 +129,22 @@ pub fn main(init: std.process.Init) !void {
 
     if (parsobj.action == .help) return;
 
-    try printf(init.io, "\nTOTAL EXECUTION TIME: {f}\n", .{timer.untilNow(init.io, .real)});
+    try printf(init.io, "\nTOTAL EXECUTION TIME: {f}", .{timer.untilNow(init.io, .real)});
+
+    const final = residentMemory(init.io);
+
+    if (baseline != null and final != null) {
+        try printf(init.io, ", PEAK MEMORY INCREASE: {Bi:.2}\n", .{final.?.peak -| baseline.?.current});
+    } else {
+        try printf(init.io, "\n", .{});
+    }
 }
 
-/// Runs the specified electronic structure or molecular dynamics jobs.
+/// Runs the specified electronic structure or molecular dynamics jobs, defaulting BLAS to one thread only once real work begins.
 pub fn run(comptime T: type, io: std.Io, fname: []const u8, gpa: Allocator, arena: Allocator) !void {
     const parsed = try parse(Options, io, fname, arena) orelse return;
+
+    threading.setBlasThreads(1);
 
     for (0..parsed.value.zinq.len) |i| {
         try printf(io, "\nRUNNING TARGET: {s}/#{d}\n", .{ fname, i + 1 });
@@ -173,7 +189,52 @@ fn printDefaultThreads(io: std.Io, source: threading.DefaultSource) !void {
 
     switch (source) {
         .builtin => try printf(io, "\nDEFAULT THREADS: {d}\n", .{count}),
-        .environment => try printf(io, "\nDEFAULT THREADS: {d} FROM 'OMP_NUM_THREADS'\n", .{count}),
+        .environment => try printf(io, "\nDEFAULT THREADS: {d} FROM 'OMP_NUM_THREADS' VARIABLE\n", .{count}),
         .invalid_environment => try printf(io, "\nDEFAULT THREADS: {d} WITH INVALID 'OMP_NUM_THREADS' IGNORED\n", .{count}),
     }
+}
+
+/// Returns the current and peak physical memory of this process, read from the kernel on Linux, macOS, and Windows.
+fn residentMemory(io: std.Io) ?ResidentMemory {
+    switch (comptime builtin.os.tag) {
+        .linux => {
+            var buffer: [4096]u8 = undefined;
+
+            const status = std.Io.Dir.cwd().readFile(io, "/proc/self/status", &buffer) catch return null;
+
+            const current = statusKibibytes(status, "VmRSS:") orelse return null;
+
+            return .{ .current = current, .peak = statusKibibytes(status, "VmHWM:") orelse return null };
+        },
+        .macos, .ios => {
+            var info: std.c.task_vm_info_data_t = undefined;
+
+            var count = std.c.TASK.VM.INFO_COUNT;
+
+            if (std.c.task_info(std.c.mach_task_self(), std.c.TASK.VM.INFO, @ptrCast(&info), &count) != 0) return null;
+
+            return .{ .current = info.resident_size, .peak = info.resident_size_peak };
+        },
+        .windows => {
+            const windows = std.os.windows;
+
+            var counters: windows.PROCESS.VM_COUNTERS = undefined;
+
+            const process, const size = .{ windows.current_process, @sizeOf(windows.PROCESS.VM_COUNTERS) };
+
+            const status = windows.ntdll.NtQueryInformationProcess(process, .VmCounters, &counters, size, null);
+
+            return if (status == .SUCCESS) .{ .current = counters.WorkingSetSize, .peak = counters.PeakWorkingSetSize } else null;
+        },
+        else => return null,
+    }
+}
+
+/// Returns the byte value of a kibibyte field such as 'VmRSS:' in the Linux '/proc/self/status' text.
+fn statusKibibytes(status: []const u8, comptime key: []const u8) ?u64 {
+    const start = (std.mem.indexOf(u8, status, key) orelse return null) + key.len;
+
+    var fields = std.mem.tokenizeAny(u8, status[start..], " \t\n");
+
+    return 1024 * (std.fmt.parseInt(u64, fields.next() orelse return null, 10) catch return null);
 }
