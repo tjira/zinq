@@ -129,9 +129,9 @@ pub fn main(init: std.process.Init) !void {
 
     if (parsobj.action == .help) return;
 
-    try printf(init.io, "\nTOTAL EXECUTION TIME: {f}", .{timer.untilNow(init.io, .real)});
+    const elapsed, const final = .{ timer.untilNow(init.io, .real), residentMemory(init.io) };
 
-    const final = residentMemory(init.io);
+    try printf(init.io, "\nTOTAL EXECUTION TIME: {f}", .{elapsed});
 
     if (baseline != null and final != null) {
         try printf(init.io, ", PEAK MEMORY INCREASE: {Bi:.2}\n", .{final.?.peak -| baseline.?.current});
