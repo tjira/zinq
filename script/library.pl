@@ -431,6 +431,10 @@ sub compile_openblas {
         "-DNUM_THREADS=128",
         "-DTARGET=$base_target",
         "-DUSE_THREAD=ON",
+        $target =~ /linux/i   ? "-DUSE_OPENMP=ON" : (),
+        $target =~ /linux/i   ? "-DOpenMP_C_FLAGS=-fopenmp -I$prefix/include" : (),
+        $target =~ /linux/i   ? "-DOpenMP_C_LIB_NAMES=omp" : (),
+        $target =~ /linux/i   ? "-DOpenMP_omp_LIBRARY=$prefix/lib/libomp.a" : (),
         $target =~ /windows/i ? "-DMINGW64=ON" : (),
         $target =~ /aarch64/i ? "-DDYNAMIC_LIST=" . join(";", @dynamic_cores) : (),
     );

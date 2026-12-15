@@ -10,6 +10,7 @@ const molecular_integrals = @import("molecular_integrals.zig");
 const moller_plesset = @import("moller_plesset.zig");
 const potential_plot = @import("potential_plot.zig");
 const quantum_dynamics = @import("quantum_dynamics.zig");
+const tensor = @import("tensor.zig");
 
 const CouplingOptions = @import("electronic_propagation.zig").CouplingOptions;
 const System = @import("molecular_system.zig").System;
@@ -27,6 +28,7 @@ pub fn checkInvalidInput(opt: anytype) !void {
         moller_plesset.Options => checkMollerPlesset(opt),
         potential_plot.Options => checkPotentialPlot(opt),
         quantum_dynamics.Options => checkQuantumDynamics(opt),
+        tensor.EigOptions, tensor.MatmulOptions => checkTensorThreads(opt),
         else => {},
     };
 }
@@ -67,7 +69,7 @@ fn checkCasscf(opt: casscf.Options) !void {
         }
     }
 
-    const nt, const ni, const ns = .{ opt.nthreads == 0, opt.iterations == 0, opt.nstate == 0 };
+    const nt, const ni, const ns = .{ (opt.nthreads orelse 1) == 0, opt.iterations == 0, opt.nstate == 0 };
 
     if (nt or ni or !isPositive(opt.threshold) or !isPositive(opt.orbital_threshold) or ns) {
         return fail("INVALID THREADS, ITERATIONS, THRESHOLD, OR NSTATE");
@@ -415,7 +417,7 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
         },
     }
 
-    if (opt.nthreads == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
+    if ((opt.nthreads orelse 1) == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
 
     if (opt.nstate == 0) return fail("NUMBER OF CI STATES MUST BE GREATER THAN 0");
 
@@ -458,7 +460,7 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
         }
     }
 
-    if (opt.nthreads == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
+    if ((opt.nthreads orelse 1) == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
 
     try checkWriteCalculated(opt);
 
@@ -529,7 +531,7 @@ fn checkMolecularIntegrals(opt: molecular_integrals.Options) !void {
 
     if (opt.basis.len == 0) return fail("BASIS SET G94 PATH IS EMPTY");
 
-    if (opt.nthreads == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
+    if ((opt.nthreads orelse 1) == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
 
     const is_c_ri = opt.calculate.coulomb_ri or opt.calculate.coulomb_ri_d1;
     const is_c_2c = opt.calculate.coulomb_2c or opt.calculate.coulomb_2c_d1;
@@ -611,7 +613,7 @@ fn checkMollerPlesset(opt: moller_plesset.Options) !void {
         return fail("MØLLER-PLESSET ORDER ABOVE 2 REQUIRES THE SAME AUXILIARY BASIS AS HARTREE-FOCK");
     }
 
-    if (opt.nthreads == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
+    if ((opt.nthreads orelse 1) == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
 }
 
 /// Validates multi-state target index bounds, derivative state selections, and nonadiabatic coupling pairs.
@@ -889,6 +891,11 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
             }
         }
     }
+}
+
+/// Validates that a tensor job requests a positive BLAS thread count when it sets one explicitly.
+fn checkTensorThreads(opt: anytype) !void {
+    if ((opt.nthreads orelse 1) == 0) return fail("THREAD COUNT MUST BE GREATER THAN 0");
 }
 
 /// Verifies that disk export requests have corresponding gradient, Hessian, or nonadiabatic coupling targets.

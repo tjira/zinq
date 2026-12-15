@@ -41,6 +41,7 @@ const gemm = @import("linear_algebra.zig").gemm;
 const generateDeterminants = @import("electronic_structure.zig").generateDeterminants;
 const printDeterminants = @import("determinant.zig").printDeterminants;
 const printf = @import("read_write.zig").printf;
+const resolveThreads = @import("threading.zig").resolveThreads;
 const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
 const symmetricMatrixFunction = @import("linear_algebra.zig").symmetricMatrixFunction;
 
@@ -79,7 +80,7 @@ pub const Options = struct {
     multiplicity: u32 = 1,
     nacv: ?NacvOptions = null,
     nstate: u32 = 1,
-    nthreads: u32 = 1,
+    nthreads: ?u32 = null,
     optimize: ?OptimizeOptions = null,
     orbital_threshold: f64 = 1e-6,
     spin_penalty: ?f64 = null,
@@ -191,9 +192,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
     }
 
     if (opt.aux_basis) |aux| {
-        const analytic_grad = if (opt.gradient) |g| g == .analytic else false;
+        const analytic_grad, const nthreads = .{ if (opt.gradient) |g| g == .analytic else false, resolveThreads(opt.nthreads) };
 
-        var ref_fit = try buildFittingIntegrals(T, &hfres.ints, aux, opt.hartree_fock.aux_basis, analytic_grad, opt.nthreads, gpa);
+        var ref_fit = try buildFittingIntegrals(T, &hfres.ints, aux, opt.hartree_fock.aux_basis, analytic_grad, nthreads, gpa);
 
         ref_fit.deinit(gpa);
     }
@@ -248,7 +249,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 
             const cas_st: CasState(T) = .{ .dets = dets.items, .weights = weights, .space = space };
 
-            try ensureDerivativeIntegrals(T, &hfres.ints, opt.nthreads, gpa);
+            try ensureDerivativeIntegrals(T, &hfres.ints, resolveThreads(opt.nthreads), gpa);
 
             grad = try calculateCasscfGradient(T, hfres, C, .{ final_energies, final_C_ci }, cas_st, states, gpa);
         },

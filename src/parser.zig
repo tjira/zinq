@@ -13,6 +13,7 @@ const main = @import("main.zig");
 const molecular_integrals = @import("molecular_integrals.zig");
 const moller_plesset = @import("moller_plesset.zig");
 const tensor = @import("tensor.zig");
+const threading = @import("threading.zig");
 const viewer = @import("viewer.zig");
 
 const System = @import("molecular_system.zig").System;
@@ -69,7 +70,7 @@ pub const Parser = struct {
         \\OPTIONS:
         \\  -e, --eigenvalues     OUTPUT FILE PATH TO SAVE EIGENVALUES
         \\  -v, --eigenvectors    OUTPUT FILE PATH TO SAVE EIGENVECTORS
-        \\  -n, --nthreads        NUMBER OF THREADS (DEFAULT: 1)
+        \\  -n, --nthreads        NUMBER OF THREADS (DEFAULT: 'OMP_NUM_THREADS' OR 1)
         \\  --random              GENERATE RANDOM SYMMETRIC MATRIX OF GIVEN SIZE
         \\  --print               PRINT EIGENVALUES AND EIGENVECTORS TO TERMINAL
         \\  -h, --help            PRINT THIS HELP MESSAGE AND EXIT
@@ -142,7 +143,7 @@ pub const Parser = struct {
         \\OPTIONS:
         \\  -o, --output          OUTPUT FILE PATH TO SAVE RESULT MATRIX
         \\  -a, --alpha           SCALAR MULTIPLIER ALPHA (DEFAULT: 1)
-        \\  -n, --nthreads        NUMBER OF THREADS (DEFAULT: 1)
+        \\  -n, --nthreads        NUMBER OF THREADS (DEFAULT: 'OMP_NUM_THREADS' OR 1)
         \\  --random              GENERATE RANDOM MATRICES OF GIVEN SHAPE
         \\  --trans-a             TRANSPOSE FIRST MATRIX A
         \\  --trans-b             TRANSPOSE SECOND MATRIX B
@@ -164,7 +165,7 @@ pub const Parser = struct {
         \\  -a, --aux-basis       SPECIFY AUXILIARY BASIS SET FOR DENSITY FITTING
         \\  -b, --basis           SPECIFY BASIS SET (DEFAULT: STO-3G)
         \\  -c, --charge          SPECIFY CHARGE (DEFAULT: 0)
-        \\  -n, --nthreads        NUMBER OF THREADS (DEFAULT: 1)
+        \\  -n, --nthreads        NUMBER OF THREADS (DEFAULT: 'OMP_NUM_THREADS' OR 1)
         \\  -s, --multiplicity    SPECIFY MULTIPLICITY (DEFAULT: 1)
         \\  --coulomb             CALCULATE COULOMB REPULSION INTEGRALS
         \\  --coulomb-2c          CALCULATE 2-CENTER COULOMB METRIC INTEGRALS
@@ -303,7 +304,7 @@ pub const Parser = struct {
 
         const eigenvectors_opt = try optionValue(io, parsed, Flag.eigenvectors);
 
-        const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, 1, 1);
+        const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, threading.default_count, 1);
 
         const matrix_source: tensor.MatrixSource = if (is_random) blk: {
             const dim = try positiveDimension(io, parsed.positional[0], "DIMENSION");
@@ -516,7 +517,7 @@ pub const Parser = struct {
             return err;
         } else 1;
 
-        const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, 1, 1);
+        const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, threading.default_count, 1);
 
         const trans_a, const trans_b = .{ parsed.options.contains("--trans-a"), parsed.options.contains("--trans-b") };
 
@@ -578,7 +579,7 @@ pub const Parser = struct {
 
         const sys = try parseSystemArgs(io, parsed, arena, "molint");
 
-        const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, 1, 1);
+        const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, threading.default_count, 1);
 
         var calc: molecular_integrals.Calculate = .{};
 

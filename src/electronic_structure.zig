@@ -2,8 +2,6 @@
 
 const std = @import("std");
 
-const cblas = @import("cimport.zig").cblas;
-
 const Allocator = std.mem.Allocator;
 
 const casscf = @import("casscf.zig");
@@ -35,6 +33,8 @@ const printGeometry = @import("read_write.zig").printGeometry;
 const printHarmonicFrequencies = @import("frequency_analysis.zig").printHarmonicFrequencies;
 const printThermochemistry = @import("frequency_analysis.zig").printThermochemistry;
 const printf = @import("read_write.zig").printf;
+const resolveThreads = @import("threading.zig").resolveThreads;
+const setBlasThreads = @import("threading.zig").setBlasThreads;
 const suffixPath = @import("read_write.zig").suffixPath;
 const writeMatrix = @import("read_write.zig").writeMatrix;
 const writeXyzFile = @import("read_write.zig").writeXyzFile;
@@ -223,7 +223,7 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: anytype, sys: anytype, g
 
     try validation.checkInvalidInput(opt);
 
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
+    setBlasThreads(resolveThreads(opt.nthreads));
 
     if (log and comptime !isPostScf(@TypeOf(opt))) {
         try printGeometry(T, io, sys.atoms, sys.coors, "MOLECULAR GEOMETRY (Å)");
@@ -320,7 +320,7 @@ fn computeHfReference(comptime T: type, io: std.Io, opt: anytype, sys: *Molecula
 
     const hfres = try runFromSystem(T, io, hf_opt, sys, .{ .Pg = Pg }, log, gpa);
 
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
+    setBlasThreads(resolveThreads(opt.nthreads));
 
     return hfres;
 }
@@ -500,7 +500,9 @@ fn exportOutputs(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSyst
     }
 
     if (@hasField(@TypeOf(opt.write), "cube")) {
-        try exportCubes(T, io, opt.write.cube, sys.*, getOrbitals(T, result), getDensity(T, result), opt.nthreads, log, gpa);
+        const nthreads = resolveThreads(opt.nthreads);
+
+        try exportCubes(T, io, opt.write.cube, sys.*, getOrbitals(T, result), getDensity(T, result), nthreads, log, gpa);
     }
 }
 

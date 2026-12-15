@@ -27,7 +27,7 @@ zinq eig 500 --random --print
 | --- | --- |
 | `-e`, `--eigenvalues` | Output file of the eigenvalues |
 | `-v`, `--eigenvectors` | Output file of the eigenvectors |
-| `-n`, `--nthreads` | Number of threads, 1 by default |
+| `-n`, `--nthreads` | Number of threads, `OMP_NUM_THREADS` or 1 by default |
 | `--random` | Diagonalize a random symmetric matrix of the given dimension instead of a file |
 | `--print` | Print the eigenvalues and eigenvectors |
 
@@ -46,7 +46,7 @@ With `--random`, the arguments are the dimensions $m$, $k$, and $n$ of the produ
 | --- | --- |
 | `-o`, `--output` | Output file of the product |
 | `-a`, `--alpha` | Scalar factor $\alpha$, 1 by default |
-| `-n`, `--nthreads` | Number of threads, 1 by default |
+| `-n`, `--nthreads` | Number of threads, `OMP_NUM_THREADS` or 1 by default |
 | `--trans-a`, `--trans-b` | Transpose the first or second matrix |
 | `--random` | Multiply random matrices of the given shape |
 | `--print` | Print the product |

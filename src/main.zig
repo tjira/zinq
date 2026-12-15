@@ -4,8 +4,6 @@ const builtin = @import("builtin");
 const config = @import("config");
 const std = @import("std");
 
-const cblas = cimport.cblas;
-
 const Allocator = std.mem.Allocator;
 
 pub const analytic_gradient = @import("analytic_gradient.zig");
@@ -69,6 +67,7 @@ pub const surface_hopping = @import("surface_hopping.zig");
 pub const tensor = @import("tensor.zig");
 pub const tensor_contraction = @import("tensor_contraction.zig");
 pub const thermostat = @import("thermostat.zig");
+pub const threading = @import("threading.zig");
 pub const two_electron_contraction = @import("two_electron_contraction.zig");
 pub const validation = @import("validation.zig");
 pub const value = @import("value.zig");
@@ -100,7 +99,7 @@ pub const Options = struct {
 
 /// Main entry point printing library versions and executing molecular simulation targets.
 pub fn main(init: std.process.Init) !void {
-    cblas.openblas_set_num_threads(1);
+    threading.setBlasThreads(1);
 
     const args = try init.minimal.args.toSlice(init.arena.allocator());
 
@@ -115,6 +114,8 @@ pub fn main(init: std.process.Init) !void {
     try printf(init.io, "OPENBLAS: {s}, ", .{config.openblas_version});
 
     try printf(init.io, "LIBINT: {s}, LIBXC: {s}\n", .{ config.libint_version, config.libxc_version });
+
+    try printDefaultThreads(init.io, threading.initDefault(init.environ_map));
 
     var parsobj = try parser.Parser.init(args, init.arena.allocator());
 
@@ -164,4 +165,15 @@ fn parse(comptime T: type, io: std.Io, fname: []const u8, arena: Allocator) !?st
     };
 
     return try std.json.parseFromSlice(T, arena, fcontent, .{});
+}
+
+/// Prints the thread count used by jobs that leave 'nthreads' unset, naming 'OMP_NUM_THREADS' when it supplied the value.
+fn printDefaultThreads(io: std.Io, source: threading.DefaultSource) !void {
+    const count = threading.default_count;
+
+    switch (source) {
+        .builtin => try printf(io, "\nDEFAULT THREADS: {d}\n", .{count}),
+        .environment => try printf(io, "\nDEFAULT THREADS: {d} FROM 'OMP_NUM_THREADS'\n", .{count}),
+        .invalid_environment => try printf(io, "\nDEFAULT THREADS: {d} WITH INVALID 'OMP_NUM_THREADS' IGNORED\n", .{count}),
+    }
 }

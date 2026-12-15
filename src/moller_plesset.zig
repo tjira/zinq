@@ -35,6 +35,7 @@ const occupiedCount = @import("hartree_fock.zig").occupiedCount;
 const primType = @import("value.zig").primType;
 const printf = @import("read_write.zig").printf;
 const quadraticForm = @import("slater_condon.zig").quadraticForm;
+const resolveThreads = @import("threading.zig").resolveThreads;
 const sigmaPrefix = @import("slater_condon.zig").sigmaPrefix;
 const transformInts = @import("integral_transform.zig").transformInts;
 
@@ -51,7 +52,7 @@ pub const Options = struct {
     gradient: ?GradientOptions = null,
     hartree_fock: HartreeFockOptions,
     hessian: ?HessianOptions = null,
-    nthreads: u32 = 1,
+    nthreads: ?u32 = null,
     optimize: ?OptimizeOptions = null,
     order: u32 = 2,
     write: Write = .{},
@@ -332,7 +333,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
     if (opt.order == 2) try checkPairDenominators(T, hfres.e_mo, occupiedCount(opt.hartree_fock.generalized, hfres.ints.sys.nel), gpa);
 
     if (opt.aux_basis) |aux| {
-        var ref_fit = try buildFittingIntegrals(T, &hfres.ints, aux, opt.hartree_fock.aux_basis, analytic_grad, opt.nthreads, gpa);
+        const nthreads = resolveThreads(opt.nthreads);
+
+        var ref_fit = try buildFittingIntegrals(T, &hfres.ints, aux, opt.hartree_fock.aux_basis, analytic_grad, nthreads, gpa);
 
         ref_fit.deinit(gpa);
     }

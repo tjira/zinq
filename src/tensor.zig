@@ -2,13 +2,12 @@
 
 const std = @import("std");
 
-const cblas = @import("cimport.zig").cblas;
-
 const Allocator = std.mem.Allocator;
 
 const Stopwatch = @import("read_write.zig").Stopwatch;
 const Value = @import("value.zig").Value;
 
+const checkInvalidInput = @import("validation.zig").checkInvalidInput;
 const fillDistribution = @import("random.zig").fillDistribution;
 const gemm = @import("linear_algebra.zig").gemm;
 const isDualMatrix = @import("value.zig").isDualMatrix;
@@ -19,7 +18,9 @@ const readMatrix = @import("read_write.zig").readMatrix;
 const readTensor = @import("read_write.zig").readTensor;
 const readTensorRank = @import("read_write.zig").readTensorRank;
 const resolveSeed = @import("random.zig").resolveSeed;
+const resolveThreads = @import("threading.zig").resolveThreads;
 const seededPrng = @import("random.zig").seededPrng;
+const setBlasThreads = @import("threading.zig").setBlasThreads;
 const syevd = @import("linear_algebra.zig").syevd;
 const writeMatrix = @import("read_write.zig").writeMatrix;
 const writeTensor = @import("read_write.zig").writeTensor;
@@ -33,7 +34,7 @@ pub const Options = struct {
 pub const EigOptions = struct {
     matrix: MatrixSource,
     log: EigLog = .{},
-    nthreads: u32 = 1,
+    nthreads: ?u32 = null,
     write: EigWrite = .{},
 };
 
@@ -51,7 +52,7 @@ pub const MatmulOptions = struct {
     b: MatrixSource,
     alpha: f64 = 1,
     log: MatmulLog = .{},
-    nthreads: u32 = 1,
+    nthreads: ?u32 = null,
     trans_a: bool = false,
     trans_b: bool = false,
     write: MatmulWrite = .{},
@@ -661,7 +662,9 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
 
 /// Computes eigenvalues and eigenvectors of a symmetric matrix from an input file.
 pub fn runEig(comptime T: type, io: std.Io, opt: EigOptions, log: bool, gpa: Allocator) !Result(T) {
-    try setThreads(opt.nthreads);
+    try checkInvalidInput(opt);
+
+    setBlasThreads(resolveThreads(opt.nthreads));
 
     var sw = Stopwatch.init(io, log);
 
@@ -720,7 +723,9 @@ pub fn runFormat(comptime T: type, io: std.Io, opt: FormatOptions, log: bool, gp
 
 /// Executes matrix-matrix multiplication on input files using BLAS GEMM and exports the product.
 pub fn runMatmul(comptime T: type, io: std.Io, opt: MatmulOptions, log: bool, gpa: Allocator) !Result(T) {
-    try setThreads(opt.nthreads);
+    try checkInvalidInput(opt);
+
+    setBlasThreads(resolveThreads(opt.nthreads));
 
     var sw = Stopwatch.init(io, log);
 
@@ -858,17 +863,6 @@ fn runFormatRank(comptime T: type, comptime E: type, comptime N: usize, io: std.
     if (E != T) return try wrapResult(T, &.{}, gpa);
 
     return try wrapResult(T, &.{A.asMatrix()}, gpa);
-}
-
-/// Sets the BLAS thread count after validating that it is positive.
-fn setThreads(nthreads: u32) !void {
-    if (nthreads == 0) {
-        std.log.err("THREAD COUNT MUST BE GREATER THAN 0", .{});
-
-        return error.InvalidInput;
-    }
-
-    cblas.openblas_set_num_threads(@intCast(nthreads));
 }
 
 /// Computes the number of elements of a tensor with the given shape.

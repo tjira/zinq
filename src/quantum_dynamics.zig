@@ -25,6 +25,7 @@ const estimateMaxJ = @import("partial_wave.zig").estimateMaxJ;
 const geru = @import("linear_algebra.zig").geru;
 const printBracketed = @import("read_write.zig").printBracketed;
 const printf = @import("read_write.zig").printf;
+const resolveThreads = @import("threading.zig").resolveThreads;
 const seededPrng = @import("random.zig").seededPrng;
 const suffixPath = @import("read_write.zig").suffixPath;
 const writeMatrixHjoin = @import("read_write.zig").writeMatrixHjoin;
@@ -659,7 +660,7 @@ fn runPartialWaves(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: A
 
     const j_max = if (pw.max) |m| m else try estimateMaxJ(T, io, opt, gpa);
 
-    const nthreads = @min(pw.threads orelse 1, j_max / pw.step + 1);
+    const nthreads = @min(resolveThreads(pw.threads), j_max / pw.step + 1);
 
     if (nthreads < 1) {
         std.log.err("PARTIAL WAVES THREAD COUNT MUST BE GREATER THAN 0", .{});

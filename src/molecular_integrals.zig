@@ -2,8 +2,6 @@
 
 const std = @import("std");
 
-const cblas = @import("cimport.zig").cblas;
-
 const Allocator = std.mem.Allocator;
 
 const FittingDerivativeWorkspace = @import("density_fitting.zig").FittingDerivativeWorkspace;
@@ -18,6 +16,8 @@ const ensureFittingIntegrals = @import("density_fitting.zig").ensureFittingInteg
 const printMatrix = @import("read_write.zig").printMatrix;
 const printTensor = @import("read_write.zig").printTensor;
 const printf = @import("read_write.zig").printf;
+const resolveThreads = @import("threading.zig").resolveThreads;
+const setBlasThreads = @import("threading.zig").setBlasThreads;
 const writeMatrix = @import("read_write.zig").writeMatrix;
 const writeTensor = @import("read_write.zig").writeTensor;
 
@@ -50,7 +50,7 @@ pub const Options = struct {
     generalized: bool = false,
     log: Log = .{},
     multiplicity: u32 = 1,
-    nthreads: u32 = 1,
+    nthreads: ?u32 = null,
     system: System,
     write: Write = .{},
 };
@@ -140,7 +140,7 @@ pub fn ensureDerivativeIntegrals(comptime T: type, ints: *Result(T), nthreads: u
 pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator) !Result(T) {
     try checkInvalidInput(opt);
 
-    cblas.openblas_set_num_threads(@intCast(opt.nthreads));
+    setBlasThreads(resolveThreads(opt.nthreads));
 
     var sw = Stopwatch.init(io, log);
 
@@ -170,7 +170,7 @@ pub fn runFromSystem(comptime T: type, io: std.Io, opt: Options, sys: MolecularS
 fn computeIntegrals(comptime T: type, io: std.Io, opt: Options, ints: *Result(T), log: bool, gpa: Allocator) !void {
     const sys = ints.sys;
 
-    const c, const gen, const nt = .{ opt.calculate, opt.generalized, opt.nthreads };
+    const c, const gen, const nt = .{ opt.calculate, opt.generalized, resolveThreads(opt.nthreads) };
 
     if (log and anyField(c, false)) try printf(io, "\n", .{});
 

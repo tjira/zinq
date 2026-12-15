@@ -53,6 +53,7 @@ const generateDeterminants = @import("electronic_structure.zig").generateDetermi
 const initMatrices = @import("tensor.zig").initMatrices;
 const printDeterminants = @import("determinant.zig").printDeterminants;
 const printf = @import("read_write.zig").printf;
+const resolveThreads = @import("threading.zig").resolveThreads;
 const scatterSpatialToSpin = @import("integral_transform.zig").scatterSpatialToSpin;
 const scatterSpatialToSpin1e = @import("integral_transform.zig").scatterSpatialToSpin1e;
 const sigma = @import("slater_condon.zig").sigma;
@@ -73,7 +74,7 @@ pub const Options = struct {
     hessian: ?HessianOptions = null,
     nacv: ?NacvOptions = null,
     nstate: u32 = 1,
-    nthreads: u32 = 1,
+    nthreads: ?u32 = null,
     optimize: ?OptimizeOptions = null,
     space: SpaceOptions = .{ .excitations = .{ .levels = &.{ 1, 2 } } },
     write: Write = .{},
@@ -473,23 +474,23 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 
     const io_ci = if (log) io else null;
 
-    const analytic_grad = if (opt.gradient) |g| g == .analytic else false;
+    const analytic_grad, const nthreads = .{ if (opt.gradient) |g| g == .analytic else false, resolveThreads(opt.nthreads) };
 
-    if (analytic_grad) try ensureDerivativeIntegrals(T, &hfres.ints, opt.nthreads, gpa);
+    if (analytic_grad) try ensureDerivativeIntegrals(T, &hfres.ints, nthreads, gpa);
 
     const z_vector = analytic_grad and opt.space == .excitations;
 
     if (z_vector) if (opt.hartree_fock.aux_basis) |ref_aux| {
         const req: FittingRequest = .{ .metric = true, .three_center = true, .metric_d1 = true, .three_center_d1 = true };
 
-        try ensureFittingIntegrals(T, &hfres.ints, ref_aux, req, opt.nthreads, gpa);
+        try ensureFittingIntegrals(T, &hfres.ints, ref_aux, req, nthreads, gpa);
     };
 
     var ref_fit: ReferenceFitting(T) = .{};
     defer ref_fit.deinit(gpa);
 
     if (opt.aux_basis) |aux| {
-        ref_fit = try buildFittingIntegrals(T, &hfres.ints, aux, opt.hartree_fock.aux_basis, analytic_grad, opt.nthreads, gpa);
+        ref_fit = try buildFittingIntegrals(T, &hfres.ints, aux, opt.hartree_fock.aux_basis, analytic_grad, nthreads, gpa);
     }
 
     if (!z_vector) {
@@ -594,7 +595,9 @@ fn calculateCiGradient(comptime T: type, io: std.Io, ref: anytype, opt: Options,
 
     var cosx: ?ChainOfSpheres(T) = null;
 
-    if (opt.hartree_fock.cosx) |c| cosx = try ChainOfSpheres(T).init(hfres.ints.sys, c, hfres.isGeneralized(), opt.nthreads, gpa);
+    if (opt.hartree_fock.cosx) |c| {
+        cosx = try ChainOfSpheres(T).init(hfres.ints.sys, c, hfres.isGeneralized(), resolveThreads(opt.nthreads), gpa);
+    }
 
     defer if (cosx) |*w| w.deinit(gpa);
 

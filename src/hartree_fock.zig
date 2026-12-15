@@ -28,6 +28,7 @@ const System = @import("molecular_system.zig").System;
 const Tensor = @import("tensor.zig").Tensor;
 const Vector = @import("tensor.zig").Vector;
 
+const resolveThreads = @import("threading.zig").resolveThreads;
 const spinSquaredFromDensity = @import("spin_analysis.zig").spinSquaredFromDensity;
 const contractFock = @import("two_electron_contraction.zig").contractFock;
 const contractGradient = @import("two_electron_contraction.zig").contractGradient;
@@ -76,7 +77,7 @@ pub const Options = struct {
     mayer: bool = false,
     mulliken: bool = false,
     multiplicity: u32 = 1,
-    nthreads: u32 = 1,
+    nthreads: ?u32 = null,
     optimize: ?OptimizeOptions = null,
     response: ?ResponseOptions = null,
     system: System,
@@ -496,7 +497,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     var cosx_ws: ?ChainOfSpheres(T) = null;
 
     if (opt.cosx) |c_opt| {
-        cosx_ws = try ChainOfSpheres(T).init(sys.*, c_opt, opt.generalized, opt.nthreads, gpa);
+        cosx_ws = try ChainOfSpheres(T).init(sys.*, c_opt, opt.generalized, resolveThreads(opt.nthreads), gpa);
     }
 
     defer if (cosx_ws) |*w| w.deinit(gpa);
@@ -544,7 +545,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     try exportMatrices(T, io, opt.write, C, P, F);
 
     if (analytic_grad) {
-        var g0 = try calculateNuclearGradient(T, ints, ws, opt.generalized, if (dft) |*d| d else null, opt.nthreads, gpa);
+        var g0 = try calculateNuclearGradient(T, ints, ws, opt.generalized, if (dft) |*d| d else null, resolveThreads(opt.nthreads), gpa);
         errdefer g0.deinit(gpa);
 
         grad = try gpa.alloc(Matrix(T), 1);
@@ -669,7 +670,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
     }
 
     if (ws.direct) |direct| {
-        direct.addTo(ws.F, ws.P.*, ints.sys, if (ws.cosx != null) 0 else exch_factor, opt.generalized, opt.nthreads);
+        direct.addTo(ws.F, ws.P.*, ints.sys, if (ws.cosx != null) 0 else exch_factor, opt.generalized, resolveThreads(opt.nthreads));
     }
 
     if (ws.cosx) |cosx| {
@@ -712,10 +713,10 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
 
     libint.libint_soad_density(P_min.data.ptr, sys_min.ptr);
 
-    var S_cross = try ints.sys.overlapBetween(sys_min, false, opt.nthreads, gpa);
+    var S_cross = try ints.sys.overlapBetween(sys_min, false, resolveThreads(opt.nthreads), gpa);
     defer S_cross.deinit(gpa);
 
-    var S_owned = if (opt.generalized) try ints.sys.oneElectron(.overlap, false, opt.nthreads, gpa) else null;
+    var S_owned = if (opt.generalized) try ints.sys.oneElectron(.overlap, false, resolveThreads(opt.nthreads), gpa) else null;
     defer if (S_owned) |*S| S.deinit(gpa);
 
     const S_spatial = S_owned orelse ints.S.?;

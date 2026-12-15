@@ -44,6 +44,10 @@ Keys that are omitted take their default values, and unknown keys are rejected. 
 
 Zinq works in atomic units ($\hbar=m_e=e=a_0=1$, energies in hartree, times in $\hbar/E_h\approx0.0242$ fs). The exceptions are molecular geometries, which are read and written in ångström, temperatures in kelvin, pressures in pascal, and vibrational frequencies in cm⁻¹. Masses of model systems are given in electron masses, while ab initio dynamics uses the isotopic masses of the most abundant isotopes.
 
+## Threads
+
+The key `nthreads` of the electronic structure, molecular integral, and tensor targets and the key `threads` of the partial wave summation set the number of threads of a target. A target without this key uses the first value of the environment variable `OMP_NUM_THREADS`, or a single thread when the variable is not set, and this default is printed at the start of every run. On Linux, the integrals and the linear algebra share one OpenMP thread pool, which is capped by `OMP_THREAD_LIMIT` and placed on cores according to variables such as `OMP_PROC_BIND` and `OMP_PLACES`, while the partial waves run on separate threads that only take their default from `OMP_NUM_THREADS`. On Windows and macOS, the threads accelerate the linear algebra and the partial waves, and the integrals are computed serially.
+
 ## Molecules and Basis Sets
 
 Molecular geometries are read from `.xyz` files, whose first line holds the number of atoms, the second line a comment, and every following line an element symbol and three Cartesian coordinates in ångström. Instead of a path, the `system` key also accepts the atoms directly as an array of objects with the element symbol and the Cartesian coordinates in ångström, which makes the input self-contained.
@@ -84,7 +88,7 @@ The `hartree_fock` target holds the molecule and the reference calculation. Corr
 | `integral_direct` | none | `{"screening" : 1e-12}` builds the Fock matrix directly from integrals |
 | `cosx` | none | Chain-of-spheres exchange with `{"grid" : {"radial" : 50, "angular" : 110}}` |
 | `dft` | none | Kohn–Sham DFT, see below |
-| `nthreads` | 1 | Number of threads |
+| `nthreads` | `OMP_NUM_THREADS` or 1 | Number of threads |
 | `mulliken`, `lowdin`, `mayer`, `wiberg` | `false` | Population analyses and bond orders |
 | `response` | defaults | Iterations, threshold, and DIIS size of the coupled-perturbed equations |
 
@@ -191,7 +195,7 @@ The `quantum_dynamics` target propagates a Gaussian wavepacket on a uniform grid
 | `absorbing_potential` | none | `bounds` of the interior region, `exponent`, `stop_norm`, and `track_population` |
 | `spectrum` | none | Spectrum from the autocorrelation function with zero `padding` and window `threshold` |
 | `flux_analysis` | none | `flux_bounds`, energy range `e_min` to `e_max`, `npoint`, `logarithmic`, and `asymptotic_offset`, the potential at the initial position above the asymptote |
-| `partial_waves` | none | Partial wave summation up to `max` in increments of `step` |
+| `partial_waves` | none | Partial wave summation up to `max` in increments of `step`, distributed over `threads` threads |
 | `rotational_coupling` | `false` | Off-diagonal potential elements treated as Coriolis couplings scaled by $\sqrt{J(J+1)}$ in every partial wave |
 | `write` | none | `population`, `position`, `momentum`, `norm`, energies, `acf`, and `wavefunction` |
 
