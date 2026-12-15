@@ -192,6 +192,7 @@ The `quantum_dynamics` target propagates a Gaussian wavepacket on a uniform grid
 | `spectrum` | none | Spectrum from the autocorrelation function with zero `padding` and window `threshold` |
 | `flux_analysis` | none | `flux_bounds`, energy range `e_min` to `e_max`, `npoint`, `logarithmic`, and `asymptotic_offset`, the potential at the initial position above the asymptote |
 | `partial_waves` | none | Partial wave summation up to `max` in increments of `step` |
+| `rotational_coupling` | `false` | Off-diagonal potential elements treated as Coriolis couplings scaled by $\sqrt{J(J+1)}$ in every partial wave |
 | `write` | none | `population`, `position`, `momentum`, `norm`, energies, `acf`, and `wavefunction` |
 
 The initial wavepacket is $\psi(\mathbf{x})\propto\exp(\sum_d[-\frac{\gamma_d}{2}(x_d-x_{0,d})^2+ik_{0,d}(x_d-x_{0,d})])$ on the electronic state `state`. Outside the interior region of the absorbing potential, the potential $-iW$ with $W=\sum_d(e^{\eta\delta_d}-1)$ grows exponentially with the distance $\delta_d$ beyond the bounds, where $\eta$ is the `exponent`. The propagation ends early once the norm falls below `stop_norm`.

@@ -12,6 +12,7 @@ const Vector = @import("tensor.zig").Vector;
 
 const axisIndex = @import("spatial_grid.zig").axisIndex;
 const fftn = @import("fourier_transform.zig").fftn;
+const scaleRotationalCoupling = @import("wavepacket.zig").scaleRotationalCoupling;
 const syevd = @import("linear_algebra.zig").syevd;
 
 /// Incident amplitude a_k relative to its maximum below which an energy is skipped, here about 4.3 momentum widths from the centre.
@@ -116,6 +117,8 @@ pub fn FluxAnalysis(comptime T: type) type {
             defer V.deinit(gpa);
 
             try pot.evaluate(T, V.data, opt.initial_conditions.position, 0);
+
+            if (opt.rotational_coupling) scaleRotationalCoupling(T, V.data, pot.nstate(), opt.j_quantum_number);
 
             var Vreact: T = 0;
 

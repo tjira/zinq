@@ -132,7 +132,13 @@ $$
 V_J(r)=\frac{J(J+1)}{2\mu r^2}
 $$
 
-The partial-wave expansion of the integral cross section then reads
+on every electronic state. With `rotational_coupling` enabled, the off-diagonal elements of the diabatic potential are taken as the $J$-independent parts of the Coriolis couplings and scaled for each partial wave as
+
+$$
+V_{ab}^J(r)=\sqrt{J(J+1)}V_{ab}(r),\quad a\neq b
+$$
+
+where $V_{ab}(r)$ already contains the factor $1/(\mu r^2)$, the sign, and the parity factors of the electronic matrix elements $\langle a|\hat{L}_\pm|b\rangle$, so that the potential stays real and symmetric. The factor $\sqrt{J(J+1)-\Omega(\Omega\pm1)}$ reduces to this form only for couplings between states with $\Omega=0$ and $\Omega=1$, such as $\Sigma$ and $\Pi$, and the diagonal barrier neglects the $-\Omega^2$ term of states with nonzero $\Omega$. All off-diagonal elements are scaled, so the potential cannot combine rotational with other couplings, and for $J=0$ the states decouple. The partial-wave expansion of the integral cross section then reads
 
 $$
 \sigma(E)=\frac{\pi}{k^2}\sum_{J=0}^{J_{\max}}(2J+1)P_J(E),\quad k^2=2\mu E

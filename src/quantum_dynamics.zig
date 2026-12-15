@@ -48,6 +48,7 @@ pub const Options = struct {
     memory: Memory = .{},
     partial_waves: ?PartialWaveOptions = null,
     potential: PotentialOptions,
+    rotational_coupling: bool = false,
     spectrum: ?SpectrumOptions = null,
     time_step: f64,
     write: Write = .{},
@@ -534,7 +535,7 @@ fn init(comptime T: type, io: std.Io, opt: Options, gpa: Allocator) !SimulationS
         mass[i] = @floatCast(m);
     }
 
-    var ham = try Hamiltonian(T).init(grid, pot, mass, opt.j_quantum_number, !opt.memory.potential, gpa);
+    var ham = try Hamiltonian(T).init(grid, pot, mass, opt.j_quantum_number, opt.rotational_coupling, !opt.memory.potential, gpa);
     errdefer ham.deinit(gpa);
 
     var prop = try Propagator(T).init(grid, ham, pot, opt.absorbing_potential, dt, !opt.memory.propagator, gpa);

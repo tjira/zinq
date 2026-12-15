@@ -858,6 +858,8 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
 
     if (opt.j_quantum_number != 0 and opt.grid.bounds.len != 1) return fail("NONZERO J QUANTUM NUMBER REQUIRES EXACTLY 1 GRID DIMENSION");
 
+    if (opt.rotational_coupling and opt.grid.bounds.len != 1) return fail("ROTATIONAL COUPLING REQUIRES EXACTLY 1 GRID DIMENSION");
+
     if (opt.grid.cylindrical) {
         if (opt.j_quantum_number != 0 or opt.partial_waves != null) {
             return fail("CYLINDRICAL SIMULATION DOES NOT SUPPORT NONZERO J QUANTUM NUMBER");

@@ -10,6 +10,7 @@ const Potential = @import("potential.zig").Potential;
 const Vector = @import("tensor.zig").Vector;
 
 const printf = @import("read_write.zig").printf;
+const scaleRotationalCoupling = @import("wavepacket.zig").scaleRotationalCoupling;
 const suffixPath = @import("read_write.zig").suffixPath;
 const syevd = @import("linear_algebra.zig").syevd;
 
@@ -252,6 +253,8 @@ pub fn estimateMaxJ(comptime T: type, io: std.Io, opt: anytype, gpa: Allocator) 
         const r = r_0 + sign * @as(f64, @floatFromInt(i)) * dr;
 
         try pot.evaluate(T, V.data, &.{@as(T, @floatCast(r))}, 0);
+
+        if (opt.rotational_coupling) scaleRotationalCoupling(T, V.data, nstate, opt.j_quantum_number);
 
         const v = try statePotential(T, V, &U, &W, opt.initial_conditions.state, opt.initial_conditions.adiabatic) - v_ref;
 

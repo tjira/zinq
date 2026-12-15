@@ -26,6 +26,7 @@ pub fn Hamiltonian(comptime T: type) type {
         mass: []const T,
         cylindric: bool,
         j_quantn: usize,
+        rotational: bool,
 
         w_buf: ?Vector(T),
         u_buf: ?Matrix(T),
@@ -34,7 +35,7 @@ pub fn Hamiltonian(comptime T: type) type {
         r_buf: ?[]T,
 
         /// Allocates and computes kinetic and potential operator matrix elements.
-        pub fn init(grid: Grid(T), pot: Potential(T), m: []const T, j_quantn: u32, optimize_memory: bool, gpa: Allocator) !@This() {
+        pub fn init(grid: Grid(T), pot: Potential(T), m: []const T, j_quantn: u32, rotational: bool, optimize_memory: bool, gpa: Allocator) !@This() {
             const mass = try gpa.alloc(T, m.len);
             errdefer gpa.free(mass);
 
@@ -63,6 +64,7 @@ pub fn Hamiltonian(comptime T: type) type {
                     .mass = mass,
                     .cylindric = grid.cylindrical,
                     .j_quantn = j_quantn,
+                    .rotational = rotational,
                     .w_buf = w_buf,
                     .u_buf = u_buf,
                     .v_buf = v_buf,
@@ -92,6 +94,7 @@ pub fn Hamiltonian(comptime T: type) type {
                 .mass = mass,
                 .cylindric = grid.cylindrical,
                 .j_quantn = j_quantn,
+                .rotational = rotational,
                 .w_buf = null,
                 .u_buf = null,
                 .v_buf = null,
@@ -200,9 +203,11 @@ pub fn Hamiltonian(comptime T: type) type {
             };
         }
 
-        /// Adds the cylindrical -1/(8 m rho^2) and centrifugal J(J+1)/(2 m r^2) diagonal terms of grid point i to a potential row.
+        /// Adds the cylindrical -1/(8 m rho^2) and centrifugal J(J+1)/(2 m r^2) terms and scales the Coriolis couplings at grid point i.
         fn addEffectivePotential(self: @This(), V: []T, grid: Grid(T), nstate: usize, i: usize) void {
             var shift: T = 0;
+
+            if (self.rotational) scaleRotationalCoupling(T, V, nstate, @intCast(self.j_quantn));
 
             if (self.cylindric) {
                 const r, const m = .{ grid.getR(i, grid.ncol() - 1), self.mass[grid.ncol() - 1] };
@@ -251,6 +256,17 @@ pub const InitialConditions = struct {
     position: []const f64,
     state: u32 = 0,
 };
+
+/// Scales the off-diagonal Coriolis couplings of a row-major nstate x nstate potential by sqrt(J(J+1)), removing them for J = 0.
+pub fn scaleRotationalCoupling(comptime T: type, V: []T, nstate: usize, j_quantn: u32) void {
+    const j: T = @floatFromInt(j_quantn);
+
+    const factor = @sqrt(j * (j + 1));
+
+    for (0..nstate) |s| for (0..nstate) |t| {
+        if (s != t) V[s * nstate + t] *= factor;
+    };
+}
 
 /// Representation of a multi-state wavepacket and its grid-based quantum state vectors.
 pub fn Wavefunction(comptime T: type) type {
