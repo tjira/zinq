@@ -232,7 +232,7 @@ fn fetch(ctx: ?*anyopaque, url: [*c]const u8, append: ?*const fn (?*anyopaque, [
 
     append.?(user, body.written().ptr, body.written().len);
 
-    return @intFromEnum(result.status);
+    return @backingInt(result.status);
 }
 
 /// C callback forcibly terminating a running calculation process by its handle.

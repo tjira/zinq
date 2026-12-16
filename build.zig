@@ -66,9 +66,7 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
         return err;
     };
 
-    const lib_dir = try std.fmt.allocPrint(b.allocator, "{s}/lib", .{ext});
-
-    const inc_dir = try std.fmt.allocPrint(b.allocator, "{s}/include", .{ext});
+    const lib_dir, const inc_dir = .{ b.fmt("{s}/lib", .{ext}), b.fmt("{s}/include", .{ext}) };
 
     module.addLibraryPath(b.path(lib_dir));
     module.addIncludePath(b.path(inc_dir));
@@ -76,46 +74,27 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
     module.addIncludePath(b.path("src"));
 
     inline for (.{ "include/eigen3", "include/imgui" }) |sub| {
-        module.addIncludePath(b.path(try std.fmt.allocPrint(b.allocator, "{s}/{s}", .{ ext, sub })));
+        module.addIncludePath(b.path(b.fmt("{s}/{s}", .{ ext, sub })));
     }
 
     const target = module.resolved_target.?.result;
 
     const is_linux, const is_windows, const is_gnu = .{ target.os.tag == .linux, target.os.tag == .windows, target.isGnuLibC() };
 
-    const base_flags = [_][]const u8{
-        "-DNDEBUG",
-        "-ffast-math",
-        "-fno-math-errno",
-        "-fno-trapping-math",
-        "-Dexprtk_disable_string_capabilities",
-    };
-
-    const flags: []const []const u8 = if (is_linux) &(.{"-fopenmp"} ++ base_flags) else &base_flags;
-
-    var has_graphics = !is_linux or is_gnu;
-
-    for ([_][]const u8{ "libglad.a", "libglfw3.a", "libimgui.a" }) |lib| {
-        if (!has_graphics) break;
-
-        const path = std.fmt.allocPrint(b.allocator, "{s}/{s}", .{ lib_dir, lib }) catch {
-            has_graphics = false;
-
-            break;
-        };
-
-        b.root.access(b.graph.io, path, .{}) catch {
-            has_graphics = false;
-
-            break;
-        };
-    }
+    const has_graphics = (!is_linux or is_gnu) and for ([_][]const u8{ "libglad.a", "libglfw3.a", "libimgui.a" }) |lib| {
+        b.root.access(b.graph.io, b.fmt("{s}/{s}", .{ lib_dir, lib }), .{}) catch break false;
+    } else true;
 
     const exact_base = [_][]const u8{ "-DNDEBUG", "-Dexprtk_disable_string_capabilities" };
 
+    const fast_base = exact_base ++ [_][]const u8{"-ffast-math"};
+
     const exact_flags: []const []const u8 = if (is_linux) &(.{"-fopenmp"} ++ exact_base) else &exact_base;
 
+    const flags: []const []const u8 = if (is_linux) &(.{"-fopenmp"} ++ fast_base) else &fast_base;
+
     module.addCSourceFile(.{ .file = b.path("src/libint.cpp"), .flags = flags });
+
     module.addCSourceFile(.{ .file = b.path("src/exprtk.cpp"), .flags = exact_flags });
 
     if (has_graphics) {
@@ -172,7 +151,7 @@ fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !
     return has_graphics;
 }
 
-/// Configures the unit test module and registers the test build step.
+/// Configures the unit test module and registers the test build step, keeping unreferenced sections on x86_64 macOS to avoid a crash.
 fn setupTests(b: *std.Build, zinq_module: *std.Build.Module) void {
     const test_module = b.createModule(.{
         .root_source_file = b.path("test/main.zig"),
@@ -201,7 +180,7 @@ fn setupTests(b: *std.Build, zinq_module: *std.Build.Module) void {
     b.step("test", "Run unit tests").dependOn(&run_exe_test.step);
 }
 
-/// Configures the main zinq executable, build options, run step, and documentation step.
+/// Configures the zinq executable, build options, run and docs steps, keeping unreferenced sections on x86_64 macOS to avoid a crash.
 fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.ResolvedTarget) !*std.Build.Module {
     const zinq_module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
@@ -226,7 +205,7 @@ fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.Res
 
     const suffix = if (baseline) "-baseline" else "";
 
-    const ext = try std.fmt.allocPrint(b.allocator, "external-{s}-{s}-{s}{s}", .{ arch, os, @tagName(target.result.abi), suffix });
+    const ext = b.fmt("external-{s}-{s}-{s}{s}", .{ arch, os, @tagName(target.result.abi), suffix });
 
     const has_graphics = try linkDependencies(b, zinq_module, ext);
 
@@ -263,7 +242,7 @@ fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.Res
     }
 
     if (target.query.cpu_arch != null) {
-        const triple = try std.fmt.allocPrint(b.allocator, "{s}-{s}-{s}", .{ arch, os, @tagName(target.result.abi) });
+        const triple = b.fmt("{s}-{s}-{s}", .{ arch, os, @tagName(target.result.abi) });
 
         const dest: std.Build.InstallDir = .{ .custom = triple };
 

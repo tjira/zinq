@@ -1,65 +1,19 @@
-stages: [setup, test]
-
 default:
   image: ubuntu:24.04
 
-setup:libs:
-  stage: setup
-
-  cache:
-    key:
-      files:
-        - script/library.pl
-      prefix: libs-x86_64-linux-gnu
-    paths:
-      - external-x86_64-linux-gnu
-
-  before_script:
-    - apt update && apt install curl make unzip -y
-
-  script:
-    - rm -rf external-x86_64-linux-gnu && make external-x86_64-linux-gnu
-
-setup:zig:
-  stage: setup
-
+test:
   cache:
     key:
       files:
         - makefile
-      prefix: zig-x86_64-linux
+        - script/library.pl
+      prefix: x86_64-linux-gnu
     paths:
       - .zig-bin
+      - external-x86_64-linux-gnu
 
   before_script:
-    - apt update && apt install curl make xz-utils -y
-
-  script:
-    - make .zig-bin/zig
-
-test:
-  stage: test
-
-  needs: [setup:libs, setup:zig]
-
-  cache:
-    - key:
-        files:
-          - script/library.pl
-        prefix: libs-x86_64-linux-gnu
-      paths:
-        - external-x86_64-linux-gnu
-      policy: pull
-    - key:
-        files:
-          - makefile
-        prefix: zig-x86_64-linux
-      paths:
-        - .zig-bin
-      policy: pull
-
-  before_script:
-    - apt update && apt install make -y
+    - apt update && apt install -y --no-install-recommends ca-certificates curl make unzip xz-utils
 
   script:
     - make test

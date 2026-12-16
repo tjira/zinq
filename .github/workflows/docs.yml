@@ -7,8 +7,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-  pages: write
 
 concurrency:
   group: ${{github.workflow}}-${{github.ref}}
@@ -22,13 +20,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Setup Zig
+        uses: ./.github/actions/zig
+
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
           python-version: 3.14
 
       - name: Install Build Tools
-        run: pip install mkdocs-material
+        run: pip install mkdocs-material==9.8.2
 
       - name: Compile Code Documentation
         run: make docs
@@ -45,6 +46,10 @@ jobs:
     name: Deploy
     runs-on: ubuntu-24.04
     needs: build
+
+    permissions:
+      id-token: write
+      pages: write
 
     environment:
       url: 'https://tjira.github.io/zinq'

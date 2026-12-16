@@ -193,18 +193,19 @@ jobs:
           merge-multiple: true
 
       - name: Release Zinq
-        uses: svenstaro/upload-release-action@v2
-        with:
-          repo_token: ${{secrets.GITHUB_TOKEN}}
-          file_glob: true
-          file: bin/zinq*
-          tag: ${{github.ref}}
+        env:
+          GH_TOKEN: ${{github.token}}
+        run: gh release create "$GITHUB_REF_NAME" bin/zinq* --repo "$GITHUB_REPOSITORY" --verify-tag
 
   publish:
     name: Publish
     runs-on: ubuntu-24.04
     needs: [smoke, wheel-smoke]
     if: github.ref_type == 'tag'
+
+    environment:
+      url: 'https://pypi.org/p/zinq'
+      name: pypi
 
     permissions:
       id-token: write
@@ -218,4 +219,4 @@ jobs:
           merge-multiple: true
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

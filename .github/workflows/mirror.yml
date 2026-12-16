@@ -4,49 +4,37 @@ on:
   push:
     branches:
       - 'master'
+    tags:
+      - '**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{github.workflow}}
+  cancel-in-progress: true
 
 jobs:
-  codeberg:
-    name: Codeberg
+  mirror:
+    name: ${{matrix.name}}
     runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Codeberg, secret: CODEBERG_TOKEN, user: tjira,  repo: codeberg.org/tjira/zinq}
+          - {name: Gitea,    secret: GITEA_TOKEN,    user: tjira,  repo: gitea.com/tjira/zinq   }
+          - {name: GitLab,   secret: GITLAB_TOKEN,   user: oauth2, repo: gitlab.com/tojira/zinq }
 
     steps:
       - name: Checkout Full History
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Push Mirror to Codeberg
+      - name: Push Mirror to ${{matrix.name}}
         env:
-          CODEBERG_TOKEN: ${{secrets.CODEBERG_TOKEN}}
-        run: git push --force --prune https://tjira:$CODEBERG_TOKEN@codeberg.org/tjira/zinq "refs/remotes/origin/*:refs/heads/*" "refs/tags/*:refs/tags/*"
-
-  gitea:
-    name: Gitea
-    runs-on: ubuntu-24.04
-
-    steps:
-      - name: Checkout Full History
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Push Mirror to Gitea
-        env:
-          GITEA_TOKEN: ${{secrets.GITEA_TOKEN}}
-        run: git push --force --prune https://tjira:$GITEA_TOKEN@gitea.com/tjira/zinq "refs/remotes/origin/*:refs/heads/*" "refs/tags/*:refs/tags/*"
-
-  gitlab:
-    name: GitLab
-    runs-on: ubuntu-24.04
-
-    steps:
-      - name: Checkout Full History
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Push Mirror to GitLab
-        env:
-          GITLAB_TOKEN: ${{secrets.GITLAB_TOKEN}}
-        run: git push --force --prune https://oauth2:$GITLAB_TOKEN@gitlab.com/tojira/zinq "refs/remotes/origin/*:refs/heads/*" "refs/tags/*:refs/tags/*"
+          TOKEN: ${{secrets[matrix.secret]}}
+        run: git push --force --prune "https://${{matrix.user}}:$TOKEN@${{matrix.repo}}" "refs/remotes/origin/*:refs/heads/*" "refs/tags/*:refs/tags/*"

@@ -32,9 +32,11 @@ EXT := external-$(ARCH)-$(OS)-$(firstword $(subst ., ,$(ABI)))$(if $(filter x86_
 
 TARGET := -Dcpu=$(CPU) $(if $(or $(CROSS),$(filter command line,$(origin ABI))),-Dtarget=$(ARCH)-$(OS)-$(ABI))
 
-HAS_ZIG := $(shell $(if $(filter windows,$(HOST_OS)),(Get-Command zig -ErrorAction SilentlyContinue).Path,command -v zig 2> /dev/null))
+HAS_ZIG := $(filter $(ZIG_VERSION),$(shell $(if $(filter windows,$(HOST_OS)),try { zig version } catch {},zig version 2>&1)))
 
 COMPILER := $(if $(HAS_ZIG),zig,./.zig-bin/zig$(if $(filter $(HOST_OS),windows),.exe))
+
+ZIG_DEP := $(if $(HAS_ZIG),,$(COMPILER))
 
 .PHONY: all basis clean zinq docs fmt molecule run test $(if $(filter linux,$(HOST_OS)),callgrind profile)
 
@@ -42,19 +44,19 @@ all: .env.fish .env.ps1 .env.sh zinq
 
 # ZINQ BUILDING TARGETS ========================================================================================================================================
 
-zinq: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(HOST_OS),windows),.exe)) $(EXT)
+zinq: $(ZIG_DEP) $(EXT)
 	@$(COMPILER) build $(TARGET) $(if $(filter-out none,$(RELEASE)),--release=$(RELEASE))
 
-docs: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(HOST_OS),windows),.exe)) $(EXT)
+docs: $(ZIG_DEP) $(EXT)
 	@$(COMPILER) build $(TARGET) docs
 
-fmt: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(HOST_OS),windows),.exe)) $(EXT)
-	@$(COMPILER) fmt src test build.zig
+fmt: $(ZIG_DEP)
+	@$(COMPILER) fmt build.zig example/embedded.zig src test
 
-run: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(HOST_OS),windows),.exe)) $(EXT)
+run: $(ZIG_DEP) $(EXT)
 	@$(COMPILER) build $(TARGET) $(if $(filter-out none,$(RELEASE)),--release=$(RELEASE)) run $(if $(strip $(ARGS)),-- $(ARGS))
 
-test: $(if $(HAS_ZIG),,.zig-bin/zig$(if $(filter $(HOST_OS),windows),.exe)) $(EXT)
+test: $(ZIG_DEP) $(EXT)
 	@$(COMPILER) build $(TARGET) $(if $(filter-out none,$(RELEASE)),--release=$(RELEASE)) test
 
 # LIBRARY INSTALLATION TARGETS =================================================================================================================================

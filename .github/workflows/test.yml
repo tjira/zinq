@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - '**'
+    paths-ignore:
+      - 'docs/**'
+      - 'mkdocs.yml'
+      - '**.md'
 
 permissions:
   contents: read
@@ -41,17 +45,6 @@ jobs:
         id: libraries
         uses: ./.github/actions/libraries
         with: {target: "${{matrix.variant.target}}", abi: "${{matrix.variant.abi}}", cpu: "${{matrix.variant.cpu}}"}
-
-      - name: Install LLVM
-        run: sudo apt update && sudo apt-get install -y llvm
-
-      - name: Remove Unnecessary Files
-        working-directory: external-${{steps.libraries.outputs.name}}
-        run: rm -rf bin share lib/cmake lib/pkgconfig include/*.bib include/*.f03 lib/*.la include/eigen3/signature_of_eigen3_matrix_library
-
-      - name: Strip Debug Symbols
-        working-directory: external-${{steps.libraries.outputs.name}}
-        run: llvm-strip --strip-debug --remove-section=.llvm_addrsig lib/*.a
 
       - name: Prepare Artifact Directory
         run: mkdir -p staging && cp -r external-${{steps.libraries.outputs.name}} staging

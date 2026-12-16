@@ -1,5 +1,5 @@
 name: Compile Libraries
-description: Installs Zig and restores the external libraries of a build variant from the cache, compiling them on a cache miss
+description: Installs Zig and restores the external libraries of a build variant from the cache, compiling and stripping them on a cache miss
 
 inputs:
   target:
@@ -32,12 +32,22 @@ runs:
       uses: actions/cache@v5
       with:
         path: external-${{steps.name.outputs.name}}
-        key: external-${{steps.name.outputs.name}}-zig${{steps.zig.outputs.version}}-${{hashFiles('script/library.pl')}}
+        key: external-${{steps.name.outputs.name}}-zig${{steps.zig.outputs.version}}-${{hashFiles('script/library.pl', '.github/actions/libraries/action.yml')}}
 
     - if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
-      run: sudo apt update && sudo apt-get install -y libboost-dev xorg-dev
+      run: sudo apt update && sudo apt-get install -y libboost-dev llvm xorg-dev
 
     - if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: ./script/library.pl --target ${{inputs.target}}-${{inputs.abi}} --cpu ${{inputs.cpu}}
+
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: external-${{steps.name.outputs.name}}
+      run: rm -rf bin share lib/cmake lib/pkgconfig include/*.bib include/*.f03 lib/*.la include/eigen3/signature_of_eigen3_matrix_library
+
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: external-${{steps.name.outputs.name}}
+      run: llvm-strip --strip-debug --remove-section=.llvm_addrsig lib/*.a
