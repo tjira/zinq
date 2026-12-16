@@ -6,4 +6,10 @@ updates:
       - '/'
       - '/.github/actions/*'
     schedule:
-      interval: monthly
+      interval: daily
+    commit-message:
+      prefix: deps
+    groups:
+      actions:
+        patterns:
+          - '*'
