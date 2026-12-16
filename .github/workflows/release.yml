@@ -33,6 +33,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Compile Libraries
         id: libraries
@@ -51,6 +53,7 @@ jobs:
           name: bin-${{steps.libraries.outputs.name}}
           path: bin
           if-no-files-found: error
+          retention-days: 7
 
   smoke:
     name: ${{matrix.variant.target}}-${{matrix.variant.abi}} (${{matrix.variant.cpu}}) / Smoke
@@ -64,6 +67,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Derive Variant Name
         id: variant
@@ -100,6 +105,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v6
@@ -135,6 +142,7 @@ jobs:
           name: wheel-${{steps.variant.outputs.name}}
           path: dist/*.whl
           if-no-files-found: error
+          retention-days: 7
 
   wheel-smoke:
     name: ${{matrix.variant.target}}-${{matrix.variant.abi}} / Wheel Smoke
@@ -148,6 +156,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Python
         if: matrix.variant.abi != 'musl'
@@ -200,7 +210,7 @@ jobs:
   publish:
     name: Publish
     runs-on: ubuntu-24.04
-    needs: [smoke, wheel-smoke]
+    needs: release
     if: github.ref_type == 'tag'
 
     environment:

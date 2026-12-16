@@ -79,7 +79,7 @@ Zinq ships with an interactive molecular viewer that is built into the same exec
 * **Calculations**  
   HF, DFT, MPn, CI, and CASSCF runs in the background that load optimized geometries and orbitals.
 
-Press `F1` for the full list of keyboard and mouse shortcuts, `E` to enter the edit mode, and `F3` to set up a calculation. The viewer is available on Windows, macOS, and glibc-based Linux builds.
+Press `F1` for the full list of keyboard and mouse shortcuts, `E` to enter the edit mode, and `F3` to set up a calculation. The viewer is available on Windows, macOS, and x86_64 glibc-based Linux builds.
 
 ## Citation
 

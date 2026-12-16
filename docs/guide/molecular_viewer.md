@@ -1,6 +1,6 @@
 # Molecular Viewer
 
-The molecular viewer is an interactive OpenGL application built into the Zinq executable. It displays molecules, plays back trajectories, draws isosurfaces of volumetric data, measures and edits geometries, and sets up and runs electronic structure calculations in the background. It is available in the Windows, macOS, and glibc-based Linux builds.
+The molecular viewer is an interactive OpenGL application built into the Zinq executable. It displays molecules, plays back trajectories, draws isosurfaces of volumetric data, measures and edits geometries, and sets up and runs electronic structure calculations in the background. It is available in the Windows, macOS, and x86_64 glibc-based Linux builds.
 
 ## Opening Files
 

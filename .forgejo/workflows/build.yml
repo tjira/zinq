@@ -12,6 +12,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Build the Project in Debug Mode
         run: make RELEASE=none

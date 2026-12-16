@@ -40,6 +40,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Compile Libraries
         id: libraries
@@ -54,6 +56,7 @@ jobs:
         with:
           name: external-${{steps.libraries.outputs.name}}
           path: staging
+          retention-days: ${{github.ref == 'refs/heads/master' && 90 || 1}}
 
   test:
     name: ${{matrix.variant.target}}-${{matrix.variant.abi}} (${{matrix.variant.cpu}}) / Test
@@ -67,6 +70,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Zig
         uses: ./.github/actions/zig
