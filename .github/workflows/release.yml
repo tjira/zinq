@@ -183,7 +183,7 @@ jobs:
 
       - name: Run Hartree-Fock Calculation in Alpine Linux
         if: matrix.variant.abi == 'musl'
-        run: docker run --rm -v "$PWD:/work" -w /work python:3.14-alpine sh -c "pip install dist/*.whl && zinq hf example/molecule/water.xyz"
+        run: docker run --rm -v "$PWD:/work" -w /work public.ecr.aws/docker/library/python:3.14-alpine sh -c "pip install dist/*.whl && zinq hf example/molecule/water.xyz"
 
   release:
     name: Release
