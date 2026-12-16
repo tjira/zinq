@@ -2,16 +2,6 @@ default:
   image: ubuntu:24.04
 
 test:
-  cache:
-    key:
-      files:
-        - makefile
-        - script/library.pl
-      prefix: x86_64-linux-gnu
-    paths:
-      - .zig-bin
-      - external-x86_64-linux-gnu
-
   before_script:
     - apt update && apt install -y --no-install-recommends ca-certificates curl make unzip xz-utils
 
