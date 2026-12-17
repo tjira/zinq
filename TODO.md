@@ -148,4 +148,4 @@
 - [x] Reject materially asymmetric custom and tabulated potential matrices so propagation, forces, and observables use the same Hermitian Hamiltonian.
 - [x] Validate that tabulated potential coordinates form a finite, strictly increasing tensor-product grid in interpolation order.
 - [x] Require finite positive thermochemistry temperature and pressure and reject a zero rotational symmetry number.
-- [ ] Label CI determinants by Abelian point-group irreps so Davidson seeds every sector of nearly symmetric molecules whose weakly coupled blocks merge.
+- [ ] Detect the Abelian point group and use its irreps wherever possible, blocking SCF and CASSCF orbital rotations and labeling CI determinants so Davidson seeds every sector.
