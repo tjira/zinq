@@ -1,0 +1,21 @@
+name: Retry
+
+on:
+  workflow_run:
+    workflows: [Test, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    name: Retry
+    runs-on: ubuntu-24.04
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4
+
+    steps:
+      - name: Rerun Jobs Failed by Runner Acquisition
+        env: {GH_TOKEN: "${{github.token}}", GH_REPO: "${{github.repository}}", RUN_ID: "${{github.event.workflow_run.id}}"}
+        run: if gh run view "$RUN_ID" | grep -E 'not acquired|lost communication|shutdown signal' > /dev/null; then gh run rerun "$RUN_ID" --failed; fi
