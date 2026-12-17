@@ -111,7 +111,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
-          python-version: 3.14
+          python-version: '3.14'
 
       - name: Install Build Tools
         run: pip install build jinja2 wheel
@@ -163,7 +163,7 @@ jobs:
         if: matrix.variant.abi != 'musl'
         uses: actions/setup-python@v6
         with:
-          python-version: 3.14
+          python-version: '3.14'
 
       - name: Derive Variant Name
         id: variant
@@ -211,7 +211,6 @@ jobs:
     name: Publish
     runs-on: ubuntu-24.04
     needs: release
-    if: github.ref_type == 'tag'
 
     environment:
       url: 'https://pypi.org/p/zinq'

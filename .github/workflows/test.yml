@@ -48,14 +48,11 @@ jobs:
         uses: ./.github/actions/libraries
         with: {target: "${{matrix.variant.target}}", abi: "${{matrix.variant.abi}}", cpu: "${{matrix.variant.cpu}}"}
 
-      - name: Prepare Artifact Directory
-        run: mkdir -p staging && cp -r external-${{steps.libraries.outputs.name}} staging
-
       - name: Upload Artifacts
         uses: actions/upload-artifact@v7
         with:
           name: external-${{steps.libraries.outputs.name}}
-          path: staging
+          path: external-${{steps.libraries.outputs.name}}
           retention-days: ${{github.ref == 'refs/heads/master' && 90 || 1}}
 
   test:
@@ -86,6 +83,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: external-${{steps.variant.outputs.name}}
+          path: external-${{steps.variant.outputs.name}}
 
       - name: Run Tests in Debug Mode
         if: ${{!cancelled() && steps.libraries.outcome == 'success'}}
