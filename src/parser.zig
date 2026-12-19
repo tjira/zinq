@@ -16,6 +16,7 @@ const tensor = @import("tensor.zig");
 const threading = @import("threading.zig");
 const viewer = @import("viewer.zig");
 
+const Precision = @import("value.zig").Precision;
 const System = @import("molecular_system.zig").System;
 
 const printf = @import("read_write.zig").printf;
@@ -71,6 +72,7 @@ pub const Parser = struct {
         \\  -e, --eigenvalues     OUTPUT FILE PATH TO SAVE EIGENVALUES
         \\  -v, --eigenvectors    OUTPUT FILE PATH TO SAVE EIGENVECTORS
         \\  -n, --nthreads        NUMBER OF THREADS (DEFAULT: 'OMP_NUM_THREADS' OR 1)
+        \\  -p, --precision       FLOATING-POINT PRECISION 'f32' OR 'f64' (DEFAULT: f64)
         \\  --random              GENERATE RANDOM SYMMETRIC MATRIX OF GIVEN SIZE
         \\  --print               PRINT EIGENVALUES AND EIGENVECTORS TO TERMINAL
         \\  -h, --help            PRINT THIS HELP MESSAGE AND EXIT
@@ -87,6 +89,7 @@ pub const Parser = struct {
         \\
         \\OPTIONS:
         \\  -o, --output          OUTPUT FILE PATH TO SAVE RESULT TENSOR
+        \\  -p, --precision       FLOATING-POINT PRECISION 'f32' OR 'f64' (DEFAULT: f64)
         \\  -s, --seed            SPECIFY PSEUDORANDOM SEED (DEFAULT: 0)
         \\  --complex             TREAT INPUT OR GENERATED TENSOR AS COMPLEX
         \\  --inverse             PERFORM INVERSE FOURIER TRANSFORM
@@ -126,6 +129,7 @@ pub const Parser = struct {
         \\
         \\OPTIONS:
         \\  -o, --output          OUTPUT FILE PATH TO SAVE FORMATTED TENSOR
+        \\  -p, --precision       FLOATING-POINT PRECISION 'f32' OR 'f64' (DEFAULT: f64)
         \\  --complex             TREAT TENSOR DATA AS COMPLEX NUMBERS
         \\  --print               PRINT FORMATTED TENSOR TO TERMINAL
         \\  -h, --help            PRINT THIS HELP MESSAGE AND EXIT
@@ -144,6 +148,7 @@ pub const Parser = struct {
         \\  -o, --output          OUTPUT FILE PATH TO SAVE RESULT MATRIX
         \\  -a, --alpha           SCALAR MULTIPLIER ALPHA (DEFAULT: 1)
         \\  -n, --nthreads        NUMBER OF THREADS (DEFAULT: 'OMP_NUM_THREADS' OR 1)
+        \\  -p, --precision       FLOATING-POINT PRECISION 'f32' OR 'f64' (DEFAULT: f64)
         \\  --random              GENERATE RANDOM MATRICES OF GIVEN SHAPE
         \\  --trans-a             TRANSPOSE FIRST MATRIX A
         \\  --trans-b             TRANSPOSE SECOND MATRIX B
@@ -221,6 +226,7 @@ pub const Parser = struct {
         \\
         \\OPTIONS:
         \\  -o, --output          OUTPUT FILE PATH TO SAVE GENERATED MATRIX
+        \\  -p, --precision       FLOATING-POINT PRECISION 'f32' OR 'f64' (DEFAULT: f64)
         \\  -s, --seed            SPECIFY PSEUDORANDOM SEED (DEFAULT: 0)
         \\  --symmetric           SYMMETRIZE GENERATED MATRIX
         \\  --print               PRINT GENERATED MATRIX TO TERMINAL
@@ -281,6 +287,8 @@ pub const Parser = struct {
             "--eigenvalues",
             "-n",
             "--nthreads",
+            "-p",
+            "--precision",
             "-v",
             "--eigenvectors",
         };
@@ -321,8 +329,7 @@ pub const Parser = struct {
             .write = .{ .eigenvalues = eigenvalues_opt, .eigenvectors = eigenvectors_opt },
         };
 
-        var result = try tensor.runEig(f64, io, opt, true, gpa);
-        defer result.deinit(gpa);
+        try main.runPrecision(tensor.runEig, io, opt, try optionPrecision(io, parsed), gpa);
     }
 
     /// Executes discrete Fourier transform $\mathcal{F}[\mathbf{A}]$ on input or random tensors from parsed options.
@@ -330,6 +337,8 @@ pub const Parser = struct {
         const allowed_options = &.{
             "-o",
             "--output",
+            "-p",
+            "--precision",
             "-s",
             "--seed",
         };
@@ -381,12 +390,12 @@ pub const Parser = struct {
             .complex = parsed.options.contains("--complex"),
             .direction = if (parsed.options.contains("--inverse")) .backward else .forward,
             .log = .{ .tensor = parsed.options.contains("--print") },
+            .precision = try optionPrecision(io, parsed),
             .tensor = tensor_source,
             .write = .{ .tensor = output_opt },
         };
 
-        var result = try fourier_transform.run(f64, io, opt, true, gpa);
-        defer result.deinit(gpa);
+        try main.runPrecision(fourier_transform.run, io, opt, opt.precision, gpa);
     }
 
     /// Runs every JSON input file in the given order.
@@ -399,6 +408,8 @@ pub const Parser = struct {
         const allowed_options = &.{
             "-o",
             "--output",
+            "-p",
+            "--precision",
         };
 
         const allowed_flags = &.{
@@ -421,8 +432,7 @@ pub const Parser = struct {
             .write = .{ .matrix = output_opt },
         };
 
-        var result = try tensor.runFormat(f64, io, opt, true, gpa);
-        defer result.deinit(gpa);
+        try main.runPrecision(tensor.runFormat, io, opt, try optionPrecision(io, parsed), gpa);
     }
 
     /// Runs the hf subcommand, performing a Hartree-Fock calculation configured from command line options.
@@ -480,6 +490,8 @@ pub const Parser = struct {
             "--nthreads",
             "-o",
             "--output",
+            "-p",
+            "--precision",
         };
 
         const allowed_flags = &.{
@@ -552,8 +564,7 @@ pub const Parser = struct {
             .write = .{ .product = output_opt },
         };
 
-        var result = try tensor.runMatmul(f64, io, opt, true, gpa);
-        defer result.deinit(gpa);
+        try main.runPrecision(tensor.runMatmul, io, opt, try optionPrecision(io, parsed), gpa);
     }
 
     /// Runs the molint subcommand, computing atomic orbital integrals and their nuclear derivatives from command line options.
@@ -670,6 +681,8 @@ pub const Parser = struct {
         const allowed_options = &.{
             "-o",
             "--output",
+            "-p",
+            "--precision",
             "-s",
             "--seed",
         };
@@ -708,8 +721,7 @@ pub const Parser = struct {
             .write = .{ .matrix = output_opt },
         };
 
-        var result = try tensor.runRandom(f64, io, opt, true, gpa);
-        defer result.deinit(gpa);
+        try main.runPrecision(tensor.runRandom, io, opt, try optionPrecision(io, parsed), gpa);
     }
 
     /// Executes the interactive graphical viewer or reports unavailability if the graphics stack is disabled.
@@ -943,6 +955,17 @@ pub const Parser = struct {
         return val;
     }
 
+    /// Parses the floating-point precision option, returning f64 when absent and rejecting names that are not a precision.
+    fn optionPrecision(io: std.Io, parsed: ParsedArgs) !Precision {
+        const str = try optionValue(io, parsed, Flag.precision) orelse return .f64;
+
+        return std.meta.stringToEnum(Precision, str) orelse {
+            try printf(io, "INVALID VALUE '{s}' FOR PRECISION OPTION\n", .{str});
+
+            return error.InvalidOptionValue;
+        };
+    }
+
     /// Parses a positional matrix or tensor dimension, rejecting malformed and zero values with the argument label in the message.
     fn positiveDimension(io: std.Io, str: []const u8, label: []const u8) !usize {
         const val = std.fmt.parseInt(usize, str, 10) catch 0;
@@ -1051,5 +1074,6 @@ const Flag = struct {
     const nthreads: Flag = .{ .short = "-n", .long = "--nthreads", .label = "NTHREADS" };
     const order: Flag = .{ .short = "-o", .long = "--order", .label = "ORDER" };
     const output: Flag = .{ .short = "-o", .long = "--output", .label = "OUTPUT" };
+    const precision: Flag = .{ .short = "-p", .long = "--precision", .label = "PRECISION" };
     const seed: Flag = .{ .short = "-s", .long = "--seed", .label = "SEED" };
 };

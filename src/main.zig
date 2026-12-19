@@ -156,6 +156,9 @@ pub fn run(comptime T: type, io: std.Io, fname: []const u8, gpa: Allocator, aren
                 var result = try electronic_structure.run(T, io, field, true, gpa);
                 defer result.deinit(gpa);
             },
+            inline .fourier_transform, .tensor => |field, tag| {
+                try runPrecision(@field(@This(), @tagName(tag)).run, io, field, field.precision, gpa);
+            },
             .molint => |field| {
                 var result = try molecular_integrals.run(T, io, field, true, gpa);
                 defer result.deinit(gpa);
@@ -165,6 +168,16 @@ pub fn run(comptime T: type, io: std.Io, fname: []const u8, gpa: Allocator, aren
                 defer result.deinit(gpa);
             },
         }
+    }
+}
+
+/// Runs a job generic over its scalar type with the type of the requested floating-point precision and frees its result.
+pub fn runPrecision(comptime job: anytype, io: std.Io, opt: anytype, precision: value.Precision, gpa: Allocator) !void {
+    switch (precision) {
+        inline else => |p| {
+            var result = try job(p.Type(), io, opt, true, gpa);
+            defer result.deinit(gpa);
+        },
     }
 }
 

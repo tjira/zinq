@@ -40,6 +40,14 @@ An input file is a JSON object with a single key `zinq` holding a list of target
 
 Keys that are omitted take their default values, and unknown keys are rejected. Before a target runs, its complete set of options, including all defaults, is printed to the output, which is the most reliable reference for the available keys. Options that select one of several alternatives, such as `{"optimize" : {"bfgs" : {}}}`, are written as an object with a single key, and an empty object accepts all defaults of that alternative.
 
+## Precision
+
+The `tensor` and `fourier_transform` targets accept the key `precision`, which selects the floating-point type of the computation as `f64`, the default, or `f32`, the single precision that halves the memory at a relative resolution of about $10^{-7}$. All other targets always compute in double precision.
+
+```json
+{"tensor" : {"precision" : "f32", "operation" : {"eig" : {"matrix" : {"file" : "A.mat"}}}}}
+```
+
 ## Units
 
 Zinq works in atomic units ($\hbar=m_e=e=a_0=1$, energies in hartree, times in $\hbar/E_h\approx0.0242$ fs). The exceptions are molecular geometries, which are read and written in ångström, temperatures in kelvin, pressures in pascal, and vibrational frequencies in cm⁻¹. Masses of model systems are given in electron masses, while ab initio dynamics uses the isotopic masses of the most abundant isotopes.

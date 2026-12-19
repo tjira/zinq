@@ -4,6 +4,7 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
+const Precision = @import("value.zig").Precision;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 const Value = @import("value.zig").Value;
 
@@ -28,6 +29,7 @@ const writeTensor = @import("read_write.zig").writeTensor;
 /// Configuration options for executing tensor and matrix transformations from data files.
 pub const Options = struct {
     operation: Operation,
+    precision: Precision = .f64,
 };
 
 /// Parameters, logging preferences, and output destinations for symmetric eigendecomposition.
@@ -752,7 +754,7 @@ pub fn runMatmul(comptime T: type, io: std.Io, opt: MatmulOptions, log: bool, gp
 
     try sw.begin("\nCOMPUTE MATMUL: ");
 
-    gemm(T, &C, A, B, opt.alpha, 0, opt.trans_a, opt.trans_b);
+    gemm(T, &C, A, B, @floatCast(opt.alpha), 0, opt.trans_a, opt.trans_b);
 
     try sw.end();
 

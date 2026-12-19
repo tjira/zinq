@@ -2,6 +2,10 @@
 
 The `eig`, `mm`, `fft`, `mform`, and `randn` subcommands perform dense linear algebra and Fourier transforms on matrices and tensors stored in text files. They are convenient for preparing and inspecting the files that Zinq reads and writes, and they serve as simple benchmarks of the underlying OpenBLAS and Fourier transform routines.
 
+## Precision
+
+All matrix tools compute in double precision by default. The option `-p f32`, `--precision f32` switches the storage, the OpenBLAS and LAPACK routines, and the Fourier transform to single precision, which halves the memory and makes large matrix products roughly twice as fast, at a relative resolution of about $10^{-7}$ instead of $10^{-16}$. Files are written in the same format for both precisions, so single-precision results simply carry fewer significant digits.
+
 ## File Format
 
 Matrices and tensors are stored as plain text. The first line holds the dimensions, and the elements follow in row-major order, separated by any whitespace, so a $2\times3$ matrix is written as
@@ -28,6 +32,7 @@ zinq eig 500 --random --print
 | `-e`, `--eigenvalues` | Output file of the eigenvalues |
 | `-v`, `--eigenvectors` | Output file of the eigenvectors |
 | `-n`, `--nthreads` | Number of threads, `OMP_NUM_THREADS` or 1 by default |
+| `-p`, `--precision` | Floating-point precision `f32` or `f64`, `f64` by default |
 | `--random` | Diagonalize a random symmetric matrix of the given dimension instead of a file |
 | `--print` | Print the eigenvalues and eigenvectors |
 
@@ -47,6 +52,7 @@ With `--random`, the arguments are the dimensions $m$, $k$, and $n$ of the produ
 | `-o`, `--output` | Output file of the product |
 | `-a`, `--alpha` | Scalar factor $\alpha$, 1 by default |
 | `-n`, `--nthreads` | Number of threads, `OMP_NUM_THREADS` or 1 by default |
+| `-p`, `--precision` | Floating-point precision `f32` or `f64`, `f64` by default |
 | `--trans-a`, `--trans-b` | Transpose the first or second matrix |
 | `--random` | Multiply random matrices of the given shape |
 | `--print` | Print the product |
@@ -70,6 +76,7 @@ zinq fft 256 256 --random --print
 | --- | --- |
 | `-o`, `--output` | Output file of the complex result |
 | `-s`, `--seed` | Seed of the random tensor, 0 by default |
+| `-p`, `--precision` | Floating-point precision `f32` or `f64`, `f64` by default |
 | `--complex` | Read the input as complex data |
 | `--inverse` | Compute the inverse transform |
 | `--random` | Transform a random tensor of the given shape, with up to five dimensions |
@@ -77,13 +84,13 @@ zinq fft 256 256 --random --print
 
 ## Formatting and Random Matrices
 
-The `mform` subcommand reads a matrix or tensor file and writes it back in the standardized format with aligned columns, which also checks that the number of elements matches the header. It accepts `-o`, `--output`, `--complex`, and `--print`.
+The `mform` subcommand reads a matrix or tensor file and writes it back in the standardized format with aligned columns, which also checks that the number of elements matches the header. It accepts `-o`, `--output`, `-p`, `--precision`, `--complex`, and `--print`.
 
 ```bash
 zinq mform raw.mat -o formatted.mat
 ```
 
-The `randn` subcommand generates an $m\times n$ matrix of independent standard normal numbers, which `--symmetric` symmetrizes, with the seed `-s`, `--seed`, the output file `-o`, `--output`, and `--print`.
+The `randn` subcommand generates an $m\times n$ matrix of independent standard normal numbers, which `--symmetric` symmetrizes, with the seed `-s`, `--seed`, the output file `-o`, `--output`, the precision `-p`, `--precision`, and `--print`.
 
 ```bash
 zinq randn 100 100 --symmetric -o A.mat

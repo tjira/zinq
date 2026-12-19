@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Complex = std.math.Complex;
 const Matrix = @import("tensor.zig").Matrix;
+const Precision = @import("value.zig").Precision;
 const RandomDistribution = @import("tensor.zig").RandomDistribution;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 const Tensor = @import("tensor.zig").Tensor;
@@ -25,6 +26,7 @@ pub const Options = struct {
     complex: bool = false,
     direction: Direction = .forward,
     log: FftLog = .{},
+    precision: Precision = .f64,
     tensor: TensorSource,
     write: FftWrite = .{},
 };

@@ -2,6 +2,20 @@
 
 const std = @import("std");
 
+/// Floating-point storage precision of a numerical target, trading the 1e-7 relative resolution of f32 for half the memory of f64.
+pub const Precision = enum {
+    f32,
+    f64,
+
+    /// Returns the real scalar type that stores values at this precision.
+    pub fn Type(comptime self: Precision) type {
+        return switch (self) {
+            .f32 => f32,
+            .f64 => f64,
+        };
+    }
+};
+
 /// Returns a polymorphic value wrapper providing unified algebraic interfaces for multiple numeric types.
 pub fn Value(comptime T: type) type {
     const U = primType(T);

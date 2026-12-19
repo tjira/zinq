@@ -81,20 +81,22 @@ pub fn det(comptime T: type, A: *Matrix(T)) T {
     return d;
 }
 
-/// Computes the dot product (inner product) of two vectors: x^T * y using CBLAS ddot.
+/// Computes the dot product (inner product) of two vectors: x^T * y using CBLAS sdot or ddot.
 pub fn dot(comptime T: type, x: Vector(T), y: Vector(T)) T {
     std.debug.assert(x.length() == y.length());
 
     return dotSlice(T, x.data, y.data);
 }
 
-/// Computes the dot product of two contiguous slices using CBLAS ddot.
+/// Computes the dot product of two contiguous slices using CBLAS sdot or ddot.
 pub fn dotSlice(comptime T: type, x: []const T, y: []const T) T {
     std.debug.assert(x.len == y.len);
 
-    ensureF64(T, "dot");
+    ensureBlasReal(T, "dot");
 
-    return cblas.cblas_ddot(@intCast(x.len), x.ptr, 1, y.ptr, 1);
+    const routine = if (comptime T == f32) cblas.cblas_sdot else cblas.cblas_ddot;
+
+    return routine(@intCast(x.len), x.ptr, 1, y.ptr, 1);
 }
 
 /// Validates that numeric scalar type is strictly 64-bit real floating-point.
@@ -117,7 +119,7 @@ pub fn flooredInvSqrt(comptime T: type) fn (T, T) T {
     }.f;
 }
 
-/// Computes the real Schur factorization of a square matrix A = Z * T * Z^T using LAPACKE dgees.
+/// Computes the real Schur factorization of a square matrix A = Z * T * Z^T using LAPACKE sgees or dgees.
 pub fn gees(comptime T: type, T_mat: *Matrix(T), Z_mat: *Matrix(T), wr: *Vector(T), wi: *Vector(T), A: Matrix(T)) !void {
     std.debug.assert(A.nrow() == A.ncol());
 
@@ -291,43 +293,48 @@ pub fn truncatedInvSqrt(comptime T: type) fn (T, T) T {
     }.f;
 }
 
-/// Performs the AXPY operation (y = alpha * x + y) on contiguous slices using CBLAS daxpy or zaxpy.
+/// Performs the AXPY operation (y = alpha * x + y) on contiguous slices using CBLAS saxpy, daxpy, caxpy, or zaxpy.
 fn axpySlice(comptime T: type, y: []T, x: []const T, alpha: T) void {
     std.debug.assert(x.len == y.len);
 
-    ensureF64OrComplex(T, "axpy");
-
-    if (comptime T == f64) {
-        return cblas.cblas_daxpy(@intCast(x.len), alpha, x.ptr, 1, y.ptr, 1);
-    }
+    ensureBlasScalar(T, "axpy");
 
     if (comptime isComplex(T)) {
-        return cblas.cblas_zaxpy(@intCast(x.len), &alpha, x.ptr, 1, y.ptr, 1);
+        const routine = if (comptime primType(T) == f32) cblas.cblas_caxpy else cblas.cblas_zaxpy;
+
+        return routine(@intCast(x.len), &alpha, x.ptr, 1, y.ptr, 1);
     }
+
+    const routine = if (comptime T == f32) cblas.cblas_saxpy else cblas.cblas_daxpy;
+
+    routine(@intCast(x.len), alpha, x.ptr, 1, y.ptr, 1);
 }
 
-/// Validates that numeric scalar type is either 64-bit real floating-point or complex double precision.
-fn ensureF64OrComplex(comptime T: type, comptime op: []const u8) void {
+/// Validates that the scalar type is a single- or double-precision real float with matching BLAS and LAPACK routines.
+fn ensureBlasReal(comptime T: type, comptime op: []const u8) void {
     if (comptime isDual(T)) {
         @compileError("OPERATION '" ++ op ++ "' DOES NOT SUPPORT DUAL NUMBERS");
     }
 
-    if (comptime T != f64 and !isComplex(T)) {
-        @compileError("OPERATION '" ++ op ++ "' ONLY SUPPORTS F64 OR COMPLEX(F64), FOUND TYPE '" ++ @typeName(T) ++ "' INSTEAD");
-    }
-
-    if (comptime isComplex(T) and primType(T) != f64) {
-        @compileError("OPERATION '" ++ op ++ "' COMPLEX OPERATIONS REQUIRE F64, FOUND TYPE '" ++ @typeName(T) ++ "' INSTEAD");
+    if (comptime T != f32 and T != f64) {
+        @compileError("OPERATION '" ++ op ++ "' ONLY SUPPORTS F32 OR F64, FOUND TYPE '" ++ @typeName(T) ++ "' INSTEAD");
     }
 }
 
-/// Computes the real Schur decomposition on contiguous slices using LAPACKE dgees.
+/// Validates that the scalar type is a single- or double-precision real or complex float with matching BLAS routines.
+fn ensureBlasScalar(comptime T: type, comptime op: []const u8) void {
+    if (comptime isComplex(T)) return ensureBlasReal(primType(T), op);
+
+    ensureBlasReal(T, op);
+}
+
+/// Computes the real Schur decomposition on contiguous slices using LAPACKE sgees or dgees.
 fn geesSlice(comptime T: type, T_out: []T, Z_out: []T, wr: []T, wi: []T, A_in: []const T) !void {
     std.debug.assert(A_in.len == T_out.len and A_in.len == Z_out.len);
 
     std.debug.assert(wr.len == wi.len and wr.len * wr.len == A_in.len);
 
-    ensureF64(T, "gees");
+    ensureBlasReal(T, "gees");
 
     if (wr.len == 0) return;
 
@@ -337,12 +344,14 @@ fn geesSlice(comptime T: type, T_out: []T, Z_out: []T, wr: []T, wi: []T, A_in: [
 
     var sdim: i32 = 0;
 
-    const info = lapacke.LAPACKE_dgees(lapacke.LAPACK_ROW_MAJOR, 'V', 'N', null, n, T_out.ptr, n, &sdim, wr.ptr, wi.ptr, Z_out.ptr, n);
+    const routine = if (comptime T == f32) lapacke.LAPACKE_sgees else lapacke.LAPACKE_dgees;
+
+    const info = routine(lapacke.LAPACK_ROW_MAJOR, 'V', 'N', null, n, T_out.ptr, n, &sdim, wr.ptr, wi.ptr, Z_out.ptr, n);
 
     if (info != 0) return error.LapackError;
 }
 
-/// Performs general matrix-matrix multiplication on raw contiguous slices using CBLAS dgemm.
+/// Performs general matrix-matrix multiplication on raw contiguous slices using CBLAS sgemm or dgemm.
 fn gemmSlice(comptime T: type, C: []T, A: []const T, B: []const T, m: usize, n: usize, k: usize, alpha: T, beta: T, ta: bool, tb: bool) void {
     std.debug.assert(A.len == m * k);
     std.debug.assert(B.len == k * n);
@@ -356,7 +365,7 @@ fn gemmSlice(comptime T: type, C: []T, A: []const T, B: []const T, m: usize, n: 
         return;
     }
 
-    ensureF64(T, "gemm");
+    ensureBlasReal(T, "gemm");
 
     const at: c_uint = if (ta) @intCast(cblas.CblasTrans) else @intCast(cblas.CblasNoTrans);
     const bt: c_uint = if (tb) @intCast(cblas.CblasTrans) else @intCast(cblas.CblasNoTrans);
@@ -365,22 +374,19 @@ fn gemmSlice(comptime T: type, C: []T, A: []const T, B: []const T, m: usize, n: 
     const ni: i32 = @intCast(n);
     const ki: i32 = @intCast(k);
 
-    const Ap: [*]const f64 = @ptrCast(A.ptr);
-    const Bp: [*]const f64 = @ptrCast(B.ptr);
-
-    const Cp: [*]f64 = @ptrCast(C.ptr);
-
     const ldai: i32 = @intCast(if (ta) m else k);
     const ldbi: i32 = @intCast(if (tb) k else n);
 
     const ldci: i32 = @intCast(n);
 
-    cblas.cblas_dgemm(cblas.CblasRowMajor, at, bt, mi, ni, ki, alpha, Ap, ldai, Bp, ldbi, beta, Cp, ldci);
+    const routine = if (comptime T == f32) cblas.cblas_sgemm else cblas.cblas_dgemm;
+
+    routine(cblas.CblasRowMajor, at, bt, mi, ni, ki, alpha, A.ptr, ldai, B.ptr, ldbi, beta, C.ptr, ldci);
 }
 
-/// Performs general matrix-vector multiplication on raw slices using CBLAS dgemv.
+/// Performs general matrix-vector multiplication on raw slices using CBLAS sgemv or dgemv.
 fn gemvSlice(comptime T: type, y: []T, A: []const T, x: []const T, m: usize, n: usize, alpha: T, beta: T, ta: bool) void {
-    ensureF64(T, "gemv");
+    ensureBlasReal(T, "gemv");
 
     const out_len, const in_len = if (ta) .{ n, m } else .{ m, n };
 
@@ -397,51 +403,57 @@ fn gemvSlice(comptime T: type, y: []T, A: []const T, x: []const T, m: usize, n: 
     const mi: i32 = @intCast(m);
     const ni: i32 = @intCast(n);
 
-    cblas.cblas_dgemv(cblas.CblasRowMajor, trans, mi, ni, alpha, A.ptr, ni, x.ptr, 1, beta, y.ptr, 1);
+    const routine = if (comptime T == f32) cblas.cblas_sgemv else cblas.cblas_dgemv;
+
+    routine(cblas.CblasRowMajor, trans, mi, ni, alpha, A.ptr, ni, x.ptr, 1, beta, y.ptr, 1);
 }
 
-/// Performs a rank-1 outer product update on a row-major matrix slice using CBLAS dger or zgeru.
+/// Performs a rank-1 outer product update on a row-major matrix slice using CBLAS sger, dger, cgeru, or zgeru.
 fn geruSlice(comptime T: type, A: []T, x: []const T, y: []const T, m: usize, n: usize, alpha: T) void {
     std.debug.assert(A.len == m * n);
     std.debug.assert(x.len == m);
     std.debug.assert(y.len == n);
 
-    ensureF64OrComplex(T, "geru");
+    ensureBlasScalar(T, "geru");
 
     if (m == 0 or n == 0) return;
 
     const mi: i32 = @intCast(m);
     const ni: i32 = @intCast(n);
 
-    if (comptime T == f64) {
-        cblas.cblas_dger(cblas.CblasRowMajor, mi, ni, alpha, x.ptr, 1, y.ptr, 1, A.ptr, ni);
+    if (comptime isComplex(T)) {
+        const routine = if (comptime primType(T) == f32) cblas.cblas_cgeru else cblas.cblas_zgeru;
+
+        return routine(cblas.CblasRowMajor, mi, ni, &alpha, x.ptr, 1, y.ptr, 1, A.ptr, ni);
     }
 
-    if (comptime isComplex(T)) {
-        cblas.cblas_zgeru(cblas.CblasRowMajor, mi, ni, &alpha, x.ptr, 1, y.ptr, 1, A.ptr, ni);
-    }
+    const routine = if (comptime T == f32) cblas.cblas_sger else cblas.cblas_dger;
+
+    routine(cblas.CblasRowMajor, mi, ni, alpha, x.ptr, 1, y.ptr, 1, A.ptr, ni);
 }
 
-/// Computes the LU factorization of a matrix slice using LAPACKE dgetrf.
+/// Computes the LU factorization of a matrix slice using LAPACKE sgetrf or dgetrf.
 fn getrfSlice(comptime T: type, A: []T, ipiv: []i32) !void {
     std.debug.assert(ipiv.len * ipiv.len == A.len);
 
-    ensureF64(T, "getrf");
+    ensureBlasReal(T, "getrf");
 
     if (ipiv.len == 0) return;
 
     const n: i32 = @intCast(std.math.sqrt(A.len));
 
-    const info = lapacke.LAPACKE_dgetrf(lapacke.LAPACK_ROW_MAJOR, n, n, A.ptr, n, ipiv.ptr);
+    const routine = if (comptime T == f32) lapacke.LAPACKE_sgetrf else lapacke.LAPACKE_dgetrf;
+
+    const info = routine(lapacke.LAPACK_ROW_MAJOR, n, n, A.ptr, n, ipiv.ptr);
 
     if (info != 0) return error.LapackError;
 }
 
-/// Solves a system of linear equations on slices using precomputed LU factors via LAPACKE dgetrs.
+/// Solves a system of linear equations on slices using precomputed LU factors via LAPACKE sgetrs or dgetrs.
 fn getrsSlice(comptime T: type, X: []T, LU: []const T, ipiv: []const i32, B: []const T) !void {
     std.debug.assert(ipiv.len * ipiv.len == LU.len);
 
-    ensureF64(T, "getrs");
+    ensureBlasReal(T, "getrs");
 
     if (ipiv.len == 0 or B.len == 0) return;
 
@@ -450,17 +462,19 @@ fn getrsSlice(comptime T: type, X: []T, LU: []const T, ipiv: []const i32, B: []c
 
     if (X.ptr != B.ptr) @memcpy(X[0..B.len], B);
 
-    const info = lapacke.LAPACKE_dgetrs(lapacke.LAPACK_ROW_MAJOR, 'N', n, nofrhs, LU.ptr, n, ipiv.ptr, X.ptr, nofrhs);
+    const routine = if (comptime T == f32) lapacke.LAPACKE_sgetrs else lapacke.LAPACKE_dgetrs;
+
+    const info = routine(lapacke.LAPACK_ROW_MAJOR, 'N', n, nofrhs, LU.ptr, n, ipiv.ptr, X.ptr, nofrhs);
 
     if (info != 0) return error.LapackError;
 }
 
-/// Solves the symmetric eigenvalue problem on contiguous slices using LAPACKE dsyevd.
+/// Solves the symmetric eigenvalue problem on contiguous slices using LAPACKE ssyevd or dsyevd.
 fn syevdSlice(comptime T: type, W: []T, U: []T, V: []T) !void {
     std.debug.assert(V.len == W.len * W.len);
     std.debug.assert(U.len == W.len * W.len);
 
-    ensureF64(T, "syevd");
+    ensureBlasReal(T, "syevd");
 
     if (W.len == 0) return;
 
@@ -490,18 +504,20 @@ fn syevdSlice(comptime T: type, W: []T, U: []T, V: []T) !void {
 
     if (U.ptr != V.ptr) @memcpy(U, V);
 
-    const info = lapacke.LAPACKE_dsyevd(lapacke.LAPACK_ROW_MAJOR, 'V', 'U', n, U.ptr, n, W.ptr);
+    const routine = if (comptime T == f32) lapacke.LAPACKE_ssyevd else lapacke.LAPACKE_dsyevd;
+
+    const info = routine(lapacke.LAPACK_ROW_MAJOR, 'V', 'U', n, U.ptr, n, W.ptr);
 
     if (info != 0) return error.LapackError;
 }
 
-/// Solves the generalized symmetric-definite eigenproblem on raw slices using LAPACKE dsygvd.
+/// Solves the generalized symmetric-definite eigenproblem on raw slices using LAPACKE ssygvd or dsygvd.
 fn sygvdSlice(comptime T: type, W: []T, U: []T, V: []T, B: []T) !void {
     std.debug.assert(V.len == W.len * W.len);
     std.debug.assert(U.len == W.len * W.len);
     std.debug.assert(B.len == W.len * W.len);
 
-    ensureF64(T, "sygvd");
+    ensureBlasReal(T, "sygvd");
 
     if (W.len == 0) return;
 
@@ -509,7 +525,9 @@ fn sygvdSlice(comptime T: type, W: []T, U: []T, V: []T, B: []T) !void {
 
     if (U.ptr != V.ptr) @memcpy(U, V);
 
-    const info = lapacke.LAPACKE_dsygvd(lapacke.LAPACK_ROW_MAJOR, 1, 'V', 'U', n, U.ptr, n, B.ptr, n, W.ptr);
+    const routine = if (comptime T == f32) lapacke.LAPACKE_ssygvd else lapacke.LAPACKE_dsygvd;
+
+    const info = routine(lapacke.LAPACK_ROW_MAJOR, 1, 'V', 'U', n, U.ptr, n, B.ptr, n, W.ptr);
 
     if (info != 0) return error.LapackError;
 }
