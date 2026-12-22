@@ -733,11 +733,18 @@ fn checkPotentialPlot(opt: potential_plot.Options) !void {
     for (opt.grid.bounds) |b| if (!(b[0] < b[1])) return fail("GRID BOUNDS MIN MUST BE LESS THAN MAX");
 }
 
+/// Validates that a Miller-Rabin test uses at least one random base where its fixed bases are not a proof.
+fn checkMillerRabin(algorithm: prime_numbers.PrimalityAlgorithm) !void {
+    if (algorithm == .miller_rabin and algorithm.miller_rabin.rounds == 0) return fail("MILLER-RABIN ROUNDS MUST BE GREATER THAN 0");
+}
+
 /// Validates that the Lucas-Lehmer test is only requested for Mersenne numbers.
 fn checkPrimeCheck(opt: prime_numbers.CheckOptions) !void {
     const algorithm = opt.algorithm orelse return;
 
     if (algorithm == .lucas_lehmer and opt.number != .mersenne) return fail("LUCAS-LEHMER TEST REQUIRES A MERSENNE NUMBER");
+
+    try checkMillerRabin(algorithm);
 }
 
 /// Validates the prime count, logging and export intervals, and the primality test of a prime number sequence.
@@ -755,6 +762,8 @@ fn checkPrimeGenerate(opt: prime_numbers.GenerateOptions) !void {
     const algorithm = opt.algorithm orelse return;
 
     if (algorithm == .lucas_lehmer and opt.sequence != .mersenne) return fail("LUCAS-LEHMER TEST REQUIRES THE MERSENNE SEQUENCE");
+
+    try checkMillerRabin(algorithm);
 }
 
 /// Validates coordinate grid boundaries, mass arrays, boundary absorption, and wavepacket initial conditions.

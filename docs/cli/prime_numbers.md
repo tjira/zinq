@@ -8,10 +8,10 @@ Every subcommand accepts the option `-a`, `--algorithm`, and the algorithm in us
 
 | Subcommand | Default | Default with `--mersenne` | Accepted Values |
 | --- | --- | --- | --- |
-| `isprime`, `primes` | `trial-division` | `lucas-lehmer` | `trial-division`, `lucas-lehmer` |
+| `isprime`, `primes` | `miller-rabin` | `lucas-lehmer` | `miller-rabin`, `trial-division`, `lucas-lehmer` |
 | `factor` | `trial-division` | `trial-division` | `trial-division` |
 
-The Lucas–Lehmer test applies only to Mersenne numbers $2^p-1$ and requires `--mersenne`. Trial division is limited to integers below $2^{64}$, which includes the Mersenne numbers with exponents up to 64.
+The Lucas–Lehmer test applies only to Mersenne numbers $2^p-1$ and requires `--mersenne`. The integers can be arbitrarily large. Above $3.2\times10^{23}$, the Miller–Rabin test uses 40 additional random bases and reports probable primes, while trial division is practical for large integers only if all prime factors except the largest are small. The number and the seed of the random bases can be changed only in the [input file](../guide/running_zinq.md).
 
 ## Primality Test
 
@@ -20,6 +20,7 @@ The `isprime` subcommand decides whether an integer is prime. With `--mersenne`,
 ```bash
 zinq isprime 97
 zinq isprime 127 --mersenne
+zinq isprime 170141183460469231731687303715884105727
 ```
 
 | Option | Meaning |
@@ -29,7 +30,7 @@ zinq isprime 127 --mersenne
 
 ## Prime Factorization
 
-The `factor` subcommand prints the distinct prime factors of an integer and their multiplicities, which the output file stores in two columns.
+The `factor` subcommand prints the distinct prime factors of an integer and their multiplicities as soon as they are found, which the output file stores in two columns.
 
 ```bash
 zinq factor 600851475143 -o factors.mat

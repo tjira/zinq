@@ -148,7 +148,7 @@ pub const Parser = struct {
         \\USAGE: zinq isprime [ARGUMENTS] [OPTIONS]
         \\
         \\OPTIONS:
-        \\  -a, --algorithm       'trial-division' OR, WITH --mersenne ONLY AND BY DEFAULT, 'lucas-lehmer'
+        \\  -a, --algorithm       'miller-rabin', 'trial-division', OR 'lucas-lehmer' (DEFAULT: miller-rabin, lucas-lehmer WITH --mersenne)
         \\  --mersenne            TEST THE MERSENNE NUMBER 2^p-1 OF GIVEN EXPONENT p
         \\  -h, --help            PRINT THIS HELP MESSAGE AND EXIT
         \\
@@ -260,7 +260,7 @@ pub const Parser = struct {
         \\USAGE: zinq primes [ARGUMENTS] [OPTIONS]
         \\
         \\OPTIONS:
-        \\  -a, --algorithm       'trial-division' OR, WITH --mersenne ONLY AND BY DEFAULT, 'lucas-lehmer'
+        \\  -a, --algorithm       'miller-rabin', 'trial-division', OR 'lucas-lehmer' (DEFAULT: miller-rabin, lucas-lehmer WITH --mersenne)
         \\  -i, --interval        NUMBER OF PRIMES PER OUTPUT FILE (DEFAULT: SINGLE FILE)
         \\  -l, --log-interval    NUMBER OF PRIMES BETWEEN PRINTED LINES (DEFAULT: 1)
         \\  -o, --output          OUTPUT FILE PATH TO SAVE PRIMES OR MERSENNE EXPONENTS

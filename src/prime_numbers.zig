@@ -1,17 +1,33 @@
-//! Tests, factorizes, and generates prime numbers by trial division and by the Lucas-Lehmer test of Mersenne numbers.
+//! Tests, factorizes, and generates prime numbers by the Miller-Rabin and Lucas-Lehmer tests and by trial division.
 
 const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Managed = std.math.big.int.Managed;
-const Matrix = @import("tensor.zig").Matrix;
+
+const FileOutput = @import("read_write.zig").FileOutput;
+const Integer = @import("integer_arithmetic.zig").Integer;
+const Modular = @import("integer_arithmetic.zig").Modular;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 
 const checkInvalidInput = @import("validation.zig").checkInvalidInput;
 const formatElapsed = @import("read_write.zig").formatElapsed;
 const printf = @import("read_write.zig").printf;
+const resolveSeed = @import("random.zig").resolveSeed;
+const seededPrng = @import("random.zig").seededPrng;
 const suffixPath = @import("read_write.zig").suffixPath;
-const writeMatrix = @import("read_write.zig").writeMatrix;
+
+/// First 12 primes, which as Miller-Rabin bases decide primality of all integers below 3.18e23.
+const MILLER_RABIN_BASES = [_]u64{ 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37 };
+
+/// Smallest composite number that passes the Miller-Rabin test with the first four bases 2, 3, 5, and 7.
+const MILLER_RABIN_FOUR_BASE_LIMIT = 3215031751;
+
+/// Smallest composite number that passes the Miller-Rabin test with all fixed bases.
+const MILLER_RABIN_PROOF_LIMIT = 318665857834031151167461;
+
+/// Ratio of the largest trial divisor to the number of bits of an arbitrary precision integer before its Miller-Rabin test.
+const PRESIEVE_FACTOR = 2;
 
 /// Binary logarithm of the ratio (2p)^2/k_max bounding the factors 2kp+1 of 2^p-1 that are tried before a Lucas-Lehmer test.
 const SMALL_FACTOR_SHIFT = 13;
@@ -56,6 +72,12 @@ pub const MersenneSequenceOptions = struct {
     start: u32 = 2,
 };
 
+/// Options for the Miller-Rabin test, whose random bases are used only above 3.18e23, where the fixed bases are not a proof.
+pub const MillerRabinOptions = struct {
+    rounds: u32 = 40,
+    seed: u64 = 0,
+};
+
 /// Options for trial division by two and all odd integers up to the square root.
 pub const TrialDivisionOptions = struct {};
 
@@ -80,12 +102,24 @@ pub const Number = union(enum) {
     decimal: []const u8,
     mersenne: u32,
 
-    /// Returns the integer value, which has to be representable by 64 bits.
-    pub fn value(self: @This()) !u64 {
+    /// Returns the arbitrary precision integer value owned by the caller.
+    pub fn value(self: @This(), gpa: Allocator) !Managed {
         return switch (self) {
-            .decimal => |digits| try parseInteger(digits),
-            .mersenne => |p| try mersenneNumber(p),
+            .decimal => |digits| try parseInteger(digits, gpa),
+            .mersenne => |p| try mersenneNumber(p, gpa),
         };
+    }
+};
+
+/// Prime factor of an integer and the number of times it divides it.
+pub const Factor = struct {
+    prime: Managed,
+
+    multiplicity: u64,
+
+    /// Frees the prime factor.
+    pub fn deinit(self: *@This()) void {
+        self.prime.deinit();
     }
 };
 
@@ -99,6 +133,7 @@ pub const Operation = union(enum) {
 /// Primality test deciding whether an integer has no nontrivial divisor.
 pub const PrimalityAlgorithm = union(enum) {
     lucas_lehmer: LucasLehmerOptions,
+    miller_rabin: MillerRabinOptions,
     trial_division: TrialDivisionOptions,
 };
 
@@ -108,51 +143,72 @@ pub const Sequence = union(enum) {
     mersenne: MersenneSequenceOptions,
 };
 
-/// Decomposes an integer into rows of distinct ascending prime factors and their multiplicities, empty for integers below two.
-pub fn factorize(number: u64, gpa: Allocator) !Matrix(u64) {
-    var factors: std.ArrayList(u64) = .empty;
-    defer factors.deinit(gpa);
+/// Outcome of a primality test, separating proven primes from integers that only passed a probabilistic test.
+pub const Verdict = enum {
+    composite,
+    probable_prime,
+    prime,
+};
 
-    var n, var divisor = .{ number, @as(u64, 2) };
+/// Matrix of exact integers formatted row by row until it is written to a file with its dimensions.
+const IntegerRows = struct {
+    text: std.Io.Writer.Allocating,
 
-    while (n > 1) {
-        divisor = smallestDivisor(n, divisor);
+    nrow: usize = 0,
 
-        var multiplicity: u64 = 0;
-
-        while (n % divisor == 0) : (n /= divisor) multiplicity += 1;
-
-        try factors.appendSlice(gpa, &.{ divisor, multiplicity });
+    /// Creates an empty matrix.
+    fn init(gpa: Allocator) @This() {
+        return .{ .text = .init(gpa) };
     }
 
-    const rows = factors.items.len / 2;
+    /// Frees the formatted rows.
+    fn deinit(self: *@This()) void {
+        self.text.deinit();
+    }
 
-    return Matrix(u64).fromSlice(rows, 2, try factors.toOwnedSlice(gpa));
-}
+    /// Appends a row with an integer and optionally a second column.
+    fn append(self: *@This(), number: *const Managed, second: ?u64, gpa: Allocator) !void {
+        if (number.toInt(u64) catch null) |small| {
+            try self.text.writer.print("{d:20}", .{small});
+        } else {
+            const digits = try number.toString(gpa, 10, .lower);
+            defer gpa.free(digits);
 
-/// Decides whether the Mersenne number 2^p-1 is prime with the given primality test.
-pub fn isMersennePrime(p: u32, algorithm: PrimalityAlgorithm, gpa: Allocator) !bool {
-    return switch (algorithm) {
-        .lucas_lehmer => isPrime(p) and !hasSmallFactor(p) and try lucasLehmer(p, gpa),
-        .trial_division => isPrime(try mersenneNumber(p)),
-    };
-}
+            try self.text.writer.print("{s:20}", .{digits});
+        }
 
-/// Decides whether an integer is prime by trial division.
-pub fn isPrime(number: u64) bool {
-    return number > 1 and smallestDivisor(number, 2) == number;
-}
+        if (second) |value| try self.text.writer.print(" {d:20}", .{value});
+
+        try self.text.writer.writeByte('\n');
+
+        self.nrow += 1;
+    }
+
+    /// Writes the rows with the given number of columns to a file and removes them from the matrix.
+    fn flush(self: *@This(), io: std.Io, path: []const u8, ncol: usize) !void {
+        var out: FileOutput = undefined;
+
+        try out.open(io, path);
+        defer out.close();
+
+        try out.writer.interface.print("{d} {d}\n", .{ self.nrow, ncol });
+
+        try out.writer.interface.writeAll(self.text.written());
+
+        try out.writer.interface.flush();
+
+        self.text.clearRetainingCapacity();
+
+        self.nrow = 0;
+    }
+};
 
 /// Lucas-Lehmer test of M=2^p-1 for prime p, iterating s=s^2-2 mod M from s=4, where M is prime when s vanishes after p-2 steps.
 pub fn lucasLehmer(p: u32, gpa: Allocator) !bool {
     if (p == 2) return true;
 
-    var M = try Managed.initSet(gpa, 1);
+    var M = try mersenneNumber(p, gpa);
     defer M.deinit();
-
-    try M.shiftLeft(&M, p);
-
-    try M.addScalar(&M, -1);
 
     var s = try Managed.initSet(gpa, 4);
     defer s.deinit();
@@ -179,34 +235,80 @@ pub fn lucasLehmer(p: u32, gpa: Allocator) !bool {
     return s.eqlZero();
 }
 
-/// Returns the smallest exponent p not below start for which the Mersenne number 2^p-1 is prime.
-pub fn nextMersenneExponent(start: u64, algorithm: PrimalityAlgorithm, gpa: Allocator) !u64 {
-    var p = try nextPrime(start);
+/// Miller-Rabin test of n=2^s*d+1, a proof with fixed bases below 3.18e23 and otherwise probabilistic with additional random bases.
+pub fn millerRabin(comptime T: type, n: *const T, opt: MillerRabinOptions, random: std.Random, gpa: Allocator) !Verdict {
+    if (Integer(T).isBelow(n, 2)) return .composite;
 
-    while (p <= std.math.maxInt(u32)) : (p = try nextPrime(p + 1)) {
-        if (try isMersennePrime(@intCast(p), algorithm, gpa)) return p;
+    for (MILLER_RABIN_BASES) |prime| {
+        if (Integer(T).remainder(n, prime) == 0) return if (Integer(T).isBelow(n, prime + 1)) .prime else .composite;
     }
 
-    std.log.err("MERSENNE PRIME SEARCH EXCEEDED THE 32-BIT EXPONENT LIMIT", .{});
+    if (T == Managed and hasDivisorBelow(T, n, PRESIEVE_FACTOR * Integer(T).bitLength(n))) return .composite;
 
-    return error.InvalidInput;
+    var mod = try Modular(T).init(n, gpa);
+    defer mod.deinit();
+
+    var minus_one = try Integer(T).clone(n);
+    defer Integer(T).deinit(&minus_one);
+
+    try Integer(T).decrement(&minus_one);
+
+    var base = try Integer(T).init(0, gpa);
+    defer Integer(T).deinit(&base);
+
+    const nbase: usize = if (Integer(T).isBelow(n, MILLER_RABIN_FOUR_BASE_LIMIT)) 4 else MILLER_RABIN_BASES.len;
+
+    for (MILLER_RABIN_BASES[0..nbase]) |prime| {
+        try Integer(T).set(&base, prime);
+
+        if (!try passesBase(T, &mod, &base, &minus_one, gpa)) return .composite;
+    }
+
+    if (Integer(T).isBelow(n, MILLER_RABIN_PROOF_LIMIT)) return .prime;
+
+    for (0..opt.rounds) |_| {
+        try Integer(T).randomize(&base, &minus_one, random);
+
+        if (!try passesBase(T, &mod, &base, &minus_one, gpa)) return .composite;
+    }
+
+    return .probable_prime;
 }
 
-/// Returns the smallest prime not below start.
-pub fn nextPrime(start: u64) !u64 {
-    if (start <= 2) return 2;
+/// Divides the smallest prime factor, which is not below from, out of n and returns it, or returns null once n is reduced below two.
+pub fn nextFactor(comptime T: type, n: *T, from: u64, gpa: Allocator) !?Factor {
+    if (Integer(T).isBelow(n, 2)) return null;
 
-    var candidate = start | 1;
+    const divisor = try smallestDivisor(T, n, from) orelse {
+        const prime = try Integer(T).toBig(n, gpa);
 
-    while (!isPrime(candidate)) {
-        candidate = std.math.add(u64, candidate, 2) catch {
-            std.log.err("PRIME NUMBER SEARCH EXCEEDED THE 64-BIT INTEGER LIMIT", .{});
+        try Integer(T).set(n, 1);
 
-            return error.InvalidInput;
-        };
+        return .{ .prime = prime, .multiplicity = 1 };
+    };
+
+    var multiplicity: u64 = 0;
+
+    while (Integer(T).remainder(n, divisor) == 0) : (multiplicity += 1) try Integer(T).divide(n, divisor);
+
+    return .{ .prime = try Managed.initSet(gpa, divisor), .multiplicity = multiplicity };
+}
+
+/// Advances n to the smallest prime not below it by testing all odd candidates, reporting an overflow of the 64-bit range.
+pub fn nextPrime(comptime T: type, n: *T, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
+    if (Integer(T).isBelow(n, 3)) {
+        try Integer(T).set(n, 2);
+
+        return .prime;
     }
 
-    return candidate;
+    if (!Integer(T).bit(n, 0)) try Integer(T).add(n, 1);
+
+    while (true) : (try Integer(T).add(n, 2)) {
+        const verdict = try testPrimality(T, n, algorithm, random, gpa);
+
+        if (verdict != .composite) return verdict;
+    }
 }
 
 /// Executes the requested prime number operation, printing its progress and exporting the requested files.
@@ -219,20 +321,26 @@ pub fn run(io: std.Io, opt: Options, log: bool, gpa: Allocator) !void {
 }
 
 /// Tests the primality of a single integer, prints the verdict, and returns it.
-pub fn runCheck(io: std.Io, opt: CheckOptions, log: bool, gpa: Allocator) !bool {
+pub fn runCheck(io: std.Io, opt: CheckOptions, log: bool, gpa: Allocator) !Verdict {
     try checkInvalidInput(opt);
-
-    var sw = Stopwatch.init(io, log);
 
     const algorithm = opt.algorithm orelse defaultPrimality(opt.number == .mersenne);
 
-    const number: ?u64 = if (algorithm == .trial_division) try opt.number.value() else null;
+    var prng = primalityPrng(io, algorithm);
+
+    var number = if (algorithm == .lucas_lehmer) try Managed.init(gpa) else try opt.number.value(gpa);
+    defer number.deinit();
+
+    var sw = Stopwatch.init(io, log);
 
     if (log) try printf(io, "\nTEST PRIMALITY USING {s}", .{algorithmLabel(algorithm)});
 
     try sw.begin(": ");
 
-    const is_prime = if (number) |n| isPrime(n) else try isMersennePrime(opt.number.mersenne, algorithm, gpa);
+    const verdict = switch (algorithm) {
+        .lucas_lehmer => try testMersenne(opt.number.mersenne, algorithm, prng.random(), gpa),
+        .miller_rabin, .trial_division => try testNumber(&number, algorithm, prng.random(), gpa),
+    };
 
     try sw.end();
 
@@ -241,42 +349,59 @@ pub fn runCheck(io: std.Io, opt: CheckOptions, log: bool, gpa: Allocator) !bool 
 
         try printNumber(io, opt.number);
 
-        try printf(io, " IS {s}A PRIME NUMBER\n", .{if (is_prime) "" else "NOT "});
+        try printf(io, " IS {s} NUMBER\n", .{switch (verdict) {
+            .composite => "NOT A PRIME",
+            .probable_prime => "A PROBABLE PRIME",
+            .prime => "A PRIME",
+        }});
     }
 
-    return is_prime;
+    return verdict;
 }
 
-/// Factorizes an integer, prints its prime factors with multiplicities, and exports them.
+/// Factorizes an integer, printing every prime factor with its multiplicity as soon as it is found, and exports them.
 pub fn runFactorize(io: std.Io, opt: FactorizeOptions, log: bool, gpa: Allocator) !void {
-    const number = try opt.number.value();
+    var n = try opt.number.value(gpa);
+    defer n.deinit();
 
     if (opt.write.factors) |path| try checkOutputDirectory(io, path);
 
-    var sw = Stopwatch.init(io, log);
+    const start = std.Io.Timestamp.now(io, .real);
 
-    if (log) try printf(io, "\nFACTORIZE NUMBER USING {s}", .{switch (opt.algorithm) {
+    if (log) try printf(io, "\nFACTORIZE NUMBER USING {s}\n", .{switch (opt.algorithm) {
         .trial_division => algorithmLabel(.trial_division),
     }});
 
-    try sw.begin(": ");
+    const has_factors = (n.toInt(u64) catch 2) > 1;
 
-    var factors = switch (opt.algorithm) {
-        .trial_division => try factorize(number, gpa),
-    };
-    defer factors.deinit(gpa);
+    if (log and !has_factors) try printf(io, "\nNUMBER {d} HAS NO PRIME FACTORS\n", .{try n.toInt(u64)});
 
-    try sw.end();
+    if (log and has_factors) try printf(io, "\n{s:20} {s:12} {s}\n", .{ "PRIME FACTOR", "MULTIPLICITY", "TIME" });
 
-    if (log and factors.nrow() == 0) try printf(io, "\nNUMBER {d} HAS NO PRIME FACTORS\n", .{number});
+    var rows = IntegerRows.init(gpa);
+    defer rows.deinit();
 
-    if (log and factors.nrow() > 0) {
-        try printf(io, "\n{s:20} {s:12}\n", .{ "PRIME FACTOR", "MULTIPLICITY" });
+    var from: u64 = 2;
 
-        for (0..factors.nrow()) |i| try printf(io, "{d:20} {d:12}\n", .{ factors.at(i, 0), factors.at(i, 1) });
+    while (try nextFactorOfNumber(&n, from, gpa)) |found| {
+        var factor = found;
+        defer factor.deinit();
+
+        from = factor.prime.toInt(u64) catch from;
+
+        if (log) {
+            const digits = try factor.prime.toString(gpa, 10, .lower);
+            defer gpa.free(digits);
+
+            var buf: [32]u8 = undefined;
+
+            try printf(io, "{s:20} {d:12} {s}\n", .{ digits, factor.multiplicity, formatElapsed(&buf, start.untilNow(io, .real)) });
+        }
+
+        if (opt.write.factors != null) try rows.append(&factor.prime, factor.multiplicity, gpa);
     }
 
-    if (opt.write.factors) |path| try writeMatrix(u64, io, path, factors);
+    if (opt.write.factors) |path| try rows.flush(io, path, 2);
 }
 
 /// Generates consecutive primes or Mersenne exponents, exporting every completed interval and the primes found before a failed search.
@@ -287,19 +412,19 @@ pub fn runGenerate(io: std.Io, opt: GenerateOptions, log: bool, gpa: Allocator) 
 
     const start = std.Io.Timestamp.now(io, .real);
 
-    const split = opt.write.interval != null;
+    const algorithm = opt.algorithm orelse defaultPrimality(opt.sequence == .mersenne);
 
-    const capacity = if (opt.write.primes == null) 0 else @min(opt.write.interval orelse opt.count, opt.count);
+    var prng = primalityPrng(io, algorithm);
 
-    var primes = try Matrix(u64).init(capacity, 1, gpa);
-    defer primes.deinit(gpa);
-
-    var next = switch (opt.sequence) {
-        .all => |all| try parseInteger(all.start),
-        .mersenne => |mersenne| mersenne.start,
+    var number = switch (opt.sequence) {
+        .all => |all| try parseInteger(all.start, gpa),
+        .mersenne => |mersenne| try Managed.initSet(gpa, mersenne.start),
     };
 
-    const algorithm = opt.algorithm orelse defaultPrimality(opt.sequence == .mersenne);
+    defer number.deinit();
+
+    var rows = IntegerRows.init(gpa);
+    defer rows.deinit();
 
     if (log) try printf(io, "\nGENERATE PRIME NUMBERS USING {s}\n", .{algorithmLabel(algorithm)});
 
@@ -307,37 +432,66 @@ pub fn runGenerate(io: std.Io, opt: GenerateOptions, log: bool, gpa: Allocator) 
 
     if (log) try printf(io, "\n{s:10} {s:20} {s}\n", .{ "INDEX", label, "TIME" });
 
-    for (1..@as(usize, opt.count) + 1) |i| {
-        const prime = nextInSequence(opt.sequence, next, algorithm, gpa) catch |err| {
-            const pending = if (capacity == 0) 0 else (i - 1) % capacity;
+    var first_probable: ?usize = null;
 
-            if (pending > 0) try writePrimes(io, opt.write.primes.?, primes.takeRows(pending), i - 1, split, gpa);
+    for (1..@as(usize, opt.count) + 1) |i| {
+        const verdict = nextInSequence(opt.sequence, &number, algorithm, prng.random(), gpa) catch |err| {
+            if (rows.nrow > 0) try writePrimes(io, opt.write, &rows, i - 1, gpa);
 
             return err;
         };
 
-        next = prime + 1;
+        if (verdict == .probable_prime and first_probable == null) first_probable = i;
 
         if (log and (i == 1 or i % opt.log_interval == 0 or i == opt.count)) {
+            const digits = try number.toString(gpa, 10, .lower);
+            defer gpa.free(digits);
+
             var buf: [32]u8 = undefined;
 
-            try printf(io, "{d:10} {d:20} {s}\n", .{ i, prime, formatElapsed(&buf, start.untilNow(io, .real)) });
+            try printf(io, "{d:10} {s:20} {s}\n", .{ i, digits, formatElapsed(&buf, start.untilNow(io, .real)) });
         }
 
-        if (opt.write.primes) |path| {
-            const row = (i - 1) % capacity;
+        if (opt.write.primes != null) {
+            try rows.append(&number, null, gpa);
 
-            primes.set(row, 0, prime);
-
-            if (row + 1 == capacity or i == opt.count) try writePrimes(io, path, primes.takeRows(row + 1), i, split, gpa);
+            if (rows.nrow == opt.write.interval orelse opt.count or i == opt.count) try writePrimes(io, opt.write, &rows, i, gpa);
         }
+
+        try number.addScalar(&number, 1);
     }
+
+    if (log) if (first_probable) |i| try printf(io, "\nPRIMES FROM INDEX {d} ON ARE PROBABLE PRIMES\n", .{i});
+}
+
+/// Decides whether the Mersenne number 2^p-1 is prime with the given primality test.
+pub fn testMersenne(p: u32, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
+    if (algorithm == .lucas_lehmer) {
+        const is_candidate = try millerRabin(u64, &@as(u64, p), .{}, random, gpa) == .prime and !hasSmallFactor(p);
+
+        return if (is_candidate and try lucasLehmer(p, gpa)) .prime else .composite;
+    }
+
+    var M = try mersenneNumber(p, gpa);
+    defer M.deinit();
+
+    return try testNumber(&M, algorithm, random, gpa);
+}
+
+/// Tests the primality of n with an algorithm applicable to general integers, which excludes the Lucas-Lehmer test.
+pub fn testPrimality(comptime T: type, n: *const T, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
+    return switch (algorithm) {
+        .lucas_lehmer => unreachable,
+        .miller_rabin => |opt| try millerRabin(T, n, opt, random, gpa),
+        .trial_division => if (!Integer(T).isBelow(n, 2) and try smallestDivisor(T, n, 2) == null) .prime else .composite,
+    };
 }
 
 /// Returns the printed name of a primality test or factorization algorithm.
 fn algorithmLabel(tag: std.meta.Tag(PrimalityAlgorithm)) []const u8 {
     return switch (tag) {
         .lucas_lehmer => "LUCAS-LEHMER",
+        .miller_rabin => "MILLER-RABIN",
         .trial_division => "TRIAL DIVISION",
     };
 }
@@ -353,9 +507,18 @@ fn checkOutputDirectory(io: std.Io, path: []const u8) !void {
     };
 }
 
-/// Returns the default primality test, Lucas-Lehmer for Mersenne numbers and trial division for all other integers.
+/// Returns the default primality test, Lucas-Lehmer for Mersenne numbers and Miller-Rabin for all other integers.
 fn defaultPrimality(is_mersenne: bool) PrimalityAlgorithm {
-    return if (is_mersenne) .{ .lucas_lehmer = .{} } else .{ .trial_division = .{} };
+    return if (is_mersenne) .{ .lucas_lehmer = .{} } else .{ .miller_rabin = .{} };
+}
+
+/// Returns whether an odd integer from three up to the limit divides an integer n larger than the limit.
+fn hasDivisorBelow(comptime T: type, n: *const T, limit: u64) bool {
+    var divisor: u64 = 3;
+
+    while (divisor < limit) : (divisor += 2) if (Integer(T).remainder(n, divisor) == 0) return true;
+
+    return false;
 }
 
 /// Searches 2^p-1 of prime p for a proper factor q, which has the form 2kp+1 with q=1 or q=7 mod 8 and satisfies 2^p=1 mod q.
@@ -375,42 +538,119 @@ fn hasSmallFactor(p: u32) bool {
     return false;
 }
 
-/// Returns the Mersenne number 2^p-1, which is representable by 64 bits for exponents up to 64.
-fn mersenneNumber(p: u32) !u64 {
-    if (p > 64) {
-        std.log.err("MERSENNE NUMBER WITH EXPONENT {d} EXCEEDS THE 64-BIT LIMIT OF TRIAL DIVISION", .{p});
+/// Returns the Mersenne number 2^p-1 owned by the caller.
+fn mersenneNumber(p: u32, gpa: Allocator) !Managed {
+    var M = try Managed.initSet(gpa, 1);
+    errdefer M.deinit();
+
+    try M.shiftLeft(&M, p);
+
+    try M.addScalar(&M, -1);
+
+    return M;
+}
+
+/// Divides the smallest prime factor out of a number, using 64-bit arithmetic whenever the number fits.
+fn nextFactorOfNumber(number: *Managed, from: u64, gpa: Allocator) !?Factor {
+    var small = number.toInt(u64) catch return try nextFactor(Managed, number, from, gpa);
+
+    const factor = try nextFactor(u64, &small, from, gpa);
+
+    try number.set(small);
+
+    return factor;
+}
+
+/// Advances number to the smallest member of the sequence not below it, a prime or the exponent of a Mersenne prime.
+fn nextInSequence(sequence: Sequence, number: *Managed, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
+    if (sequence == .mersenne) return try nextMersenneExponent(number, algorithm, random, gpa);
+
+    if (number.toInt(u64) catch null) |value| {
+        var small = value;
+
+        if (nextPrime(u64, &small, algorithm, random, gpa) catch null) |verdict| {
+            try number.set(small);
+
+            return verdict;
+        }
+
+        try number.set(@as(u128, 1) << 64);
+    }
+
+    return try nextPrime(Managed, number, algorithm, random, gpa);
+}
+
+/// Advances number to the smallest exponent p not below it for which the Mersenne number 2^p-1 is prime.
+fn nextMersenneExponent(number: *Managed, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
+    var p = try number.toInt(u64);
+
+    while (true) : (p += 1) {
+        _ = try nextPrime(u64, &p, .{ .miller_rabin = .{} }, random, gpa);
+
+        if (p > std.math.maxInt(u32)) break;
+
+        const verdict = try testMersenne(@intCast(p), algorithm, random, gpa);
+
+        if (verdict == .composite) continue;
+
+        try number.set(p);
+
+        return verdict;
+    }
+
+    std.log.err("MERSENNE PRIME SEARCH EXCEEDED THE 32-BIT EXPONENT LIMIT", .{});
+
+    return error.InvalidInput;
+}
+
+/// Checks the Miller-Rabin condition b^d=1 or b^(2^r*d)=-1 mod n for some r<s with n-1=2^s*d and odd d.
+fn passesBase(comptime T: type, mod: *Modular(T), base: *const T, minus_one: *const T, gpa: Allocator) !bool {
+    const s = Integer(T).trailingZeros(minus_one);
+
+    var d = try Integer(T).clone(minus_one);
+    defer Integer(T).deinit(&d);
+
+    try Integer(T).shiftRight(&d, s);
+
+    var x = try Integer(T).init(1, gpa);
+    defer Integer(T).deinit(&x);
+
+    try mod.power(&x, base, &d);
+
+    if (Integer(T).isBelow(&x, 2) or Integer(T).equal(&x, minus_one)) return true;
+
+    for (1..s) |_| {
+        try mod.square(&x);
+
+        if (Integer(T).equal(&x, minus_one)) return true;
+    }
+
+    return false;
+}
+
+/// Parses the decimal digits of a non-negative integer owned by the caller.
+fn parseInteger(digits: []const u8, gpa: Allocator) !Managed {
+    const is_valid = for (digits) |digit| {
+        if (!std.ascii.isDigit(digit)) break false;
+    } else digits.len > 0;
+
+    if (!is_valid) {
+        std.log.err("NUMBER '{s}' IS NOT A NON-NEGATIVE DECIMAL INTEGER", .{digits});
 
         return error.InvalidInput;
     }
 
-    return if (p == 0) 0 else @as(u64, std.math.maxInt(u64)) >> @intCast(64 - p);
+    var number = try Managed.init(gpa);
+    errdefer number.deinit();
+
+    try number.setString(10, digits);
+
+    return number;
 }
 
-/// Returns the smallest member of the sequence not below start, a prime or the exponent of a Mersenne prime.
-fn nextInSequence(sequence: Sequence, start: u64, algorithm: PrimalityAlgorithm, gpa: Allocator) !u64 {
-    return switch (sequence) {
-        .all => try nextPrime(start),
-        .mersenne => try nextMersenneExponent(start, algorithm, gpa),
-    };
-}
-
-/// Parses the decimal digits of a non-negative integer representable by 64 bits.
-fn parseInteger(digits: []const u8) !u64 {
-    for (digits) |digit| if (!std.ascii.isDigit(digit)) {
-        std.log.err("NUMBER '{s}' IS NOT A NON-NEGATIVE DECIMAL INTEGER", .{digits});
-
-        return error.InvalidInput;
-    };
-
-    return std.fmt.parseInt(u64, digits, 10) catch |err| {
-        if (err == error.Overflow) {
-            std.log.err("NUMBER '{s}' EXCEEDS THE 64-BIT LIMIT OF TRIAL DIVISION", .{digits});
-        } else {
-            std.log.err("NUMBER '{s}' IS NOT A NON-NEGATIVE DECIMAL INTEGER", .{digits});
-        }
-
-        return error.InvalidInput;
-    };
+/// Returns the generator of the random Miller-Rabin bases, seeded by the options of the test.
+fn primalityPrng(io: std.Io, algorithm: PrimalityAlgorithm) std.Random.DefaultPrng {
+    return seededPrng(resolveSeed(io, if (algorithm == .miller_rabin) algorithm.miller_rabin.seed else 0));
 }
 
 /// Returns 2^p mod q for p>0 and q<2^31 by binary exponentiation from the leading bit of p, where 2(q-1)^2 fits into 64 bits.
@@ -434,25 +674,34 @@ fn printNumber(io: std.Io, number: Number) !void {
     }
 }
 
-/// Returns the smallest prime divisor of n>1, given that n has no prime divisor below the prime from.
-fn smallestDivisor(n: u64, from: u64) u64 {
-    if (n % 2 == 0) return 2;
+/// Returns the smallest prime divisor of n>1 up to its square root or null for prime n, given no prime divisor below the prime from.
+fn smallestDivisor(comptime T: type, n: *const T, from: u64) !?u64 {
+    if (!Integer(T).bit(n, 0)) return if (Integer(T).isBelow(n, 3)) null else 2;
+
+    const limit = try Integer(T).sqrt(n);
 
     var divisor = @max(from, 3);
 
-    while (divisor <= n / divisor) : (divisor += 2) {
-        if (n % divisor == 0) return divisor;
+    while (divisor <= limit) : (divisor = try std.math.add(u64, divisor, 2)) {
+        if (Integer(T).remainder(n, divisor) == 0) return divisor;
     }
 
-    return n;
+    return null;
+}
+
+/// Tests the primality of a number, using 64-bit arithmetic whenever the number fits.
+fn testNumber(number: *const Managed, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
+    const small = number.toInt(u64) catch return try testPrimality(Managed, number, algorithm, random, gpa);
+
+    return try testPrimality(u64, &small, algorithm, random, gpa);
 }
 
 /// Writes primes ending at the 1-based index last, inserting their index range before the file extension for split exports.
-fn writePrimes(io: std.Io, path: []const u8, primes: Matrix(u64), last: usize, split: bool, gpa: Allocator) !void {
-    if (!split) return try writeMatrix(u64, io, path, primes);
+fn writePrimes(io: std.Io, write: GenerateWrite, primes: *IntegerRows, last: usize, gpa: Allocator) !void {
+    if (write.interval == null) return try primes.flush(io, write.primes.?, 1);
 
-    const split_path = try suffixPath(gpa, path, "{d}-{d}", .{ last + 1 - primes.nrow(), last });
+    const split_path = try suffixPath(gpa, write.primes.?, "{d}-{d}", .{ last + 1 - primes.nrow, last });
     defer gpa.free(split_path);
 
-    try writeMatrix(u64, io, split_path, primes);
+    try primes.flush(io, split_path, 1);
 }

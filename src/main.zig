@@ -33,6 +33,7 @@ pub const fourier_transform = @import("fourier_transform.zig");
 pub const frequency_analysis = @import("frequency_analysis.zig");
 pub const hartree_fock = @import("hartree_fock.zig");
 pub const initial_conditions = @import("initial_conditions.zig");
+pub const integer_arithmetic = @import("integer_arithmetic.zig");
 pub const integral_transform = @import("integral_transform.zig");
 pub const integrator = @import("integrator.zig");
 pub const internal_coordinates = @import("internal_coordinates.zig");

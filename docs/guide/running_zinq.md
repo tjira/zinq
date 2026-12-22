@@ -217,7 +217,7 @@ The `prime_numbers` target holds a single key `operation`, which selects one of 
 | Operation | Key | Default | Meaning |
 | --- | --- | --- | --- |
 | `check`, `factorize` | `number` | required | `{"decimal" : "97"}` or `{"mersenne" : 127}` for $2^{127}-1$ |
-| `check`, `generate` | `algorithm` | by number | `{"trial_division" : {}}` or, for Mersenne numbers, `{"lucas_lehmer" : {}}` |
+| `check`, `generate` | `algorithm` | by number | `{"miller_rabin" : {}}`, `{"trial_division" : {}}`, or, for Mersenne numbers, `{"lucas_lehmer" : {}}` |
 | `factorize` | `algorithm` | trial division | `{"trial_division" : {}}` |
 | `factorize` | `write` | none | `factors`, the prime factors and their multiplicities in two columns |
 | `generate` | `count` | required | Number of generated primes |
@@ -225,7 +225,7 @@ The `prime_numbers` target holds a single key `operation`, which selects one of 
 | `generate` | `log_interval` | 1 | Primes between printed lines |
 | `generate` | `write` | none | `primes`, the path of the output file, and `interval`, the number of primes per file |
 
-An unset `algorithm` selects the Lucas–Lehmer test for Mersenne numbers and trial division otherwise. Trial division is limited to integers below $2^{64}$, and decimal integers are written as strings because many JSON tools round large numbers. Mersenne primes are printed and written as their exponents.
+An unset `algorithm` selects the Lucas–Lehmer test for Mersenne numbers and the Miller–Rabin test otherwise. The integers can be arbitrarily large, with fast 64-bit arithmetic used below $2^{64}$, and decimal integers are written as strings because many JSON tools round large numbers. Above $3.2\times10^{23}$, the Miller–Rabin test reports probable primes and accepts the keys `rounds`, the number of random bases (40 by default), and `seed`, the seed of these bases, where the default 0 takes the seed from the clock. Trial division is practical for large integers only if all prime factors except the largest are small. Mersenne primes are printed and written as their exponents.
 
 ```json
 {
@@ -241,4 +241,4 @@ An unset `algorithm` selects the Lucas–Lehmer test for Mersenne numbers and tr
 }
 ```
 
-With an `interval`, every file is written as soon as it is complete, and the range of prime indices is inserted before the file extension, so this input produces `primes_1-1000000.mat`, `primes_1000001-2000000.mat`, and `primes_2000001-2500000.mat`. Without it, all primes are written to a single file at the end of the run. When the search exceeds the integer limit, the primes found up to that point are still written before the run stops with an error. The files contain exact integers, which are represented exactly in double precision only up to $2^{53}$.
+With an `interval`, every file is written as soon as it is complete, and the range of prime indices is inserted before the file extension, so this input produces `primes_1-1000000.mat`, `primes_1000001-2000000.mat`, and `primes_2000001-2500000.mat`. Without it, all primes are written to a single file at the end of the run. When the search for Mersenne primes exceeds the largest exponent $2^{32}-1$, the primes found up to that point are still written before the run stops with an error. The files contain exact integers, which are represented exactly in double precision only up to $2^{53}$.
