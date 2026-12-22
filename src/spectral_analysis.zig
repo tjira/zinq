@@ -8,6 +8,7 @@ const Complex = std.math.Complex;
 const Vector = @import("tensor.zig").Vector;
 
 const fft = @import("fourier_transform.zig").fft;
+const fftRoots = @import("fourier_transform.zig").fftRoots;
 
 /// Calculates the spectrum by Fourier transforming a windowed and zero-padded autocorrelation function.
 pub fn computeSpectrum(comptime T: type, acf: Vector(Complex(T)), dt: T, padding: usize, thresh: T, gpa: Allocator) !struct { Vector(Complex(T)), Vector(T) } {
@@ -44,7 +45,12 @@ pub fn computeSpectrum(comptime T: type, acf: Vector(Complex(T)), dt: T, padding
         full[k] = Complex(T).init(orig.re, -orig.im);
     }
 
-    fft(T, full, full, 1);
+    const roots = try gpa.alloc(Complex(T), n);
+    defer gpa.free(roots);
+
+    fftRoots(T, roots);
+
+    fft(T, full, full, roots, 1);
 
     const n_flt = @as(T, @floatFromInt(n));
 

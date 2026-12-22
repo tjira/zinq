@@ -11,6 +11,7 @@ const Potential = @import("potential.zig").Potential;
 const Vector = @import("tensor.zig").Vector;
 
 const alignColumnSign = @import("linear_algebra.zig").alignColumnSign;
+const fftScratch = @import("fourier_transform.zig").fftScratch;
 const fftn = @import("fourier_transform.zig").fftn;
 const syevd = @import("linear_algebra.zig").syevd;
 const syevdBatch = @import("linear_algebra.zig").syevdBatch;
@@ -286,7 +287,7 @@ pub fn Wavefunction(comptime T: type) type {
 
             @memset(shape, npoint);
 
-            const scratch = try gpa.alloc(Complex(T), if (ndim > 1) npoint else 0);
+            const scratch = try fftScratch(T, npoint, gpa);
             errdefer gpa.free(scratch);
 
             return .{ .W = W, .scratch = scratch, .shape = shape };
@@ -307,7 +308,7 @@ pub fn Wavefunction(comptime T: type) type {
 
             @memcpy(shape, self.shape);
 
-            const scratch = try gpa.alloc(Complex(T), self.scratch.len);
+            const scratch = try gpa.dupe(Complex(T), self.scratch);
             errdefer gpa.free(scratch);
 
             const W = try self.W.clone(gpa);

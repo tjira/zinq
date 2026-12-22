@@ -149,5 +149,5 @@
 - [x] Validate that tabulated potential coordinates form a finite, strictly increasing tensor-product grid in interpolation order.
 - [x] Require finite positive thermochemistry temperature and pressure and reject a zero rotational symmetry number.
 - [ ] Detect the Abelian point group and use its irreps wherever possible, blocking SCF and CASSCF orbital rotations and labeling CI determinants so Davidson seeds every sector.
-- [ ] Implement FFT-based squaring in the Lucas–Lehmer test with a rounding error check to speed up Mersenne exponents well above 20000.
+- [x] Implement FFT-based squaring in the Lucas–Lehmer test with proven rounding error bounds to speed up Mersenne exponents above 3000.
 - [ ] Implement Pollard's rho factorization in Brent's variant and make it the default factorization algorithm for large factors.

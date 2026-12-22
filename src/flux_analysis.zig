@@ -11,6 +11,7 @@ const Potential = @import("potential.zig").Potential;
 const Vector = @import("tensor.zig").Vector;
 
 const axisIndex = @import("spatial_grid.zig").axisIndex;
+const fftScratch = @import("fourier_transform.zig").fftScratch;
 const fftn = @import("fourier_transform.zig").fftn;
 const scaleRotationalCoupling = @import("wavepacket.zig").scaleRotationalCoupling;
 const syevd = @import("linear_algebra.zig").syevd;
@@ -282,7 +283,7 @@ fn FluxWorkspace(comptime T: type) type {
 
             @memset(self.shape, grid.npoint);
 
-            self.scratch = try gpa.alloc(Complex(T), if (grid.ncol() > 1) grid.npoint else 0);
+            self.scratch = try fftScratch(T, grid.npoint, gpa);
             errdefer gpa.free(self.scratch);
 
             self.states = try gpa.alloc(Complex(T), nstate);

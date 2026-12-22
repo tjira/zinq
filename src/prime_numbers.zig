@@ -3,6 +3,7 @@
 const std = @import("std");
 
 const Allocator = std.mem.Allocator;
+const Complex = std.math.Complex;
 const Managed = std.math.big.int.Managed;
 
 const FileOutput = @import("read_write.zig").FileOutput;
@@ -11,6 +12,8 @@ const Modular = @import("integer_arithmetic.zig").Modular;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 
 const checkInvalidInput = @import("validation.zig").checkInvalidInput;
+const fftRoots = @import("fourier_transform.zig").fftRoots;
+const fftUnordered = @import("fourier_transform.zig").fftUnordered;
 const formatElapsed = @import("read_write.zig").formatElapsed;
 const printf = @import("read_write.zig").printf;
 const resolveSeed = @import("random.zig").resolveSeed;
@@ -25,6 +28,12 @@ const MILLER_RABIN_FOUR_BASE_LIMIT = 3215031751;
 
 /// Smallest composite number that passes the Miller-Rabin test with all fixed bases.
 const MILLER_RABIN_PROOF_LIMIT = 318665857834031151167461;
+
+/// Smallest exponent p for which the Lucas-Lehmer test squares by the fast Fourier transform.
+const FFT_MIN_EXPONENT = 3000;
+
+/// Proven upper bound of the rounding error of a digit of the square, below which rounding always yields the exact integer.
+const MAX_ROUNDING_ERROR = 0.25;
 
 /// Ratio of the largest trial divisor to the number of bits of an arbitrary precision integer before its Miller-Rabin test.
 const PRESIEVE_FACTOR = 2;
@@ -64,8 +73,10 @@ pub const AllSequenceOptions = struct {
     start: []const u8 = "2",
 };
 
-/// Options for the Lucas-Lehmer test of Mersenne numbers.
-pub const LucasLehmerOptions = struct {};
+/// Options for the Lucas-Lehmer test of Mersenne numbers, which squares large integers by a fast Fourier transform or exactly.
+pub const LucasLehmerOptions = struct {
+    fft: bool = true,
+};
 
 /// Options for the sequence of Mersenne primes 2^p-1 with exponents p not smaller than the starting one.
 pub const MersenneSequenceOptions = struct {
@@ -204,8 +215,10 @@ const IntegerRows = struct {
 };
 
 /// Lucas-Lehmer test of M=2^p-1 for prime p, iterating s=s^2-2 mod M from s=4, where M is prime when s vanishes after p-2 steps.
-pub fn lucasLehmer(p: u32, gpa: Allocator) !bool {
+pub fn lucasLehmer(p: u32, opt: LucasLehmerOptions, gpa: Allocator) !bool {
     if (p == 2) return true;
+
+    if (opt.fft and p >= FFT_MIN_EXPONENT) return try lucasLehmerFft(p, gpa);
 
     var M = try mersenneNumber(p, gpa);
     defer M.deinit();
@@ -369,7 +382,7 @@ pub fn runFactorize(io: std.Io, opt: FactorizeOptions, log: bool, gpa: Allocator
     const start = std.Io.Timestamp.now(io, .real);
 
     if (log) try printf(io, "\nFACTORIZE NUMBER USING {s}\n", .{switch (opt.algorithm) {
-        .trial_division => algorithmLabel(.trial_division),
+        .trial_division => algorithmLabel(.{ .trial_division = .{} }),
     }});
 
     const has_factors = (n.toInt(u64) catch 2) > 1;
@@ -471,7 +484,7 @@ pub fn testMersenne(p: u32, algorithm: PrimalityAlgorithm, random: std.Random, g
     if (algorithm == .lucas_lehmer) {
         const is_candidate = try millerRabin(u64, &@as(u64, p), .{}, random, gpa) == .prime and !hasSmallFactor(p);
 
-        return if (is_candidate and try lucasLehmer(p, gpa)) .prime else .composite;
+        return if (is_candidate and try lucasLehmer(p, algorithm.lucas_lehmer, gpa)) .prime else .composite;
     }
 
     var M = try mersenneNumber(p, gpa);
@@ -490,9 +503,9 @@ pub fn testPrimality(comptime T: type, n: *const T, algorithm: PrimalityAlgorith
 }
 
 /// Returns the printed name of a primality test or factorization algorithm.
-fn algorithmLabel(tag: std.meta.Tag(PrimalityAlgorithm)) []const u8 {
-    return switch (tag) {
-        .lucas_lehmer => "LUCAS-LEHMER",
+fn algorithmLabel(algorithm: PrimalityAlgorithm) []const u8 {
+    return switch (algorithm) {
+        .lucas_lehmer => |opt| if (opt.fft) "LUCAS-LEHMER (FFT)" else "LUCAS-LEHMER",
         .miller_rabin => "MILLER-RABIN",
         .trial_division => "TRIAL DIVISION",
     };
@@ -538,6 +551,81 @@ fn hasSmallFactor(p: u32) bool {
     }
 
     return false;
+}
+
+/// Lucas-Lehmer test with s split into n digits, whose cyclic convolution with weights 2^(ceil(pi/n)-pi/n) is the square mod 2^p-1.
+fn lucasLehmerFft(p: u32, gpa: Allocator) !bool {
+    const n = transformLength(p);
+
+    const buffer = try gpa.alloc(Complex(f64), 2 * n);
+    defer gpa.free(buffer);
+
+    const bits = try gpa.alloc(u6, n);
+    defer gpa.free(bits);
+
+    const z, const roots = .{ buffer[0 .. n / 2], buffer[n / 2 .. n] };
+
+    const digits, const factors = .{ std.mem.bytesAsSlice(f64, std.mem.sliceAsBytes(z)), buffer[n..] };
+
+    fftRoots(f64, roots);
+
+    for (factors, bits, 0..) |*factor, *bit, i| {
+        const excess = (n - p * i % n) % n;
+
+        const weight = std.math.exp2(@as(f64, @floatFromInt(excess)) / @as(f64, @floatFromInt(n)));
+
+        factor.* = .init(weight, 2 / (weight * @as(f64, @floatFromInt(n))));
+
+        bit.* = @intCast((p - excess + n - 1) / n);
+    }
+
+    @memset(digits, 0);
+
+    digits[0] = 4;
+
+    for (0..p - 2) |_| {
+        for (digits, factors) |*digit, factor| digit.* *= factor.re;
+
+        fftUnordered(f64, z, roots, -1, .strict);
+
+        squareSpectrum(z, roots);
+
+        fftUnordered(f64, z, roots, 1, .strict);
+
+        var rounding_error: f64 = 0;
+
+        for (digits, factors) |*digit, factor| {
+            const value = digit.* * factor.im;
+
+            digit.* = @round(value);
+
+            {
+                @setFloatMode(.optimized);
+
+                rounding_error = @max(rounding_error, @abs(value - digit.*));
+            }
+        }
+
+        if (rounding_error > MAX_ROUNDING_ERROR) {
+            std.log.err("ROUNDING ERROR {d} EXCEEDS THE PROVEN BOUND DUE TO A HARDWARE OR SOFTWARE FAULT", .{rounding_error});
+
+            return error.RoundingErrorExceeded;
+        }
+
+        var carry: i64, var i: usize = .{ -2, 0 };
+
+        while (i < n or carry != 0) : (i += 1) {
+            const digit, const bit = .{ &digits[i % n], bits[i % n] };
+
+            const sum = @as(i64, @intFromFloat(digit.*)) + carry;
+
+            carry = (sum + (@as(i64, 1) << (bit - 1))) >> bit;
+
+            digit.* = @floatFromInt(sum - (carry << bit));
+        }
+    }
+
+    return std.mem.allEqual(f64, digits, 0);
 }
 
 /// Returns the Mersenne number 2^p-1 owned by the caller.
@@ -691,6 +779,25 @@ fn smallestDivisor(comptime T: type, n: *const T, from: u64) !?u64 {
     return null;
 }
 
+/// Squares a real sequence given by the bit-reversed spectrum z of its even elements plus i times its odd elements.
+fn squareSpectrum(z: []Complex(f64), roots: []const Complex(f64)) void {
+    const n, const shift = .{ z.len, @as(u6, @intCast(@bitSizeOf(usize) - @ctz(z.len))) };
+
+    z[1] = z[1].mul(z[1]);
+
+    for (roots[n / 2 ..], 0..) |root, k| {
+        const a, const b = .{ &z[@bitReverse(k) >> shift], &z[@bitReverse((n - k) % n) >> shift] };
+
+        const u, const v = .{ a.*, b.* };
+
+        const odd = u.sub(v.conjugate());
+
+        const shifted = Complex(f64).init((1 + root.re) / 4, root.im / 4).mul(odd.mul(odd));
+
+        a.*, b.* = .{ u.mul(u).sub(shifted), v.mul(v).sub(shifted.conjugate()) };
+    }
+}
+
 /// Tests the primality of a number, using 64-bit arithmetic whenever the number fits.
 fn testNumber(number: *const Managed, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
     const small = number.toInt(u64) catch return try testPrimality(Managed, number, algorithm, random, gpa);
@@ -706,4 +813,13 @@ fn writePrimes(io: std.Io, write: GenerateWrite, primes: *IntegerRows, last: usi
     defer gpa.free(split_path);
 
     try primes.flush(io, split_path, 1);
+}
+
+/// Returns the smallest n=2^m with the proven rounding error m*n*4^b/2^46 of the square of n digits with b=ceil(p/n) bits below 1/4.
+fn transformLength(p: u32) usize {
+    var n: usize = 64;
+
+    while (@ctz(n) * n >= std.math.shr(usize, 1 << 44, 2 * ((p + n - 1) / n))) n *= 2;
+
+    return n;
 }
