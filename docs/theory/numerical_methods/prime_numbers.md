@@ -39,3 +39,7 @@ s^2\equiv(s^2\bmod2^p)+\lfloor s^2/2^p\rfloor\pmod{M_p}
 $$
 
 and since $s<M_p$ the sum is smaller than $2M_p$, so at most one subtraction of $M_p$ completes the reduction. The test takes $p-2$ squarings of $p$-bit integers in arbitrary precision arithmetic.
+
+### Small Factors of Mersenne Numbers
+
+Most composite Mersenne numbers have a small factor, which is much cheaper to find than the Lucas–Lehmer sequence is to evaluate. If a prime $q$ divides $M_p$ with odd prime $p$, then $2^p\equiv1\pmod{q}$, so the order of $2$ modulo $q$ is $p$ and divides $q-1$, and since $q-1$ is even, $q=2kp+1$. Moreover, $2\equiv(2^{(p+1)/2})^2\pmod{q}$ is a quadratic residue, which requires $q\equiv\pm1\pmod{8}$. Before the Lucas–Lehmer test, all $q<M_p$ of this form with $k\le p^2/2048$ and $q<2^{31}$ are tested by evaluating $2^p\bmod q$ with binary exponentiation, and $M_p$ is composite as soon as the result equals one. The bound on $k$ grows with $p$ because the cost of the avoided test does, and its prefactor was determined from timings. The search can only prove that $M_p$ is composite, so every reported Mersenne prime has passed the complete Lucas–Lehmer test.

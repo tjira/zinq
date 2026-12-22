@@ -13,6 +13,9 @@ const printf = @import("read_write.zig").printf;
 const suffixPath = @import("read_write.zig").suffixPath;
 const writeMatrix = @import("read_write.zig").writeMatrix;
 
+/// Binary logarithm of the ratio (2p)^2/k_max bounding the factors 2kp+1 of 2^p-1 that are tried before a Lucas-Lehmer test.
+const SMALL_FACTOR_SHIFT = 13;
+
 /// Configuration options for testing, factorizing, or generating prime numbers.
 pub const Options = struct {
     operation: Operation,
@@ -130,7 +133,7 @@ pub fn factorize(number: u64, gpa: Allocator) !Matrix(u64) {
 /// Decides whether the Mersenne number 2^p-1 is prime with the given primality test.
 pub fn isMersennePrime(p: u32, algorithm: PrimalityAlgorithm, gpa: Allocator) !bool {
     return switch (algorithm) {
-        .lucas_lehmer => isPrime(p) and try lucasLehmer(p, gpa),
+        .lucas_lehmer => isPrime(p) and !hasSmallFactor(p) and try lucasLehmer(p, gpa),
         .trial_division => isPrime(try mersenneNumber(p)),
     };
 }
@@ -355,6 +358,23 @@ fn defaultPrimality(is_mersenne: bool) PrimalityAlgorithm {
     return if (is_mersenne) .{ .lucas_lehmer = .{} } else .{ .trial_division = .{} };
 }
 
+/// Searches 2^p-1 of prime p for a proper factor q, which has the form 2kp+1 with q=1 or q=7 mod 8 and satisfies 2^p=1 mod q.
+fn hasSmallFactor(p: u32) bool {
+    const limit = if (p < 32) (@as(u64, 1) << @intCast(p)) - 1 else std.math.maxInt(u31);
+
+    const step = 2 * @as(u64, p);
+
+    const last = @min(limit - 1, step *| (step *| step >> SMALL_FACTOR_SHIFT));
+
+    var q = step + 1;
+
+    while (q <= last) : (q += step) {
+        if ((q % 8 == 1 or q % 8 == 7) and powerOfTwoModulo(p, q) == 1) return true;
+    }
+
+    return false;
+}
+
 /// Returns the Mersenne number 2^p-1, which is representable by 64 bits for exponents up to 64.
 fn mersenneNumber(p: u32) !u64 {
     if (p > 64) {
@@ -391,6 +411,19 @@ fn parseInteger(digits: []const u8) !u64 {
 
         return error.InvalidInput;
     };
+}
+
+/// Returns 2^p mod q for p>0 and q<2^31 by binary exponentiation from the leading bit of p, where 2(q-1)^2 fits into 64 bits.
+fn powerOfTwoModulo(p: u32, q: u64) u64 {
+    var power, var bits = .{ @as(u64, 1), @bitReverse(p) >> @intCast(@clz(p)) };
+
+    for (0..32 - @clz(p)) |_| {
+        power = (power * power << @intCast(bits & 1)) % q;
+
+        bits >>= 1;
+    }
+
+    return power;
 }
 
 /// Prints an integer in the decimal or Mersenne notation in which it was specified.
