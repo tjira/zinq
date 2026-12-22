@@ -28,6 +28,7 @@ nav:
       - Overview: cli/overview.md
       - Electronic Structure Tools: cli/electronic_structure.md
       - Matrix Tools: cli/matrix_tools.md
+      - Prime Number Tools: cli/prime_numbers.md
       - Viewer: cli/viewer.md
   - Examples:
       - Tutorials:
@@ -62,6 +63,7 @@ nav:
           - Split-Operator Method: theory/quantum_dynamics/split_operator_method.md
       - Numerical Methods:
           - Dual Numbers: theory/numerical_methods/dual_numbers.md
+          - Prime Numbers: theory/numerical_methods/prime_numbers.md
           - Runge–Kutta Methods: theory/numerical_methods/runge_kutta.md
       - Universal Force Field: theory/universal_force_field.md
   - API Reference: code/index.html

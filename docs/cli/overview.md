@@ -16,6 +16,9 @@ zinq <subcommand> [arguments] [options]
 | `fft` | Multidimensional fast Fourier transform | [Matrix Tools](matrix_tools.md) |
 | `mform` | Reformatting of a matrix or tensor file | [Matrix Tools](matrix_tools.md) |
 | `randn` | Matrix of normally distributed random numbers | [Matrix Tools](matrix_tools.md) |
+| `isprime` | Primality test of an integer or a Mersenne number | [Prime Number Tools](prime_numbers.md) |
+| `factor` | Prime factorization of an integer | [Prime Number Tools](prime_numbers.md) |
+| `primes` | Generation of consecutive primes or Mersenne exponents | [Prime Number Tools](prime_numbers.md) |
 | `view` | Interactive molecular viewer | [Viewer](viewer.md) |
 
 `zinq --help` lists the subcommands, and `zinq <subcommand> --help` prints the arguments and options of a subcommand. Options with a value accept both the short and the long form, e.g. `-b def2-svp` or `--basis def2-svp`, and an unknown option stops the program with an error.

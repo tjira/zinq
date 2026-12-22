@@ -52,6 +52,7 @@ pub const partial_wave = @import("partial_wave.zig");
 pub const population_analysis = @import("population_analysis.zig");
 pub const potential = @import("potential.zig");
 pub const potential_plot = @import("potential_plot.zig");
+pub const prime_numbers = @import("prime_numbers.zig");
 pub const quantum_dynamics = @import("quantum_dynamics.zig");
 pub const quantum_observables = @import("quantum_observables.zig");
 pub const random = @import("random.zig");
@@ -92,6 +93,7 @@ pub const Options = struct {
         molint: molecular_integrals.Options,
         moller_plesset: moller_plesset.Options,
         potential_plot: potential_plot.Options,
+        prime_numbers: prime_numbers.Options,
         quantum_dynamics: quantum_dynamics.Options,
         tensor: tensor.Options,
     },
@@ -163,6 +165,7 @@ pub fn run(comptime T: type, io: std.Io, fname: []const u8, gpa: Allocator, aren
                 var result = try molecular_integrals.run(T, io, field, true, gpa);
                 defer result.deinit(gpa);
             },
+            .prime_numbers => |field| try prime_numbers.run(io, field, true, gpa),
             inline else => |field, tag| {
                 var result = try @field(@This(), @tagName(tag)).run(T, io, field, true, gpa);
                 defer result.deinit(gpa);

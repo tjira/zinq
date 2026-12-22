@@ -12,6 +12,7 @@ const hartree_fock = @import("hartree_fock.zig");
 const main = @import("main.zig");
 const molecular_integrals = @import("molecular_integrals.zig");
 const moller_plesset = @import("moller_plesset.zig");
+const prime_numbers = @import("prime_numbers.zig");
 const tensor = @import("tensor.zig");
 const threading = @import("threading.zig");
 const viewer = @import("viewer.zig");
@@ -52,12 +53,15 @@ pub const Parser = struct {
         \\
         \\SUBCOMMANDS:
         \\  eig           CALCULATE EIGENVALUES AND EIGENVECTORS OF SYMMETRIC MATRIX
+        \\  factor        FACTORIZE INTEGER INTO PRIME FACTORS
         \\  fft           PERFORM FAST FOURIER TRANSFORM ON TENSOR DATA
         \\  hf            RUN HARTREE-FOCK METHOD DIRECTLY ON MOLECULAR COORDINATES
+        \\  isprime       TEST PRIMALITY OF INTEGER OR MERSENNE NUMBER
         \\  mform         FORMAT INPUT MATRIX OR TENSOR FILE TO STANDARDIZED ZINQ NOTATION
         \\  mm            PERFORM MATRIX MULTIPLICATION ON INPUT MATRIX FILES
         \\  molint        CALCULATE MOLECULAR INTEGRALS DIRECTLY ON MOLECULAR COORDINATES
         \\  mp            RUN MOLLER-PLESSET PERTURBATION THEORY ON MOLECULAR COORDINATES
+        \\  primes        GENERATE CONSECUTIVE PRIME NUMBERS OR MERSENNE EXPONENTS
         \\  randn         GENERATE PSEUDORANDOM GAUSSIAN MATRICES
         \\  view          OPEN GRAPHICAL MOLECULAR AND TENSOR VIEWER
         \\
@@ -79,6 +83,22 @@ pub const Parser = struct {
         \\
         \\ARGUMENTS:
         \\  file / dim            INPUT SYMMETRIC MATRIX FILE OR RANDOM MATRIX DIMENSION
+        \\
+    ;
+
+    /// Help message for the prime factorization subcommand, detailing usage, options, and arguments.
+    pub const help_factor =
+        \\
+        \\USAGE: zinq factor [ARGUMENTS] [OPTIONS]
+        \\
+        \\OPTIONS:
+        \\  -a, --algorithm       FACTORIZATION ALGORITHM 'trial-division' (DEFAULT: trial-division)
+        \\  -o, --output          OUTPUT FILE PATH TO SAVE PRIME FACTORS AND MULTIPLICITIES
+        \\  --mersenne            FACTORIZE THE MERSENNE NUMBER 2^p-1 OF GIVEN EXPONENT p
+        \\  -h, --help            PRINT THIS HELP MESSAGE AND EXIT
+        \\
+        \\ARGUMENTS:
+        \\  number                NON-NEGATIVE INTEGER OR MERSENNE EXPONENT
         \\
     ;
 
@@ -119,6 +139,21 @@ pub const Parser = struct {
         \\
         \\ARGUMENTS:
         \\  file                  XYZ FILE DESCRIBING MOLECULE
+        \\
+    ;
+
+    /// Help message for the primality test subcommand, detailing usage, options, and arguments.
+    pub const help_isprime =
+        \\
+        \\USAGE: zinq isprime [ARGUMENTS] [OPTIONS]
+        \\
+        \\OPTIONS:
+        \\  -a, --algorithm       'trial-division' OR, WITH --mersenne ONLY AND BY DEFAULT, 'lucas-lehmer'
+        \\  --mersenne            TEST THE MERSENNE NUMBER 2^p-1 OF GIVEN EXPONENT p
+        \\  -h, --help            PRINT THIS HELP MESSAGE AND EXIT
+        \\
+        \\ARGUMENTS:
+        \\  number                NON-NEGATIVE INTEGER OR MERSENNE EXPONENT
         \\
     ;
 
@@ -216,6 +251,25 @@ pub const Parser = struct {
         \\
         \\ARGUMENTS:
         \\  file                  XYZ FILE DESCRIBING MOLECULE
+        \\
+    ;
+
+    /// Help message for the prime number generation subcommand, detailing usage, options, and arguments.
+    pub const help_primes =
+        \\
+        \\USAGE: zinq primes [ARGUMENTS] [OPTIONS]
+        \\
+        \\OPTIONS:
+        \\  -a, --algorithm       'trial-division' OR, WITH --mersenne ONLY AND BY DEFAULT, 'lucas-lehmer'
+        \\  -i, --interval        NUMBER OF PRIMES PER OUTPUT FILE (DEFAULT: SINGLE FILE)
+        \\  -l, --log-interval    NUMBER OF PRIMES BETWEEN PRINTED LINES (DEFAULT: 1)
+        \\  -o, --output          OUTPUT FILE PATH TO SAVE PRIMES OR MERSENNE EXPONENTS
+        \\  -s, --start           SMALLEST INTEGER OR MERSENNE EXPONENT TO CONSIDER (DEFAULT: 2)
+        \\  --mersenne            GENERATE EXPONENTS OF MERSENNE PRIMES
+        \\  -h, --help            PRINT THIS HELP MESSAGE AND EXIT
+        \\
+        \\ARGUMENTS:
+        \\  count                 NUMBER OF PRIMES TO GENERATE
         \\
     ;
 
@@ -330,6 +384,34 @@ pub const Parser = struct {
         };
 
         try main.runPrecision(tensor.runEig, io, opt, try optionPrecision(io, parsed), gpa);
+    }
+
+    /// Runs the factor subcommand, splitting an integer or a Mersenne number into its prime factors.
+    pub fn runFactor(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
+        const allowed_options = &.{
+            "-a",
+            "--algorithm",
+            "-o",
+            "--output",
+        };
+
+        const allowed_flags = &.{
+            "--mersenne",
+        };
+
+        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+
+        if (try runHelpIfRequested(io, parsed, help_factor)) return;
+
+        const algorithm = try optionAlgorithm(prime_numbers.FactorizationAlgorithm, io, parsed);
+
+        const opt = prime_numbers.FactorizeOptions{
+            .algorithm = algorithm orelse .{ .trial_division = .{} },
+            .number = try parseNumber(io, parsed, "factor"),
+            .write = .{ .factors = try optionValue(io, parsed, Flag.output) },
+        };
+
+        try prime_numbers.runFactorize(io, opt, true, gpa);
     }
 
     /// Executes discrete Fourier transform $\mathcal{F}[\mathbf{A}]$ on input or random tensors from parsed options.
@@ -479,6 +561,29 @@ pub const Parser = struct {
     /// Prints the given help message.
     pub fn runHelp(io: std.Io, message: []const u8) !void {
         try printf(io, "{s}", .{message});
+    }
+
+    /// Runs the isprime subcommand, testing the primality of an integer or a Mersenne number.
+    pub fn runIsPrime(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
+        const allowed_options = &.{
+            "-a",
+            "--algorithm",
+        };
+
+        const allowed_flags = &.{
+            "--mersenne",
+        };
+
+        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+
+        if (try runHelpIfRequested(io, parsed, help_isprime)) return;
+
+        const opt = prime_numbers.CheckOptions{
+            .algorithm = try optionAlgorithm(prime_numbers.PrimalityAlgorithm, io, parsed),
+            .number = try parseNumber(io, parsed, "isprime"),
+        };
+
+        _ = try prime_numbers.runCheck(io, opt, true, gpa);
     }
 
     /// Executes matrix multiplication $\mathbf{C} = \alpha \mathbf{A} \mathbf{B}$ from parsed command line options.
@@ -676,6 +781,58 @@ pub const Parser = struct {
         defer result.deinit(gpa);
     }
 
+    /// Runs the primes subcommand, generating consecutive primes or the exponents of Mersenne primes.
+    pub fn runPrimes(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
+        const allowed_options = &.{
+            "-a",
+            "--algorithm",
+            "-i",
+            "--interval",
+            "-l",
+            "--log-interval",
+            "-o",
+            "--output",
+            "-s",
+            "--start",
+        };
+
+        const allowed_flags = &.{
+            "--mersenne",
+        };
+
+        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+
+        if (try runHelpIfRequested(io, parsed, help_primes)) return;
+
+        try requirePositional(io, parsed, 1, "PRIME COUNTS", "primes");
+
+        const count = std.math.cast(u32, try positiveDimension(io, parsed.positional[0], "COUNT")) orelse {
+            try printf(io, "VALUE OF 'COUNT' ARGUMENT EXCEEDS THE 32-BIT LIMIT\n", .{});
+
+            return error.InvalidDimension;
+        };
+
+        const has_interval = try optionValue(io, parsed, Flag.interval) != null;
+
+        const sequence: prime_numbers.Sequence = if (parsed.options.contains("--mersenne"))
+            .{ .mersenne = .{ .start = try optionInt(io, parsed, u32, Flag.start, 2, 0) } }
+        else
+            .{ .all = .{ .start = try optionValue(io, parsed, Flag.start) orelse "2" } };
+
+        const opt = prime_numbers.GenerateOptions{
+            .algorithm = try optionAlgorithm(prime_numbers.PrimalityAlgorithm, io, parsed),
+            .count = count,
+            .log_interval = try optionInt(io, parsed, u32, Flag.log_interval, 1, 1),
+            .sequence = sequence,
+            .write = .{
+                .interval = if (has_interval) try optionInt(io, parsed, u32, Flag.interval, 1, 1) else null,
+                .primes = try optionValue(io, parsed, Flag.output),
+            },
+        };
+
+        try prime_numbers.runGenerate(io, opt, true, gpa);
+    }
+
     /// Generates pseudorandom tensor elements sampled from normal distribution $\mathcal{N}(0, 1)$.
     pub fn runRandn(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
         const allowed_options = &.{
@@ -761,12 +918,15 @@ pub const Parser = struct {
 
         switch (sub.name) {
             .eig => try runEig(io, gpa, arena, sub),
+            .factor => try runFactor(io, gpa, arena, sub),
             .fft => try runFft(io, gpa, arena, sub),
             .hf => try runHartreeFock(io, gpa, arena, sub),
+            .isprime => try runIsPrime(io, gpa, arena, sub),
             .mform => try runFormat(io, gpa, arena, sub),
             .mm => try runMatmul(io, gpa, arena, sub),
             .molint => try runMolint(io, gpa, arena, sub),
             .mp => try runMollerPlesset(io, gpa, arena, sub),
+            .primes => try runPrimes(io, gpa, arena, sub),
             .randn => try runRandn(io, gpa, arena, sub),
             .view => try runView(io, gpa, arena, sub),
         }
@@ -923,6 +1083,36 @@ pub const Parser = struct {
         }
     }
 
+    /// Parses the algorithm option as a kebab-case variant name of the algorithm union A, returning null when absent.
+    fn optionAlgorithm(comptime A: type, io: std.Io, parsed: ParsedArgs) !?A {
+        const str = try optionValue(io, parsed, Flag.algorithm) orelse return null;
+
+        inline for (comptime std.meta.tags(std.meta.Tag(A))) |tag| {
+            if (std.mem.eql(u8, str, comptime kebabCase(@tagName(tag)))) return @unionInit(A, @tagName(tag), .{});
+        }
+
+        try printf(io, "INVALID VALUE '{s}' FOR ALGORITHM OPTION\n", .{str});
+
+        return error.InvalidOptionValue;
+    }
+
+    /// Parses the positional integer of a prime number subcommand as decimal digits or, with --mersenne, as the exponent of 2^p-1.
+    fn parseNumber(io: std.Io, parsed: ParsedArgs, comptime cmd: []const u8) !prime_numbers.Number {
+        try requirePositional(io, parsed, 1, "NUMBERS", cmd);
+
+        const digits = parsed.positional[0];
+
+        if (!parsed.options.contains("--mersenne")) return .{ .decimal = digits };
+
+        const exponent = std.fmt.parseInt(u32, digits, 10) catch {
+            try printf(io, "INVALID VALUE '{s}' FOR MERSENNE EXPONENT\n", .{digits});
+
+            return error.InvalidExponent;
+        };
+
+        return .{ .mersenne = exponent };
+    }
+
     /// Returns the value of an option given by its short or long flag, or null when absent, rejecting a flag passed without a value.
     fn optionValue(io: std.Io, parsed: ParsedArgs, comptime flag: Flag) !?[]const u8 {
         const val = parsed.options.get(flag.short) orelse parsed.options.get(flag.long) orelse return null;
@@ -1031,12 +1221,15 @@ pub const Parser = struct {
 /// Option representations for subcommands executed in physical basis space.
 pub const Subcommand = enum {
     eig,
+    factor,
     fft,
     hf,
+    isprime,
     mform,
     mm,
     molint,
     mp,
+    primes,
     randn,
     view,
 };
@@ -1064,16 +1257,20 @@ const Flag = struct {
     long: []const u8,
     label: []const u8,
 
+    const algorithm: Flag = .{ .short = "-a", .long = "--algorithm", .label = "ALGORITHM" };
     const alpha: Flag = .{ .short = "-a", .long = "--alpha", .label = "ALPHA" };
     const aux_basis: Flag = .{ .short = "-a", .long = "--aux-basis", .label = "AUX BASIS" };
     const basis: Flag = .{ .short = "-b", .long = "--basis", .label = "BASIS" };
     const charge: Flag = .{ .short = "-c", .long = "--charge", .label = "CHARGE" };
     const eigenvalues: Flag = .{ .short = "-e", .long = "--eigenvalues", .label = "EIGENVALUES" };
     const eigenvectors: Flag = .{ .short = "-v", .long = "--eigenvectors", .label = "EIGENVECTORS" };
+    const interval: Flag = .{ .short = "-i", .long = "--interval", .label = "INTERVAL" };
+    const log_interval: Flag = .{ .short = "-l", .long = "--log-interval", .label = "LOG INTERVAL" };
     const multiplicity: Flag = .{ .short = "-s", .long = "--multiplicity", .label = "MULTIPLICITY" };
     const nthreads: Flag = .{ .short = "-n", .long = "--nthreads", .label = "NTHREADS" };
     const order: Flag = .{ .short = "-o", .long = "--order", .label = "ORDER" };
     const output: Flag = .{ .short = "-o", .long = "--output", .label = "OUTPUT" };
     const precision: Flag = .{ .short = "-p", .long = "--precision", .label = "PRECISION" };
     const seed: Flag = .{ .short = "-s", .long = "--seed", .label = "SEED" };
+    const start: Flag = .{ .short = "-s", .long = "--start", .label = "START" };
 };

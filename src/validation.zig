@@ -9,6 +9,7 @@ const hartree_fock = @import("hartree_fock.zig");
 const molecular_integrals = @import("molecular_integrals.zig");
 const moller_plesset = @import("moller_plesset.zig");
 const potential_plot = @import("potential_plot.zig");
+const prime_numbers = @import("prime_numbers.zig");
 const quantum_dynamics = @import("quantum_dynamics.zig");
 const tensor = @import("tensor.zig");
 
@@ -27,6 +28,8 @@ pub fn checkInvalidInput(opt: anytype) !void {
         molecular_integrals.Options => checkMolecularIntegrals(opt),
         moller_plesset.Options => checkMollerPlesset(opt),
         potential_plot.Options => checkPotentialPlot(opt),
+        prime_numbers.CheckOptions => checkPrimeCheck(opt),
+        prime_numbers.GenerateOptions => checkPrimeGenerate(opt),
         quantum_dynamics.Options => checkQuantumDynamics(opt),
         tensor.EigOptions, tensor.MatmulOptions => checkTensorThreads(opt),
         else => {},
@@ -728,6 +731,30 @@ fn checkPotentialPlot(opt: potential_plot.Options) !void {
     if (opt.grid.npoint == 0 or opt.grid.bounds.len == 0) return fail("POTENTIAL PLOT GRID MUST HAVE POINTS AND BOUNDS");
 
     for (opt.grid.bounds) |b| if (!(b[0] < b[1])) return fail("GRID BOUNDS MIN MUST BE LESS THAN MAX");
+}
+
+/// Validates that the Lucas-Lehmer test is only requested for Mersenne numbers.
+fn checkPrimeCheck(opt: prime_numbers.CheckOptions) !void {
+    const algorithm = opt.algorithm orelse return;
+
+    if (algorithm == .lucas_lehmer and opt.number != .mersenne) return fail("LUCAS-LEHMER TEST REQUIRES A MERSENNE NUMBER");
+}
+
+/// Validates the prime count, logging and export intervals, and the primality test of a prime number sequence.
+fn checkPrimeGenerate(opt: prime_numbers.GenerateOptions) !void {
+    if (opt.count == 0) return fail("PRIME NUMBER COUNT MUST BE GREATER THAN 0");
+
+    if (opt.log_interval == 0) return fail("LOG INTERVAL MUST BE GREATER THAN 0");
+
+    if (opt.write.interval) |interval| {
+        if (interval == 0) return fail("PRIME NUMBER WRITE INTERVAL MUST BE GREATER THAN 0");
+
+        if (opt.write.primes == null) return fail("PRIME NUMBER WRITE INTERVAL REQUIRES AN OUTPUT PATH");
+    }
+
+    const algorithm = opt.algorithm orelse return;
+
+    if (algorithm == .lucas_lehmer and opt.sequence != .mersenne) return fail("LUCAS-LEHMER TEST REQUIRES THE MERSENNE SEQUENCE");
 }
 
 /// Validates coordinate grid boundaries, mass arrays, boundary absorption, and wavepacket initial conditions.

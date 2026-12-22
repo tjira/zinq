@@ -37,12 +37,13 @@ An input file is a JSON object with a single key `zinq` holding a list of target
 | `potential_plot` | Diabatic or adiabatic potential energy surfaces on a grid |
 | `tensor` | Random matrices, eigendecomposition, multiplication, and formatting |
 | `fourier_transform` | Multidimensional fast Fourier transform |
+| `prime_numbers` | Primality tests, prime factorization, and generation of primes |
 
 Keys that are omitted take their default values, and unknown keys are rejected. Before a target runs, its complete set of options, including all defaults, is printed to the output, which is the most reliable reference for the available keys. Options that select one of several alternatives, such as `{"optimize" : {"bfgs" : {}}}`, are written as an object with a single key, and an empty object accepts all defaults of that alternative.
 
 ## Precision
 
-The `tensor` and `fourier_transform` targets accept the key `precision`, which selects the floating-point type of the computation as `f64`, the default, or `f32`, the single precision that halves the memory at a relative resolution of about $10^{-7}$. All other targets always compute in double precision.
+The `tensor` and `fourier_transform` targets accept the key `precision`, which selects the floating-point type of the computation as `f64`, the default, or `f32`, the single precision that halves the memory at a relative resolution of about $10^{-7}$. The `prime_numbers` target works with exact integers, and all other targets always compute in double precision.
 
 ```json
 {"tensor" : {"precision" : "f32", "operation" : {"eig" : {"matrix" : {"file" : "A.mat"}}}}}
@@ -208,3 +209,36 @@ The `quantum_dynamics` target propagates a Gaussian wavepacket on a uniform grid
 | `write` | none | `population`, `position`, `momentum`, `norm`, energies, `acf`, and `wavefunction` |
 
 The initial wavepacket is $\psi(\mathbf{x})\propto\exp(\sum_d[-\frac{\gamma_d}{2}(x_d-x_{0,d})^2+ik_{0,d}(x_d-x_{0,d})])$ on the electronic state `state`. Outside the interior region of the absorbing potential, the potential $-iW$ with $W=\sum_d(e^{\eta\delta_d}-1)$ grows exponentially with the distance $\delta_d$ beyond the bounds, where $\eta$ is the `exponent`. The propagation ends early once the norm falls below `stop_norm`.
+
+## Prime Number Options
+
+The `prime_numbers` target holds a single key `operation`, which selects one of the operations `check`, `factorize`, and `generate`. The algorithms are described in [Prime Numbers](../theory/numerical_methods/prime_numbers.md).
+
+| Operation | Key | Default | Meaning |
+| --- | --- | --- | --- |
+| `check`, `factorize` | `number` | required | `{"decimal" : "97"}` or `{"mersenne" : 127}` for $2^{127}-1$ |
+| `check`, `generate` | `algorithm` | by number | `{"trial_division" : {}}` or, for Mersenne numbers, `{"lucas_lehmer" : {}}` |
+| `factorize` | `algorithm` | trial division | `{"trial_division" : {}}` |
+| `factorize` | `write` | none | `factors`, the prime factors and their multiplicities in two columns |
+| `generate` | `count` | required | Number of generated primes |
+| `generate` | `sequence` | all primes | `{"all" : {"start" : "2"}}` or `{"mersenne" : {"start" : 2}}`, where the latter starts from an exponent |
+| `generate` | `log_interval` | 1 | Primes between printed lines |
+| `generate` | `write` | none | `primes`, the path of the output file, and `interval`, the number of primes per file |
+
+An unset `algorithm` selects the Lucas–Lehmer test for Mersenne numbers and trial division otherwise. Trial division is limited to integers below $2^{64}$, and decimal integers are written as strings because many JSON tools round large numbers. Mersenne primes are printed and written as their exponents.
+
+```json
+{
+    "prime_numbers" : {
+        "operation" : {
+            "generate" : {
+                "count" : 2500000,
+                "log_interval" : 100000,
+                "write" : {"primes" : "primes.mat", "interval" : 1000000}
+            }
+        }
+    }
+}
+```
+
+With an `interval`, every file is written as soon as it is complete, and the range of prime indices is inserted before the file extension, so this input produces `primes_1-1000000.mat`, `primes_1000001-2000000.mat`, and `primes_2000001-2500000.mat`. Without it, all primes are written to a single file at the end of the run. When the search exceeds the integer limit, the primes found up to that point are still written before the run stops with an error. The files contain exact integers, which are represented exactly in double precision only up to $2^{53}$.
