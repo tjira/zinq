@@ -376,14 +376,14 @@ pub fn runFactorize(io: std.Io, opt: FactorizeOptions, log: bool, gpa: Allocator
 
     if (log and !has_factors) try printf(io, "\nNUMBER {d} HAS NO PRIME FACTORS\n", .{try n.toInt(u64)});
 
-    if (log and has_factors) try printf(io, "\n{s:20} {s:12} {s}\n", .{ "PRIME FACTOR", "MULTIPLICITY", "TIME" });
+    if (log and has_factors) try printf(io, "\n{s:10} {s:12} {s:14} {s}\n", .{ "INDEX", "MULTIPLICITY", "TIME", "PRIME FACTOR" });
 
     var rows = IntegerRows.init(gpa);
     defer rows.deinit();
 
-    var from: u64 = 2;
+    var from: u64, var i: usize = .{ 2, 1 };
 
-    while (try nextFactorOfNumber(&n, from, gpa)) |found| {
+    while (try nextFactorOfNumber(&n, from, gpa)) |found| : (i += 1) {
         var factor = found;
         defer factor.deinit();
 
@@ -395,7 +395,9 @@ pub fn runFactorize(io: std.Io, opt: FactorizeOptions, log: bool, gpa: Allocator
 
             var buf: [32]u8 = undefined;
 
-            try printf(io, "{s:20} {d:12} {s}\n", .{ digits, factor.multiplicity, formatElapsed(&buf, start.untilNow(io, .real)) });
+            const elapsed = formatElapsed(&buf, start.untilNow(io, .real));
+
+            try printf(io, "{d:10} {d:12} {s:14} {s}\n", .{ i, factor.multiplicity, elapsed, digits });
         }
 
         if (opt.write.factors != null) try rows.append(&factor.prime, factor.multiplicity, gpa);
@@ -430,7 +432,7 @@ pub fn runGenerate(io: std.Io, opt: GenerateOptions, log: bool, gpa: Allocator) 
 
     const label = if (opt.sequence == .all) "PRIME NUMBER" else "MERSENNE EXPONENT";
 
-    if (log) try printf(io, "\n{s:10} {s:20} {s}\n", .{ "INDEX", label, "TIME" });
+    if (log) try printf(io, "\n{s:10} {s:14} {s}\n", .{ "INDEX", "TIME", label });
 
     var first_probable: ?usize = null;
 
@@ -449,7 +451,7 @@ pub fn runGenerate(io: std.Io, opt: GenerateOptions, log: bool, gpa: Allocator) 
 
             var buf: [32]u8 = undefined;
 
-            try printf(io, "{d:10} {s:20} {s}\n", .{ i, digits, formatElapsed(&buf, start.untilNow(io, .real)) });
+            try printf(io, "{d:10} {s:14} {s}\n", .{ i, formatElapsed(&buf, start.untilNow(io, .real)), digits });
         }
 
         if (opt.write.primes != null) {
