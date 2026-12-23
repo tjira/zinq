@@ -1,5 +1,6 @@
 //! Computes discrete Fourier transforms on multi-dimensional complex arrays using Cooley-Tukey algorithm.
 
+const builtin = @import("builtin");
 const std = @import("std");
 
 const Allocator = std.mem.Allocator;
@@ -22,6 +23,9 @@ const resolveSeed = @import("random.zig").resolveSeed;
 const sampleDistribution = @import("random.zig").sampleDistribution;
 const seededPrng = @import("random.zig").seededPrng;
 const writeTensor = @import("read_write.zig").writeTensor;
+
+/// Whether the target rounds a product and sum only once in hardware, since the software emulation of this operation is slow.
+const HAS_FMA = builtin.cpu.arch.isAARCH64() or builtin.cpu.has(.x86, .fma);
 
 /// Configuration parameters for loading, executing, and saving discrete Fourier transforms.
 pub const Options = struct {
@@ -258,7 +262,9 @@ inline fn multiplyRoots(comptime T: type, comptime N: usize, a: @Vector(N, T), w
 
     const im = @shuffle(T, w, undefined, std.simd.iota(i32, N) | @as(@Vector(N, i32), @splat(1)));
 
-    return if (comptime exp == -1) a * re + rotate(T, N, a) * im else a * re - rotate(T, N, a) * im;
+    const product = if (comptime exp == -1) rotate(T, N, a) * im else -(rotate(T, N, a) * im);
+
+    return if (comptime HAS_FMA) @mulAdd(@Vector(N, T), a, re, product) else a * re + product;
 }
 
 /// Computes two radix-2 stages with blocks of four quarters at once, processing the given number of complex lanes together.
