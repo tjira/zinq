@@ -187,10 +187,12 @@ fn processHandle(id: std.process.Child.Id) u64 {
 fn captureLog(err: [*c]u8, err_len: usize, comptime func: anytype, args: anytype) @typeInfo(@TypeOf(func)).@"fn".return_type.? {
     var writer: std.Io.Writer = .fixed(err[0 .. err_len - 1]);
 
+    const outer = @import("read_write.zig").log_capture;
+
     @import("read_write.zig").log_capture = &writer;
 
     defer {
-        @import("read_write.zig").log_capture = null;
+        @import("read_write.zig").log_capture = outer;
 
         err[writer.end] = 0;
     }

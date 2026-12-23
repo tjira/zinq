@@ -274,6 +274,8 @@ pub fn checkNorm(comptime T: type, coefs: []const Complex(T), tol: ?T) !void {
     }
 
     if (std.math.isNan(norm_val) or @abs(norm_val - 1) > t) {
+        std.log.err("NORM {d} OF THE ELECTRONIC WAVEFUNCTION DEVIATES FROM 1 BY MORE THAN THE TOLERANCE {e}", .{ norm_val, t });
+
         return error.NormDivergence;
     }
 }

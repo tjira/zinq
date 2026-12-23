@@ -1,4 +1,4 @@
-test {
+comptime {
     _ = @import("casscf.zig");
     _ = @import("classical_dynamics.zig");
     _ = @import("configuration_interaction.zig");

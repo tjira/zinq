@@ -241,7 +241,11 @@ pub fn DftPotential(comptime T: type) type {
 
             var func: libxc.xc_func_type = undefined;
 
-            if (libxc.xc_func_init(&func, id, mode) != 0) return error.LibxcInitFailed;
+            if (libxc.xc_func_init(&func, id, mode) != 0) {
+                std.log.err("FUNCTIONAL '{s}' COULD NOT BE INITIALIZED BY LIBXC", .{name});
+
+                return error.LibxcInitFailed;
+            }
 
             errdefer libxc.xc_func_end(&func);
 

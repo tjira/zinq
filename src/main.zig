@@ -106,8 +106,35 @@ const ResidentMemory = struct {
     peak: u64,
 };
 
-/// Main entry point printing library versions and executing molecular simulation targets.
-pub fn main(init: std.process.Init) !void {
+/// Exit code of this process on Windows, a failure until the requested actions succeed.
+var exit_code: u8 = 1;
+
+/// Main entry point returning the exit code and printing the message of a failure together with the name of its error.
+pub fn main(init: std.process.Init) u8 {
+    if (builtin.os.tag == .windows) _ = atexit(terminate);
+
+    var buffer: [4096]u8 = undefined;
+
+    var message = std.Io.Writer.fixed(&buffer);
+
+    read_write.log_capture = &message;
+    defer read_write.log_capture = null;
+
+    execute(init) catch |err| {
+        std.debug.print("\n{s}{s}{t}\n", .{ message.buffered(), if (message.end > 0) " -- " else "", err });
+
+        if (@errorReturnTrace()) |trace| if (trace.index > 0) std.debug.dumpErrorReturnTrace(trace);
+
+        return 1;
+    };
+
+    exit_code = 0;
+
+    return 0;
+}
+
+/// Prints the library versions and executes the actions requested on the command line.
+fn execute(init: std.process.Init) !void {
     const baseline = residentMemory(init.io);
 
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -143,9 +170,9 @@ pub fn main(init: std.process.Init) !void {
     }
 }
 
-/// Runs the specified electronic structure or molecular dynamics jobs, defaulting BLAS to one thread only once real work begins.
-pub fn run(comptime T: type, io: std.Io, fname: []const u8, gpa: Allocator, arena: Allocator) !void {
-    const parsed = try parse(Options, io, fname, arena) orelse return;
+/// Runs the jobs of an input file with BLAS defaulting to one thread and returns false if the file does not exist.
+pub fn run(comptime T: type, io: std.Io, fname: []const u8, gpa: Allocator, arena: Allocator) !bool {
+    const parsed = try parse(Options, io, fname, arena) orelse return false;
 
     threading.setBlasThreads(1);
 
@@ -173,6 +200,8 @@ pub fn run(comptime T: type, io: std.Io, fname: []const u8, gpa: Allocator, aren
             },
         }
     }
+
+    return true;
 }
 
 /// Runs a job generic over its scalar type with the type of the requested floating-point precision and frees its result.
@@ -188,16 +217,27 @@ pub fn runPrecision(comptime job: anytype, io: std.Io, opt: anytype, precision: 
 /// Reads and parses the JSON configuration file containing molecular simulation parameters.
 fn parse(comptime T: type, io: std.Io, fname: []const u8, arena: Allocator) !?std.json.Parsed(T) {
     const fcontent = std.Io.Dir.cwd().readFileAlloc(io, fname, arena, .unlimited) catch |err| {
-        if (err == error.FileNotFound) {
-            try printf(io, "\nINPUT FILE '{s}' NOT FOUND\n", .{fname});
+        if (err == error.FileNotFound) return null;
 
-            return null;
-        }
+        std.log.err("INPUT FILE '{s}' COULD NOT BE READ", .{fname});
 
         return err;
     };
 
-    return try std.json.parseFromSlice(T, arena, fcontent, .{});
+    var scanner = std.json.Scanner.initCompleteInput(arena, fcontent);
+    defer scanner.deinit();
+
+    var diagnostics: std.json.Diagnostics = .{};
+
+    scanner.enableDiagnostics(&diagnostics);
+
+    return std.json.parseFromTokenSource(T, arena, &scanner, .{}) catch |err| {
+        const line, const column = .{ diagnostics.getLine(), diagnostics.getColumn() };
+
+        std.log.err("JSON ERROR AT LINE {d} AND COLUMN {d} OF THE '{s}' INPUT FILE", .{ line, column, fname });
+
+        return err;
+    };
 }
 
 /// Prints the thread count used by jobs that leave 'nthreads' unset, naming 'OMP_NUM_THREADS' when it supplied the value.
@@ -255,3 +295,16 @@ fn statusKibibytes(status: []const u8, comptime key: []const u8) ?u64 {
 
     return 1024 * (std.fmt.parseInt(u64, fields.next() orelse return null, 10) catch return null);
 }
+
+/// Ends the process on Windows before OpenBLAS kills its slow threads, since one that dies with the loader lock blocks the exit forever.
+fn terminate() callconv(.c) void {
+    _ = fflush(null);
+
+    _ = std.os.windows.ntdll.NtTerminateProcess(std.os.windows.current_process, @fromBackingInt(@as(u32, exit_code)));
+}
+
+/// Registers a function called at the exit of the process, in the reverse order of the registration.
+extern "c" fn atexit(function: *const fn () callconv(.c) void) c_int;
+
+/// Writes the buffered data of a C stream, or of all of them for a null pointer.
+extern "c" fn fflush(stream: ?*anyopaque) c_int;

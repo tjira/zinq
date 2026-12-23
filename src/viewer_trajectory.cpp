@@ -13,7 +13,7 @@ static constexpr float kAtomSizeFactor     = 0.007f;
 static constexpr float kMinBondDistance    = 0.400f;
 static constexpr float kPlanarAngleSumMin  = 6.070f;
 static constexpr float kLinearAngleMin     = 2.700f;
-static constexpr float kDoubleBondMaxRatio = 0.965f;
+static constexpr float kDoubleBondMaxRatio = 0.975f;
 static constexpr float kTripleBondMaxRatio = 0.850f;
 
 using BondAdjacency = std::vector<std::vector<std::pair<size_t, size_t>>>;

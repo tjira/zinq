@@ -24,6 +24,7 @@ const validation = @import("validation.zig");
 
 const getMass = @import("constants.zig").getMass;
 const buildModelNacvs = @import("electronic_propagation.zig").buildModelNacvs;
+const createFile = @import("read_write.zig").createFile;
 const getTrajectoryPath = @import("read_write.zig").getTrajectoryPath;
 const printBracketed = @import("read_write.zig").printBracketed;
 const printf = @import("read_write.zig").printf;
@@ -152,7 +153,7 @@ const StreamWriter = struct {
                 const fname = try getTrajectoryPath(path, k, ntraj, gpa);
                 defer gpa.free(fname);
 
-                files[k] = try std.Io.Dir.cwd().createFile(io, fname, .{});
+                files[k] = try createFile(io, fname);
 
                 count += 1;
 

@@ -508,7 +508,11 @@ fn Custom(comptime T: type) type {
         /// Parses custom potential matrix expressions for a given coordinate dimension.
         pub fn init(dim: usize, matrix: []const []const []const u8, is_td: bool, allocator: Allocator) !@This() {
             for (0..matrix.len) |i| {
-                if (matrix[i].len != matrix.len) return error.NonSquareMatrix;
+                if (matrix[i].len == matrix.len) continue;
+
+                std.log.err("POTENTIAL MATRIX MUST BE SQUARE BUT ROW {d} OF {d} HAS {d} ELEMENTS", .{ i + 1, matrix.len, matrix[i].len });
+
+                return error.NonSquareMatrix;
             }
 
             const exprs = try allocator.alloc(Expression(T), matrix.len * matrix.len);

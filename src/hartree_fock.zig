@@ -1025,7 +1025,11 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
                 }
             }
         }
-    } else return error.ScfDidNotConverge;
+    } else {
+        std.log.err("SELF CONSISTENT FIELD DID NOT CONVERGE WITHIN {d} ITERATIONS", .{opt.iterations});
+
+        return error.ScfDidNotConverge;
+    }
 }
 
 /// Diagonalizes the occupied and virtual MO blocks of the Fock matrix and rotates C by the block-diagonal U, leaving the density intact.

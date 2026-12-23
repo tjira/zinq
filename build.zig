@@ -2,276 +2,192 @@
 
 const std = @import("std");
 
-/// Stores the version metadata of the third-party quantum chemical and numerical libraries.
-const LibraryVersions = struct {
-    libint: []const u8 = "UNKNOWN",
-    libxc: []const u8 = "UNKNOWN",
-    openblas: []const u8 = "UNKNOWN",
-};
+/// Compiler flags of the C++ sources, of which only the integral code uses the last two, fast math and OpenMP on Linux.
+const cpp_flags = [_][]const u8{ "-DNDEBUG", "-Dexprtk_disable_string_capabilities", "-ffast-math", "-fopenmp" };
 
-/// Entry point of the build graph configuring the zinq executable, documentation, and unit test steps for the target.
+/// Entry point of the build graph configuring the zinq executable, documentation, and unit tests for the target.
 pub fn build(b: *std.Build) !void {
-    const target = b.standardTargetOptions(.{});
+    const target, const optimize = .{ b.standardTargetOptions(.{}), b.standardOptimizeOption(.{}) };
 
-    const zinq_module = try setupZinq(b, b.standardOptimizeOption(.{}), target);
+    const cpu, const os = .{ target.result.cpu, target.result.os.tag };
 
-    setupTests(b, zinq_module);
+    const triple = b.fmt("{s}-{s}-{s}", .{ @tagName(cpu.arch), @tagName(os), @tagName(target.result.abi) });
+
+    const suffix = if (cpu.model == std.Target.Cpu.Model.baseline(.x86_64, target.result.os)) "-baseline" else "";
+
+    const ext = b.fmt("external-{s}{s}", .{ triple, suffix });
+
+    const zinq = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .strip = optimize == .fast or optimize == .small,
+        .link_libc = true,
+        .link_libcpp = true,
+    });
+
+    const has_graphics = try linkDependencies(b, zinq, ext);
+
+    const config = try createConfig(b, ext, has_graphics);
+
+    zinq.addImport("config", config);
+
+    zinq.addAnonymousImport("embed", .{ .root_source_file = b.path("example/embedded.zig") });
+
+    const exe = b.addExecutable(.{ .name = "zinq", .root_module = zinq, .use_llvm = true });
+
+    if (target.result.ofmt == .elf and zinq.strip.?) exe.lto = .thin;
+
+    const bin_dir: std.Build.InstallDir = if (target.query.cpu_arch == null) .bin else .{ .custom = triple };
+
+    b.getInstallStep().dependOn(&b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = bin_dir } }).step);
+
+    const run = b.addRunArtifact(exe);
+
+    run.addPassthruArgs();
+
+    b.step("run", "Run the application").dependOn(&run.step);
+
+    const docs = b.addLibrary(.{ .name = "main", .root_module = zinq }).getEmittedDocs();
+
+    const install_docs = b.addInstallDirectory(.{ .source_dir = docs, .install_dir = .prefix, .install_subdir = "../docs/code" });
+
+    b.step("docs", "Generate documentation").dependOn(&install_docs.step);
+
+    const filters = b.option([]const []const u8, "test-filter", "Run only tests whose name contains the text") orelse &.{};
+
+    const tests = b.createModule(.{
+        .root_source_file = b.path("test/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .strip = zinq.strip,
+    });
+
+    tests.addImport("zinq", zinq);
+
+    const exe_test = b.addTest(.{
+        .root_module = tests,
+        .filters = filters,
+        .test_runner = .{ .path = b.path("test/runner.zig"), .mode = .simple },
+        .use_llvm = true,
+    });
+
+    b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(exe_test).step);
+
+    // Removing unreferenced sections crashes on this target.
+    if (os == .macos and cpu.arch == .x86_64) for ([_]*std.Build.Step.Compile{ exe, exe_test }) |artifact| {
+        artifact.link_gc_sections = false;
+    };
 }
 
-/// Extracts numerical library version identifiers from target dependency metadata.
-fn getLibraryVersions(b: *std.Build, ext: []const u8) LibraryVersions {
-    const dir = b.root.openDir(b.graph.io, ext, .{}) catch return .{};
+/// Adds all C++ files of the viewer, repeating the configuration when files come or go.
+fn addViewerSources(b: *std.Build, module: *std.Build.Module) !void {
+    b.dependOnDirectoryContents(b.path("src"));
+
+    const dir = try b.root.openDir(b.graph.io, "src", .{ .iterate = true });
     defer dir.close(b.graph.io);
 
-    const content = dir.readFileAlloc(b.graph.io, "versions.json", b.allocator, .unlimited) catch return .{};
+    var files = dir.iterate();
 
-    const options: std.json.ParseOptions = .{ .ignore_unknown_fields = true };
+    while (try files.next(b.graph.io)) |file| {
+        if (!std.mem.startsWith(u8, file.name, "viewer") or !std.mem.endsWith(u8, file.name, ".cpp")) continue;
 
-    const parsed = std.json.parseFromSlice(LibraryVersions, b.allocator, content, options) catch return .{};
-
-    return parsed.value;
+        module.addCSourceFile(.{ .file = b.path(b.pathJoin(&.{ "src", file.name })), .flags = cpp_flags[0..2] });
+    }
 }
 
-/// Queries git tags to determine the build version string, falling back to UNKNOWN.
-fn getVersion(b: *std.Build) []const u8 {
-    const command = .{ "git", "describe", "--tags" };
+/// Creates the module with the versions of zinq and its libraries and the availability of the viewer.
+fn createConfig(b: *std.Build, ext: []const u8, has_graphics: bool) !*std.Build.Module {
+    const options = b.addOptions();
 
-    const result = std.process.run(b.allocator, b.graph.io, .{ .argv = &command }) catch return "UNKNOWN";
+    const dir = try b.root.openDir(b.graph.io, ext, .{});
+    defer dir.close(b.graph.io);
 
-    defer {
-        b.allocator.free(result.stdout);
-        b.allocator.free(result.stderr);
+    const text = dir.readFileAlloc(b.graph.io, "versions.json", b.allocator, .unlimited) catch "{}";
+
+    const versions = try std.json.parseFromSliceLeaky(std.json.Value, b.allocator, text, .{});
+
+    for ([_][]const u8{ "libint", "libxc", "openblas" }) |lib| {
+        const version = if (versions.object.get(lib)) |value| value.string else "UNKNOWN";
+
+        options.addOption([]const u8, b.fmt("{s}_version", .{lib}), version);
     }
 
-    if (result.term.exited != 0) return "UNKNOWN";
+    options.addOption([]const u8, "version", getVersion(b));
 
-    const version = b.allocator.dupe(u8, std.mem.trim(u8, result.stdout, " \n\r\t")) catch return "UNKNOWN";
+    options.addOption(bool, "has_graphics", has_graphics);
 
-    const j = std.mem.lastIndexOf(u8, version, "-g") orelse return version;
-
-    const i = std.mem.lastIndexOfScalar(u8, version[0..j], '-') orelse return version;
-
-    version[i], version[j] = .{ '+', '.' };
-
-    return version;
+    return options.createModule();
 }
 
-/// Configures native C/C++ dependencies, compiler flags, and translated headers, returning whether graphics are enabled.
+/// Returns the version described by git tags with the number of later commits and their hash, or UNKNOWN without git.
+fn getVersion(b: *std.Build) []const u8 {
+    const output = switch (b.runFallible(&.{ "git", "describe", "--tags" }, .{ .stderr_behavior = .ignore })) {
+        .success => |stdout| std.mem.trim(u8, stdout, " \r\n"),
+        else => return "UNKNOWN",
+    };
+
+    const hash = std.mem.lastIndexOf(u8, output, "-g") orelse return output;
+
+    const count = std.mem.lastIndexOfScalar(u8, output[0..hash], '-') orelse return output;
+
+    return b.fmt("{s}+{s}.{s}", .{ output[0..count], output[count + 1 .. hash], output[hash + 1 ..] });
+}
+
+/// Adds the C++ sources, external libraries, and translated headers to the module, returning whether the viewer is available.
 fn linkDependencies(b: *std.Build, module: *std.Build.Module, ext: []const u8) !bool {
     b.root.access(b.graph.io, ext, .{}) catch |err| {
-        if (err == error.FileNotFound) {
-            std.log.err("REQUIRED DEPENDENCIES DIRECTORY '{s}' DOES NOT EXIST", .{ext});
-        }
+        std.log.err("REQUIRED DEPENDENCIES DIRECTORY '{s}' IS NOT ACCESSIBLE", .{ext});
 
         return err;
     };
 
-    const lib_dir, const inc_dir = .{ b.fmt("{s}/lib", .{ext}), b.fmt("{s}/include", .{ext}) };
+    const target = module.resolved_target.?.result;
+
+    const is_linux, const lib_dir = .{ target.os.tag == .linux, b.fmt("{s}/lib", .{ext}) };
+
+    const has_graphics = (!is_linux or target.isGnuLibC()) and for ([_][]const u8{ "glad", "glfw3", "imgui" }) |lib| {
+        b.root.access(b.graph.io, b.fmt("{s}/lib{s}.a", .{ lib_dir, lib }), .{}) catch break false;
+    } else true;
 
     module.addLibraryPath(b.path(lib_dir));
-    module.addIncludePath(b.path(inc_dir));
 
     module.addIncludePath(b.path("src"));
 
-    inline for (.{ "include/eigen3", "include/imgui" }) |sub| {
-        module.addIncludePath(b.path(b.fmt("{s}/{s}", .{ ext, sub })));
+    for ([_][]const u8{ "include", "include/eigen3", "include/imgui" }) |dir| {
+        module.addIncludePath(b.path(b.pathJoin(&.{ ext, dir })));
     }
 
-    const target = module.resolved_target.?.result;
+    module.addCSourceFile(.{ .file = b.path("src/libint.cpp"), .flags = cpp_flags[0..if (is_linux) 4 else 3] });
 
-    const is_linux, const is_windows, const is_gnu = .{ target.os.tag == .linux, target.os.tag == .windows, target.isGnuLibC() };
+    module.addCSourceFile(.{ .file = b.path("src/exprtk.cpp"), .flags = cpp_flags[0..2] });
 
-    const has_graphics = (!is_linux or is_gnu) and for ([_][]const u8{ "libglad.a", "libglfw3.a", "libimgui.a" }) |lib| {
-        b.root.access(b.graph.io, b.fmt("{s}/{s}", .{ lib_dir, lib }), .{}) catch break false;
-    } else true;
+    if (has_graphics) try addViewerSources(b, module);
 
-    const exact_base = [_][]const u8{ "-DNDEBUG", "-Dexprtk_disable_string_capabilities" };
+    const libraries = [_][]const u8{ "int2", "openblas", "xc", "glad", "glfw3", "imgui" };
 
-    const fast_base = exact_base ++ [_][]const u8{"-ffast-math"};
-
-    const exact_flags: []const []const u8 = if (is_linux) &(.{"-fopenmp"} ++ exact_base) else &exact_base;
-
-    const flags: []const []const u8 = if (is_linux) &(.{"-fopenmp"} ++ fast_base) else &fast_base;
-
-    module.addCSourceFile(.{ .file = b.path("src/libint.cpp"), .flags = flags });
-
-    module.addCSourceFile(.{ .file = b.path("src/exprtk.cpp"), .flags = exact_flags });
-
-    if (has_graphics) {
-        const viewer_sources = [_][]const u8{
-            "src/viewer.cpp",
-            "src/viewer_build.cpp",
-            "src/viewer_calc.cpp",
-            "src/viewer_cube.cpp",
-            "src/viewer_forcefield.cpp",
-            "src/viewer_gui.cpp",
-            "src/viewer_isosurface.cpp",
-            "src/viewer_ptable.cpp",
-            "src/viewer_pubchem.cpp",
-            "src/viewer_render.cpp",
-            "src/viewer_shader.cpp",
-            "src/viewer_shortcuts.cpp",
-            "src/viewer_mesh.cpp",
-            "src/viewer_trajectory.cpp",
-            "src/viewer_uff_params.cpp",
-            "src/viewer_uff_typing.cpp",
-        };
-
-        inline for (viewer_sources) |src| {
-            module.addCSourceFile(.{ .file = b.path(src), .flags = exact_flags });
-        }
-    }
-
-    for ([_][]const u8{ "int2", "openblas", "xc" }) |lib| {
+    for (libraries[0..if (has_graphics) 6 else 3]) |lib| {
         module.linkSystemLibrary(lib, .{ .preferred_link_mode = .static, .use_pkg_config = .no });
     }
 
-    if (has_graphics) {
-        inline for (.{ "glad", "glfw3", "imgui" }) |lib| {
-            module.linkSystemLibrary(lib, .{ .preferred_link_mode = .static, .use_pkg_config = .no });
-        }
-    }
+    if (is_linux) module.linkSystemLibrary("omp", .{ .preferred_link_mode = .static, .use_pkg_config = .no });
 
-    if (is_linux) {
-        module.linkSystemLibrary("omp", .{ .preferred_link_mode = .static, .use_pkg_config = .no });
+    if (is_linux and target.isGnuLibC()) module.linkSystemLibrary("dl", .{ .use_pkg_config = .no });
 
-        if (is_gnu) {
-            module.linkSystemLibrary("dl", .{ .use_pkg_config = .no });
-        }
-    }
+    if (target.os.tag == .windows and has_graphics) module.linkSystemLibrary("gdi32", .{ .use_pkg_config = .no });
 
-    if (is_windows and has_graphics) {
-        module.linkSystemLibrary("gdi32", .{ .use_pkg_config = .no });
-    }
+    for ([_][]const u8{ "cblas", "exprtk", "lapacke", "libint", "libxc", "viewer" }) |name| {
+        const header = b.addTranslateC(.{
+            .root_source_file = b.path(b.fmt("src/{s}.h", .{name})),
+            .target = module.resolved_target.?,
+            .optimize = module.optimize.?,
+            .link_libc = true,
+        });
 
-    inline for (.{ "cblas", "exprtk", "lapacke", "libint", "libxc", "viewer" }) |name| {
-        module.addImport(name, translateHeader(b, module, b.path("src/" ++ name ++ ".h"), b.path(inc_dir)));
+        header.addIncludePath(b.path(b.fmt("{s}/include", .{ext})));
+
+        module.addImport(name, header.createModule());
     }
 
     return has_graphics;
-}
-
-/// Configures the unit test module and registers the test build step, keeping unreferenced sections on x86_64 macOS to avoid a crash.
-fn setupTests(b: *std.Build, zinq_module: *std.Build.Module) void {
-    const test_module = b.createModule(.{
-        .root_source_file = b.path("test/main.zig"),
-        .target = zinq_module.resolved_target,
-        .strip = zinq_module.strip,
-        .optimize = zinq_module.optimize,
-        .link_libc = zinq_module.link_libc,
-        .link_libcpp = true,
-    });
-
-    test_module.addImport("zinq", zinq_module);
-
-    const exe_test = b.addTest(.{
-        .root_module = test_module,
-        .use_llvm = true,
-    });
-
-    const target = zinq_module.resolved_target.?.result;
-
-    if (target.os.tag == .macos and target.cpu.arch == .x86_64) {
-        exe_test.link_gc_sections = false;
-    }
-
-    const run_exe_test = b.addRunArtifact(exe_test);
-
-    b.step("test", "Run unit tests").dependOn(&run_exe_test.step);
-}
-
-/// Configures the zinq executable, build options, run and docs steps, keeping unreferenced sections on x86_64 macOS to avoid a crash.
-fn setupZinq(b: *std.Build, opt: std.builtin.OptimizeMode, target: std.Build.ResolvedTarget) !*std.Build.Module {
-    const zinq_module = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = opt,
-        .strip = opt == .fast or opt == .small,
-        .link_libc = true,
-        .link_libcpp = true,
-    });
-
-    const embed_module = b.createModule(.{
-        .root_source_file = b.path("example/embedded.zig"),
-    });
-
-    zinq_module.addImport("embed", embed_module);
-
-    const docs = b.addLibrary(.{ .name = "main", .root_module = zinq_module }).getEmittedDocs();
-
-    const arch, const os = .{ @tagName(target.result.cpu.arch), @tagName(target.result.os.tag) };
-
-    const baseline = target.result.cpu.model == std.Target.Cpu.Model.baseline(.x86_64, target.result.os);
-
-    const suffix = if (baseline) "-baseline" else "";
-
-    const ext = b.fmt("external-{s}-{s}-{s}{s}", .{ arch, os, @tagName(target.result.abi), suffix });
-
-    const has_graphics = try linkDependencies(b, zinq_module, ext);
-
-    const options, const lib_versions = .{ b.addOptions(), getLibraryVersions(b, ext) };
-
-    options.addOption([]const u8, "version", getVersion(b));
-
-    options.addOption([]const u8, "libint_version", lib_versions.libint);
-
-    options.addOption([]const u8, "libxc_version", lib_versions.libxc);
-
-    options.addOption([]const u8, "openblas_version", lib_versions.openblas);
-
-    options.addOption(bool, "has_graphics", has_graphics);
-
-    zinq_module.addOptions("config", options);
-
-    const exe_zinq = b.addExecutable(.{
-        .name = "zinq",
-        .root_module = zinq_module,
-        .use_llvm = true,
-    });
-
-    if (target.result.ofmt == .elf and (opt == .fast or opt == .small)) {
-        exe_zinq.lto = .thin;
-    }
-
-    if (target.result.os.tag == .macos and target.result.cpu.arch == .x86_64) {
-        exe_zinq.link_gc_sections = false;
-    }
-
-    if (target.query.cpu_arch == null) {
-        b.installArtifact(exe_zinq);
-    }
-
-    if (target.query.cpu_arch != null) {
-        const triple = b.fmt("{s}-{s}-{s}", .{ arch, os, @tagName(target.result.abi) });
-
-        const dest: std.Build.InstallDir = .{ .custom = triple };
-
-        b.getInstallStep().dependOn(&b.addInstallArtifact(exe_zinq, .{ .dest_dir = .{ .override = dest } }).step);
-    }
-
-    const run_exe_zinq = b.addRunArtifact(exe_zinq);
-
-    run_exe_zinq.addPassthruArgs();
-
-    b.step("run", "Run the application").dependOn(&run_exe_zinq.step);
-
-    const docs_zinq = b.addInstallDirectory(.{ .source_dir = docs, .install_dir = .prefix, .install_subdir = "../docs/code" });
-
-    b.step("docs", "Generate documentation").dependOn(&docs_zinq.step);
-
-    return zinq_module;
-}
-
-/// Configures a C translation build step for an external library header and returns the resulting module.
-fn translateHeader(b: *std.Build, module: *std.Build.Module, file: std.Build.LazyPath, inc_dir: std.Build.LazyPath) *std.Build.Module {
-    const trans = b.addTranslateC(.{
-        .root_source_file = file,
-        .target = module.resolved_target.?,
-        .optimize = module.optimize.?,
-        .link_libc = true,
-    });
-
-    trans.addIncludePath(inc_dir);
-
-    return trans.createModule();
 }

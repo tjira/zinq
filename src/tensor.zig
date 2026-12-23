@@ -719,7 +719,11 @@ pub fn runFormat(comptime T: type, io: std.Io, opt: FormatOptions, log: bool, gp
 
             return try runFormatRank(T, T, N, io, opt, log, gpa);
         },
-        else => return error.UnsupportedRank,
+        else => |rank| {
+            std.log.err("TENSOR OF RANK {d} IS NOT SUPPORTED, THE RANK MUST BE BETWEEN 1 AND 5", .{rank});
+
+            return error.UnsupportedRank;
+        },
     }
 }
 

@@ -327,7 +327,7 @@ pub const Parser = struct {
                 try runSubcommand(io, gpa, arena, command);
             },
             .unknown_option => |opt| {
-                try printf(io, "UNKNOWN '{s}' OPTION\n", .{opt});
+                std.log.err("UNKNOWN '{s}' OPTION", .{opt});
 
                 return error.UnknownOption;
             },
@@ -352,24 +352,24 @@ pub const Parser = struct {
             "--random",
         };
 
-        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_eig)) return;
 
         const is_random = parsed.options.contains("--random");
 
-        if (is_random) try requirePositional(io, parsed, 1, "DIMENSIONS", "eig");
+        if (is_random) try requirePositional(parsed, 1, "DIMENSIONS", "eig");
 
-        if (!is_random) try requirePositional(io, parsed, 1, "MATRIX FILES", "eig");
+        if (!is_random) try requirePositional(parsed, 1, "MATRIX FILES", "eig");
 
-        const eigenvalues_opt = try optionValue(io, parsed, Flag.eigenvalues);
+        const eigenvalues_opt = try optionValue(parsed, Flag.eigenvalues);
 
-        const eigenvectors_opt = try optionValue(io, parsed, Flag.eigenvectors);
+        const eigenvectors_opt = try optionValue(parsed, Flag.eigenvectors);
 
-        const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, threading.default_count, 1);
+        const nthreads = try optionInt(parsed, u32, Flag.nthreads, threading.default_count, 1);
 
         const matrix_source: tensor.MatrixSource = if (is_random) blk: {
-            const dim = try positiveDimension(io, parsed.positional[0], "DIMENSION");
+            const dim = try positiveDimension(parsed.positional[0], "DIMENSION");
 
             break :blk .{ .random = .{ .shape = .{ dim, dim }, .symmetric = true } };
         } else .{ .file = parsed.positional[0] };
@@ -383,7 +383,7 @@ pub const Parser = struct {
             .write = .{ .eigenvalues = eigenvalues_opt, .eigenvectors = eigenvectors_opt },
         };
 
-        try main.runPrecision(tensor.runEig, io, opt, try optionPrecision(io, parsed), gpa);
+        try main.runPrecision(tensor.runEig, io, opt, try optionPrecision(parsed), gpa);
     }
 
     /// Runs the factor subcommand, splitting an integer or a Mersenne number into its prime factors.
@@ -399,16 +399,16 @@ pub const Parser = struct {
             "--mersenne",
         };
 
-        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_factor)) return;
 
-        const algorithm = try optionAlgorithm(prime_numbers.FactorizationAlgorithm, io, parsed);
+        const algorithm = try optionAlgorithm(prime_numbers.FactorizationAlgorithm, parsed);
 
         const opt = prime_numbers.FactorizeOptions{
             .algorithm = algorithm orelse .{ .trial_division = .{} },
-            .number = try parseNumber(io, parsed, "factor"),
-            .write = .{ .factors = try optionValue(io, parsed, Flag.output) },
+            .number = try parseNumber(parsed, "factor"),
+            .write = .{ .factors = try optionValue(parsed, Flag.output) },
         };
 
         try prime_numbers.runFactorize(io, opt, true, gpa);
@@ -432,19 +432,19 @@ pub const Parser = struct {
             "--random",
         };
 
-        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_fft)) return;
 
         const is_random = parsed.options.contains("--random");
 
-        if (!is_random) try requirePositional(io, parsed, 1, "TENSOR FILES", "fft");
+        if (!is_random) try requirePositional(parsed, 1, "TENSOR FILES", "fft");
 
-        if (is_random) try requirePositional(io, parsed, 5, "SHAPE ARGUMENTS", "fft");
+        if (is_random) try requirePositional(parsed, 5, "SHAPE ARGUMENTS", "fft");
 
-        const output_opt = try optionValue(io, parsed, Flag.output);
+        const output_opt = try optionValue(parsed, Flag.output);
 
-        const seed = try optionInt(io, parsed, u64, Flag.seed, 0, 0);
+        const seed = try optionInt(parsed, u64, Flag.seed, 0, 0);
 
         var tensor_source: fourier_transform.TensorSource = undefined;
 
@@ -452,10 +452,10 @@ pub const Parser = struct {
             const shape = try arena.alloc(usize, parsed.positional.len);
 
             for (parsed.positional, 0..) |pos, i| {
-                shape[i] = try positiveDimension(io, pos, "SHAPE");
+                shape[i] = try positiveDimension(pos, "SHAPE");
 
                 if (!std.math.isPowerOfTwo(shape[i])) {
-                    try printf(io, "SHAPE ARGUMENTS MUST BE POWERS OF TWO\n", .{});
+                    std.log.err("SHAPE ARGUMENTS MUST BE POWERS OF TWO", .{});
 
                     return error.InvalidDimension;
                 }
@@ -472,7 +472,7 @@ pub const Parser = struct {
             .complex = parsed.options.contains("--complex"),
             .direction = if (parsed.options.contains("--inverse")) .backward else .forward,
             .log = .{ .tensor = parsed.options.contains("--print") },
-            .precision = try optionPrecision(io, parsed),
+            .precision = try optionPrecision(parsed),
             .tensor = tensor_source,
             .write = .{ .tensor = output_opt },
         };
@@ -480,9 +480,17 @@ pub const Parser = struct {
         try main.runPrecision(fourier_transform.run, io, opt, opt.precision, gpa);
     }
 
-    /// Runs every JSON input file in the given order.
+    /// Runs every existing JSON input file in the given order and fails afterwards if any file was missing.
     pub fn runFiles(io: std.Io, gpa: Allocator, arena: Allocator, files: []const []const u8) !void {
-        for (files) |e| try main.run(f64, io, e, gpa, arena);
+        var missing: ArrayList([]const u8) = .empty;
+
+        for (files) |e| if (!try main.run(f64, io, e, gpa, arena)) try missing.append(arena, e);
+
+        if (missing.items.len == 0) return;
+
+        std.log.err("INPUT FILE '{s}' NOT FOUND", .{try std.mem.join(arena, "', '", missing.items)});
+
+        return error.FileNotFound;
     }
 
     /// Reads tensor data from disk, standardizes formatting, and writes to target file.
@@ -499,13 +507,13 @@ pub const Parser = struct {
             "--print",
         };
 
-        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_mform)) return;
 
-        try requirePositional(io, parsed, 1, "TENSOR FILES", "mform");
+        try requirePositional(parsed, 1, "TENSOR FILES", "mform");
 
-        const output_opt = try optionValue(io, parsed, Flag.output);
+        const output_opt = try optionValue(parsed, Flag.output);
 
         const opt = tensor.FormatOptions{
             .complex = parsed.options.contains("--complex"),
@@ -514,7 +522,7 @@ pub const Parser = struct {
             .write = .{ .matrix = output_opt },
         };
 
-        try main.runPrecision(tensor.runFormat, io, opt, try optionPrecision(io, parsed), gpa);
+        try main.runPrecision(tensor.runFormat, io, opt, try optionPrecision(parsed), gpa);
     }
 
     /// Runs the hf subcommand, performing a Hartree-Fock calculation configured from command line options.
@@ -536,11 +544,11 @@ pub const Parser = struct {
             "--optimize",
         };
 
-        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_hf)) return;
 
-        const sys = try parseSystemArgs(io, parsed, arena, "hf");
+        const sys = try parseSystemArgs(parsed, arena, "hf");
 
         const opt = hartree_fock.Options{
             .system = sys.system,
@@ -574,13 +582,13 @@ pub const Parser = struct {
             "--mersenne",
         };
 
-        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_isprime)) return;
 
         const opt = prime_numbers.CheckOptions{
-            .algorithm = try optionAlgorithm(prime_numbers.PrimalityAlgorithm, io, parsed),
-            .number = try parseNumber(io, parsed, "isprime"),
+            .algorithm = try optionAlgorithm(prime_numbers.PrimalityAlgorithm, parsed),
+            .number = try parseNumber(parsed, "isprime"),
         };
 
         _ = try prime_numbers.runCheck(io, opt, true, gpa);
@@ -606,35 +614,35 @@ pub const Parser = struct {
             "--trans-b",
         };
 
-        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_mm)) return;
 
         const is_random = parsed.options.contains("--random");
 
         if (!is_random) {
-            try limitPositional(io, parsed, 2, "MATRIX FILES", "mm");
+            try limitPositional(parsed, 2, "MATRIX FILES", "mm");
 
             if (parsed.positional.len < 2) {
-                try printf(io, "TWO MATRIX FILES ARE REQUIRED FOR 'mm' SUBCOMMAND\n", .{});
+                std.log.err("TWO MATRIX FILES ARE REQUIRED FOR 'mm' SUBCOMMAND", .{});
 
                 return error.MissingArgument;
             }
         }
 
-        if (is_random) try requirePositional(io, parsed, 3, "SHAPE ARGUMENTS", "mm");
+        if (is_random) try requirePositional(parsed, 3, "SHAPE ARGUMENTS", "mm");
 
-        const alpha_opt = try optionValue(io, parsed, Flag.alpha);
+        const alpha_opt = try optionValue(parsed, Flag.alpha);
 
-        const output_opt = try optionValue(io, parsed, Flag.output);
+        const output_opt = try optionValue(parsed, Flag.output);
 
         const alpha = if (alpha_opt) |a| std.fmt.parseFloat(f64, a) catch |err| {
-            try printf(io, "INVALID VALUE FOR ALPHA OPTION\n", .{});
+            std.log.err("INVALID VALUE FOR ALPHA OPTION", .{});
 
             return err;
         } else 1;
 
-        const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, threading.default_count, 1);
+        const nthreads = try optionInt(parsed, u32, Flag.nthreads, threading.default_count, 1);
 
         const trans_a, const trans_b = .{ parsed.options.contains("--trans-a"), parsed.options.contains("--trans-b") };
 
@@ -644,10 +652,10 @@ pub const Parser = struct {
         if (is_random) {
             const pos = parsed.positional;
 
-            const m = try positiveDimension(io, pos[0], "M");
+            const m = try positiveDimension(pos[0], "M");
 
-            const k = if (pos.len > 1) try positiveDimension(io, pos[1], "K") else m;
-            const n = if (pos.len > 2) try positiveDimension(io, pos[2], "N") else m;
+            const k = if (pos.len > 1) try positiveDimension(pos[1], "K") else m;
+            const n = if (pos.len > 2) try positiveDimension(pos[2], "N") else m;
 
             source_a = .{ .random = .{ .shape = if (trans_a) .{ k, m } else .{ m, k } } };
             source_b = .{ .random = .{ .shape = if (trans_b) .{ n, k } else .{ k, n } } };
@@ -669,7 +677,7 @@ pub const Parser = struct {
             .write = .{ .product = output_opt },
         };
 
-        try main.runPrecision(tensor.runMatmul, io, opt, try optionPrecision(io, parsed), gpa);
+        try main.runPrecision(tensor.runMatmul, io, opt, try optionPrecision(parsed), gpa);
     }
 
     /// Runs the molint subcommand, computing atomic orbital integrals and their nuclear derivatives from command line options.
@@ -689,13 +697,13 @@ pub const Parser = struct {
 
         const allowed_flags = comptime &(integralFlags() ++ [_][]const u8{ "--generalized", "--output", "--print" });
 
-        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_molint)) return;
 
-        const sys = try parseSystemArgs(io, parsed, arena, "molint");
+        const sys = try parseSystemArgs(parsed, arena, "molint");
 
-        const nthreads = try optionInt(io, parsed, u32, Flag.nthreads, threading.default_count, 1);
+        const nthreads = try optionInt(parsed, u32, Flag.nthreads, threading.default_count, 1);
 
         var calc: molecular_integrals.Calculate = .{};
 
@@ -753,13 +761,13 @@ pub const Parser = struct {
             "--optimize",
         };
 
-        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_mp)) return;
 
-        const sys = try parseSystemArgs(io, parsed, arena, "mp");
+        const sys = try parseSystemArgs(parsed, arena, "mp");
 
-        const order = try optionInt(io, parsed, u32, Flag.order, 2, 0);
+        const order = try optionInt(parsed, u32, Flag.order, 2, 0);
 
         const opt = moller_plesset.Options{
             .aux_basis = sys.aux_basis,
@@ -800,33 +808,33 @@ pub const Parser = struct {
             "--mersenne",
         };
 
-        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_primes)) return;
 
-        try requirePositional(io, parsed, 1, "PRIME COUNTS", "primes");
+        try requirePositional(parsed, 1, "PRIME COUNTS", "primes");
 
-        const count = std.math.cast(u32, try positiveDimension(io, parsed.positional[0], "COUNT")) orelse {
-            try printf(io, "VALUE OF 'COUNT' ARGUMENT EXCEEDS THE 32-BIT LIMIT\n", .{});
+        const count = std.math.cast(u32, try positiveDimension(parsed.positional[0], "COUNT")) orelse {
+            std.log.err("VALUE OF 'COUNT' ARGUMENT EXCEEDS THE 32-BIT LIMIT", .{});
 
             return error.InvalidDimension;
         };
 
-        const has_interval = try optionValue(io, parsed, Flag.interval) != null;
+        const has_interval = try optionValue(parsed, Flag.interval) != null;
 
         const sequence: prime_numbers.Sequence = if (parsed.options.contains("--mersenne"))
-            .{ .mersenne = .{ .start = try optionInt(io, parsed, u32, Flag.start, 2, 0) } }
+            .{ .mersenne = .{ .start = try optionInt(parsed, u32, Flag.start, 2, 0) } }
         else
-            .{ .all = .{ .start = try optionValue(io, parsed, Flag.start) orelse "2" } };
+            .{ .all = .{ .start = try optionValue(parsed, Flag.start) orelse "2" } };
 
         const opt = prime_numbers.GenerateOptions{
-            .algorithm = try optionAlgorithm(prime_numbers.PrimalityAlgorithm, io, parsed),
+            .algorithm = try optionAlgorithm(prime_numbers.PrimalityAlgorithm, parsed),
             .count = count,
-            .log_interval = try optionInt(io, parsed, u32, Flag.log_interval, 1, 1),
+            .log_interval = try optionInt(parsed, u32, Flag.log_interval, 1, 1),
             .sequence = sequence,
             .write = .{
-                .interval = if (has_interval) try optionInt(io, parsed, u32, Flag.interval, 1, 1) else null,
-                .primes = try optionValue(io, parsed, Flag.output),
+                .interval = if (has_interval) try optionInt(parsed, u32, Flag.interval, 1, 1) else null,
+                .primes = try optionValue(parsed, Flag.output),
             },
         };
 
@@ -849,25 +857,25 @@ pub const Parser = struct {
             "--symmetric",
         };
 
-        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_randn)) return;
 
-        try limitPositional(io, parsed, 2, "ARGUMENTS", "randn");
+        try limitPositional(parsed, 2, "ARGUMENTS", "randn");
 
         if (parsed.positional.len < 2) {
-            try printf(io, "SHAPE (ROWS AND COLS) IS REQUIRED FOR 'randn' SUBCOMMAND\n", .{});
+            std.log.err("SHAPE (ROWS AND COLS) IS REQUIRED FOR 'randn' SUBCOMMAND", .{});
 
             return error.MissingShapeArgument;
         }
 
-        const output_opt = try optionValue(io, parsed, Flag.output);
+        const output_opt = try optionValue(parsed, Flag.output);
 
-        const rows = try positiveDimension(io, parsed.positional[0], "ROWS");
+        const rows = try positiveDimension(parsed.positional[0], "ROWS");
 
-        const cols = try positiveDimension(io, parsed.positional[1], "COLS");
+        const cols = try positiveDimension(parsed.positional[1], "COLS");
 
-        const seed = try optionInt(io, parsed, u64, Flag.seed, 0, 0);
+        const seed = try optionInt(parsed, u64, Flag.seed, 0, 0);
 
         const opt = tensor.RandomOptions{
             .distribution = .{ .normal = .{} },
@@ -878,7 +886,7 @@ pub const Parser = struct {
             .write = .{ .matrix = output_opt },
         };
 
-        try main.runPrecision(tensor.runRandom, io, opt, try optionPrecision(io, parsed), gpa);
+        try main.runPrecision(tensor.runRandom, io, opt, try optionPrecision(parsed), gpa);
     }
 
     /// Executes the interactive graphical viewer or reports unavailability if the graphics stack is disabled.
@@ -887,28 +895,26 @@ pub const Parser = struct {
 
         const allowed_flags = &.{};
 
-        const parsed = try parseArgs(io, sub.args, arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_view)) return;
 
-        try limitPositional(io, parsed, 1, "ARGUMENTS", "view");
+        try limitPositional(parsed, 1, "ARGUMENTS", "view");
 
         const path: ?[]const u8 = if (parsed.positional.len == 1) parsed.positional[0] else null;
 
         if (path) |p| {
             std.Io.Dir.cwd().access(io, p, .{}) catch |err| {
-                if (err == error.FileNotFound) {
-                    try printf(io, "\nINPUT FILE '{s}' NOT FOUND\n", .{p});
-
-                    return;
-                }
+                if (err == error.FileNotFound) std.log.err("INPUT FILE '{s}' NOT FOUND", .{p});
 
                 return err;
             };
         }
 
         if (!try viewer.openWindow(io, path, gpa)) {
-            try printf(io, "\nVIEWER IS NOT AVAILABLE OR FAILED TO OPEN\n", .{});
+            std.log.err("VIEWER IS NOT AVAILABLE OR FAILED TO OPEN", .{});
+
+            return error.ViewerNotOpened;
         }
     }
 
@@ -993,7 +999,7 @@ pub const Parser = struct {
     }
 
     /// Splits subcommand arguments into positional values, options with values, and flags, rejecting any not in the allowed lists.
-    fn parseArgs(io: std.Io, args: []const []const u8, allocator: Allocator, comptime options_allowed: []const []const u8, comptime flags_allowed: []const []const u8) !ParsedArgs {
+    fn parseArgs(args: []const []const u8, allocator: Allocator, comptime options_allowed: []const []const u8, comptime flags_allowed: []const []const u8) !ParsedArgs {
         var positional, var options = .{ ArrayList([]const u8).empty, StringHashMap([]const u8).init(allocator) };
 
         var i: usize = 0;
@@ -1031,7 +1037,7 @@ pub const Parser = struct {
                 };
 
                 if (!is_option) {
-                    try printf(io, "UNKNOWN '{s}' OPTION\n", .{arg});
+                    std.log.err("UNKNOWN '{s}' OPTION", .{arg});
 
                     return error.UnknownOption;
                 }
@@ -1084,28 +1090,28 @@ pub const Parser = struct {
     }
 
     /// Parses the algorithm option as a kebab-case variant name of the algorithm union A, returning null when absent.
-    fn optionAlgorithm(comptime A: type, io: std.Io, parsed: ParsedArgs) !?A {
-        const str = try optionValue(io, parsed, Flag.algorithm) orelse return null;
+    fn optionAlgorithm(comptime A: type, parsed: ParsedArgs) !?A {
+        const str = try optionValue(parsed, Flag.algorithm) orelse return null;
 
         inline for (comptime std.meta.tags(std.meta.Tag(A))) |tag| {
             if (std.mem.eql(u8, str, comptime kebabCase(@tagName(tag)))) return @unionInit(A, @tagName(tag), .{});
         }
 
-        try printf(io, "INVALID VALUE '{s}' FOR ALGORITHM OPTION\n", .{str});
+        std.log.err("INVALID VALUE '{s}' FOR ALGORITHM OPTION", .{str});
 
         return error.InvalidOptionValue;
     }
 
     /// Parses the positional integer of a prime number subcommand as decimal digits or, with --mersenne, as the exponent of 2^p-1.
-    fn parseNumber(io: std.Io, parsed: ParsedArgs, comptime cmd: []const u8) !prime_numbers.Number {
-        try requirePositional(io, parsed, 1, "NUMBERS", cmd);
+    fn parseNumber(parsed: ParsedArgs, comptime cmd: []const u8) !prime_numbers.Number {
+        try requirePositional(parsed, 1, "NUMBERS", cmd);
 
         const digits = parsed.positional[0];
 
         if (!parsed.options.contains("--mersenne")) return .{ .decimal = digits };
 
         const exponent = std.fmt.parseInt(u32, digits, 10) catch {
-            try printf(io, "INVALID VALUE '{s}' FOR MERSENNE EXPONENT\n", .{digits});
+            std.log.err("INVALID VALUE '{s}' FOR MERSENNE EXPONENT", .{digits});
 
             return error.InvalidExponent;
         };
@@ -1114,11 +1120,11 @@ pub const Parser = struct {
     }
 
     /// Returns the value of an option given by its short or long flag, or null when absent, rejecting a flag passed without a value.
-    fn optionValue(io: std.Io, parsed: ParsedArgs, comptime flag: Flag) !?[]const u8 {
+    fn optionValue(parsed: ParsedArgs, comptime flag: Flag) !?[]const u8 {
         const val = parsed.options.get(flag.short) orelse parsed.options.get(flag.long) orelse return null;
 
         if (val.len == 0) {
-            try printf(io, "MISSING VALUE FOR " ++ flag.label ++ " OPTION\n", .{});
+            std.log.err("MISSING VALUE FOR " ++ flag.label ++ " OPTION", .{});
 
             return error.MissingOptionValue;
         }
@@ -1127,17 +1133,17 @@ pub const Parser = struct {
     }
 
     /// Parses an integer option, returning the default when absent and rejecting malformed values or values below the minimum.
-    fn optionInt(io: std.Io, parsed: ParsedArgs, comptime I: type, comptime flag: Flag, default: I, min: I) !I {
-        const str = try optionValue(io, parsed, flag) orelse return default;
+    fn optionInt(parsed: ParsedArgs, comptime I: type, comptime flag: Flag, default: I, min: I) !I {
+        const str = try optionValue(parsed, flag) orelse return default;
 
         const val = std.fmt.parseInt(I, str, 10) catch |err| {
-            try printf(io, "INVALID VALUE FOR " ++ flag.label ++ " OPTION\n", .{});
+            std.log.err("INVALID VALUE FOR " ++ flag.label ++ " OPTION", .{});
 
             return err;
         };
 
         if (val < min) {
-            try printf(io, "INVALID VALUE FOR " ++ flag.label ++ " OPTION\n", .{});
+            std.log.err("INVALID VALUE FOR " ++ flag.label ++ " OPTION", .{});
 
             return error.InvalidOptionValue;
         }
@@ -1146,22 +1152,22 @@ pub const Parser = struct {
     }
 
     /// Parses the floating-point precision option, returning f64 when absent and rejecting names that are not a precision.
-    fn optionPrecision(io: std.Io, parsed: ParsedArgs) !Precision {
-        const str = try optionValue(io, parsed, Flag.precision) orelse return .f64;
+    fn optionPrecision(parsed: ParsedArgs) !Precision {
+        const str = try optionValue(parsed, Flag.precision) orelse return .f64;
 
         return std.meta.stringToEnum(Precision, str) orelse {
-            try printf(io, "INVALID VALUE '{s}' FOR PRECISION OPTION\n", .{str});
+            std.log.err("INVALID VALUE '{s}' FOR PRECISION OPTION", .{str});
 
             return error.InvalidOptionValue;
         };
     }
 
     /// Parses a positional matrix or tensor dimension, rejecting malformed and zero values with the argument label in the message.
-    fn positiveDimension(io: std.Io, str: []const u8, label: []const u8) !usize {
+    fn positiveDimension(str: []const u8, label: []const u8) !usize {
         const val = std.fmt.parseInt(usize, str, 10) catch 0;
 
         if (val == 0) {
-            try printf(io, "INVALID VALUE FOR '{s}' ARGUMENT, A POSITIVE INTEGER IS REQUIRED\n", .{label});
+            std.log.err("INVALID VALUE FOR '{s}' ARGUMENT, A POSITIVE INTEGER IS REQUIRED", .{label});
 
             return error.InvalidDimension;
         }
@@ -1170,42 +1176,42 @@ pub const Parser = struct {
     }
 
     /// Rejects more positional arguments than a subcommand accepts, naming the argument kind and the subcommand in the message.
-    fn limitPositional(io: std.Io, parsed: ParsedArgs, max: usize, comptime what: []const u8, comptime cmd: []const u8) !void {
+    fn limitPositional(parsed: ParsedArgs, max: usize, comptime what: []const u8, comptime cmd: []const u8) !void {
         if (parsed.positional.len <= max) return;
 
-        try printf(io, "TOO MANY " ++ what ++ " SPECIFIED FOR '" ++ cmd ++ "' SUBCOMMAND\n", .{});
+        std.log.err("TOO MANY " ++ what ++ " SPECIFIED FOR '" ++ cmd ++ "' SUBCOMMAND", .{});
 
         return error.TooManyArguments;
     }
 
     /// Requires between one and max positional arguments, naming the argument kind and the subcommand in the message.
-    fn requirePositional(io: std.Io, parsed: ParsedArgs, max: usize, comptime what: []const u8, comptime cmd: []const u8) !void {
-        try limitPositional(io, parsed, max, what, cmd);
+    fn requirePositional(parsed: ParsedArgs, max: usize, comptime what: []const u8, comptime cmd: []const u8) !void {
+        try limitPositional(parsed, max, what, cmd);
 
         if (parsed.positional.len > 0) return;
 
-        try printf(io, what ++ " ARE REQUIRED FOR '" ++ cmd ++ "' SUBCOMMAND\n", .{});
+        std.log.err(what ++ " ARE REQUIRED FOR '" ++ cmd ++ "' SUBCOMMAND", .{});
 
         return error.MissingArgument;
     }
 
     /// Parses the molecule file, basis sets, charge, multiplicity, spin treatment, and optimized geometry path of a subcommand.
-    fn parseSystemArgs(io: std.Io, parsed: ParsedArgs, arena: Allocator, comptime cmd: []const u8) !SystemArgs {
-        try requirePositional(io, parsed, 1, "MOLECULE FILES", cmd);
+    fn parseSystemArgs(parsed: ParsedArgs, arena: Allocator, comptime cmd: []const u8) !SystemArgs {
+        try requirePositional(parsed, 1, "MOLECULE FILES", cmd);
 
-        const basis = try builtinBasis(arena, try optionValue(io, parsed, Flag.basis) orelse "sto-3g");
+        const basis = try builtinBasis(arena, try optionValue(parsed, Flag.basis) orelse "sto-3g");
 
-        const aux = try optionValue(io, parsed, Flag.aux_basis);
+        const aux = try optionValue(parsed, Flag.aux_basis);
 
         const optimize = parsed.options.contains("--optimize");
 
         return .{
             .aux_basis = if (aux) |b| try builtinBasis(arena, b) else null,
             .basis = basis,
-            .charge = try optionInt(io, parsed, i32, Flag.charge, 0, std.math.minInt(i32)),
+            .charge = try optionInt(parsed, i32, Flag.charge, 0, std.math.minInt(i32)),
             .generalized = parsed.options.contains("--generalized"),
             .geometry = if (optimize) try std.mem.concat(arena, u8, &.{ parsed.positional[0], ".opt" }) else null,
-            .multiplicity = try optionInt(io, parsed, u32, Flag.multiplicity, 1, 1),
+            .multiplicity = try optionInt(parsed, u32, Flag.multiplicity, 1, 1),
             .system = .{ .path = parsed.positional[0] },
         };
     }

@@ -11,6 +11,7 @@ const Matrix = @import("tensor.zig").Matrix;
 const Tensor = @import("tensor.zig").Tensor;
 
 const getAtomicNumber = @import("constants.zig").getAtomicNumber;
+const getSymbol = @import("constants.zig").getSymbol;
 const checkSystem = @import("validation.zig").checkSystem;
 const pointDistance = @import("rigid_body.zig").distance;
 
@@ -92,6 +93,8 @@ pub fn MolecularSystem(comptime T: type) type {
 
                 return error.InvalidInput;
             }
+
+            try checkElements(ptr, null, basis);
 
             const atoms = try gpa.alloc(i32, nat);
             errdefer gpa.free(atoms);
@@ -334,6 +337,8 @@ pub fn MolecularSystem(comptime T: type) type {
                 return error.InvalidInput;
             }
 
+            try checkElements(self.ptr, aux_c.ptr, aux_basis);
+
             const shape: [N]usize = switch (kind) {
                 .c2 => .{ naux, naux },
                 .c2d1 => .{ nder, naux, naux },
@@ -428,7 +433,11 @@ fn initLibint(system: System, basis: [:0]const u8, gpa: Allocator) !*libint.Syst
         const path = try gpa.dupeSentinel(u8, system.path, 0);
         defer gpa.free(path);
 
-        return libint.libint_init(path.ptr, basis.ptr, 1.0 / A2BOHR) orelse error.InitializationFailed;
+        return libint.libint_init(path.ptr, basis.ptr, 1.0 / A2BOHR) orelse {
+            std.log.err("MOLECULAR SYSTEM COULD NOT BE INITIALIZED WITH THE BASIS SET", .{});
+
+            return error.InitializationFailed;
+        };
     }
 
     const numbers = try gpa.alloc(c_int, system.atoms.len);
@@ -443,7 +452,22 @@ fn initLibint(system: System, basis: [:0]const u8, gpa: Allocator) !*libint.Syst
         @memcpy(coors[3 * i .. 3 * i + 3], &atom.coordinates);
     }
 
-    return libint.libint_init_atoms(numbers.ptr, coors.ptr, system.atoms.len, basis.ptr, 1.0 / A2BOHR) orelse error.InitializationFailed;
+    return libint.libint_init_atoms(numbers.ptr, coors.ptr, system.atoms.len, basis.ptr, 1.0 / A2BOHR) orelse {
+        std.log.err("MOLECULAR SYSTEM COULD NOT BE INITIALIZED WITH THE BASIS SET", .{});
+
+        return error.InitializationFailed;
+    };
+}
+
+/// Rejects a primary basis, given by a null pointer, or an auxiliary basis without functions for one of the elements of the system.
+fn checkElements(ptr: *libint.SystemData, aux_basis: ?[*:0]const u8, name: []const u8) !void {
+    const missing = libint.libint_missing_element(ptr, aux_basis);
+
+    if (missing == 0) return;
+
+    std.log.err("BASIS SET '{s}' PROVIDES NO FUNCTIONS FOR THE '{s}' ELEMENT", .{ name, try getSymbol(missing) });
+
+    return error.InvalidInput;
 }
 
 /// Resolves an atomic orbital basis set specification into embedded Gaussian 94 data or returns the file path.

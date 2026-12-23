@@ -266,7 +266,7 @@ pub fn generateCombinations(n: usize, k: usize, offset: usize, gpa: Allocator) !
     if (k > n) return results;
 
     if (k == 0) {
-        try results.append(gpa, try gpa.alloc(usize, 0));
+        try results.append(gpa, &.{});
 
         return results;
     }
@@ -333,6 +333,7 @@ pub fn generateDets(nel: usize, nsp: usize, excitations: []const u32, gpa: Alloc
 
     {
         const ref_det = try gpa.alloc(usize, nel);
+        errdefer gpa.free(ref_det);
 
         for (0..nel) |i| {
             ref_det[i] = i;
@@ -366,7 +367,10 @@ pub fn generateDets(nel: usize, nsp: usize, excitations: []const u32, gpa: Alloc
 
             std.mem.sort(usize, list.items, {}, std.sort.asc(usize));
 
-            try dets.append(gpa, try list.toOwnedSlice(gpa));
+            const det = try list.toOwnedSlice(gpa);
+            errdefer gpa.free(det);
+
+            try dets.append(gpa, det);
         };
     }
 

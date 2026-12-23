@@ -365,7 +365,11 @@ fn evaluateCasscf(comptime T: type, io: std.Io, C: *Matrix(T), ints: anytype, ca
         }
 
         if (converged) break;
-    } else return error.CasscfDidNotConverge;
+    } else {
+        std.log.err("CASSCF DID NOT CONVERGE WITHIN {d} ITERATIONS", .{opt.iterations});
+
+        return error.CasscfDidNotConverge;
+    }
 }
 
 /// Averages the CAS-CI energies over the states that determine the orbital gradient.

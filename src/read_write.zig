@@ -13,7 +13,7 @@ const A2BOHR = @import("constants.zig").A2BOHR;
 const AMU2AU = @import("constants.zig").AMU2AU;
 const AU2FS = @import("constants.zig").AU2FS;
 
-/// Thread-local writer that captures log messages instead of printing them, used to report invalid input inside the viewer.
+/// Thread-local writer holding the last logged error, so that it is printed with the name of the error or shown in the viewer.
 pub threadlocal var log_capture: ?*std.Io.Writer = null;
 
 /// Physical quantity stored in an XYZ block, selecting the conversion from atomic units to output units.
@@ -42,7 +42,7 @@ pub const FileOutput = struct {
 
     /// Creates or truncates the file at path and binds the buffered writer to this instance.
     pub fn open(self: *@This(), io: std.Io, path: []const u8) !void {
-        self.file, self.io = .{ try std.Io.Dir.cwd().createFile(io, path, .{}), io };
+        self.file, self.io = .{ try createFile(io, path), io };
 
         self.writer = self.file.writer(io, &self.buffer);
     }
@@ -104,6 +104,15 @@ pub fn getTrajectoryPath(path: []const u8, i: usize, ntraj: usize, gpa: std.mem.
     return try suffixPath(gpa, path, "{s}", .{num_buf[0..len]});
 }
 
+/// Creates or truncates a file, explaining a failure by its path.
+pub fn createFile(io: std.Io, path: []const u8) !std.Io.File {
+    return std.Io.Dir.cwd().createFile(io, path, .{}) catch |err| {
+        std.log.err("FILE '{s}' COULD NOT BE CREATED", .{path});
+
+        return err;
+    };
+}
+
 /// Returns an owned copy of a path with a formatted tag inserted between the file stem and its extension.
 pub fn suffixPath(gpa: std.mem.Allocator, path: []const u8, comptime fmt: []const u8, args: anytype) ![]const u8 {
     const ext = std.fs.path.extension(path);
@@ -116,15 +125,15 @@ pub fn formatElapsed(buf: []u8, elapsed: anytype) []const u8 {
     return std.fmt.bufPrint(buf, "{f}", .{elapsed}) catch buf[0..0];
 }
 
-/// Routes log messages into the thread-local capture writer when one is installed, otherwise to the default stderr logger.
+/// Holds a logged error in the thread-local writer when one is installed and prints all other messages immediately.
 pub fn logMessage(comptime level: std.log.Level, comptime scope: @EnumLiteral(), comptime format: []const u8, args: anytype) void {
-    if (log_capture) |writer| {
-        if (writer.end == 0) writer.print(format, args) catch {};
+    if (level != .err) return std.log.defaultLog(level, scope, format, args);
 
-        return;
-    }
+    const writer = log_capture orelse return std.debug.print("\n" ++ format ++ "\n", args);
 
-    std.log.defaultLog(level, scope, format, args);
+    writer.end = 0;
+
+    writer.print(format, args) catch {};
 }
 
 /// Formats and prints a string to standard output, flushing the writer buffer.
@@ -184,20 +193,21 @@ pub fn readMatrix(comptime T: type, io: std.Io, path: []const u8, allocator: std
 
 /// Reads a real or complex tensor from a text file whose header line holds the shape, streaming tokens of any line length.
 pub fn readTensor(comptime T: type, comptime N: usize, io: std.Io, path: []const u8, allocator: std.mem.Allocator) !Tensor(T, N) {
-    const content = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .unlimited);
+    const content = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .unlimited) catch |err| {
+        if (err != error.OutOfMemory) std.log.err("FILE '{s}' COULD NOT BE READ", .{path});
+
+        return err;
+    };
+
     defer allocator.free(content);
 
     const hdr_end = std.mem.indexOfScalar(u8, content, '\n') orelse content.len;
 
-    var hdr_it = std.mem.tokenizeAny(u8, content[0..hdr_end], " \t\r");
+    const shape = parseShape(N, content[0..hdr_end]) catch |err| {
+        std.log.err("FIRST LINE OF THE '{s}' FILE MUST CONSIST OF {d} TENSOR DIMENSIONS", .{ path, N });
 
-    var shape: [N]usize = undefined;
-
-    inline for (0..N) |d| {
-        shape[d] = try std.fmt.parseInt(usize, hdr_it.next() orelse return error.InvalidRank, 10);
-    }
-
-    if (hdr_it.next() != null) return error.InvalidRank;
+        return err;
+    };
 
     var A = try Tensor(T, N).init(shape, allocator);
     errdefer A.deinit(allocator);
@@ -207,9 +217,17 @@ pub fn readTensor(comptime T: type, comptime N: usize, io: std.Io, path: []const
     var data_it, var i: usize = .{ std.mem.tokenizeAny(u8, content[hdr_end..], " \t\r\n"), 0 };
 
     while (data_it.next()) |elem| : (i += 1) {
-        if (i >= nper * A.data.len) return error.InvalidDataLength;
+        if (i >= nper * A.data.len) {
+            std.log.err("FILE '{s}' HOLDS MORE THAN THE {d} NUMBERS GIVEN BY ITS DIMENSIONS", .{ path, nper * A.data.len });
 
-        const val = try std.fmt.parseFloat(U, elem);
+            return error.InvalidDataLength;
+        }
+
+        const val = std.fmt.parseFloat(U, elem) catch |err| {
+            std.log.err("VALUE '{s}' IN THE '{s}' FILE IS NOT A NUMBER", .{ elem, path });
+
+            return err;
+        };
 
         if (comptime isComplex(T)) {
             if (i % 2 == 0) A.data[i / 2].re = val else A.data[i / 2].im = val;
@@ -220,14 +238,23 @@ pub fn readTensor(comptime T: type, comptime N: usize, io: std.Io, path: []const
         }
     }
 
-    if (i != nper * A.data.len) return error.IncompleteData;
+    if (i != nper * A.data.len) {
+        std.log.err("FILE '{s}' HOLDS {d} INSTEAD OF THE {d} NUMBERS GIVEN BY ITS DIMENSIONS", .{ path, i, nper * A.data.len });
+
+        return error.IncompleteData;
+    }
 
     return A;
 }
 
 /// Reads the header line of a tensor data file and determines the dimensional rank.
 pub fn readTensorRank(io: std.Io, path: []const u8) !usize {
-    var file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    var file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| {
+        std.log.err("FILE '{s}' COULD NOT BE READ", .{path});
+
+        return err;
+    };
+
     defer file.close(io);
 
     var buffer: [4096]u8 = undefined;
@@ -242,7 +269,11 @@ pub fn readTensorRank(io: std.Io, path: []const u8) !usize {
 
     while (hdr_it.next()) |_| rank += 1;
 
-    if (rank == 0) return error.InvalidFormat;
+    if (rank == 0) {
+        std.log.err("FIRST LINE OF THE '{s}' FILE MUST CONSIST OF THE TENSOR DIMENSIONS", .{path});
+
+        return error.InvalidFormat;
+    }
 
     return rank;
 }
@@ -400,4 +431,13 @@ fn writeXyzAtoms(comptime T: type, writer: *std.Io.Writer, atoms: []const i32, v
 
         try writer.print("{s:2} {d:20.14} {d:20.14} {d:20.14}\n", .{ sym, x, y, w });
     }
+}
+
+/// Parses exactly N dimensions from the header line of a tensor file.
+fn parseShape(comptime N: usize, line: []const u8) ![N]usize {
+    var words, var shape: [N]usize = .{ std.mem.tokenizeAny(u8, line, " \t\r"), undefined };
+
+    for (&shape) |*dim| dim.* = try std.fmt.parseInt(usize, words.next() orelse return error.InvalidRank, 10);
+
+    return if (words.next() == null) shape else error.InvalidRank;
 }

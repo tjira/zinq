@@ -86,7 +86,7 @@ pub fn PartialWaveContext(comptime T: type) type {
                 var sim = initFn(T, io, opt_j, alloc) catch |err| {
                     self.in_mutx.unlock(io);
 
-                    std.log.err("ERROR '{s}' OCCURRED WHILE INITIALIZING THE J={d} PARTIAL WAVE SIMULATION", .{ @errorName(err), j });
+                    std.log.err("INITIALIZATION OF THE J={d} PARTIAL WAVE FAILED -- {t}", .{ j, err });
 
                     self.failed.store(true, .monotonic);
 
@@ -98,7 +98,7 @@ pub fn PartialWaveContext(comptime T: type) type {
                 defer sim.deinit(alloc);
 
                 var res = solveFn(T, io, .{ .opt = opt_j, .sim = &sim, .eigs = 0, .log = false }, alloc) catch |err| {
-                    std.log.err("ERROR '{s}' OCCURRED WHILE RUNNING THE J={d} PARTIAL WAVE SIMULATION", .{ @errorName(err), j });
+                    std.log.err("PROPAGATION OF THE J={d} PARTIAL WAVE FAILED -- {t}", .{ j, err });
 
                     self.failed.store(true, .monotonic);
 
@@ -266,7 +266,9 @@ pub fn estimateMaxJ(comptime T: type, io: std.Io, opt: anytype, gpa: Allocator) 
             j_lim = @min(j_lim, classicalMaxJ(opt.mass[0], e_avail - v_prev[0], @max(@abs(r - sign * dr), dr)));
         }
 
-        v_prev = .{ v, v_prev[0] };
+        v_prev[1] = v_prev[0];
+
+        v_prev[0] = v;
     }
 
     return @max(@as(u32, @intFromFloat(@ceil(j_lim))) + EXTRA_PARTIAL_WAVES, 1);

@@ -328,6 +328,21 @@ extern "C" {
         return true;
     }
 
+    /// Returns the atomic number of the first atom without functions in the auxiliary basis, or in the primary one if it is null, or 0.
+    int libint_missing_element(SystemData *sys, const char *aux_basis) {
+        if (!sys) return 0;
+
+        try {
+            const BasisSet basis = aux_basis ? BasisSet(sys->atoms, load_basis(aux_basis, sys->atoms)) : sys->obs;
+
+            const auto at2sh = basis.atom2shell(sys->atoms);
+
+            for (size_t i = 0; i < sys->atoms.size(); ++i) if (at2sh[i].empty()) return sys->atoms[i].atomic_number;
+        } catch (...) { abort_on_exception(__func__); }
+
+        return 0;
+    }
+
     /// Returns the number of contracted basis functions in the auxiliary basis set.
     size_t libint_aux_nbf(SystemData *sys, const char *aux_basis) {
         if (!sys) return 0;

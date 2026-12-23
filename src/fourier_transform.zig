@@ -205,7 +205,11 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
 
     switch (rank) {
         inline 1...5 => |N| return try runRank(T, N, io, opt, log, gpa),
-        else => return error.UnsupportedRank,
+        else => {
+            std.log.err("TENSOR OF RANK {d} IS NOT SUPPORTED, THE RANK MUST BE BETWEEN 1 AND 5", .{rank});
+
+            return error.UnsupportedRank;
+        },
     }
 }
 
@@ -326,8 +330,6 @@ inline fn rotate(comptime T: type, comptime N: usize, a: @Vector(N, T)) @Vector(
 /// Samples random complex tensor values from Gaussian or uniform distributions across shape bounds.
 fn sampleComplexTensor(comptime T: type, comptime N: usize, io: std.Io, opt: RandomOptions, complex: bool, gpa: Allocator) !Tensor(Complex(primType(T)), N) {
     if (opt.shape.len != N) return error.InvalidRank;
-
-    for (opt.shape) |dim| if (!std.math.isPowerOfTwo(dim)) return error.InvalidDimension;
 
     var shape: [N]usize = undefined;
 

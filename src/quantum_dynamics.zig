@@ -858,7 +858,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
     return result;
 }
 
-/// Adds reproducible noise to every channel, keeps the odd radial parity of a cylindrical grid, and deflates the lower roots.
+/// Adds reproducible noise to every channel and deflates the lower roots.
 fn seedImaginaryState(comptime T: type, sim: *SimulationState(T), seed: usize) !void {
     var prng = seededPrng(seed);
 
@@ -868,6 +868,13 @@ fn seedImaginaryState(comptime T: type, sim: *SimulationState(T), seed: usize) !
 
     for (sim.wfn.W.data) |*z| z.re += scale * random.floatNorm(T);
 
+    projectImaginaryState(T, sim);
+
+    try normalizeImaginaryState(T, sim);
+}
+
+/// Restores the odd radial parity of a cylindrical grid, from which rounding drifts to lower even states, and deflates the lower roots.
+fn projectImaginaryState(comptime T: type, sim: *SimulationState(T)) void {
     if (sim.wfn_kpgrids.cylindrical) {
         const n = sim.wfn_kpgrids.npoint;
 
@@ -884,13 +891,6 @@ fn seedImaginaryState(comptime T: type, sim: *SimulationState(T), seed: usize) !
         }
     }
 
-    projectImaginaryState(T, sim);
-
-    try normalizeImaginaryState(T, sim);
-}
-
-/// Deflates previously obtained eigenvectors from the current imaginary-time state.
-fn projectImaginaryState(comptime T: type, sim: *SimulationState(T)) void {
     for (sim.orthw.items) |lower| {
         const overlap = lower.overlap(sim.wfn, sim.wfn_kpgrids);
 

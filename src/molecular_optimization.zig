@@ -11,6 +11,8 @@ const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Primitive = @import("internal_coordinates.zig").Primitive;
 const Space = @import("internal_coordinates.zig").Space;
 
+const read_write = @import("read_write.zig");
+
 const dotSlice = @import("linear_algebra.zig").dotSlice;
 const formatElapsed = @import("read_write.zig").formatElapsed;
 const gemm = @import("linear_algebra.zig").gemm;
@@ -232,7 +234,11 @@ fn Bfgs(comptime T: type) type {
                 return false;
             }
 
-            if (!self.has_history) return error.EnergyNotANumber;
+            if (!self.has_history) {
+                std.log.err("ENERGY {d} OF THE INITIAL GEOMETRY IS NOT FINITE", .{energy});
+
+                return error.EnergyNotANumber;
+            }
 
             self.backtrack(coors);
 
@@ -561,6 +567,8 @@ fn optimizeLoop(comptime T: type, io: std.Io, calc: anytype, stepper: anytype, s
                     error.ScfDidNotConverge, error.CasscfDidNotConverge, error.DavidsonNotConverged, error.CphfDidNotConverge => {
                         attempt += 1;
 
+                        if (read_write.log_capture) |writer| writer.end = 0;
+
                         if (log) {
                             try printf(io, "\nTRIAL STEP {d} REJECTED AFTER '{s}' FAILURE\n", .{ i + 1, @errorName(err) });
 
@@ -617,7 +625,11 @@ fn optimizeLoop(comptime T: type, io: std.Io, calc: anytype, stepper: anytype, s
         try stepper.step(sys.coors, grad.data, gpa);
 
         sys.updateCoords();
-    } else return error.OptimizationDidNotConverge;
+    } else {
+        std.log.err("GEOMETRY OPTIMIZATION DID NOT CONVERGE WITHIN {d} ITERATIONS", .{algo.iterations});
+
+        return error.OptimizationDidNotConverge;
+    }
 
     return accepted;
 }

@@ -23,6 +23,9 @@ size_t libint_nbf(SystemData *sys);
 /// Returns the number of atoms in the molecular system.
 size_t libint_nat(SystemData *sys);
 
+/// Returns the atomic number of the first atom without functions in the auxiliary basis, or in the primary one if it is null, or 0.
+int libint_missing_element(SystemData *sys, const char *aux_basis);
+
 /// Returns the number of contracted basis functions in the auxiliary basis set.
 size_t libint_aux_nbf(SystemData *sys, const char *aux_basis);
 

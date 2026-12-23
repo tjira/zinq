@@ -15,7 +15,12 @@ pub fn Expression(comptime T: type) type {
         pub fn init(expr: []const u8, nvar: usize) !@This() {
             if (comptime primType(T) != f64) @compileError("EXPRTK NOW ONLY SUPPORTS F64 NUMBERS");
 
-            const ptr = exprtk.exprtk_init(expr.ptr, expr.len, nvar) orelse return error.InitializationFailed;
+            const ptr = exprtk.exprtk_init(expr.ptr, expr.len, nvar) orelse {
+                std.log.err("EXPRESSION '{s}' WITH {d} VARIABLES IS NOT VALID", .{ expr, nvar });
+
+                return error.InitializationFailed;
+            };
+
             errdefer exprtk.exprtk_deinit(ptr);
 
             return .{ .ptr = ptr };

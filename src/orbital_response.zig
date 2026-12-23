@@ -192,7 +192,11 @@ pub fn CphfSolver(comptime T: type) type {
                 }
 
                 if (rms_du < self.opt.threshold and rms_dp < self.opt.threshold) break;
-            } else return error.CphfDidNotConverge;
+            } else {
+                std.log.err("CPHF RESPONSE DID NOT CONVERGE WITHIN {d} ITERATIONS", .{self.opt.iterations});
+
+                return error.CphfDidNotConverge;
+            }
         }
 
         /// Solves the Z-vector equation M Z = -L for the orbital Lagrangian L_ai, storing Z_ai in the virtual-occupied block.
