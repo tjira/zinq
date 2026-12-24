@@ -16,6 +16,7 @@ const h2 = [_]zinq.molecular_system.Atom{
 /// Valid input from which every rejected input differs in the tested options only.
 const valid = zinq.hartree_fock.Options{ .system = .{ .atoms = &h2 }, .basis = "builtin:sto-3g" };
 
+// Validates an input with the required options only and one that combines an open shell, derivatives, an optimization, frequencies, the orbital response, and output files. All these options are consistent with each other because everything that is written or analysed is also calculated, so both inputs must be accepted. This guards against checks that are too strict, which the tests of rejected inputs cannot notice.
 test "Minimal Input and Input with Consistent Derivative, Optimization, and Write Options Pass the Validation" {
     try zinq.validation.checkInvalidInput(valid);
 
@@ -32,6 +33,7 @@ test "Minimal Input and Input with Consistent Derivative, Optimization, and Writ
     try zinq.validation.checkInvalidInput(opt);
 }
 
+// Rejects settings with which the SCF could not run or finish. Zero iterations calculate nothing, the change of the energy can never fall below a threshold that is zero or negative, and at least one thread is needed to do the work. NaN is tested separately because every comparison with it is false, so a check written as threshold <= 0 would let it pass.
 test "Zero Iterations, Nonpositive or NaN SCF Threshold, and Zero Threads Are Rejected" {
     try expectFieldRejected("iterations", 0, "SCF ITERATIONS MUST BE GREATER THAN 0");
 
@@ -42,12 +44,14 @@ test "Zero Iterations, Nonpositive or NaN SCF Threshold, and Zero Threads Are Re
     try expectFieldRejected("nthreads", 0, "THREAD COUNT MUST BE GREATER THAN 0");
 }
 
+// Rejects a multiplicity of zero, which cannot exist because 2S+1 is at least 1, and a triplet without the generalized method. Restricted Hartree-Fock places two electrons of opposite spin in every orbital and can describe only closed shells, so an open shell must be refused instead of being calculated silently as a singlet.
 test "Zero Multiplicity and an Open Shell in Restricted Hartree-Fock Are Rejected" {
     try expectFieldRejected("multiplicity", 0, "MULTIPLICITY MUST BE GREATER THAN 0");
 
     try expectFieldRejected("multiplicity", 3, "OPEN SHELL IS NOT SUPPORTED UNLESS GENERALIZED HARTREE-FOCK IS ENABLED");
 }
 
+// Rejects inputs without a molecule or a basis set and an atom with a nonexistent element symbol. The nuclear charges and the basis functions, and thus the Hamiltonian, are undefined in all these cases, and the message must name the missing part or the unknown symbol so that the user can correct it.
 test "Empty XYZ Path, Empty Atom List, Unknown Element, and Empty Basis Path Are Rejected" {
     try expectFieldRejected("system", .{ .path = "" }, "MOLECULAR SYSTEM XYZ PATH IS EMPTY");
 
@@ -60,6 +64,7 @@ test "Empty XYZ Path, Empty Atom List, Unknown Element, and Empty Basis Path Are
     try expectFieldRejected("basis", "", "BASIS SET G94 PATH IS EMPTY");
 }
 
+// Rejects combinations of integral algorithms that contradict each other. Integral-direct and density-fitted calculations are two alternative ways of building the Fock matrix, the orbital response and the output of integrals need stored integrals that the direct algorithm never keeps, a screening threshold must be positive to have a meaning, and the angular grids exist only for certain numbers of points.
 test "Conflicting Integral-Direct and RI Options, Zero Screening, and Invalid COSX Grids Are Rejected" {
     var opt = valid;
 
@@ -86,12 +91,14 @@ test "Conflicting Integral-Direct and RI Options, Zero Screening, and Invalid CO
     try expectFieldRejected("cosx", .{ .grid = .{ .angular = 100 } }, message);
 }
 
+// Rejects settings with which the response equations could not be solved. They are solved iteratively like the SCF, so at least one iteration is needed, and the change of the solution can never fall below a threshold of zero.
 test "Zero Iterations and Zero Threshold of the CPHF Response Are Rejected" {
     try expectFieldRejected("response", .{ .iterations = 0 }, "CPHF RESPONSE ITERATIONS MUST BE GREATER THAN 0");
 
     try expectFieldRejected("response", .{ .threshold = 0 }, "CPHF RESPONSE THRESHOLD MUST BE GREATER THAN 0");
 }
 
+// Rejects finite differences with a step or a convergence threshold that is not positive. The difference of energies or gradients is divided by the step, so a zero step would divide by zero, and the calculations at the displaced geometries could never converge to a zero threshold. The same rules must hold for gradients, both kinds of Hessians, and gradients used inside an optimization.
 test "Nonpositive Finite-Difference Steps and Thresholds of Gradients and Hessians Are Rejected" {
     const step, const threshold = .{
         "FINITE DIFFERENCE STEP MUST BE GREATER THAN 0",
@@ -114,6 +121,7 @@ test "Nonpositive Finite-Difference Steps and Thresholds of Gradients and Hessia
     try expectFieldRejected("optimize", .{ .bfgs = .{ .gradient = .{ .numeric = .{ .step = 0 } } } }, step);
 }
 
+// Rejects settings with which an optimization could not move or finish. A zero trust radius or a zero step keeps the geometry in place, no iterations do nothing, and the gradient and the displacement can never fall below limits of zero. Each of the four limits is tested because each has its own check.
 test "Zero Iterations, Step, Trust Radius, and Convergence Limits of the Geometry Optimization Are Rejected" {
     const iterations, const limits = .{
         "OPTIMIZATION ITERATIONS MUST BE GREATER THAN 0",
@@ -137,6 +145,7 @@ test "Zero Iterations, Step, Trust Radius, and Convergence Limits of the Geometr
     try expectFieldRejected("optimize", .{ .steepest_descent = .{ .convergence = .{ .step_rms = 0 } } }, limits);
 }
 
+// Rejects frequencies without the Hessian from which they are calculated and conditions without a physical meaning. The entropy contains the logarithm of the temperature and of the pressure, and the rotational partition function is divided by the symmetry number, so these must be positive, and infinite or NaN values would only produce meaningless results.
 test "Frequencies Without a Hessian and Unphysical Temperature, Pressure, or Symmetry Number Are Rejected" {
     try expectFieldRejected("frequency", .{}, "FREQUENCY CALCULATION REQUESTED BUT HESSIAN IS NOT CALCULATED");
 
@@ -159,6 +168,7 @@ test "Frequencies Without a Hessian and Unphysical Temperature, Pressure, or Sym
     try expectRejected(opt, "ROTATIONAL SYMMETRY NUMBER MUST BE GREATER THAN 0");
 }
 
+// Rejects the output of quantities that the calculation does not produce. Without this check the calculation would run to its end and the requested file would be missing without any explanation, so the input must be refused at the start with the name of the quantity. All integral derivatives are tested because their checks are generated from the names.
 test "Writing a Gradient, Hessian, or Integral Derivative That Is Not Calculated Is Rejected" {
     try expectFieldRejected("write", .{ .gradient = "g.mat" }, "GRADIENT WRITE REQUESTED BUT GRADIENT IS NOT CALCULATED");
 
@@ -181,6 +191,7 @@ test "Writing a Gradient, Hessian, or Integral Derivative That Is Not Calculated
     }
 }
 
+// Rejects settings with which no meaningful cube file can be written. The number of grid points is the size of the box divided by the spacing, so the spacing must be positive, a negative padding would cut the molecule off, a file needs a name, and orbitals are counted from 1, so an empty list or the index 0 does not select any orbital.
 test "Invalid Cube Spacing, Padding, Output Paths, and Orbital Indices Are Rejected" {
     try expectFieldRejected("write", .{ .cube = .{ .spacing = 0 } }, "CUBE GRID SPACING MUST BE GREATER THAN 0");
 
@@ -201,6 +212,7 @@ test "Invalid Cube Spacing, Padding, Output Paths, and Orbital Indices Are Rejec
     try expectRejected(opt, "CUBE ORBITAL INDICES MUST BE 1-BASED");
 }
 
+// Runs H2 with charges and multiplicities that its electrons cannot satisfy. A charge of 2 leaves no electrons, one electron always has the spin 1/2 and cannot form a singlet, and two electrons have at most the multiplicity 3 and cannot form a quintet. These errors depend on the number of electrons, so they appear only after the molecule is built and not in the validation of the options.
 test "Charge and Multiplicity Incompatible with the Electron Count of H2 Are Rejected" {
     var opt = valid;
 
@@ -217,6 +229,7 @@ test "Charge and Multiplicity Incompatible with the Electron Count of H2 Are Rej
     try expectFailure(opt, error.InvalidInput, "MULTIPLICITY IS INCOMPATIBLE WITH THE NUMBER OF ELECTRONS");
 }
 
+// Runs a full calculation with invalid options and checks the message. The construction of the molecule would also fail for these inputs, but with an error that does not explain the cause, so receiving the message of the validation proves that the options are checked first.
 test "Zero Multiplicity and Empty Basis Path Are Rejected by a Full Run Before the Molecule Is Built" {
     var opt = valid;
 
@@ -231,6 +244,7 @@ test "Zero Multiplicity and Empty Basis Path Are Rejected by a Full Run Before t
     try expectFailure(opt, error.InvalidInput, "BASIS SET G94 PATH IS EMPTY");
 }
 
+// Runs calculations that refer to a basis set or files that do not exist. The validation cannot know this from the input alone, so the errors arise when the files are opened, and the messages must contain the given name so that the user can find a typing error.
 test "Unknown Builtin Basis Set and Missing XYZ and Basis Files Are Reported by Name" {
     var opt = valid;
 
@@ -251,6 +265,7 @@ test "Unknown Builtin Basis Set and Missing XYZ and Basis Files Are Reported by 
     try expectFailure(opt, error.FileNotFound, "BASIS FILE 'nonexistent.g94' IS NOT ACCESSIBLE");
 }
 
+// Runs calculations whose basis set cannot describe the state. The Pauli principle allows only one electron of each spin in a spatial orbital, so two alpha electrons do not fit into a single function, and two hydrogen atoms at nearly the same place have nearly identical functions, whose overlap matrix is almost singular and would amplify round-off errors when the orbitals are orthogonalized.
 test "Basis Set with Too Few Functions or Linearly Dependent Functions Is Rejected" {
     var opt = valid;
 

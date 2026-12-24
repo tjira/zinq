@@ -6,7 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 /// Largest accepted deviation in atomic units of two quantities that are equal in exact arithmetic.
-const TOLERANCE = 1e-8;
+const TOLERANCE = 1e-10;
 
 /// Water with unequal bonds in a general orientation in angstrom.
 const water = [_]zinq.molecular_system.Atom{
@@ -17,6 +17,7 @@ const water = [_]zinq.molecular_system.Atom{
     // zig fmt: on
 };
 
+// Multiplies the orbital coefficients with the overlap matrix. The basis functions of different atoms overlap and are not orthogonal, but the SCF equations are solved under the constraint that the orbitals are orthonormal, so C^T S C must be the unit matrix for all occupied and virtual orbitals.
 test "Molecular Orbitals of Water Are Orthonormal, C^T S C = 1, for RHF and GHF (6-31G)" {
     for ([_]bool{ false, true }) |generalized| {
         var res = try solveWater(generalized);
@@ -34,6 +35,7 @@ test "Molecular Orbitals of Water Are Orthonormal, C^T S C = 1, for RHF and GHF 
     }
 }
 
+// Checks two properties that hold for the density of every single determinant. The trace of PS counts the electrons, so it must be 10, and the density is a projector onto the occupied orbitals, so applying it twice changes nothing. The restricted density counts two electrons in each orbital, which gives the factor of 2, while the generalized one counts one electron in each spin orbital.
 test "Density of Water Contains 10 Electrons and Is Idempotent, PSP = 2P for RHF and P for GHF (6-31G)" {
     for ([_]bool{ false, true }) |generalized| {
         var res = try solveWater(generalized);
@@ -53,6 +55,7 @@ test "Density of Water Contains 10 Electrons and Is Idempotent, PSP = 2P for RHF
     }
 }
 
+// Checks that FPS is a symmetric matrix, which means that FPS = SPF. The difference of the two products is proportional to the gradient of the energy with respect to rotations between occupied and virtual orbitals, so it vanishes exactly when the determinant is stationary. This is the actual condition of convergence, and it is independent of the changes of the energy and density that stop the SCF.
 test "Converged Fock and Density Matrices of Water Commute, FPS = SPF, for RHF and GHF (6-31G)" {
     for ([_]bool{ false, true }) |generalized| {
         var res = try solveWater(generalized);
@@ -70,6 +73,7 @@ test "Converged Fock and Density Matrices of Water Commute, FPS = SPF, for RHF a
     }
 }
 
+// Inserts the returned orbitals and orbital energies back into the Roothaan-Hall equations. The orbitals are defined as the solutions of this eigenvalue problem, so the residual must vanish for every occupied and virtual orbital, which also proves that the returned Fock matrix, orbitals, and energies belong to the same iteration.
 test "Orbitals and Orbital Energies of Water Solve FC = SCe for RHF and GHF (6-31G)" {
     for ([_]bool{ false, true }) |generalized| {
         var res = try solveWater(generalized);
@@ -87,6 +91,7 @@ test "Orbitals and Orbital Energies of Water Solve FC = SCe for RHF and GHF (6-3
     }
 }
 
+// Recalculates the total energy from the returned matrices. The Fock matrix contains the full repulsion of an electron with all the others, so the sum over the electrons counts every pair twice, and averaging the Fock matrix with the core Hamiltonian corrects this. The result must equal the returned energy, which confirms that the matrices describe the final state.
 test "Total Energy of Water Equals Tr[P(H + F)]/2 Plus Nuclear Repulsion for RHF and GHF (6-31G)" {
     for ([_]bool{ false, true }) |generalized| {
         var res = try solveWater(generalized);
@@ -100,6 +105,7 @@ test "Total Energy of Water Equals Tr[P(H + F)]/2 Plus Nuclear Repulsion for RHF
     }
 }
 
+// Recalculates the total energy from the orbital energies. The sum of the occupied orbital energies counts the repulsion of every electron pair twice, and with two electrons in each orbital the total electronic energy is the sum of the orbital energies counted once plus half of the one-electron energy. The identity connects the orbital energies with the total energy without using the Fock matrix.
 test "Total Energy of Water Equals the Occupied Orbital Energies Plus Tr[PH]/2 Plus Nuclear Repulsion (6-31G)" {
     var res = try solveWater(false);
     defer res.deinit(gpa);
@@ -113,6 +119,7 @@ test "Total Energy of Water Equals the Occupied Orbital Energies Plus Tr[PH]/2 P
     try std.testing.expectApproxEqAbs(energy, res.energy[0], TOLERANCE);
 }
 
+// Compares the orbital energies of both methods. In a closed shell the alpha and beta electrons feel the same potential, so every spatial orbital with its energy corresponds to two spin orbitals with the same energy, and the sorted generalized spectrum must contain each restricted value exactly twice for the occupied as well as for the virtual orbitals.
 test "Every Restricted Orbital Energy of Water Appears Twice in Generalized Hartree-Fock (6-31G)" {
     var restricted = try solveWater(false);
     defer restricted.deinit(gpa);
@@ -125,6 +132,7 @@ test "Every Restricted Orbital Energy of Water Appears Twice in Generalized Hart
     };
 }
 
+// Compares the energy of a hydrogen atom with the lowest eigenvalue of the core Hamiltonian obtained directly. The atom has a single electron, which must not repel itself, and in Hartree-Fock its Coulomb and exchange energies cancel exactly, so only the kinetic energy and the attraction to the nucleus remain. Both the total energy and the energy of the occupied orbital must equal the eigenvalue.
 test "Hydrogen Atom Energy Equals the Lowest Core Hamiltonian Eigenvalue Without Self-Interaction (cc-pVDZ)" {
     const opt = zinq.hartree_fock.Options{
         .system = .{ .atoms = &.{.{ .element = "H", .coordinates = .{ 0, 0, 0 } }} },

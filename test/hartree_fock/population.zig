@@ -6,7 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 /// Largest accepted deviation of charges and bond orders that are equal in exact arithmetic.
-const TOLERANCE = 1e-8;
+const TOLERANCE = 1e-10;
 
 /// Water at the HF/STO-3G minimum in angstrom.
 const water = [_]zinq.molecular_system.Atom{
@@ -67,21 +67,23 @@ const Populations = struct {
     }
 };
 
-test "Mulliken and Löwdin Charges and Mayer and Wiberg Bond Orders of Water Match Stored Zinq Values (STO-3G)" {
+// Compares the charges and bond orders of water with numbers stored from Zinq, which a separate Hartree-Fock program with its own integral code reproduced. They are determined uniquely by the density and overlap matrices, so the test notices any change of the formulas, including those that keep the sums and symmetries checked by the other tests.
+test "Mulliken and Löwdin Charges and Mayer and Wiberg Bond Orders of Water Match Stored Reference Values (STO-3G)" {
     var pop = try Populations.init(&water, 0, 1, false);
     defer pop.deinit();
 
-    try std.testing.expectApproxEqAbs(-0.3305298848381675, pop.mulliken.at(0), TOLERANCE);
+    try std.testing.expectApproxEqAbs(-0.33052988478523, pop.mulliken.at(0), TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(0.9641856021324611, pop.mayer.at(0, 1), TOLERANCE);
-    try std.testing.expectApproxEqAbs(0.0085017914290628, pop.mayer.at(1, 2), TOLERANCE);
+    try std.testing.expectApproxEqAbs(0.96418560214093, pop.mayer.at(0, 1), TOLERANCE);
+    try std.testing.expectApproxEqAbs(0.00850179142934, pop.mayer.at(1, 2), TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(0.9863699855869255, pop.wiberg.at(0, 1), TOLERANCE);
-    try std.testing.expectApproxEqAbs(0.0002258272716871, pop.wiberg.at(1, 2), TOLERANCE);
+    try std.testing.expectApproxEqAbs(0.98636998559208, pop.wiberg.at(0, 1), TOLERANCE);
+    try std.testing.expectApproxEqAbs(0.00022582727175, pop.wiberg.at(1, 2), TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(-0.2315525783308345, pop.lowdin.at(0), TOLERANCE);
+    try std.testing.expectApproxEqAbs(-0.23155257828572, pop.lowdin.at(0), TOLERANCE);
 }
 
+// Sums the atomic charges of water and of its cation. Both analyses only divide the electrons among the atoms without losing any of them, so the sum of the nuclear charges minus the electrons must equal the total charge of the molecule, whatever the density is.
 test "Mulliken and Löwdin Charges Sum to 0 for Water and to 1 for Its Cation (STO-3G)" {
     for ([_]i32{ 0, 1 }, [_]u32{ 1, 2 }) |charge, multiplicity| {
         var pop = try Populations.init(&water, charge, multiplicity, true);
@@ -97,6 +99,7 @@ test "Mulliken and Löwdin Charges Sum to 0 for Water and to 1 for Its Cation (S
     }
 }
 
+// Analyses water with two equivalent hydrogen atoms. The mirror symmetry exchanges them, so their charges and their bonds to oxygen must be equal, and oxygen is much more electronegative than hydrogen and attracts electrons, so its charge must be negative.
 test "Symmetric Water Has a Negative Oxygen, Equal Hydrogen Charges, and Equal O-H Bond Orders (STO-3G)" {
     const symmetric = [_]zinq.molecular_system.Atom{
         // zig fmt: off
@@ -120,6 +123,7 @@ test "Symmetric Water Has a Negative Oxygen, Equal Hydrogen Charges, and Equal O
     }
 }
 
+// Analyses H2 with one basis function on each atom. The two electrons occupy the symmetric combination of the two functions, whose coefficients follow from the symmetry alone, and inserting them into the formulas gives a bond order of exactly 1 at any bond length, as expected for a single bond. The atoms are identical, so each must hold exactly one electron and be neutral.
 test "H2 Has Mayer and Wiberg Bond Orders of Exactly 1 and Zero Atomic Charges (STO-3G)" {
     const hydrogen = [_]zinq.molecular_system.Atom{
         // zig fmt: off
@@ -136,6 +140,7 @@ test "H2 Has Mayer and Wiberg Bond Orders of Exactly 1 and Zero Atomic Charges (
     for ([_]zinq.tensor.Vector(f64){ pop.mulliken, pop.lowdin }) |charges| try std.testing.expectApproxEqAbs(0, charges.at(0), TOLERANCE);
 }
 
+// Rounds the bond orders of N2 to whole numbers. Its electronic structure contains one sigma and two pi bonds, so the bond order must be close to 3. The value does not have to be a whole number because the lone pairs contribute slightly to the sigma bond order, therefore only the rounded value is compared.
 test "N2 Has Mayer and Wiberg Bond Orders of a Triple Bond (STO-3G)" {
     const nitrogen = [_]zinq.molecular_system.Atom{
         // zig fmt: off
@@ -150,6 +155,7 @@ test "N2 Has Mayer and Wiberg Bond Orders of a Triple Bond (STO-3G)" {
     for ([_]zinq.tensor.Matrix(f64){ pop.mayer, pop.wiberg }) |orders| try std.testing.expectEqual(3, @round(orders.at(0, 1)));
 }
 
+// Compares all charges and bond orders from the spatial density of the restricted method with those from the spin-orbital density of the generalized method. Both describe the same closed-shell state, and the generalized bond orders carry a factor of 2 for the separate sums over the spins, so the test confirms that the populations do not depend on the representation.
 test "Charges and Bond Orders of Water Are the Same for Generalized and Restricted Hartree-Fock (STO-3G)" {
     var restricted = try Populations.init(&water, 0, 1, false);
     defer restricted.deinit();

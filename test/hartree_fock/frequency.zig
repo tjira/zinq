@@ -7,8 +7,11 @@ const MolecularSystem = zinq.molecular_system.MolecularSystem(f64);
 
 const gpa = std.testing.allocator;
 
-/// Largest accepted deviation of a wavenumber in cm^-1.
-const TOLERANCE = 1e-3;
+/// Largest accepted deviation in cm^-1 of the wavenumbers of a model oscillator from the exact ones.
+const TOLERANCE = 1e-10;
+
+/// Largest accepted deviation in cm^-1 caused by the finite differences and by the rounding of the stationary geometries.
+const DIFFERENCE_TOLERANCE = 1e-3;
 
 /// Hydrogen molecule at the HF/STO-3G minimum in angstrom.
 const h2 = [_]zinq.molecular_system.Atom{
@@ -27,26 +30,29 @@ const water = [_]zinq.molecular_system.Atom{
     // zig fmt: on
 };
 
+// Counts the modes of water at its energy minimum. A nonlinear molecule with 3 atoms has 9 degrees of freedom, of which 3 translations and 3 rotations leave the energy unchanged and are projected out, so they must have zero frequency, while the remaining 3 vibrations must be real because the energy rises in every direction from a minimum. Their expected range covers the bending and stretching vibrations at this level of theory.
 test "Water Has 6 Zero Rigid-Body Modes and 3 Real Vibrations at Its Minimum (STO-3G)" {
     var freqs: [9]f64 = undefined;
 
     try calculateWavenumbers(&water, &freqs);
 
-    for (freqs[0..6]) |freq| try std.testing.expectApproxEqAbs(0, freq, TOLERANCE);
+    for (freqs[0..6]) |freq| try std.testing.expectApproxEqAbs(0, freq, DIFFERENCE_TOLERANCE);
 
-    for (freqs[6..]) |freq| try std.testing.expect(freq > 1000 and freq < 6000);
+    for (freqs[6..]) |freq| try std.testing.expect(freq > 2000 and freq < 4500);
 }
 
+// Counts the modes of a linear molecule at its energy minimum. The rotation about the molecular axis does not move any atom, so only 2 rotations exist beside the 3 translations, and exactly one of the 6 modes remains as the bond vibration. Treating the molecule as nonlinear would remove a wrong number of modes. The expected range contains the stretching wavenumber of H2 at this level of theory.
 test "Linear H2 Has 5 Zero Rigid-Body Modes and 1 Real Vibration at Its Minimum (STO-3G)" {
     var freqs: [6]f64 = undefined;
 
     try calculateWavenumbers(&h2, &freqs);
 
-    for (freqs[0..5]) |freq| try std.testing.expectApproxEqAbs(0, freq, TOLERANCE);
+    for (freqs[0..5]) |freq| try std.testing.expectApproxEqAbs(0, freq, DIFFERENCE_TOLERANCE);
 
     try std.testing.expect(freqs[5] > 5000 and freqs[5] < 6000);
 }
 
+// Compares the sum of the squared frequencies with the sum of the diagonal Hessian elements divided by the atomic masses. The squared frequencies are the eigenvalues of the mass-weighted Hessian, whose sum equals its trace, and the projection of rigid motion does not change the trace at a minimum because translations and rotations have zero eigenvalues there. The identity therefore checks the mass weighting, the projection, and the diagonalization without any reference value.
 test "Squared Wavenumbers of Water Sum to the Trace of the Mass-Weighted Hessian at Its Minimum (STO-3G)" {
     const opt = zinq.hartree_fock.Options{
         .system = .{ .atoms = &water },
@@ -67,9 +73,10 @@ test "Squared Wavenumbers of Water Sum to the Trace of the Mass-Weighted Hessian
 
     for (freqs.data) |freq| sum += freq * freq;
 
-    try std.testing.expectApproxEqAbs(zinq.constants.AU2CM * @sqrt(trace), zinq.constants.AU2CM * @sqrt(sum), TOLERANCE);
+    try std.testing.expectApproxEqAbs(zinq.constants.AU2CM * @sqrt(trace), zinq.constants.AU2CM * @sqrt(sum), DIFFERENCE_TOLERANCE);
 }
 
+// Gives the analysis an artificial Hessian of two atoms connected by a spring instead of a calculated one. The vibration of two masses on a spring has the exact frequency sqrt(k/m) with the reduced mass m = m1 m2 / (m1 + m2), so the result checks the masses and the conversion to wavenumbers independently of quantum chemistry, for equal as well as different masses.
 test "Model Force Constant Gives the Frequency sqrt(k/m) with the Reduced Mass of H2 and Hydrogen Fluoride" {
     const fluoride = [_]zinq.molecular_system.Atom{
         // zig fmt: off
@@ -91,6 +98,7 @@ test "Model Force Constant Gives the Frequency sqrt(k/m) with the Reduced Mass o
     }
 }
 
+// Uses the same spring model with a negative force constant. The energy then decreases along the bond, the eigenvalue of the mass-weighted Hessian is negative, and its square root is imaginary. By convention such a frequency is printed as a negative number of the same magnitude, and because the values are sorted in ascending order it must come first.
 test "Negative Model Force Constant of H2 Is Reported as an Imaginary (Negative) Frequency" {
     var freqs: [6]f64 = undefined;
 
@@ -101,8 +109,9 @@ test "Negative Model Force Constant of H2 Is Reported as an Imaginary (Negative)
     try std.testing.expectApproxEqAbs(-zinq.constants.AU2CM * @sqrt(0.4 / mass), freqs[0], TOLERANCE);
 }
 
+// Analyses planar ammonia with the bond length at which all forces vanish. This geometry is the transition state between the two mirror images of pyramidal ammonia, so the energy decreases along the out-of-plane motion and increases along all others. The 12 degrees of freedom must therefore split into exactly one imaginary frequency, 6 zero modes of rigid motion, and 5 real vibrations.
 test "Planar Ammonia Has Exactly One Imaginary Frequency, 6 Zero Modes, and 5 Real Vibrations at Its Saddle Point (STO-3G)" {
-    const length = 1.00547937;
+    const length = 1.00547936992513;
 
     var ammonia: [4]zinq.molecular_system.Atom = undefined;
 
@@ -120,7 +129,7 @@ test "Planar Ammonia Has Exactly One Imaginary Frequency, 6 Zero Modes, and 5 Re
 
     try std.testing.expect(freqs[0] < -100);
 
-    for (freqs[1..7]) |freq| try std.testing.expectApproxEqAbs(0, freq, TOLERANCE);
+    for (freqs[1..7]) |freq| try std.testing.expectApproxEqAbs(0, freq, DIFFERENCE_TOLERANCE);
 
     for (freqs[7..]) |freq| try std.testing.expect(freq > 1000);
 }

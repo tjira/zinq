@@ -5,8 +5,11 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
-/// Largest accepted deviation in Eh/Bohr of a gradient element.
-const TOLERANCE = 1e-8;
+/// Largest accepted deviation in Eh/Bohr of gradients and forces that are equal in exact arithmetic.
+const TOLERANCE = 1e-10;
+
+/// Largest accepted deviation in Eh/Bohr of the analytic gradient from finite differences of the energy.
+const DIFFERENCE_TOLERANCE = 1e-8;
 
 /// Largest accepted deviation in Eh/Bohr with density fitting, whose energies carry more round-off into the finite differences.
 const FITTING_TOLERANCE = 5e-7;
@@ -28,26 +31,30 @@ const reference = zinq.hartree_fock.Options{
     .threshold = 1e-12,
 };
 
+// Compares the analytic gradient after an SCF with stored integrals with central differences of the energy. The gradient is by definition the derivative of the energy, and the finite differences use only energies and none of the derivative code, so their agreement confirms the derivatives of all integrals, the Pulay term, and the nuclear repulsion. The generalized gradient is compared with the same restricted numbers because both methods have the same energy for closed-shell water.
 test "Analytic RHF and GHF Gradients of Water with an In-Core SCF Match Finite Differences (STO-3G)" {
-    try expectNumericGradient(reference, TOLERANCE);
+    try expectNumericGradient(reference, DIFFERENCE_TOLERANCE);
 }
 
+// Compares the analytic gradient with central differences when also the SCF recomputes its integrals. The analytic gradient assumes a stationary energy, so it is correct only if the integral-direct SCF is converged as tightly as the in-core one, and the finite differences amplify any noise from the screening of integrals, so the agreement shows that the screening is tight enough.
 test "Analytic RHF and GHF Gradients of Water with Integral-Direct Evaluation Match Finite Differences (STO-3G)" {
     var opt = reference;
 
     opt.integral_direct = .{};
 
-    try expectNumericGradient(opt, TOLERANCE);
+    try expectNumericGradient(opt, DIFFERENCE_TOLERANCE);
 }
 
+// Requests the orbital response together with the gradient, for which the derivatives of the two-electron integrals are stored and contracted by a different routine than in a gradient calculation alone. The way of contracting the integrals does not change the derivative of the energy, so the result must match the same finite differences.
 test "Analytic RHF and GHF Gradients of Water with Stored Integral Derivatives Match Finite Differences (STO-3G)" {
     var opt = reference;
 
     opt.response = .{};
 
-    try expectNumericGradient(opt, TOLERANCE);
+    try expectNumericGradient(opt, DIFFERENCE_TOLERANCE);
 }
 
+// Compares the analytic gradient of the density-fitted energy with central differences of the same density-fitted energy. The fitted energy is an approximation, but its gradient must be the exact derivative of it, including the derivatives of the three-center integrals and of the metric of the auxiliary basis, so both must agree. The tolerance is looser only because the fitted energies carry more round-off, which the division by the small step amplifies.
 test "Analytic RHF and GHF Gradients of Water with Density Fitting Match Finite Differences (STO-3G)" {
     var opt = reference;
 
@@ -56,22 +63,25 @@ test "Analytic RHF and GHF Gradients of Water with Density Fitting Match Finite 
     try expectNumericGradient(opt, FITTING_TOLERANCE);
 }
 
+// Compares the analytic gradient with numerically integrated exchange with central differences of the same energy on a small grid. The grid points move with the atoms and their weights change with the geometry, and if the gradient contains both effects it is the exact derivative of the approximate energy, so the agreement must be tight even though the grid itself is coarse.
 test "Analytic RHF and GHF Gradients of Water with COSX Exchange Match Finite Differences (STO-3G)" {
     var opt = reference;
 
     opt.cosx = .{ .grid = .{ .radial = 20, .angular = 50 } };
 
-    try expectNumericGradient(opt, TOLERANCE);
+    try expectNumericGradient(opt, DIFFERENCE_TOLERANCE);
 }
 
+// Compares the analytic gradient with central differences in a basis with d functions on oxygen and p functions on hydrogen. The derivative of a Gaussian with angular momentum l contains functions with l + 1 and l - 1, so d functions exercise integrals up to f functions and the spherical transformation of the derivatives, which a minimal basis never does.
 test "Analytic RHF and GHF Gradients of Water with d Functions Match Finite Differences (cc-pVDZ)" {
     var opt = reference;
 
     opt.basis, opt.integral_direct = .{ "builtin:cc-pvdz", .{} };
 
-    try expectNumericGradient(opt, TOLERANCE);
+    try expectNumericGradient(opt, DIFFERENCE_TOLERANCE);
 }
 
+// Compares the analytic gradient of a high-spin state with central differences and first confirms that an occupied orbital lies above an empty one of the other spin. This happens because the numbers of alpha and beta electrons are fixed. The energy is still stationary with respect to all rotations of the orbitals, which is the only condition the gradient formula needs, so it must hold even though the lowest orbitals are not all occupied.
 test "Analytic Gradient of Quintet Water with an Occupied Orbital Above an Empty One Matches Finite Differences (6-31G)" {
     var opt = reference;
 
@@ -87,9 +97,10 @@ test "Analytic Gradient of Quintet Water with an Occupied Orbital Above an Empty
     var numeric = try solve(opt);
     defer numeric.deinit(gpa);
 
-    try expectSameGradient(numeric, res, TOLERANCE);
+    try expectSameGradient(numeric, res, DIFFERENCE_TOLERANCE);
 }
 
+// Compares the analytic gradient of a radical with central differences. The alpha and beta densities differ in an open shell, so unlike in closed-shell molecules errors in the exchange or energy-weighted density of one spin cannot cancel or stay hidden, and the gradient must still equal the derivative of the energy.
 test "Analytic Gradient of the OH Doublet Matches Finite Differences (STO-3G)" {
     const hydroxyl = [_]zinq.molecular_system.Atom{
         // zig fmt: off
@@ -110,9 +121,10 @@ test "Analytic Gradient of the OH Doublet Matches Finite Differences (STO-3G)" {
     var numeric = try solve(opt);
     defer numeric.deinit(gpa);
 
-    try expectSameGradient(numeric, res, TOLERANCE);
+    try expectSameGradient(numeric, res, DIFFERENCE_TOLERANCE);
 }
 
+// Sums the gradient over all atoms and its cross products with the atomic positions. The energy does not change when the whole molecule is translated or rotated, so its derivative along these motions, which is the net force and the net torque, must vanish exactly at any geometry. This holds without any reference value and is violated when a part of the gradient is assigned to a wrong atom or evaluated inaccurately. A missing contribution that is invariant by itself, such as the nuclear repulsion, is found only by the finite differences.
 test "Net Force and Torque on Water Vanish in the Analytic RHF and GHF Gradients (STO-3G)" {
     for ([_]bool{ false, true }) |generalized| {
         var opt = reference;
@@ -141,6 +153,7 @@ test "Net Force and Torque on Water Vanish in the Analytic RHF and GHF Gradients
     }
 }
 
+// Compares the gradient of rotated water with the rotated gradient of the original molecule. The energy is a scalar and does not depend on the orientation, so its gradient is a vector on every atom that turns together with the molecule. A violation would reveal an error in the treatment of a Cartesian direction or in the derivatives of p functions.
 test "Analytic Gradient of Rotated Water Equals the Rotated Gradient of Water (STO-3G)" {
     var rotated = water;
 
@@ -163,6 +176,7 @@ test "Analytic Gradient of Rotated Water Equals the Rotated Gradient of Water (S
     }
 }
 
+// Calculates the gradient of an atom away from the origin. The energy of an isolated atom does not depend on its position, so no force can act on it, although the individual one-electron, two-electron, and Pulay contributions must cancel each other to reach zero.
 test "Analytic Gradient of a Single Neon Atom Vanishes (cc-pVDZ)" {
     var opt = reference;
 
@@ -174,6 +188,7 @@ test "Analytic Gradient of a Single Neon Atom Vanishes (cc-pVDZ)" {
     try std.testing.expectApproxEqAbs(0, res.grad[0].maxAbs(), TOLERANCE);
 }
 
+// Checks the sign of the gradient on the second atom for a bond shorter and a bond longer than the equilibrium one. The energy decreases towards the minimum from both sides, so its derivative along the bond length must be negative for the short bond, which pushes the atoms apart, and positive for the long bond, which pulls them together. This fixes the sign convention of the gradient by a physical picture, without comparing any numbers.
 test "Analytic Gradient of H2 Pushes a Short Bond Apart and Pulls a Long Bond Together (STO-3G)" {
     for ([_]f64{ 0.5, 1.2 }) |length| {
         const h2 = [_]zinq.molecular_system.Atom{
