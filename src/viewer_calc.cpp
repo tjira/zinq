@@ -417,10 +417,10 @@ static void writeReference(JsonWriter& w, const CalcSettings& s, const std::vect
 
     w.integer("charge", s.charge); w.integer("multiplicity", s.multiplicity);
 
-    if (s.generalized)          w.boolean("generalized",                          true);
-    if (s.guess == 1)           w.string("guess",                               "core");
-    if (s.threshold_exp != 8)   w.number("threshold", std::pow(10.0, -s.threshold_exp));
-    if (s.iterations != 100)    w.integer("iterations",                   s.iterations);
+    if (s.generalized       ) w.empty  ("generalized"                                 );
+    if (s.guess == 1        ) w.string ("guess",      "core"                          );
+    if (s.threshold_exp != 8) w.number ("threshold",  std::pow(10.0, -s.threshold_exp));
+    if (s.iterations != 100 ) w.integer("iterations", s.iterations                    );
 
     if (!s.use_diis) w.null("diis");
 

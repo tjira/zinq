@@ -53,12 +53,12 @@ HARTREE-FOCK MAYER BOND ORDERS
 
 ## Open Shells
 
-Open-shell molecules are treated with generalized spin orbitals, which are enabled by `"generalized" : true` and required whenever the multiplicity is larger than one. The doublet of the water cation, for instance, is obtained by adding
+Open-shell molecules are treated with generalized spin orbitals, which are enabled by `"generalized" : {}` and required whenever the multiplicity is larger than one. The doublet of the water cation, for instance, is obtained by adding
 
 ```json
 "charge" : 1,
 "multiplicity" : 2,
-"generalized" : true
+"generalized" : {}
 ```
 
 Kohn–Sham DFT is available only for closed shells, because the generalized formalism would require a noncollinear exchange–correlation functional.

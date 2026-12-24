@@ -1,9 +1,13 @@
 comptime {
-    _ = @import("casscf.zig");
-    _ = @import("classical_dynamics.zig");
-    _ = @import("configuration_interaction.zig");
-    _ = @import("density_functional_theory.zig");
-    _ = @import("hartree_fock.zig");
-    _ = @import("moller_plesset.zig");
-    _ = @import("quantum_dynamics.zig");
+    _ = @import("hartree_fock/energy.zig");
+    _ = @import("hartree_fock/frequency.zig");
+    _ = @import("hartree_fock/gradient.zig");
+    _ = @import("hartree_fock/hessian.zig");
+    _ = @import("hartree_fock/open_shell.zig");
+    _ = @import("hartree_fock/optimization.zig");
+    _ = @import("hartree_fock/population.zig");
+    _ = @import("hartree_fock/response.zig");
+    _ = @import("hartree_fock/thermochemistry.zig");
+    _ = @import("hartree_fock/validation.zig");
+    _ = @import("hartree_fock/wavefunction.zig");
 }

@@ -148,4 +148,4 @@ $$
 N_\alpha=\frac{N+M-1}{2},\quad N_\beta=N-N_\alpha
 $$
 
-and $\hat{S}_z$ and $\hat{S}^2$ are not constrained, so the converged determinant may break spin symmetry.
+and by default the lowest $N_\alpha$ orbitals of the $\alpha$ block and the lowest $N_\beta$ orbitals of the $\beta$ block of the Fock matrix are occupied in every iteration, which conserves $\hat{S}_z$. With `fix_spin` disabled the $N$ lowest spin orbitals are occupied instead and $\hat{S}_z$ is free to change. In both cases $\hat{S}^2$ is not constrained, so the converged determinant may break spin symmetry.

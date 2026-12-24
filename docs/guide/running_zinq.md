@@ -90,11 +90,11 @@ The `hartree_fock` target holds the molecule and the reference calculation. Corr
 | `basis` | required | Orbital basis set |
 | `aux_basis` | none | Auxiliary basis set that enables density fitting (RI) |
 | `charge`, `multiplicity` | 0, 1 | Total charge and spin multiplicity |
-| `generalized` | `false` | Generalized spin orbitals instead of the restricted closed-shell formalism |
+| `generalized` | none | `{"fix_spin" : true}` uses generalized spin orbitals instead of the restricted closed-shell formalism, `fix_spin` keeps the numbers of alpha and beta electrons given by `multiplicity`, otherwise the lowest spin orbitals are filled |
 | `guess` | `"sad"` | Initial density, `"sad"` (superposition of atomic densities) or `"core"` |
 | `iterations`, `threshold` | 100, 1e-8 | Maximum SCF iterations and convergence threshold |
 | `diis` | 8 | Size of the DIIS subspace, `null` disables extrapolation |
-| `integral_direct` | none | `{"screening" : 1e-12}` builds the Fock matrix directly from integrals |
+| `integral_direct` | none | `{"screening" : 1e-12}` builds the Fock matrix directly from integrals, with the screening lowered to at most 1e-3 of `threshold` |
 | `cosx` | none | Chain-of-spheres exchange with `{"grid" : {"radial" : 50, "angular" : 110}}` |
 | `dft` | none | Kohn–Sham DFT, see below |
 | `nthreads` | `OMP_NUM_THREADS` or 1 | Number of threads |

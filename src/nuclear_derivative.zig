@@ -579,9 +579,5 @@ fn tightenThresholds(opt: anytype, delta: f64) void {
     if (comptime @hasField(O, "davidson")) if (opt.davidson) |*d| tightenThresholds(d, delta);
     if (comptime @hasField(O, "response")) if (opt.response) |*r| tightenThresholds(r, delta);
 
-    if (comptime @hasField(O, "integral_direct")) if (opt.integral_direct) |*d| {
-        d.screening = @min(d.screening, @max(1e-15, delta * 1e-3));
-    };
-
     if (comptime @hasField(O, "hartree_fock")) tightenThresholds(&opt.hartree_fock, delta);
 }

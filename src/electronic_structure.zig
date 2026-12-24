@@ -187,7 +187,7 @@ pub fn getSystemParams(opt: anytype) SystemParams {
 
 /// Determines whether spin-unrestricted or generalized orbital treatment is enabled.
 pub fn isGeneralized(opt: anytype) bool {
-    return if (comptime isPostScf(@TypeOf(opt))) opt.hartree_fock.generalized else opt.generalized;
+    return if (comptime isPostScf(@TypeOf(opt))) opt.hartree_fock.generalized != null else opt.generalized != null;
 }
 
 /// Identifies whether the electronic structure method resolves multiple electronic states.
@@ -209,6 +209,8 @@ pub fn isPostScf(comptime Opt: type) bool {
 
 /// Runs an electronic structure method on a molecular system specified by file paths and basis set.
 pub fn run(comptime T: type, io: std.Io, opt: anytype, log: bool, gpa: Allocator) !getMethod(@TypeOf(opt)).Result(T) {
+    try validation.checkInvalidInput(opt);
+
     const params = getSystemParams(opt);
 
     var sys = try MolecularSystem(T).init(io, params.system, params.basis, params.charge, params.multiplicity, gpa);
@@ -611,7 +613,7 @@ fn writeMethodLabel(w: *std.Io.Writer, opt: anytype) !void {
 
 /// Writes the SCF method: the libxc exchange-correlation functional names of DFT, otherwise HF or GHF for generalized orbitals.
 fn writeScfLabel(w: *std.Io.Writer, opt: anytype) !void {
-    const dft = opt.dft orelse return try w.writeAll(if (opt.generalized) "GHF" else "HF");
+    const dft = opt.dft orelse return try w.writeAll(if (opt.generalized != null) "GHF" else "HF");
 
     if (dft.exchange_correlation) |xc| return try w.writeAll(functionalName(xc));
 

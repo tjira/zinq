@@ -418,7 +418,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
     var hfres = ref;
     errdefer hfres.deinit(gpa);
 
-    const generalized = opt.hartree_fock.generalized;
+    const generalized = opt.hartree_fock.generalized != null;
 
     const nel = hfres.ints.sys.nel;
 

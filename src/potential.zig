@@ -384,7 +384,7 @@ fn AbInitio(comptime T: type) type {
 
             @memset(flipped, false);
 
-            const gen = opt.hartree_fock.generalized;
+            const gen = opt.hartree_fock.generalized != null;
 
             var dets = try electronic_structure.generateDeterminants(self.msys.nel, self.msys.nbf, opt, self.gpa);
 

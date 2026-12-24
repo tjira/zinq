@@ -413,7 +413,7 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
             if (ex.spin_penalty) |pen| {
                 if (pen < 0 or !std.math.isFinite(pen)) return fail("CI SPIN PENALTY MUST BE FINITE AND NON-NEGATIVE");
 
-                const ghf = opt.hartree_fock.generalized;
+                const ghf = opt.hartree_fock.generalized != null;
 
                 if (ghf) return fail("CI SPIN PENALTY REQUIRES A RESTRICTED INSTEAD OF A GENERALIZED HARTREE-FOCK REFERENCE");
             }
@@ -434,7 +434,7 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
         if (!(d.coupling > 0) or !std.math.isFinite(d.coupling)) return fail("DAVIDSON BLOCK COUPLING MUST BE FINITE AND POSITIVE");
     }
 
-    if (opt.hartree_fock.generalized and opt.nacv != null) {
+    if (opt.hartree_fock.generalized != null and opt.nacv != null) {
         return fail("NONADIABATIC COUPLING REQUIRES A RESTRICTED INSTEAD OF A GENERALIZED HARTREE-FOCK REFERENCE");
     }
 
@@ -487,7 +487,7 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
 
     if (opt.multiplicity == 0) return fail("MULTIPLICITY MUST BE GREATER THAN 0");
 
-    if (opt.multiplicity > 1 and !opt.generalized) return fail("OPEN SHELL IS NOT SUPPORTED UNLESS GENERALIZED HARTREE-FOCK IS ENABLED");
+    if (opt.multiplicity > 1 and opt.generalized == null) return fail("OPEN SHELL IS NOT SUPPORTED UNLESS GENERALIZED HARTREE-FOCK IS ENABLED");
 
     try checkSystem(opt.system);
 
@@ -498,7 +498,7 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
     if (!isPositive(opt.threshold)) return fail("SCF CONVERGENCE THRESHOLD MUST BE GREATER THAN 0");
 
     if (opt.dft) |d| {
-        if (opt.generalized) {
+        if (opt.generalized != null) {
             return fail("GENERALIZED HARTREE-FOCK DFT IS NOT SUPPORTED, THE COLLINEAR TREATMENT WOULD IGNORE THE ALPHA-BETA DENSITY");
         }
 
@@ -1055,7 +1055,7 @@ fn checkActiveSpace(comptime label: []const u8, cas: anytype) !void {
 fn checkCasReference(comptime label: []const u8, hf: hartree_fock.Options) !void {
     if (hf.multiplicity != 1) return fail(label ++ " HARTREE-FOCK REFERENCE MUST BE CLOSED-SHELL SINGLET (MULTIPLICITY 1)");
 
-    if (hf.generalized) return fail("GENERALIZED HARTREE-FOCK IS NOT SUPPORTED FOR " ++ label);
+    if (hf.generalized != null) return fail("GENERALIZED HARTREE-FOCK IS NOT SUPPORTED FOR " ++ label);
 }
 
 /// Requires a Hartree-Fock (not Kohn-Sham) reference whose fitted integrals, if any, the post-SCF method also fits, and no density cube.

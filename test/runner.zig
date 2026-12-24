@@ -2,8 +2,12 @@
 
 const builtin = @import("builtin");
 const std = @import("std");
+const zinq = @import("zinq");
 
 const testing = std.testing;
+
+/// Standard library overrides routing errors through the capturable sink of zinq so tests can compare their messages.
+pub const std_options: std.Options = .{ .logFn = zinq.read_write.logMessage };
 
 /// Reports a crash of a test like a failure, after which the remaining tests cannot run.
 pub const panic = std.debug.FullPanic(crash);

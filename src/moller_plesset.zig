@@ -330,7 +330,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 
     defer if (rspt) |*r| r.deinit(gpa);
 
-    if (opt.order == 2) try checkPairDenominators(T, hfres.e_mo, occupiedCount(opt.hartree_fock.generalized, hfres.ints.sys.nel), gpa);
+    if (opt.order == 2) try checkPairDenominators(T, hfres.e_mo, occupiedCount(opt.hartree_fock.generalized != null, hfres.ints.sys.nel), gpa);
 
     if (opt.aux_basis) |aux| {
         const nthreads = resolveThreads(opt.nthreads);
@@ -540,7 +540,7 @@ fn addMpCorrections(comptime T: type, io: std.Io, opt: Options, ref: anytype, en
 
     const grad, const grads = derivs;
 
-    const generalized = opt.hartree_fock.generalized;
+    const generalized = opt.hartree_fock.generalized != null;
 
     const nocc = occupiedCount(generalized, hfres.ints.sys.nel);
 

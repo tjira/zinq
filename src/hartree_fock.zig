@@ -32,6 +32,7 @@ const resolveThreads = @import("threading.zig").resolveThreads;
 const spinSquaredFromDensity = @import("spin_analysis.zig").spinSquaredFromDensity;
 const contractFock = @import("two_electron_contraction.zig").contractFock;
 const contractGradient = @import("two_electron_contraction.zig").contractGradient;
+const copyBlock = @import("tensor.zig").copyBlock;
 const dot = @import("linear_algebra.zig").dot;
 const formatElapsed = @import("read_write.zig").formatElapsed;
 const freeMatrices = @import("tensor.zig").freeMatrices;
@@ -58,6 +59,12 @@ const FOCK_REBUILD_PERIOD = 20;
 /// Smallest accepted overlap eigenvalue s, below which orbitals along the near-null direction amplify integral round-off as 1/s^2.
 const LINEAR_DEPENDENCE = 1e-7;
 
+/// Smallest automatic screening threshold of integral-direct Fock builds, below which double precision round-off dominates.
+const SCREENING_MIN = 1e-15;
+
+/// Largest ratio of the screening and SCF thresholds for which the neglected integrals do not prevent the SCF from converging.
+const SCREENING_RATIO = 1e-3;
+
 /// Parameters governing the self-consistent field (SCF) calculation convergence and method options.
 pub const Options = struct {
     aux_basis: ?[]const u8 = null,
@@ -67,7 +74,7 @@ pub const Options = struct {
     dft: ?DftOptions = null,
     diis: ?u32 = 8,
     frequency: ?FrequencyOptions = null,
-    generalized: bool = false,
+    generalized: ?GeneralizedOptions = null,
     gradient: ?GradientOptions = null,
     guess: Guess = .sad,
     hessian: ?HessianOptions = null,
@@ -103,6 +110,11 @@ const DftOptions = struct {
     exchange: ?[]const u8 = null,
     exchange_correlation: ?[]const u8 = null,
     grid: DftGridOptions = .{},
+};
+
+/// Generalized spin orbitals, whose numbers of alpha and beta electrons follow the multiplicity in every iteration if the spin is fixed.
+const GeneralizedOptions = struct {
+    fix_spin: bool = true,
 };
 
 /// Convergence and iterative accelerator settings for coupled-perturbed HF response.
@@ -408,7 +420,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         .system = opt.system,
         .basis = opt.basis,
         .aux_basis = opt.aux_basis,
-        .generalized = opt.generalized,
+        .generalized = opt.generalized != null,
         .charge = opt.charge,
         .multiplicity = opt.multiplicity,
         .nthreads = opt.nthreads,
@@ -440,9 +452,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
     const VN = sys.nrep();
 
-    const nocc = occupiedCount(opt.generalized, sys.nel);
+    const nocc = occupiedCount(opt.generalized != null, sys.nel);
 
-    const nbf = if (opt.generalized) 2 * sys.nbf else sys.nbf;
+    const nbf = if (opt.generalized != null) 2 * sys.nbf else sys.nbf;
 
     if (log) {
         try printf(io, "\nNUMBER OF BASIS FUNCTIONS: {d}, NUMBER OF OCCUPIED ORBITALS: {d}\n", .{ nbf, nocc });
@@ -470,7 +482,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
         const funcs = .{ dft_opt.exchange, dft_opt.correlation, dft_opt.exchange_correlation };
 
-        dft = try DftPotential(T).init(sys.*, funcs, n_rad, n_leb, opt.generalized, gpa);
+        dft = try DftPotential(T).init(sys.*, funcs, n_rad, n_leb, opt.generalized != null, gpa);
     }
 
     defer if (dft) |*pot| {
@@ -492,19 +504,19 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         }
     }
 
-    const exch_factor = fockExchangeFactor(T, opt.generalized, if (dft) |*d| d else null);
+    const exch_factor = fockExchangeFactor(T, opt.generalized != null, if (dft) |*d| d else null);
 
     var cosx_ws: ?ChainOfSpheres(T) = null;
 
     if (opt.cosx) |c_opt| {
-        cosx_ws = try ChainOfSpheres(T).init(sys.*, c_opt, opt.generalized, resolveThreads(opt.nthreads), gpa);
+        cosx_ws = try ChainOfSpheres(T).init(sys.*, c_opt, opt.generalized != null, resolveThreads(opt.nthreads), gpa);
     }
 
     defer if (cosx_ws) |*w| w.deinit(gpa);
 
     const ri_flags = RiFlags{
         .exchange = exch_factor > 0 and opt.cosx == null,
-        .generalized = opt.generalized,
+        .generalized = opt.generalized != null,
     };
 
     var ri_ws = if (ints.B != null) try RiWorkspace(T).init(ints.sys.nbf, ints.B.?.shape[2], nocc, ri_flags, gpa) else null;
@@ -545,7 +557,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     try exportMatrices(T, io, opt.write, C, P, F);
 
     if (analytic_grad) {
-        var g0 = try calculateNuclearGradient(T, ints, ws, opt.generalized, if (dft) |*d| d else null, resolveThreads(opt.nthreads), gpa);
+        var g0 = try calculateNuclearGradient(T, ints, ws, opt.generalized != null, if (dft) |*d| d else null, resolveThreads(opt.nthreads), gpa);
         errdefer g0.deinit(gpa);
 
         grad = try gpa.alloc(Matrix(T), 1);
@@ -580,35 +592,13 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
 /// Constructs the initial density and orbitals from the core Hamiltonian, for GHF filling N_a alpha and N_b beta spatial orbitals.
 fn buildCoreGuess(comptime T: type, P: *Matrix(T), C: *Matrix(T), e: *Vector(T), ints: Integrals(T), orth: *Orthogonalizer(T), opt: Options, gpa: Allocator) !void {
-    if (!opt.generalized) {
-        try orth.diagonalize(e, C, ints.H.?);
+    var core = opt;
 
-        return buildDensityMatrix(T, P, C.*, occupiedCount(false, ints.sys.nel), false);
-    }
+    if (core.generalized) |*g| g.fix_spin = true;
 
-    const n = ints.sys.nbf;
+    try diagonalizeFock(T, e, C, ints.H.?, ints, orth, core, gpa);
 
-    var H_s = try spatialBlock(T, ints.H.?, n, gpa);
-    defer H_s.deinit(gpa);
-
-    var S_s = try spatialBlock(T, ints.S.?, n, gpa);
-    defer S_s.deinit(gpa);
-
-    var C_s = try Matrix(T).init(n, n, gpa);
-    defer C_s.deinit(gpa);
-
-    var e_s = try Vector(T).init(n, gpa);
-    defer e_s.deinit(gpa);
-
-    try sygvd(T, &e_s, &C_s, H_s, &S_s);
-
-    P.zero();
-
-    for (spinOccupations(ints.sys.nel, opt.multiplicity), 0..) |count, s| for (0..n) |mu| for (0..n) |nu| {
-        for (0..count) |k| P.ptr(s * n + mu, s * n + nu).* += C_s.at(mu, k) * C_s.at(nu, k);
-    };
-
-    try extractOrbitalsFromDensity(T, C, e, P.*, ints.S.?, orth);
+    buildDensityMatrix(T, P, C.*, occupiedCount(opt.generalized != null, ints.sys.nel), opt.generalized != null);
 }
 
 /// Constructs the one-particle reduced density matrix in the atomic basis from molecular orbital coefficients.
@@ -651,7 +641,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
 
     ws.F.copyFrom(ints.H.?);
 
-    const exch_factor = fockExchangeFactor(T, opt.generalized, dft);
+    const exch_factor = fockExchangeFactor(T, opt.generalized != null, dft);
 
     if (ints.B) |B| {
         if (ws.cosx != null) {
@@ -670,7 +660,7 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
     }
 
     if (ws.direct) |direct| {
-        direct.addTo(ws.F, ws.P.*, ints.sys, if (ws.cosx != null) 0 else exch_factor, opt.generalized, resolveThreads(opt.nthreads));
+        direct.addTo(ws.F, ws.P.*, ints.sys, if (ws.cosx != null) 0 else exch_factor, opt.generalized != null, resolveThreads(opt.nthreads));
     }
 
     if (ws.cosx) |cosx| {
@@ -716,7 +706,7 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
     var S_cross = try ints.sys.overlapBetween(sys_min, false, resolveThreads(opt.nthreads), gpa);
     defer S_cross.deinit(gpa);
 
-    var S_owned = if (opt.generalized) try ints.sys.oneElectron(.overlap, false, resolveThreads(opt.nthreads), gpa) else null;
+    var S_owned = if (opt.generalized != null) try ints.sys.oneElectron(.overlap, false, resolveThreads(opt.nthreads), gpa) else null;
     defer if (S_owned) |*S| S.deinit(gpa);
 
     const S_spatial = S_owned orelse ints.S.?;
@@ -755,7 +745,7 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
         P_target.muls(scale);
     }
 
-    if (opt.generalized) {
+    if (opt.generalized != null) {
         const n, const nel = .{ ints.sys.nbf, @as(T, @floatFromInt(ints.sys.nel)) };
 
         const counts = spinOccupations(ints.sys.nel, opt.multiplicity);
@@ -802,7 +792,7 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
         }
     }
 
-    if (!opt.generalized) {
+    if (opt.generalized == null) {
         P.copyFrom(P_target);
 
         try extractOrbitalsFromDensity(T, C, e, P.*, ints.S.?, orth);
@@ -828,7 +818,7 @@ fn calculateElectronicEnergy(comptime T: type, ints: Integrals(T), F: Matrix(T),
 fn computeElectronicProperties(comptime T: type, io: std.Io, opt: Options, sys: MolecularSystem(T), P: Matrix(T), S: Matrix(T), dft: ?*DftPotential(T), gpa: Allocator) !void {
     const method_str = if (dft) |_| "DFT" else "HARTREE-FOCK";
 
-    if (opt.generalized) {
+    if (opt.generalized != null) {
         const s2 = try spinSquaredFromDensity(T, P, S, gpa);
 
         try printTotalSpin(T, io, s2, opt.multiplicity, method_str);
@@ -889,6 +879,47 @@ fn computeDiisError(comptime T: type, err: *Matrix(T), FP: *Matrix(T), F: Matrix
     orth.transform(err);
 }
 
+/// Solves FC = SCe, for GHF with a fixed spin in each spin block separately, placing the N_a alpha and N_b beta lowest orbitals first.
+fn diagonalizeFock(comptime T: type, e: *Vector(T), C: *Matrix(T), F: Matrix(T), ints: Integrals(T), orth: *Orthogonalizer(T), opt: Options, gpa: Allocator) !void {
+    if (opt.generalized == null or !opt.generalized.?.fix_spin) return try orth.diagonalize(e, C, F);
+
+    const n = ints.sys.nbf;
+
+    var F_s = try Matrix(T).init(n, n, gpa);
+    defer F_s.deinit(gpa);
+
+    var S_s = try Matrix(T).init(n, n, gpa);
+    defer S_s.deinit(gpa);
+
+    var C_s = try Matrix(T).init(n, n, gpa);
+    defer C_s.deinit(gpa);
+
+    var e_s = try Vector(T).init(n, gpa);
+    defer e_s.deinit(gpa);
+
+    var occupied: usize, var virtual: usize = .{ 0, ints.sys.nel };
+
+    C.zero();
+
+    for (spinOccupations(ints.sys.nel, opt.multiplicity), 0..) |count, s| {
+        copyBlock(&F_s, F, s * n, s * n);
+
+        copyBlock(&S_s, ints.S.?, s * n, s * n);
+
+        try sygvd(T, &e_s, &C_s, F_s, &S_s);
+
+        for (0..n) |k| {
+            const col = if (k < count) &occupied else &virtual;
+
+            for (0..n) |mu| C.ptr(s * n + mu, col.*).* = C_s.at(mu, k);
+
+            e.ptr(col.*).* = e_s.at(k);
+
+            col.* += 1;
+        }
+    }
+}
+
 /// Exports SCF result matrices to files if corresponding paths are provided.
 fn exportMatrices(comptime T: type, io: std.Io, write: Write, C: Matrix(T), P: Matrix(T), F: Matrix(T)) !void {
     if (write.coefficients) |fname| {
@@ -932,9 +963,11 @@ fn extractOrbitalsFromDensity(comptime T: type, C: *Matrix(T), e: *Vector(T), P:
 fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: ScfWorkspace(T), dft: ?*DftPotential(T), log: bool, gpa: Allocator) !T {
     const VN = ints.sys.nrep();
 
-    const nocc, const nbf = .{ occupiedCount(opt.generalized, ints.sys.nel), ws_in.P.nrow() };
+    const nocc, const nbf = .{ occupiedCount(opt.generalized != null, ints.sys.nel), ws_in.P.nrow() };
 
-    var direct = if (opt.integral_direct) |d| try DirectFock(T).init(nbf, d.screening, gpa) else null;
+    const screening_max = @max(SCREENING_MIN, SCREENING_RATIO * opt.threshold);
+
+    var direct = if (opt.integral_direct) |d| try DirectFock(T).init(nbf, @min(d.screening, screening_max), gpa) else null;
     defer if (direct) |*d| d.deinit(gpa);
 
     var ws = ws_in;
@@ -975,11 +1008,11 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
             try d.update(ws.F, e_diis, true, gpa);
         };
 
-        try ws.orth.diagonalize(ws.e, ws.C, ws.F.*);
+        try diagonalizeFock(T, ws.e, ws.C, ws.F.*, ints, ws.orth, opt, gpa);
 
         P_old.copyFrom(ws.P.*);
 
-        buildDensityMatrix(T, ws.P, ws.C.*, nocc, opt.generalized);
+        buildDensityMatrix(T, ws.P, ws.C.*, nocc, opt.generalized != null);
 
         for (P_old.data, ws.P.data) |*d, p| d.* = p - d.*;
 
@@ -1012,9 +1045,9 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
                 var e_check = try Vector(T).init(nbf, gpa);
                 defer e_check.deinit(gpa);
 
-                try ws.orth.diagonalize(&e_check, &FP, ws.F.*);
+                try diagonalizeFock(T, &e_check, &FP, ws.F.*, ints, ws.orth, opt, gpa);
 
-                buildDensityMatrix(T, &e_diis, FP, nocc, opt.generalized);
+                buildDensityMatrix(T, &e_diis, FP, nocc, opt.generalized != null);
 
                 e_diis.addScaled(ws.P.*, -1);
 
@@ -1076,15 +1109,6 @@ fn logScfIteration(io: std.Io, iter: usize, energy: anytype, de: anytype, p_rm: 
     var time_buf: [32]u8 = undefined;
 
     try printf(io, fmt, .{ iter, energy, de, p_rm, formatElapsed(&time_buf, elapsed), tag });
-}
-
-/// Returns a copy of the leading n x n spatial alpha block of a spin-blocked one-electron matrix.
-fn spatialBlock(comptime T: type, M: Matrix(T), n: usize, gpa: Allocator) !Matrix(T) {
-    var block = try Matrix(T).init(n, n, gpa);
-
-    for (0..n) |mu| @memcpy(block.rowSlice(mu), M.rowSlice(mu)[0..n]);
-
-    return block;
 }
 
 /// Returns the alpha and beta electron counts N_a = (N + 2S) / 2 and N_b = N - N_a of the spin multiplicity 2S + 1.
