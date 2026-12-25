@@ -6,6 +6,13 @@ comptime {
     _ = @import("casscf/optimization.zig");
     _ = @import("casscf/orbitals.zig");
     _ = @import("casscf/validation.zig");
+    _ = @import("classical_dynamics/ab_initio.zig");
+    _ = @import("classical_dynamics/ehrenfest.zig");
+    _ = @import("classical_dynamics/sampling.zig");
+    _ = @import("classical_dynamics/surface_hopping.zig");
+    _ = @import("classical_dynamics/thermostat.zig");
+    _ = @import("classical_dynamics/trajectory.zig");
+    _ = @import("classical_dynamics/validation.zig");
     _ = @import("configuration_interaction/active_space.zig");
     _ = @import("configuration_interaction/energy.zig");
     _ = @import("configuration_interaction/gradient.zig");
@@ -33,4 +40,11 @@ comptime {
     _ = @import("moller_plesset/open_shell.zig");
     _ = @import("moller_plesset/optimization.zig");
     _ = @import("moller_plesset/validation.zig");
+    _ = @import("quantum_dynamics/coupled_states.zig");
+    _ = @import("quantum_dynamics/eigenstates.zig");
+    _ = @import("quantum_dynamics/flux.zig");
+    _ = @import("quantum_dynamics/potentials.zig");
+    _ = @import("quantum_dynamics/spectrum.zig");
+    _ = @import("quantum_dynamics/validation.zig");
+    _ = @import("quantum_dynamics/wavepacket.zig");
 }

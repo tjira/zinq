@@ -10,7 +10,7 @@ const Vector = @import("tensor.zig").Vector;
 const fft = @import("fourier_transform.zig").fft;
 const fftRoots = @import("fourier_transform.zig").fftRoots;
 
-/// Calculates the spectrum by Fourier transforming a windowed and zero-padded autocorrelation function.
+/// Fourier transforms a windowed and zero-padded autocorrelation function to the spectrum, whose lines integrate to the populations.
 pub fn computeSpectrum(comptime T: type, acf: Vector(Complex(T)), dt: T, padding: usize, thresh: T, gpa: Allocator) !struct { Vector(Complex(T)), Vector(T) } {
     const decay = -@log(thresh);
 
@@ -52,16 +52,16 @@ pub fn computeSpectrum(comptime T: type, acf: Vector(Complex(T)), dt: T, padding
 
     fft(T, full, full, roots, 1);
 
-    const n_flt = @as(T, @floatFromInt(n));
+    const scale = @as(T, @floatFromInt(n)) * dt / (2 * std.math.pi);
 
     for (0..n) |i| {
-        spec.ptr(i).* = full[i].re * n_flt;
+        spec.ptr(i).* = full[i].re * scale;
     }
 
     for (0..n / 2) |i| {
         const j, const temp = .{ i + n / 2, spec.at(i) };
 
-        spec.ptr(i).*, spec.ptr(j).* = .{ spec.at(j) * dt, temp * dt };
+        spec.ptr(i).*, spec.ptr(j).* = .{ spec.at(j), temp };
     }
 
     return .{ acfp, spec };
