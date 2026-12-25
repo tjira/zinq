@@ -364,7 +364,7 @@ fn runRank(comptime T: type, comptime N: usize, io: std.Io, opt: Options, log: b
 
     try sw.end();
 
-    for (A.shape) |dim| if (!std.math.isPowerOfTwo(dim)) {
+    for (A.shape) |dim| if (dim == 0 or !std.math.isPowerOfTwo(dim)) {
         std.log.err("TENSOR DIMENSION {d} MUST BE A POWER OF TWO", .{dim});
 
         return error.InvalidDimension;

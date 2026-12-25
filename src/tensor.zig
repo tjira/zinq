@@ -26,6 +26,9 @@ const syevd = @import("linear_algebra.zig").syevd;
 const writeMatrix = @import("read_write.zig").writeMatrix;
 const writeTensor = @import("read_write.zig").writeTensor;
 
+/// Largest difference of opposite elements of a symmetric matrix relative to its largest element, allowing for rounded input files.
+const SYMMETRY_TOLERANCE = 1e-6;
+
 /// Configuration options for executing tensor and matrix transformations from data files.
 pub const Options = struct {
     operation: Operation,
@@ -692,6 +695,14 @@ pub fn runEig(comptime T: type, io: std.Io, opt: EigOptions, log: bool, gpa: All
         return error.InvalidInput;
     }
 
+    if (asymmetricElement(T, A)) |ij| {
+        const fmt = "EIGENVALUE DECOMPOSITION REQUIRES A SYMMETRIC MATRIX BUT ELEMENT ({d}, {d}) DIFFERS FROM ELEMENT ({d}, {d})";
+
+        std.log.err(fmt, .{ ij[0], ij[1], ij[1], ij[0] });
+
+        return error.InvalidInput;
+    }
+
     try sw.end();
 
     var W = try Vector(T).init(A.nrow(), gpa);
@@ -826,6 +837,17 @@ pub fn runRandom(comptime T: type, io: std.Io, opt: RandomOptions, log: bool, gp
     try logMatrix(T, io, opt.log.matrix, "\nMATRIX:\n", A);
 
     return try wrapResult(T, &.{A}, gpa);
+}
+
+/// Returns the row and column of the first element of a square matrix, both counted from one, that differs from its opposite one.
+fn asymmetricElement(comptime T: type, A: Matrix(T)) ?[2]usize {
+    const limit = SYMMETRY_TOLERANCE * A.maxAbs();
+
+    for (0..A.nrow()) |i| for (i + 1..A.ncol()) |j| {
+        if (!(@abs(A.at(i, j) - A.at(j, i)) <= limit)) return .{ i + 1, j + 1 };
+    };
+
+    return null;
 }
 
 /// Loads a matrix operator from a storage file or generates it using random distributions.

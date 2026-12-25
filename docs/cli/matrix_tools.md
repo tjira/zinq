@@ -20,7 +20,7 @@ A tensor of rank three or higher lists all of its dimensions in the header, with
 
 ## Eigendecomposition
 
-The `eig` subcommand diagonalizes a real symmetric matrix, $\mathbf{A}=\mathbf{C}\boldsymbol{\lambda}\mathbf{C}^T$, with the eigenvalues in ascending order and the eigenvectors in the columns of $\mathbf{C}$.
+The `eig` subcommand diagonalizes a real symmetric matrix, $\mathbf{A}=\mathbf{C}\boldsymbol{\lambda}\mathbf{C}^T$, with the eigenvalues in ascending order and the eigenvectors in the columns of $\mathbf{C}$. A matrix that is not symmetric is rejected, apart from rounding differences of its opposite elements.
 
 ```bash
 zinq eig A.mat -e eigenvalues.mat -v eigenvectors.mat

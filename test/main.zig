@@ -22,6 +22,8 @@ comptime {
     _ = @import("configuration_interaction/optimization.zig");
     _ = @import("configuration_interaction/spin.zig");
     _ = @import("configuration_interaction/validation.zig");
+    _ = @import("fourier_transform/transform.zig");
+    _ = @import("fourier_transform/validation.zig");
     _ = @import("hartree_fock/energy.zig");
     _ = @import("hartree_fock/frequency.zig");
     _ = @import("hartree_fock/gradient.zig");
@@ -33,6 +35,10 @@ comptime {
     _ = @import("hartree_fock/thermochemistry.zig");
     _ = @import("hartree_fock/validation.zig");
     _ = @import("hartree_fock/wavefunction.zig");
+    _ = @import("molecular_integrals/coulomb.zig");
+    _ = @import("molecular_integrals/derivatives.zig");
+    _ = @import("molecular_integrals/one_electron.zig");
+    _ = @import("molecular_integrals/validation.zig");
     _ = @import("moller_plesset/energy.zig");
     _ = @import("moller_plesset/gradient.zig");
     _ = @import("moller_plesset/hessian.zig");
@@ -40,6 +46,13 @@ comptime {
     _ = @import("moller_plesset/open_shell.zig");
     _ = @import("moller_plesset/optimization.zig");
     _ = @import("moller_plesset/validation.zig");
+    _ = @import("potential_plot/surfaces.zig");
+    _ = @import("potential_plot/validation.zig");
+    _ = @import("prime_numbers/factorization.zig");
+    _ = @import("prime_numbers/generation.zig");
+    _ = @import("prime_numbers/mersenne.zig");
+    _ = @import("prime_numbers/primality.zig");
+    _ = @import("prime_numbers/validation.zig");
     _ = @import("quantum_dynamics/coupled_states.zig");
     _ = @import("quantum_dynamics/eigenstates.zig");
     _ = @import("quantum_dynamics/flux.zig");
@@ -47,4 +60,9 @@ comptime {
     _ = @import("quantum_dynamics/spectrum.zig");
     _ = @import("quantum_dynamics/validation.zig");
     _ = @import("quantum_dynamics/wavepacket.zig");
+    _ = @import("tensor/eigenvalues.zig");
+    _ = @import("tensor/format.zig");
+    _ = @import("tensor/multiplication.zig");
+    _ = @import("tensor/random.zig");
+    _ = @import("tensor/validation.zig");
 }
