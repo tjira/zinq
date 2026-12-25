@@ -19,6 +19,7 @@ const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(Gr
 const ScalarDual = @import("dual.zig").ScalarDual;
 const SigmaKernel = @import("slater_condon.zig").SigmaKernel;
 const Tensor = @import("tensor.zig").Tensor;
+const Thermochemistry = @import("frequency_analysis.zig").Thermochemistry;
 const Value = @import("value.zig").Value;
 const Vector = @import("tensor.zig").Vector;
 
@@ -26,6 +27,7 @@ const ao2moOovv = @import("integral_transform.zig").ao2moOovv;
 const ao2moOv3c = @import("integral_transform.zig").ao2moOv3c;
 const buildFittingIntegrals = @import("density_fitting.zig").buildFittingIntegrals;
 const freeMatrices = @import("tensor.zig").freeMatrices;
+const freeVectors = @import("tensor.zig").freeVectors;
 const gemm = @import("linear_algebra.zig").gemm;
 const initMatrices = @import("tensor.zig").initMatrices;
 const isDual = @import("value.zig").isDual;
@@ -65,8 +67,14 @@ pub fn Result(comptime T: type) type {
 
         energy: []T,
 
+        corrections: []T = &.{},
+
         grad: []Matrix(T) = &.{},
         hess: []Matrix(T) = &.{},
+
+        freqs: []Vector(T) = &.{},
+
+        thermo: []Thermochemistry(T) = &.{},
 
         /// Frees all allocated resources associated with the Møller-Plesset result.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
@@ -74,8 +82,14 @@ pub fn Result(comptime T: type) type {
 
             gpa.free(self.energy);
 
+            if (self.corrections.len > 0) gpa.free(self.corrections);
+
             freeMatrices(T, self.grad, gpa);
             freeMatrices(T, self.hess, gpa);
+
+            freeVectors(T, self.freqs, gpa);
+
+            if (self.thermo.len > 0) gpa.free(self.thermo);
         }
     };
 }
@@ -359,9 +373,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 
     energy[0] = hfres.energy[0];
 
-    try addMpCorrections(T, io, opt, .{ hfres, rspt }, energy, .{ grad, grads }, log, gpa);
+    const corrections = try addMpCorrections(T, io, opt, .{ hfres, rspt }, energy, .{ grad, grads }, log, gpa);
 
-    return .{ .hartree_fock = hfres, .energy = energy, .grad = grad, .hess = &.{} };
+    return .{ .hartree_fock = hfres, .energy = energy, .corrections = corrections, .grad = grad, .hess = &.{} };
 }
 
 /// Evaluates canonical second-order Møller-Plesset correlation energy from two-electron integrals.
@@ -534,8 +548,8 @@ fn calculateZerothOrderEnergies(comptime OutType: type, E0: []Value(OutType), sp
     }
 }
 
-/// Evaluates Møller-Plesset correlation energies and nuclear gradients across perturbation orders.
-fn addMpCorrections(comptime T: type, io: std.Io, opt: Options, ref: anytype, energy: []T, derivs: anytype, log: bool, gpa: Allocator) !void {
+/// Adds the correlation energies and gradients of all orders to the reference and returns the energies E^(m) from m = 2 on.
+fn addMpCorrections(comptime T: type, io: std.Io, opt: Options, ref: anytype, energy: []T, derivs: anytype, log: bool, gpa: Allocator) ![]T {
     const hfres, const rspt = ref;
 
     const grad, const grads = derivs;
@@ -569,6 +583,8 @@ fn addMpCorrections(comptime T: type, io: std.Io, opt: Options, ref: anytype, en
             };
         }
     }
+
+    return try gpa.dupe(T, energies[2..]);
 }
 
 /// Sums the MP2 energy of occupied pair ij from its virtual block <ij|ab>, using spin-orbital or restricted spin-adapted numerators.

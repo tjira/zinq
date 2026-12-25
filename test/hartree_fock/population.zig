@@ -17,79 +17,29 @@ const water = [_]zinq.molecular_system.Atom{
     // zig fmt: on
 };
 
-/// Atomic charges and bond orders of all implemented population analyses.
-const Populations = struct {
-    mulliken: zinq.tensor.Vector(f64),
-
-    lowdin: zinq.tensor.Vector(f64),
-    wiberg: zinq.tensor.Matrix(f64),
-
-    mayer: zinq.tensor.Matrix(f64),
-
-    /// Runs the Hartree-Fock calculation in the STO-3G basis and analyses its density.
-    fn init(atoms: []const zinq.molecular_system.Atom, charge: i32, multiplicity: u32, generalized: bool) !@This() {
-        const opt = zinq.hartree_fock.Options{
-            .system = .{ .atoms = atoms },
-            .basis = "builtin:sto-3g",
-            .charge = charge,
-            .generalized = if (generalized) .{} else null,
-            .multiplicity = multiplicity,
-            .threshold = 1e-12,
-        };
-
-        var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
-        defer res.deinit(gpa);
-
-        const sys, const P, const S = .{ res.ints.sys, res.P_ao, res.ints.S.? };
-
-        var mulliken = try zinq.population_analysis.mulliken(f64, sys, P, S, gpa);
-        errdefer mulliken.deinit(gpa);
-
-        var lowdin = try zinq.population_analysis.lowdin(f64, sys, P, S, gpa);
-        errdefer lowdin.deinit(gpa);
-
-        var mayer = try zinq.population_analysis.mayer(f64, sys, P, S, gpa);
-        errdefer mayer.deinit(gpa);
-
-        const wiberg = try zinq.population_analysis.wiberg(f64, sys, P, S, gpa);
-
-        return .{ .mulliken = mulliken, .lowdin = lowdin, .mayer = mayer, .wiberg = wiberg };
-    }
-
-    /// Frees the charges and bond orders.
-    fn deinit(self: *@This()) void {
-        self.mulliken.deinit(gpa);
-
-        self.lowdin.deinit(gpa);
-        self.wiberg.deinit(gpa);
-
-        self.mayer.deinit(gpa);
-    }
-};
-
 // Compares the charges and bond orders of water with numbers stored from Zinq, which a separate Hartree-Fock program with its own integral code reproduced. They are determined uniquely by the density and overlap matrices, so the test notices any change of the formulas, including those that keep the sums and symmetries checked by the other tests.
 test "Mulliken and Löwdin Charges and Mayer and Wiberg Bond Orders of Water Match Stored Reference Values (STO-3G)" {
-    var pop = try Populations.init(&water, 0, 1, false);
-    defer pop.deinit();
+    var res = try solve(&water, 0, 1, false);
+    defer res.deinit(gpa);
 
-    try std.testing.expectApproxEqAbs(-0.33052988478523, pop.mulliken.at(0), TOLERANCE);
+    try std.testing.expectApproxEqAbs(-0.33052988478523, res.properties.mulliken.?.at(0), TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(0.96418560214093, pop.mayer.at(0, 1), TOLERANCE);
-    try std.testing.expectApproxEqAbs(0.00850179142934, pop.mayer.at(1, 2), TOLERANCE);
+    try std.testing.expectApproxEqAbs(0.96418560214093, res.properties.mayer.?.at(0, 1), TOLERANCE);
+    try std.testing.expectApproxEqAbs(0.00850179142934, res.properties.mayer.?.at(1, 2), TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(0.98636998559208, pop.wiberg.at(0, 1), TOLERANCE);
-    try std.testing.expectApproxEqAbs(0.00022582727175, pop.wiberg.at(1, 2), TOLERANCE);
+    try std.testing.expectApproxEqAbs(0.98636998559208, res.properties.wiberg.?.at(0, 1), TOLERANCE);
+    try std.testing.expectApproxEqAbs(0.00022582727175, res.properties.wiberg.?.at(1, 2), TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(-0.23155257828572, pop.lowdin.at(0), TOLERANCE);
+    try std.testing.expectApproxEqAbs(-0.23155257828572, res.properties.lowdin.?.at(0), TOLERANCE);
 }
 
 // Sums the atomic charges of water and of its cation. Both analyses only divide the electrons among the atoms without losing any of them, so the sum of the nuclear charges minus the electrons must equal the total charge of the molecule, whatever the density is.
 test "Mulliken and Löwdin Charges Sum to 0 for Water and to 1 for Its Cation (STO-3G)" {
     for ([_]i32{ 0, 1 }, [_]u32{ 1, 2 }) |charge, multiplicity| {
-        var pop = try Populations.init(&water, charge, multiplicity, true);
-        defer pop.deinit();
+        var res = try solve(&water, charge, multiplicity, true);
+        defer res.deinit(gpa);
 
-        for ([_]zinq.tensor.Vector(f64){ pop.mulliken, pop.lowdin }) |charges| {
+        for ([_]zinq.tensor.Vector(f64){ res.properties.mulliken.?, res.properties.lowdin.? }) |charges| {
             var sum: f64 = 0;
 
             for (charges.data) |value| sum += value;
@@ -109,16 +59,16 @@ test "Symmetric Water Has a Negative Oxygen, Equal Hydrogen Charges, and Equal O
         // zig fmt: on
     };
 
-    var pop = try Populations.init(&symmetric, 0, 1, false);
-    defer pop.deinit();
+    var res = try solve(&symmetric, 0, 1, false);
+    defer res.deinit(gpa);
 
-    for ([_]zinq.tensor.Vector(f64){ pop.mulliken, pop.lowdin }) |charges| {
+    for ([_]zinq.tensor.Vector(f64){ res.properties.mulliken.?, res.properties.lowdin.? }) |charges| {
         try std.testing.expect(charges.at(0) < 0);
 
         try std.testing.expectApproxEqAbs(charges.at(1), charges.at(2), TOLERANCE);
     }
 
-    for ([_]zinq.tensor.Matrix(f64){ pop.mayer, pop.wiberg }) |orders| {
+    for ([_]zinq.tensor.Matrix(f64){ res.properties.mayer.?, res.properties.wiberg.? }) |orders| {
         try std.testing.expectApproxEqAbs(orders.at(0, 1), orders.at(0, 2), TOLERANCE);
     }
 }
@@ -132,12 +82,16 @@ test "H2 Has Mayer and Wiberg Bond Orders of Exactly 1 and Zero Atomic Charges (
         // zig fmt: on
     };
 
-    var pop = try Populations.init(&hydrogen, 0, 1, false);
-    defer pop.deinit();
+    var res = try solve(&hydrogen, 0, 1, false);
+    defer res.deinit(gpa);
 
-    for ([_]zinq.tensor.Matrix(f64){ pop.mayer, pop.wiberg }) |orders| try std.testing.expectApproxEqAbs(1, orders.at(0, 1), TOLERANCE);
+    for ([_]zinq.tensor.Matrix(f64){ res.properties.mayer.?, res.properties.wiberg.? }) |orders| {
+        try std.testing.expectApproxEqAbs(1, orders.at(0, 1), TOLERANCE);
+    }
 
-    for ([_]zinq.tensor.Vector(f64){ pop.mulliken, pop.lowdin }) |charges| try std.testing.expectApproxEqAbs(0, charges.at(0), TOLERANCE);
+    for ([_]zinq.tensor.Vector(f64){ res.properties.mulliken.?, res.properties.lowdin.? }) |charges| {
+        try std.testing.expectApproxEqAbs(0, charges.at(0), TOLERANCE);
+    }
 }
 
 // Rounds the bond orders of N2 to whole numbers. Its electronic structure contains one sigma and two pi bonds, so the bond order must be close to 3. The value does not have to be a whole number because the lone pairs contribute slightly to the sigma bond order, therefore only the rounded value is compared.
@@ -149,21 +103,43 @@ test "N2 Has Mayer and Wiberg Bond Orders of a Triple Bond (STO-3G)" {
         // zig fmt: on
     };
 
-    var pop = try Populations.init(&nitrogen, 0, 1, false);
-    defer pop.deinit();
+    var res = try solve(&nitrogen, 0, 1, false);
+    defer res.deinit(gpa);
 
-    for ([_]zinq.tensor.Matrix(f64){ pop.mayer, pop.wiberg }) |orders| try std.testing.expectEqual(3, @round(orders.at(0, 1)));
+    for ([_]zinq.tensor.Matrix(f64){ res.properties.mayer.?, res.properties.wiberg.? }) |orders| {
+        try std.testing.expectEqual(3, @round(orders.at(0, 1)));
+    }
 }
 
 // Compares all charges and bond orders from the spatial density of the restricted method with those from the spin-orbital density of the generalized method. Both describe the same closed-shell state, and the generalized bond orders carry a factor of 2 for the separate sums over the spins, so the test confirms that the populations do not depend on the representation.
 test "Charges and Bond Orders of Water Are the Same for Generalized and Restricted Hartree-Fock (STO-3G)" {
-    var restricted = try Populations.init(&water, 0, 1, false);
-    defer restricted.deinit();
+    var restricted = try solve(&water, 0, 1, false);
+    defer restricted.deinit(gpa);
 
-    var generalized = try Populations.init(&water, 0, 1, true);
-    defer generalized.deinit();
+    var generalized = try solve(&water, 0, 1, true);
+    defer generalized.deinit(gpa);
 
     inline for (.{ "mulliken", "lowdin", "mayer", "wiberg" }) |name| {
-        for (@field(restricted, name).data, @field(generalized, name).data) |r, g| try std.testing.expectApproxEqAbs(r, g, TOLERANCE);
+        for (@field(restricted.properties, name).?.data, @field(generalized.properties, name).?.data) |r, g| {
+            try std.testing.expectApproxEqAbs(r, g, TOLERANCE);
+        }
     }
+}
+
+/// Solves the Hartree-Fock equations in the STO-3G basis and requests all population analyses.
+fn solve(atoms: []const zinq.molecular_system.Atom, charge: i32, multiplicity: u32, generalized: bool) !zinq.hartree_fock.Result(f64) {
+    const opt = zinq.hartree_fock.Options{
+        .system = .{ .atoms = atoms },
+        .basis = "builtin:sto-3g",
+        .charge = charge,
+        .generalized = if (generalized) .{} else null,
+        .lowdin = true,
+        .mayer = true,
+        .mulliken = true,
+        .multiplicity = multiplicity,
+        .threshold = 1e-12,
+        .wiberg = true,
+    };
+
+    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }

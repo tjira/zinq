@@ -64,14 +64,24 @@ pub const NonadiabaticOptions = union(enum) {
     surface_hopping: SurfaceHoppingOptions,
 };
 
-/// Container structure holding the results and observables computed during classical propagation.
+/// Final ensemble-averaged observables and the final positions, momenta, and active states of the trajectories, one row each.
 pub fn Result(comptime T: type) type {
     return struct {
         observables: Observables(T),
 
+        position: Matrix(T),
+        momentum: Matrix(T),
+
+        states: Vector(usize),
+
         /// Deallocates memory associated with the trajectory simulation result observables.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
             self.observables.deinit(gpa);
+
+            self.position.deinit(gpa);
+            self.momentum.deinit(gpa);
+
+            self.states.deinit(gpa);
         }
     };
 }
@@ -290,7 +300,7 @@ fn Observables(comptime T: type) type {
                 const needed = switch (q) {
                     .temperature => (log and has_thermo) or write.temperature != null,
                     .state_coefficient => (log or write.state_coefficient != null) and sim.propag.coefs() != null,
-                    .state_potential_energy => write.state_potential_energy != null,
+                    .state_potential_energy => log or write.state_potential_energy != null,
                     .kinetic_energy, .potential_energy => log or etot or @field(write, @tagName(q)) != null,
                     else => log or @field(write, @tagName(q)) != null,
                 };
@@ -520,7 +530,13 @@ pub fn run(comptime T: type, io: std.Io, input: Options, log: bool, gpa: Allocat
         try printFinalPopulations(T, io, obs, opt);
     }
 
-    return .{ .observables = obs };
+    var position = try sim.ensemble.r.clone(gpa);
+    errdefer position.deinit(gpa);
+
+    var momentum = try sim.ensemble.p.clone(gpa);
+    errdefer momentum.deinit(gpa);
+
+    return .{ .observables = obs, .position = position, .momentum = momentum, .states = try sim.ensemble.s.clone(gpa) };
 }
 
 /// Verifies that user-supplied mass and phase space vectors match the coordinate dimension of the potential.

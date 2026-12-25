@@ -193,7 +193,10 @@ pub fn run(comptime T: type, io: std.Io, fname: []const u8, gpa: Allocator, aren
                 var result = try molecular_integrals.run(T, io, field, true, gpa);
                 defer result.deinit(gpa);
             },
-            .prime_numbers => |field| try prime_numbers.run(io, field, true, gpa),
+            .prime_numbers => |field| {
+                var result = try prime_numbers.run(io, field, true, gpa);
+                defer result.deinit(gpa);
+            },
             inline else => |field, tag| {
                 var result = try @field(@This(), @tagName(tag)).run(T, io, field, true, gpa);
                 defer result.deinit(gpa);

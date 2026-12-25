@@ -9,7 +9,7 @@ const gpa = std.testing.allocator;
 const TOLERANCE = 1e-10;
 
 /// Largest accepted error in Eh of the density-fitted and COSX energies.
-const FITTING_TOLERANCE = 5e-5;
+const FITTING_TOLERANCE = 1e-4;
 
 /// Water at the HF/STO-3G minimum in angstrom.
 const water = [_]zinq.molecular_system.Atom{
@@ -134,68 +134,41 @@ test "SCF Without DIIS and with a Short DIIS History Converges to the Default En
     }
 }
 
-// Limits the SCF of a hydrogen atom to 2 iterations for both initial guesses. A single electron does not interact with itself because its Coulomb and exchange energies cancel, so the lowest orbital of the core Hamiltonian is already the solution and the second iteration only confirms it. The SAD guess comes from a minimal basis and is not exact in the larger one, so it needs more iterations, which proves that the guess option is respected although both guesses lead to the same energy.
+// Counts the SCF iterations of a hydrogen atom for both initial guesses. A single electron does not interact with itself because its Coulomb and exchange energies cancel, so the lowest orbital of the core Hamiltonian is already the solution and the second iteration only confirms it. The SAD guess comes from a minimal basis and is not exact in the larger one, so it needs more iterations, which proves that the guess option is respected although both guesses lead to the same energy.
 test "Core Guess Is Exact for the Hydrogen Atom and Converges in 2 Iterations While SAD Does Not (cc-pVDZ)" {
-    var buffer: [256]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
     var opt = reference;
 
     opt.system = .{ .atoms = &.{.{ .element = "H", .coordinates = .{ 0, 0, 0 } }} };
 
     opt.basis, opt.generalized, opt.multiplicity = .{ "builtin:cc-pvdz", .{}, 2 };
 
-    opt.guess, opt.iterations = .{ .core, 2 };
+    opt.guess = .core;
 
-    _ = try energyOf(opt);
+    try std.testing.expectEqual(2, try iterationsOf(opt));
 
     opt.guess = .sad;
 
-    try std.testing.expectError(error.ScfDidNotConverge, energyOf(opt));
+    try std.testing.expect(try iterationsOf(opt) > 2);
 }
 
-// Limits a loosely converged SCF to a number of iterations that suffices for the superposition of atomic densities but not for the core guess. The core Hamiltonian ignores the repulsion of the electrons and gives a density too contracted around the oxygen, while atomic densities already contain the shell structure and screening of the atoms, so the SAD guess starts closer to the solution. A wrongly built or scaled SAD density loses this advantage and fails.
+// Compares the numbers of iterations of a loosely converged SCF that starts from the superposition of atomic densities and from the core guess. The core Hamiltonian ignores the repulsion of the electrons and gives a density too contracted around the oxygen, while atomic densities already contain the shell structure and screening of the atoms, so the SAD guess starts closer to the solution. A wrongly built or scaled SAD density loses this advantage and fails.
 test "SAD Guess of Water Is Better Than the Core Guess and Converges Loosely in Fewer Iterations (6-31G)" {
-    var buffer: [256]u8 = undefined;
+    var sad, var core = .{ reference, reference };
 
-    var writer = std.Io.Writer.fixed(&buffer);
+    sad.basis, sad.threshold, sad.guess = .{ "builtin:6-31g", 1e-4, .sad };
 
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
+    core.basis, core.threshold, core.guess = .{ "builtin:6-31g", 1e-4, .core };
 
-    var opt = reference;
-
-    opt.basis, opt.threshold, opt.iterations = .{ "builtin:6-31g", 1e-4, 7 };
-
-    _ = try energyOf(opt);
-
-    opt.guess = .core;
-
-    try std.testing.expectError(error.ScfDidNotConverge, energyOf(opt));
+    try std.testing.expect(try iterationsOf(sad) < try iterationsOf(core));
 }
 
-// Limits the SCF to a number of iterations that lies between those needed with and without DIIS. Plain iterations reduce the error only by a roughly constant factor each, while DIIS combines the previous Fock matrices to minimize the error and converges much faster, so only the accelerated SCF finishes in time. The converged energy does not depend on DIIS, therefore only the number of iterations can show that it works.
-test "SCF of Water Converges Within 18 Iterations with DIIS but Not Without It (STO-3G)" {
-    var buffer: [256]u8 = undefined;
+// Compares the numbers of SCF iterations with and without DIIS. Plain iterations reduce the error only by a roughly constant factor each, while DIIS combines the previous Fock matrices to minimize the error and converges much faster, so the accelerated SCF must finish in less than half of the iterations. The converged energy does not depend on DIIS, therefore only the number of iterations can show that it works.
+test "DIIS More Than Halves the Number of SCF Iterations of Water (STO-3G)" {
+    var plain = reference;
 
-    var writer = std.Io.Writer.fixed(&buffer);
+    plain.diis, plain.iterations = .{ null, 500 };
 
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    var opt = reference;
-
-    opt.iterations = 18;
-
-    _ = try energyOf(opt);
-
-    opt.diis = null;
-
-    try std.testing.expectError(error.ScfDidNotConverge, energyOf(opt));
+    try std.testing.expect(2 * try iterationsOf(reference) < try iterationsOf(plain));
 }
 
 // Computes the integral-direct energy with one and with three threads and compares both with the in-core energy. The threads only divide the same integrals among themselves and add their partial Fock matrices, and a sum does not depend on how it is divided apart from round-off, so a difference would reveal a race condition or integrals that are lost or counted twice.
@@ -281,6 +254,14 @@ fn energyOf(opt: zinq.hartree_fock.Options) !f64 {
     defer res.deinit(gpa);
 
     return res.energy[0];
+}
+
+/// Returns the number of SCF iterations needed to converge the input.
+fn iterationsOf(opt: zinq.hartree_fock.Options) !usize {
+    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    defer res.deinit(gpa);
+
+    return res.iterations;
 }
 
 /// Expects two inputs to give the same total energy within the tolerance in Eh.

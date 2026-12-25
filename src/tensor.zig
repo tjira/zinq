@@ -311,9 +311,13 @@ pub fn Result(comptime T: type) type {
     return struct {
         tensors: []Matrix(T),
 
+        complex: ?Matrix(std.math.Complex(T)) = null,
+
         /// Deallocates memory associated with the result tensors.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
             freeMatrices(T, self.tensors, gpa);
+
+            if (self.complex) |*M| M.deinit(gpa);
         }
     };
 }
@@ -637,6 +641,13 @@ pub fn freeMatrices(comptime T: type, mats: []Matrix(T), gpa: Allocator) void {
     if (mats.len > 0) gpa.free(mats);
 }
 
+/// Frees every vector of a heap-allocated slice and the slice itself, treating the empty slice as unallocated.
+pub fn freeVectors(comptime T: type, vecs: []Vector(T), gpa: Allocator) void {
+    for (vecs) |*v| v.deinit(gpa);
+
+    if (vecs.len > 0) gpa.free(vecs);
+}
+
 /// Allocates n zero-initialized matrices of shape rows by cols, freeing the partial set on failure.
 pub fn initMatrices(comptime T: type, n: usize, rows: usize, cols: usize, gpa: Allocator) ![]Matrix(T) {
     const mats = try gpa.alloc(Matrix(T), n);
@@ -846,9 +857,7 @@ fn runFormatRank(comptime T: type, comptime E: type, comptime N: usize, io: std.
     try sw.begin("\nREAD TENSOR: ");
 
     var A = try readTensor(E, N, io, opt.matrix, gpa);
-    defer if (E != T) A.deinit(gpa);
-
-    errdefer if (E == T) A.deinit(gpa);
+    errdefer A.deinit(gpa);
 
     try sw.end();
 
@@ -866,7 +875,7 @@ fn runFormatRank(comptime T: type, comptime E: type, comptime N: usize, io: std.
         try printTensor(E, N, io, A);
     }
 
-    if (E != T) return try wrapResult(T, &.{}, gpa);
+    if (E != T) return .{ .tensors = &.{}, .complex = A.asMatrix() };
 
     return try wrapResult(T, &.{A.asMatrix()}, gpa);
 }

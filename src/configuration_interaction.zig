@@ -29,10 +29,12 @@ const SigmaKernel = @import("slater_condon.zig").SigmaKernel;
 const SpinPenalty = @import("slater_condon.zig").SpinPenalty;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 const Tensor = @import("tensor.zig").Tensor;
+const Thermochemistry = @import("frequency_analysis.zig").Thermochemistry;
 const Vector = @import("tensor.zig").Vector;
 
 const freeDeterminants = @import("determinant.zig").freeDeterminants;
 const freeMatrices = @import("tensor.zig").freeMatrices;
+const freeVectors = @import("tensor.zig").freeVectors;
 
 const accumulateCiGradient = @import("slater_condon.zig").accumulateCiGradient;
 const applySpinPenalty = @import("slater_condon.zig").applySpinPenalty;
@@ -108,11 +110,17 @@ pub fn Result(comptime T: type) type {
 
         C_ci: Matrix(T),
 
+        dets: std.ArrayList([]const usize),
+
         energy: []T,
 
         grad: []Matrix(T) = &.{},
         hess: []Matrix(T) = &.{},
         nacv: []Matrix(T) = &.{},
+
+        freqs: []Vector(T) = &.{},
+
+        thermo: []Thermochemistry(T) = &.{},
 
         /// Frees all allocated memory associated with the CI results.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
@@ -124,6 +132,12 @@ pub fn Result(comptime T: type) type {
             freeMatrices(T, self.grad, gpa);
             freeMatrices(T, self.hess, gpa);
             freeMatrices(T, self.nacv, gpa);
+
+            freeVectors(T, self.freqs, gpa);
+
+            if (self.thermo.len > 0) gpa.free(self.thermo);
+
+            freeDeterminants(&self.dets, gpa);
         }
     };
 }
@@ -449,7 +463,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 
     var dets = try generateDeterminants(nel, hfres.ints.sys.nbf, opt, gpa);
 
-    defer freeDeterminants(&dets, gpa);
+    errdefer freeDeterminants(&dets, gpa);
 
     if (opt.nstate > dets.items.len) {
         std.log.err("NUMBER OF REQUESTED CI STATES EXCEEDS DETERMINANT COUNT", .{});
@@ -552,6 +566,8 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 
     return .{
         .hartree_fock = hfres,
+
+        .dets = dets,
 
         .C_ci = C_ci,
         .grad = grad,

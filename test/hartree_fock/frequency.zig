@@ -32,46 +32,38 @@ const water = [_]zinq.molecular_system.Atom{
 
 // Counts the modes of water at its energy minimum. A nonlinear molecule with 3 atoms has 9 degrees of freedom, of which 3 translations and 3 rotations leave the energy unchanged and are projected out, so they must have zero frequency, while the remaining 3 vibrations must be real because the energy rises in every direction from a minimum. Their expected range covers the bending and stretching vibrations at this level of theory.
 test "Water Has 6 Zero Rigid-Body Modes and 3 Real Vibrations at Its Minimum (STO-3G)" {
-    var freqs: [9]f64 = undefined;
+    var res = try solve(&water);
+    defer res.deinit(gpa);
 
-    try calculateWavenumbers(&water, &freqs);
+    const freqs = res.freqs[0].data;
 
-    for (freqs[0..6]) |freq| try std.testing.expectApproxEqAbs(0, freq, DIFFERENCE_TOLERANCE);
+    for (freqs[0..6]) |freq| try std.testing.expectApproxEqAbs(0, zinq.constants.AU2CM * freq, DIFFERENCE_TOLERANCE);
 
-    for (freqs[6..]) |freq| try std.testing.expect(freq > 2000 and freq < 4500);
+    for (freqs[6..]) |freq| try std.testing.expect(zinq.constants.AU2CM * freq > 2000 and zinq.constants.AU2CM * freq < 4500);
 }
 
 // Counts the modes of a linear molecule at its energy minimum. The rotation about the molecular axis does not move any atom, so only 2 rotations exist beside the 3 translations, and exactly one of the 6 modes remains as the bond vibration. Treating the molecule as nonlinear would remove a wrong number of modes. The expected range contains the stretching wavenumber of H2 at this level of theory.
 test "Linear H2 Has 5 Zero Rigid-Body Modes and 1 Real Vibration at Its Minimum (STO-3G)" {
-    var freqs: [6]f64 = undefined;
+    var res = try solve(&h2);
+    defer res.deinit(gpa);
 
-    try calculateWavenumbers(&h2, &freqs);
+    const freqs = res.freqs[0].data;
 
-    for (freqs[0..5]) |freq| try std.testing.expectApproxEqAbs(0, freq, DIFFERENCE_TOLERANCE);
+    for (freqs[0..5]) |freq| try std.testing.expectApproxEqAbs(0, zinq.constants.AU2CM * freq, DIFFERENCE_TOLERANCE);
 
-    try std.testing.expect(freqs[5] > 5000 and freqs[5] < 6000);
+    try std.testing.expect(zinq.constants.AU2CM * freqs[5] > 5000 and zinq.constants.AU2CM * freqs[5] < 6000);
 }
 
 // Compares the sum of the squared frequencies with the sum of the diagonal Hessian elements divided by the atomic masses. The squared frequencies are the eigenvalues of the mass-weighted Hessian, whose sum equals its trace, and the projection of rigid motion does not change the trace at a minimum because translations and rotations have zero eigenvalues there. The identity therefore checks the mass weighting, the projection, and the diagonalization without any reference value.
 test "Squared Wavenumbers of Water Sum to the Trace of the Mass-Weighted Hessian at Its Minimum (STO-3G)" {
-    const opt = zinq.hartree_fock.Options{
-        .system = .{ .atoms = &water },
-        .basis = "builtin:sto-3g",
-        .hessian = .{ .seminumeric = .{ .threshold = 1e-12 } },
-        .threshold = 1e-12,
-    };
-
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    var res = try solve(&water);
     defer res.deinit(gpa);
-
-    var freqs = try zinq.frequency_analysis.calculateHarmonicFrequencies(f64, res.hess[0], res.ints.sys, gpa);
-    defer freqs.deinit(gpa);
 
     var trace: f64, var sum: f64 = .{ 0, 0 };
 
-    for (0..freqs.length()) |i| trace += res.hess[0].at(i, i) / zinq.constants.AN2M.get(water[i / 3].element).?;
+    for (0..res.hess[0].nrow()) |i| trace += res.hess[0].at(i, i) / zinq.constants.AN2M.get(water[i / 3].element).?;
 
-    for (freqs.data) |freq| sum += freq * freq;
+    for (res.freqs[0].data) |freq| sum += freq * freq;
 
     try std.testing.expectApproxEqAbs(zinq.constants.AU2CM * @sqrt(trace), zinq.constants.AU2CM * @sqrt(sum), DIFFERENCE_TOLERANCE);
 }
@@ -123,15 +115,16 @@ test "Planar Ammonia Has Exactly One Imaginary Frequency, 6 Zero Modes, and 5 Re
         atom.* = .{ .element = "H", .coordinates = .{ length * @cos(angle), length * @sin(angle), 0 } };
     }
 
-    var freqs: [12]f64 = undefined;
+    var res = try solve(&ammonia);
+    defer res.deinit(gpa);
 
-    try calculateWavenumbers(&ammonia, &freqs);
+    const freqs = res.freqs[0].data;
 
-    try std.testing.expect(freqs[0] < -100);
+    try std.testing.expect(zinq.constants.AU2CM * freqs[0] < -100);
 
-    for (freqs[1..7]) |freq| try std.testing.expectApproxEqAbs(0, freq, DIFFERENCE_TOLERANCE);
+    for (freqs[1..7]) |freq| try std.testing.expectApproxEqAbs(0, zinq.constants.AU2CM * freq, DIFFERENCE_TOLERANCE);
 
-    for (freqs[7..]) |freq| try std.testing.expect(freq > 1000);
+    for (freqs[7..]) |freq| try std.testing.expect(zinq.constants.AU2CM * freq > 1000);
 }
 
 /// Calculates the wavenumbers in cm^-1 of a diatomic molecule on the x axis whose bond has the force constant in Eh/Bohr^2.
@@ -150,22 +143,15 @@ fn calculateModelWavenumbers(atoms: []const zinq.molecular_system.Atom, constant
     for (freqs, result.data) |*freq, value| freq.* = zinq.constants.AU2CM * value;
 }
 
-/// Calculates the ascending HF/STO-3G harmonic wavenumbers in cm^-1.
-fn calculateWavenumbers(atoms: []const zinq.molecular_system.Atom, freqs: []f64) !void {
+/// Solves the HF/STO-3G equations with the Hessian and the harmonic frequencies.
+fn solve(atoms: []const zinq.molecular_system.Atom) !zinq.hartree_fock.Result(f64) {
     const opt = zinq.hartree_fock.Options{
         .system = .{ .atoms = atoms },
         .basis = "builtin:sto-3g",
+        .frequency = .{},
         .hessian = .{ .seminumeric = .{ .threshold = 1e-12 } },
         .threshold = 1e-12,
     };
 
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
-    defer res.deinit(gpa);
-
-    var result = try zinq.frequency_analysis.calculateHarmonicFrequencies(f64, res.hess[0], res.ints.sys, gpa);
-    defer result.deinit(gpa);
-
-    try std.testing.expectEqual(freqs.len, result.length());
-
-    for (freqs, result.data) |*freq, value| freq.* = zinq.constants.AU2CM * value;
+    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }

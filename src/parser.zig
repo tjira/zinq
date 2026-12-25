@@ -411,7 +411,8 @@ pub const Parser = struct {
             .write = .{ .factors = try optionValue(parsed, Flag.output) },
         };
 
-        try prime_numbers.runFactorize(io, opt, true, gpa);
+        var result = try prime_numbers.run(io, .{ .operation = .{ .factorize = opt } }, true, gpa);
+        defer result.deinit(gpa);
     }
 
     /// Executes discrete Fourier transform $\mathcal{F}[\mathbf{A}]$ on input or random tensors from parsed options.
@@ -838,7 +839,8 @@ pub const Parser = struct {
             },
         };
 
-        try prime_numbers.runGenerate(io, opt, true, gpa);
+        var result = try prime_numbers.run(io, .{ .operation = .{ .generate = opt } }, true, gpa);
+        defer result.deinit(gpa);
     }
 
     /// Generates pseudorandom tensor elements sampled from normal distribution $\mathcal{N}(0, 1)$.

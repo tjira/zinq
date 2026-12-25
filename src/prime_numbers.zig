@@ -134,6 +134,18 @@ pub const Factor = struct {
     }
 };
 
+/// Last of the generated primes or Mersenne exponents and the 1-based index of the first one that is only a probable prime, if any.
+pub const Generation = struct {
+    last: Managed,
+
+    first_probable: ?usize = null,
+
+    /// Frees the last generated number.
+    pub fn deinit(self: *@This()) void {
+        self.last.deinit();
+    }
+};
+
 /// Tagged union specifying the prime number operation to execute.
 pub const Operation = union(enum) {
     check: CheckOptions,
@@ -146,6 +158,24 @@ pub const PrimalityAlgorithm = union(enum) {
     lucas_lehmer: LucasLehmerOptions,
     miller_rabin: MillerRabinOptions,
     trial_division: TrialDivisionOptions,
+};
+
+/// Verdict of a primality test, ascending distinct prime factors, or the end of a generated sequence, by the executed operation.
+pub const Result = union(enum) {
+    check: Verdict,
+
+    factorize: std.ArrayList(Factor),
+
+    generate: Generation,
+
+    /// Frees the factors or the last generated number.
+    pub fn deinit(self: *@This(), gpa: Allocator) void {
+        switch (self.*) {
+            .check => {},
+            .factorize => |*factors| freeFactors(factors, gpa),
+            .generate => |*generation| generation.deinit(),
+        }
+    }
 };
 
 /// Family of primes to generate in ascending order.
@@ -325,12 +355,12 @@ pub fn nextPrime(comptime T: type, n: *T, algorithm: PrimalityAlgorithm, random:
 }
 
 /// Executes the requested prime number operation, printing its progress and exporting the requested files.
-pub fn run(io: std.Io, opt: Options, log: bool, gpa: Allocator) !void {
-    switch (opt.operation) {
-        .check => |check_opt| _ = try runCheck(io, check_opt, log, gpa),
-        .factorize => |fact_opt| try runFactorize(io, fact_opt, log, gpa),
-        .generate => |gen_opt| try runGenerate(io, gen_opt, log, gpa),
-    }
+pub fn run(io: std.Io, opt: Options, log: bool, gpa: Allocator) !Result {
+    return switch (opt.operation) {
+        .check => |check_opt| .{ .check = try runCheck(io, check_opt, log, gpa) },
+        .factorize => |fact_opt| .{ .factorize = try runFactorize(io, fact_opt, log, gpa) },
+        .generate => |gen_opt| .{ .generate = try runGenerate(io, gen_opt, log, gpa) },
+    };
 }
 
 /// Tests the primality of a single integer, prints the verdict, and returns it.
@@ -372,8 +402,8 @@ pub fn runCheck(io: std.Io, opt: CheckOptions, log: bool, gpa: Allocator) !Verdi
     return verdict;
 }
 
-/// Factorizes an integer, printing every prime factor with its multiplicity as soon as it is found, and exports them.
-pub fn runFactorize(io: std.Io, opt: FactorizeOptions, log: bool, gpa: Allocator) !void {
+/// Factorizes an integer, printing every prime factor with its multiplicity as soon as it is found, and exports and returns them.
+pub fn runFactorize(io: std.Io, opt: FactorizeOptions, log: bool, gpa: Allocator) !std.ArrayList(Factor) {
     var n = try opt.number.value(gpa);
     defer n.deinit();
 
@@ -394,11 +424,17 @@ pub fn runFactorize(io: std.Io, opt: FactorizeOptions, log: bool, gpa: Allocator
     var rows = IntegerRows.init(gpa);
     defer rows.deinit();
 
-    var from: u64, var i: usize = .{ 2, 1 };
+    var factors: std.ArrayList(Factor) = .empty;
+    errdefer freeFactors(&factors, gpa);
 
-    while (try nextFactorOfNumber(&n, from, gpa)) |found| : (i += 1) {
-        var factor = found;
-        defer factor.deinit();
+    var from: u64 = 2;
+
+    while (true) {
+        try factors.ensureUnusedCapacity(gpa, 1);
+
+        const factor = try nextFactorOfNumber(&n, from, gpa) orelse break;
+
+        factors.appendAssumeCapacity(factor);
 
         from = factor.prime.toInt(u64) catch from;
 
@@ -410,17 +446,19 @@ pub fn runFactorize(io: std.Io, opt: FactorizeOptions, log: bool, gpa: Allocator
 
             const elapsed = formatElapsed(&buf, start.untilNow(io, .real));
 
-            try printf(io, "{d:10} {d:12} {s:14} {s}\n", .{ i, factor.multiplicity, elapsed, digits });
+            try printf(io, "{d:10} {d:12} {s:14} {s}\n", .{ factors.items.len, factor.multiplicity, elapsed, digits });
         }
 
         if (opt.write.factors != null) try rows.append(&factor.prime, factor.multiplicity, gpa);
     }
 
     if (opt.write.factors) |path| try rows.flush(io, path, 2);
+
+    return factors;
 }
 
-/// Generates consecutive primes or Mersenne exponents, exporting every completed interval and the primes found before a failed search.
-pub fn runGenerate(io: std.Io, opt: GenerateOptions, log: bool, gpa: Allocator) !void {
+/// Generates consecutive primes or Mersenne exponents, exporting finished intervals and those found before a failure, and returns the last.
+pub fn runGenerate(io: std.Io, opt: GenerateOptions, log: bool, gpa: Allocator) !Generation {
     try checkInvalidInput(opt);
 
     if (opt.write.primes) |path| try checkOutputDirectory(io, path);
@@ -436,7 +474,7 @@ pub fn runGenerate(io: std.Io, opt: GenerateOptions, log: bool, gpa: Allocator) 
         .mersenne => |mersenne| try Managed.initSet(gpa, mersenne.start),
     };
 
-    defer number.deinit();
+    errdefer number.deinit();
 
     var rows = IntegerRows.init(gpa);
     defer rows.deinit();
@@ -473,10 +511,12 @@ pub fn runGenerate(io: std.Io, opt: GenerateOptions, log: bool, gpa: Allocator) 
             if (rows.nrow == opt.write.interval orelse opt.count or i == opt.count) try writePrimes(io, opt.write, &rows, i, gpa);
         }
 
-        try number.addScalar(&number, 1);
+        if (i < opt.count) try number.addScalar(&number, 1);
     }
 
     if (log) if (first_probable) |i| try printf(io, "\nPRIMES FROM INDEX {d} ON ARE PROBABLE PRIMES\n", .{i});
+
+    return .{ .last = number, .first_probable = first_probable };
 }
 
 /// Decides whether the Mersenne number 2^p-1 is prime with the given primality test.
@@ -525,6 +565,13 @@ fn checkOutputDirectory(io: std.Io, path: []const u8) !void {
 /// Returns the default primality test, Lucas-Lehmer for Mersenne numbers and Miller-Rabin for all other integers.
 fn defaultPrimality(is_mersenne: bool) PrimalityAlgorithm {
     return if (is_mersenne) .{ .lucas_lehmer = .{} } else .{ .miller_rabin = .{} };
+}
+
+/// Frees the prime factors and their list.
+fn freeFactors(factors: *std.ArrayList(Factor), gpa: Allocator) void {
+    for (factors.items) |*factor| factor.deinit();
+
+    factors.deinit(gpa);
 }
 
 /// Returns whether an odd integer from three up to the limit divides an integer n larger than the limit.

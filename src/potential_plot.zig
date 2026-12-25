@@ -29,13 +29,15 @@ const GridOptions = struct {
     npoint: u32,
 };
 
-/// Result containing the evaluated potential energy matrix.
+/// Result containing the grid points and the potential energy matrix evaluated on them, one row per point.
 pub fn Result(comptime T: type) type {
     return struct {
+        r: Matrix(T),
         U: Matrix(T),
 
         /// Deallocates memory allocated for the evaluated potential energy matrix.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
+            self.r.deinit(gpa);
             self.U.deinit(gpa);
         }
     };
@@ -99,5 +101,5 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
         try sw.lap("POTENTIAL WRITTEN: ");
     }
 
-    return .{ .U = U };
+    return .{ .r = try grid.r.?.clone(gpa), .U = U };
 }

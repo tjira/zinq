@@ -19,6 +19,7 @@ const OptimizeOptions = @import("molecular_optimization.zig").OptimizeOptions(Gr
 const PrintOptions = @import("determinant.zig").PrintOptions;
 const Stopwatch = @import("read_write.zig").Stopwatch;
 const TwoElectron = @import("casscf_orbital.zig").TwoElectron;
+const Thermochemistry = @import("frequency_analysis.zig").Thermochemistry;
 const Vector = @import("tensor.zig").Vector;
 
 const ao2mo1e = @import("integral_transform.zig").ao2mo1e;
@@ -37,6 +38,7 @@ const flooredInvSqrt = @import("linear_algebra.zig").flooredInvSqrt;
 const formatElapsed = @import("read_write.zig").formatElapsed;
 const freeDeterminants = @import("determinant.zig").freeDeterminants;
 const freeMatrices = @import("tensor.zig").freeMatrices;
+const freeVectors = @import("tensor.zig").freeVectors;
 const gemm = @import("linear_algebra.zig").gemm;
 const generateDeterminants = @import("electronic_structure.zig").generateDeterminants;
 const printDeterminants = @import("determinant.zig").printDeterminants;
@@ -97,11 +99,17 @@ pub fn Result(comptime T: type) type {
         C_mo: Matrix(T),
         C_ci: Matrix(T),
 
+        dets: std.ArrayList([]const usize),
+
         energy: []T,
 
         grad: []Matrix(T) = &.{},
         hess: []Matrix(T) = &.{},
         nacv: []Matrix(T) = &.{},
+
+        freqs: []Vector(T) = &.{},
+
+        thermo: []Thermochemistry(T) = &.{},
 
         /// Frees all allocated memory associated with the CASSCF results.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
@@ -114,6 +122,12 @@ pub fn Result(comptime T: type) type {
             freeMatrices(T, self.grad, gpa);
             freeMatrices(T, self.hess, gpa);
             freeMatrices(T, self.nacv, gpa);
+
+            freeVectors(T, self.freqs, gpa);
+
+            if (self.thermo.len > 0) gpa.free(self.thermo);
+
+            freeDeterminants(&self.dets, gpa);
         }
     };
 }
@@ -145,7 +159,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 
     var dets = try generateDeterminants(hfres.ints.sys.nel, hfres.ints.sys.nbf, opt, gpa);
 
-    defer freeDeterminants(&dets, gpa);
+    errdefer freeDeterminants(&dets, gpa);
 
     if (opt.nstate > dets.items.len) {
         std.log.err("NUMBER OF REQUESTED CASSCF STATES EXCEEDS DETERMINANT COUNT", .{});
@@ -258,6 +272,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 
     return .{
         .hartree_fock = hfres,
+        .dets = dets,
         .energy = final_energies.data,
         .C_mo = C,
         .grad = grad,

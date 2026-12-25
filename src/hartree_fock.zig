@@ -26,6 +26,7 @@ const RiFlags = @import("density_fitting.zig").RiFlags;
 const RiWorkspace = @import("density_fitting.zig").RiWorkspace;
 const System = @import("molecular_system.zig").System;
 const Tensor = @import("tensor.zig").Tensor;
+const Thermochemistry = @import("frequency_analysis.zig").Thermochemistry;
 const Vector = @import("tensor.zig").Vector;
 
 const resolveThreads = @import("threading.zig").resolveThreads;
@@ -36,6 +37,7 @@ const copyBlock = @import("tensor.zig").copyBlock;
 const dot = @import("linear_algebra.zig").dot;
 const formatElapsed = @import("read_write.zig").formatElapsed;
 const freeMatrices = @import("tensor.zig").freeMatrices;
+const freeVectors = @import("tensor.zig").freeVectors;
 const gemm = @import("linear_algebra.zig").gemm;
 const getrf = @import("linear_algebra.zig").getrf;
 const getrs = @import("linear_algebra.zig").getrs;
@@ -130,6 +132,24 @@ pub const Guess = enum {
     sad,
 };
 
+/// Atomic charges, bond orders, and <S^2> of a converged density, null unless requested or, for the spin, generalized.
+pub fn Properties(comptime T: type) type {
+    return struct {
+        lowdin: ?Vector(T) = null,
+        mulliken: ?Vector(T) = null,
+
+        mayer: ?Matrix(T) = null,
+        wiberg: ?Matrix(T) = null,
+
+        spin_squared: ?T = null,
+
+        /// Frees the calculated charges and bond orders.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            inline for (.{ "lowdin", "mulliken", "mayer", "wiberg" }) |name| if (@field(self, name)) |*M| M.deinit(gpa);
+        }
+    };
+}
+
 /// Output molecular orbitals, density, Fock matrix, orbital energies, and gradients from an SCF calculation.
 pub fn Result(comptime T: type) type {
     return struct {
@@ -145,6 +165,14 @@ pub fn Result(comptime T: type) type {
 
         grad: []Matrix(T) = &.{},
         hess: []Matrix(T) = &.{},
+
+        freqs: []Vector(T) = &.{},
+
+        thermo: []Thermochemistry(T) = &.{},
+
+        iterations: usize = 0,
+
+        properties: Properties(T) = .{},
 
         dC_mo: ?Tensor(T, 3) = null,
 
@@ -166,6 +194,12 @@ pub fn Result(comptime T: type) type {
 
             freeMatrices(T, self.grad, gpa);
             freeMatrices(T, self.hess, gpa);
+
+            freeVectors(T, self.freqs, gpa);
+
+            if (self.thermo.len > 0) gpa.free(self.thermo);
+
+            self.properties.deinit(gpa);
 
             if (self.dC_mo) |*dC_mo| dC_mo.deinit(gpa);
             if (self.de_mo) |*de_mo| de_mo.deinit(gpa);
@@ -535,11 +569,12 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
         .cosx = if (cosx_ws) |*w| w else null,
     };
 
-    energy[0] = try scf(T, io, opt, ints, ws, if (dft) |*d| d else null, log, gpa);
+    energy[0], const iterations = try scf(T, io, opt, ints, ws, if (dft) |*d| d else null, log, gpa);
+
+    var properties = try computeElectronicProperties(T, io, opt, sys.*, P, ints.S.?, log, gpa);
+    errdefer properties.deinit(gpa);
 
     if (log) {
-        try computeElectronicProperties(T, io, opt, sys.*, P, ints.S.?, if (dft) |*d| d else null, gpa);
-
         try printf(io, "\nNUCLEAR REPULSION ENERGY: {d:.14} Eh\n", .{VN});
     }
 
@@ -576,6 +611,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
 
         .grad = grad,
         .hess = &.{},
+
+        .iterations = iterations,
+        .properties = properties,
 
         .C_mo = C,
     };
@@ -814,43 +852,36 @@ fn calculateElectronicEnergy(comptime T: type, ints: Integrals(T), F: Matrix(T),
     return energy;
 }
 
-/// Computes and prints requested population and spin properties from the converged density matrix.
-fn computeElectronicProperties(comptime T: type, io: std.Io, opt: Options, sys: MolecularSystem(T), P: Matrix(T), S: Matrix(T), dft: ?*DftPotential(T), gpa: Allocator) !void {
-    const method_str = if (dft) |_| "DFT" else "HARTREE-FOCK";
+/// Computes the requested populations and bond orders and the total spin of a generalized density, printing them if log is set.
+fn computeElectronicProperties(comptime T: type, io: std.Io, opt: Options, sys: MolecularSystem(T), P: Matrix(T), S: Matrix(T), log: bool, gpa: Allocator) !Properties(T) {
+    const method_str = if (opt.dft != null) "DFT" else "HARTREE-FOCK";
 
-    if (opt.generalized != null) {
-        const s2 = try spinSquaredFromDensity(T, P, S, gpa);
+    var props: Properties(T) = .{};
+    errdefer props.deinit(gpa);
 
-        try printTotalSpin(T, io, s2, opt.multiplicity, method_str);
-    }
+    if (opt.generalized != null) props.spin_squared = try spinSquaredFromDensity(T, P, S, gpa);
 
-    if (opt.lowdin) {
-        var charges = try lowdin(T, sys, P, S, gpa);
-        defer charges.deinit(gpa);
+    if (opt.lowdin) props.lowdin = try lowdin(T, sys, P, S, gpa);
 
-        try printCharges(T, io, sys, charges, method_str, "LÖWDIN");
-    }
+    if (opt.mayer) props.mayer = try mayer(T, sys, P, S, gpa);
 
-    if (opt.mayer) {
-        var bo = try mayer(T, sys, P, S, gpa);
-        defer bo.deinit(gpa);
+    if (opt.mulliken) props.mulliken = try mulliken(T, sys, P, S, gpa);
 
-        try printBondOrders(T, io, sys, bo, method_str, "MAYER");
-    }
+    if (opt.wiberg) props.wiberg = try wiberg(T, sys, P, S, gpa);
 
-    if (opt.mulliken) {
-        var charges = try mulliken(T, sys, P, S, gpa);
-        defer charges.deinit(gpa);
+    if (!log) return props;
 
-        try printCharges(T, io, sys, charges, method_str, "MULLIKEN");
-    }
+    if (props.spin_squared) |s2| try printTotalSpin(T, io, s2, opt.multiplicity, method_str);
 
-    if (opt.wiberg) {
-        var bo = try wiberg(T, sys, P, S, gpa);
-        defer bo.deinit(gpa);
+    if (props.lowdin) |charges| try printCharges(T, io, sys, charges, method_str, "LÖWDIN");
 
-        try printBondOrders(T, io, sys, bo, method_str, "WIBERG");
-    }
+    if (props.mayer) |bo| try printBondOrders(T, io, sys, bo, method_str, "MAYER");
+
+    if (props.mulliken) |charges| try printCharges(T, io, sys, charges, method_str, "MULLIKEN");
+
+    if (props.wiberg) |bo| try printBondOrders(T, io, sys, bo, method_str, "WIBERG");
+
+    return props;
 }
 
 /// Evaluates the DIIS orbital gradient error matrix representing the commutator [F, P] in the non-orthogonal AO basis.
@@ -960,7 +991,7 @@ fn extractOrbitalsFromDensity(comptime T: type, C: *Matrix(T), e: *Vector(T), P:
 }
 
 /// Iterates the SCF equations to convergence and returns the energy of the final density with its matching Fock matrix and orbitals.
-fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: ScfWorkspace(T), dft: ?*DftPotential(T), log: bool, gpa: Allocator) !T {
+fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: ScfWorkspace(T), dft: ?*DftPotential(T), log: bool, gpa: Allocator) !struct { T, usize } {
     const VN = ints.sys.nrep();
 
     const nocc, const nbf = .{ occupiedCount(opt.generalized != null, ints.sys.nel), ws_in.P.nrow() };
@@ -1054,7 +1085,7 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
                 if (e_diis.rms() < opt.threshold) {
                     try canonicalizeSubspaces(T, ws.C, ws.e, ws.F.*, nocc, &FP, &e_diis, gpa);
 
-                    return e_final;
+                    return .{ e_final, i + 1 };
                 }
             }
         }

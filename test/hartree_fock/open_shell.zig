@@ -127,11 +127,9 @@ test "Spin <S^2> of the OH Doublet Does Not Change When Its Spins Are Rotated (S
         rotated.ptr(mu, n + nu).*, rotated.ptr(n + mu, nu).* = .{ cos * sin * (a - b), cos * sin * (a - b) };
     };
 
-    const expected = try zinq.spin_analysis.spinSquaredFromDensity(f64, res.P_ao, res.ints.S.?, gpa);
-
     const actual = try zinq.spin_analysis.spinSquaredFromDensity(f64, rotated, res.ints.S.?, gpa);
 
-    try std.testing.expectApproxEqAbs(expected, actual, TOLERANCE);
+    try std.testing.expectApproxEqAbs(res.properties.spin_squared.?, actual, TOLERANCE);
 }
 
 // Checks the total spin of a doublet and a triplet against the exact eigenvalue. When the alpha electrons outnumber the beta ones by 2S, the smallest possible value is S(S+1), and different orbitals for different spins only mix in states of higher spin, which raises it (https://en.wikipedia.org/wiki/Spin_contamination). The effect is small in the OH radical, whose odd electron polarizes the others only weakly. In the oxygen atom the 5 alpha electrons fill all 5 functions of the minimal basis, so every beta orbital lies in the space of the alpha ones and the contamination must be exactly zero.
@@ -202,8 +200,6 @@ fn solveWith(selection: Selection, atoms: []const zinq.molecular_system.Atom, ch
     var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
     defer res.deinit(gpa);
 
-    const spin_squared = try zinq.spin_analysis.spinSquaredFromDensity(f64, res.P_ao, res.ints.S.?, gpa);
-
     const n = res.ints.sys.nbf;
 
     var electrons = [2]f64{ 0, 0 };
@@ -212,5 +208,5 @@ fn solveWith(selection: Selection, atoms: []const zinq.molecular_system.Atom, ch
         count.* += res.P_ao.at(s * n + mu, s * n + nu) * res.ints.S.?.at(mu, nu);
     };
 
-    return .{ .energy = res.energy[0], .spin_squared = spin_squared, .electrons = electrons };
+    return .{ .energy = res.energy[0], .spin_squared = res.properties.spin_squared.?, .electrons = electrons };
 }

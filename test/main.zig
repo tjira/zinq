@@ -10,4 +10,11 @@ comptime {
     _ = @import("hartree_fock/thermochemistry.zig");
     _ = @import("hartree_fock/validation.zig");
     _ = @import("hartree_fock/wavefunction.zig");
+    _ = @import("moller_plesset/energy.zig");
+    _ = @import("moller_plesset/gradient.zig");
+    _ = @import("moller_plesset/hessian.zig");
+    _ = @import("moller_plesset/higher_order.zig");
+    _ = @import("moller_plesset/open_shell.zig");
+    _ = @import("moller_plesset/optimization.zig");
+    _ = @import("moller_plesset/validation.zig");
 }

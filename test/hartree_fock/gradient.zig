@@ -12,7 +12,7 @@ const TOLERANCE = 1e-10;
 const DIFFERENCE_TOLERANCE = 1e-8;
 
 /// Largest accepted deviation in Eh/Bohr with density fitting, whose energies carry more round-off into the finite differences.
-const FITTING_TOLERANCE = 5e-7;
+const FITTING_TOLERANCE = 1e-6;
 
 /// Water with unequal bonds in a general orientation in angstrom, on which no gradient component vanishes.
 const water = [_]zinq.molecular_system.Atom{

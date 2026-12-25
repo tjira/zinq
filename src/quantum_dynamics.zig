@@ -80,10 +80,16 @@ const SpectrumOptions = struct {
     write: SpectrumWrite = .{},
 };
 
-/// Stores accumulated quantum observables and cross sections from wavepacket propagation.
+/// Final observables and diabatic wavefunctions of every state and the autocorrelation function, spectrum, and cross sections if requested.
 pub fn Result(comptime T: type) type {
     return struct {
         observables: std.ArrayList(Observables(T)),
+
+        wavefunctions: std.ArrayList(Matrix(Complex(T))) = .empty,
+
+        acf: ?Vector(Complex(T)) = null,
+
+        spectrum: ?Vector(T) = null,
 
         cross_section: ?Matrix(T) = null,
 
@@ -94,6 +100,14 @@ pub fn Result(comptime T: type) type {
             }
 
             self.observables.deinit(gpa);
+
+            for (self.wavefunctions.items) |*W| W.deinit(gpa);
+
+            self.wavefunctions.deinit(gpa);
+
+            if (self.acf) |*acf| acf.deinit(gpa);
+
+            if (self.spectrum) |*spectrum| spectrum.deinit(gpa);
 
             if (self.cross_section) |*cs| {
                 cs.deinit(gpa);
@@ -301,8 +315,11 @@ fn History(comptime T: type) type {
             }
         }
 
-        /// Writes the accumulated history and calculated spectra to output files.
-        pub fn writeFiles(self: *@This(), io: std.Io, grid: Grid(T), opt: Options, ham: Hamiltonian(T), pot: Potential(T), gpa: Allocator) !?Matrix(T) {
+        /// Writes the accumulated history and spectra to output files and returns the autocorrelation, spectrum, and cross section.
+        pub fn writeFiles(self: *@This(), io: std.Io, grid: Grid(T), opt: Options, ham: Hamiltonian(T), pot: Potential(T), gpa: Allocator) !Result(T) {
+            var result: Result(T) = .{ .observables = .empty };
+            errdefer result.deinit(gpa);
+
             const dt, const end = .{ opt.time_step, opt.time_step * @as(T, @floatFromInt(self.index - 1)) };
 
             if (opt.write.acf) |path| {
@@ -334,15 +351,16 @@ fn History(comptime T: type) type {
                 }
             }
 
+            if (self.acf) |acf| result.acf = try acf.slice(0, self.index).clone(gpa);
+
             if (opt.spectrum) |spec| {
                 const rows = self.acf.?.slice(0, self.index);
 
                 var acfpd, var sigma = try computeSpectrum(T, rows, dt, spec.padding, spec.threshold, gpa);
 
-                defer {
-                    acfpd.deinit(gpa);
-                    sigma.deinit(gpa);
-                }
+                defer acfpd.deinit(gpa);
+
+                errdefer sigma.deinit(gpa);
 
                 if (spec.write.acf) |path| {
                     const acf_end = dt * @as(T, @floatFromInt(acfpd.length() - 1));
@@ -355,9 +373,9 @@ fn History(comptime T: type) type {
 
                     try writeMatrixGrid(T, io, path, sigma.asMatrix(), -nyquist, nyquist * (nt - 2) / nt, false);
                 }
-            }
 
-            var result_sigma: ?Matrix(T) = null;
+                result.spectrum = sigma;
+            }
 
             if (opt.flux_analysis) |flux_opt| {
                 var fa = try FluxAnalysis(T).init(opt, gpa);
@@ -375,10 +393,10 @@ fn History(comptime T: type) type {
                     try writeMatrixGrid(T, io, path, sigma, e_min, e_max, flux_opt.logarithmic);
                 }
 
-                result_sigma = sigma;
+                result.cross_section = sigma;
             }
 
-            return result_sigma;
+            return result;
         }
     };
 }
@@ -472,11 +490,15 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
 
         res.observables = .empty;
 
-        if (res.cross_section) |cs| {
-            if (result.cross_section) |*old| old.deinit(gpa);
+        inline for (.{ "acf", "spectrum", "cross_section" }) |field| if (@field(res, field)) |value| {
+            if (@field(result, field)) |*old| old.deinit(gpa);
 
-            result.cross_section, res.cross_section = .{ cs, null };
-        }
+            @field(result, field), @field(res, field) = .{ value, null };
+        };
+
+        try result.wavefunctions.ensureUnusedCapacity(gpa, 1);
+
+        result.wavefunctions.appendAssumeCapacity(try sim.wfn.W.clone(gpa));
 
         try result.observables.append(gpa, obs);
 
@@ -845,9 +867,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
 
     if (opt.imaginary != null) try checkImaginaryResidual(T, ctx, io, gpa);
 
-    const maybe_sigma = try hist.writeFiles(io, ctx.sim.wfn_kpgrids, opt, ctx.sim.hams, ctx.sim.epoten, gpa);
-
-    var result: Result(T) = .{ .observables = .empty, .cross_section = maybe_sigma };
+    var result = try hist.writeFiles(io, ctx.sim.wfn_kpgrids, opt, ctx.sim.hams, ctx.sim.epoten, gpa);
     errdefer result.deinit(gpa);
 
     var obs = try Observables(T).init(ctx.sim, wfn0, opt.write, opt.adiabatic, true, last_time, gpa);

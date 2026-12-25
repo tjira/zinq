@@ -14,6 +14,8 @@ const DerivativeContext = @import("nuclear_derivative.zig").DerivativeContext;
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const System = @import("molecular_system.zig").System;
+const Thermochemistry = @import("frequency_analysis.zig").Thermochemistry;
+const Vector = @import("tensor.zig").Vector;
 
 const calculateHarmonicFrequencies = @import("frequency_analysis.zig").calculateHarmonicFrequencies;
 const calculateNumericalGradient = @import("nuclear_derivative.zig").calculateNumericalGradient;
@@ -340,6 +342,38 @@ fn Deref(comptime R: type) type {
     };
 }
 
+/// Stores the frequencies in sqrt(Eh/amu)/Bohr and the thermochemistry of every Hessian in the result and prints them if log is set.
+fn evaluateFrequencies(comptime T: type, io: std.Io, opt: anytype, sys: MolecularSystem(T), result: anytype, hess: []const Matrix(T), log: bool, gpa: Allocator) !void {
+    const thermo = try gpa.alloc(Thermochemistry(T), hess.len);
+    errdefer gpa.free(thermo);
+
+    const freqs = try gpa.alloc(Vector(T), hess.len);
+    errdefer gpa.free(freqs);
+
+    var count: usize = 0;
+
+    errdefer for (freqs[0..count]) |*f| f.deinit(gpa);
+
+    for (getHessianStates(opt), hess, freqs, thermo) |state, H, *f, *t| {
+        f.* = try calculateHarmonicFrequencies(T, H, sys, gpa);
+
+        count += 1;
+
+        t.* = try calculateThermochemistry(T, opt.frequency.?, sys, f.*, getStateMultiplicity(opt), gpa);
+
+        if (!log) continue;
+
+        const method_str = try getMethodLabel(opt, state, gpa);
+        defer gpa.free(method_str);
+
+        try printHarmonicFrequencies(T, io, f.*, method_str);
+
+        try printThermochemistry(T, io, opt.frequency.?, t.*, result.energy[state], method_str);
+    }
+
+    result.freqs, result.thermo = .{ freqs, thermo };
+}
+
 /// Evaluates analytic or finite-difference nuclear gradients and prints coordinate components.
 fn evaluateGradients(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSystem(T), result: anytype, log: bool, gpa: Allocator) !void {
     if (opt.gradient == null) return;
@@ -385,23 +419,7 @@ fn evaluateHessians(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularS
 
     errdefer freeMatrices(T, hess, gpa);
 
-    if (log and opt.frequency != null) {
-        const mult = getStateMultiplicity(opt);
-
-        for (hess_states, 0..) |state, idx| {
-            var freqs = try calculateHarmonicFrequencies(T, hess[idx], sys.*, gpa);
-            defer freqs.deinit(gpa);
-
-            const method_str = try getMethodLabel(opt, state, gpa);
-            defer gpa.free(method_str);
-
-            try printHarmonicFrequencies(T, io, freqs, method_str);
-
-            const thermo = try calculateThermochemistry(T, opt.frequency.?, sys.*, freqs, mult, gpa);
-
-            try printThermochemistry(T, io, opt.frequency.?, thermo, result.energy[state], method_str);
-        }
-    }
+    if (opt.frequency != null) try evaluateFrequencies(T, io, opt, sys.*, result, hess, log, gpa);
 
     freeMatrices(T, result.hess, gpa);
 
