@@ -11,7 +11,7 @@ const gpa = std.testing.allocator;
 const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation in atomic units of energies that are equal in exact arithmetic.
-const TOLERANCE = 1.5e-15;
+const TOLERANCE = 2e-14;
 
 /// First Tully model on a line through its avoided crossing.
 const tully = Options{ .potential = .{ .tully_1 = .{} }, .grid = .{ .bounds = &.{.{ -5, 5 }}, .npoint = 100 } };

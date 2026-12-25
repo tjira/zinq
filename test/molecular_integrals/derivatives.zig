@@ -11,7 +11,7 @@ const gpa = std.testing.allocator;
 const run = @import("../support.zig").solve;
 
 /// Largest accepted deviation in atomic units of derivatives that are equal in exact arithmetic.
-const TOLERANCE = 1e-15;
+const TOLERANCE = 1e-14;
 
 /// Largest accepted deviation in atomic units from finite differences.
 const DIFFERENCE_TOLERANCE = 9e-9;

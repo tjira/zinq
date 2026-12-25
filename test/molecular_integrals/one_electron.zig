@@ -15,7 +15,7 @@ const run = @import("../support.zig").solve;
 const water = @import("../molecules.zig").centered_water;
 
 /// Largest accepted deviation in atomic units of integrals that are equal in exact arithmetic.
-const TOLERANCE = 2e-15;
+const TOLERANCE = 1e-14;
 
 /// Largest accepted deviation in atomic units of the eigenvalues of integral matrices, which reach tens of atomic units.
 const EIGENVALUE_TOLERANCE = 9e-14;

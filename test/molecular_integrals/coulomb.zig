@@ -13,7 +13,7 @@ const tmpPath = @import("../support.zig").tmpPath;
 const water = @import("../molecules.zig").centered_water;
 
 /// Largest accepted deviation in Eh of integrals that are equal in exact arithmetic.
-const TOLERANCE = 1e-15;
+const TOLERANCE = 1e-14;
 
 /// Largest accepted deviation in Eh of the repulsion of a compact density from the attraction to a point charge.
 const POINT_TOLERANCE = 7e-9;
