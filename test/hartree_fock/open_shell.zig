@@ -6,7 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 /// Largest accepted deviation in atomic units of two quantities that are equal in exact arithmetic.
-const TOLERANCE = 1e-10;
+const TOLERANCE = 1e-11;
 
 /// Energy in Eh, spin expectation value <S^2>, and numbers of alpha and beta electrons of a converged determinant.
 const State = struct {

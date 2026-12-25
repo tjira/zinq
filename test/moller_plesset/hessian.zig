@@ -6,10 +6,13 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 /// Largest accepted deviation in Eh/Bohr^2 of Hessians calculated by the same finite differences of equal gradients.
-const TOLERANCE = 1e-9;
+const TOLERANCE = 1e-10;
 
 /// Largest accepted deviation in Eh/Bohr^2 caused by the error of the finite differences.
 const DIFFERENCE_TOLERANCE = 2e-6;
+
+/// Largest accepted sum in Eh/Bohr^2 of a Hessian row, in which the errors of the finite differences partly cancel.
+const TRANSLATION_TOLERANCE = 2e-7;
 
 /// Water with unequal bonds in a general orientation in angstrom.
 const water = [_]zinq.molecular_system.Atom{
@@ -63,7 +66,7 @@ test "Rows of the MP2 Hessian of Water Sum to Zero over Atoms for a Rigid Transl
 
         for (0..water.len) |B| sum += H.at(r, 3 * B + axis);
 
-        try std.testing.expectApproxEqAbs(0, sum, DIFFERENCE_TOLERANCE);
+        try std.testing.expectApproxEqAbs(0, sum, TRANSLATION_TOLERANCE);
     };
 }
 

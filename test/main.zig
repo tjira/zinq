@@ -1,4 +1,20 @@
 comptime {
+    _ = @import("casscf/energy.zig");
+    _ = @import("casscf/gradient.zig");
+    _ = @import("casscf/hessian.zig");
+    _ = @import("casscf/nonadiabatic_coupling.zig");
+    _ = @import("casscf/optimization.zig");
+    _ = @import("casscf/orbitals.zig");
+    _ = @import("casscf/validation.zig");
+    _ = @import("configuration_interaction/active_space.zig");
+    _ = @import("configuration_interaction/energy.zig");
+    _ = @import("configuration_interaction/gradient.zig");
+    _ = @import("configuration_interaction/hessian.zig");
+    _ = @import("configuration_interaction/nonadiabatic_coupling.zig");
+    _ = @import("configuration_interaction/open_shell.zig");
+    _ = @import("configuration_interaction/optimization.zig");
+    _ = @import("configuration_interaction/spin.zig");
+    _ = @import("configuration_interaction/validation.zig");
     _ = @import("hartree_fock/energy.zig");
     _ = @import("hartree_fock/frequency.zig");
     _ = @import("hartree_fock/gradient.zig");

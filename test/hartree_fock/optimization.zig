@@ -5,8 +5,11 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
-/// Largest accepted deviation in atomic units of the energies and bonds of the same minimum and of its vanishing gradient.
+/// Largest accepted deviation in atomic units of the bonds of the same minimum and of its vanishing gradient.
 const TOLERANCE = 5e-8;
+
+/// Largest accepted deviation in Eh of the energies of the same minimum, to which small errors of the bonds contribute only quadratically.
+const ENERGY_TOLERANCE = 1e-11;
 
 /// Largest accepted deviation in Bohr of the bonds optimized with density fitting.
 const FITTING_TOLERANCE = 5e-5;
@@ -161,7 +164,7 @@ test "Optimization Stopped After 1 Iteration Returns the Convergence Error with 
 
 /// Expects two optimizations to end in the same minimum within the tolerance.
 fn expectSameMinimum(expected: Minimum, actual: Minimum) !void {
-    try std.testing.expectApproxEqAbs(expected.energy, actual.energy, TOLERANCE);
+    try std.testing.expectApproxEqAbs(expected.energy, actual.energy, ENERGY_TOLERANCE);
 
     for (expected.bonds, actual.bonds) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
 }

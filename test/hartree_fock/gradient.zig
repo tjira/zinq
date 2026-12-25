@@ -6,7 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 /// Largest accepted deviation in Eh/Bohr of gradients and forces that are equal in exact arithmetic.
-const TOLERANCE = 1e-10;
+const TOLERANCE = 1e-11;
 
 /// Largest accepted deviation in Eh/Bohr of the analytic gradient from finite differences of the energy.
 const DIFFERENCE_TOLERANCE = 1e-8;

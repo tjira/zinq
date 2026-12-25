@@ -14,7 +14,7 @@ const GAS_CONSTANT = zinq.constants.R / zinq.constants.CAL2J;
 const BOLTZMANN = 1.0 / zinq.constants.AU2K;
 
 /// Largest accepted deviation in Eh or cal/(mol K) from an analytic formula.
-const TOLERANCE = 1e-10;
+const TOLERANCE = 1e-12;
 
 /// Uncertainty in J/(mol K) of the CODATA standard entropy of helium.
 const HELIUM_TOLERANCE = 2e-3;

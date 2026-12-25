@@ -9,7 +9,7 @@ const gpa = std.testing.allocator;
 const STEP = 5e-5;
 
 /// Largest accepted deviation in atomic units from the exact conditions.
-const TOLERANCE = 1e-10;
+const TOLERANCE = 1e-11;
 
 /// Largest accepted deviation in atomic units from the finite differences.
 const DIFFERENCE_TOLERANCE = 1e-8;

@@ -8,7 +8,7 @@ const MolecularSystem = zinq.molecular_system.MolecularSystem(f64);
 const gpa = std.testing.allocator;
 
 /// Largest accepted deviation in cm^-1 of the wavenumbers of a model oscillator from the exact ones.
-const TOLERANCE = 1e-10;
+const TOLERANCE = 1e-11;
 
 /// Largest accepted deviation in cm^-1 caused by the finite differences and by the rounding of the stationary geometries.
 const DIFFERENCE_TOLERANCE = 1e-3;

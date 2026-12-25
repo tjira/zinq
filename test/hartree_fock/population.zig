@@ -6,7 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 /// Largest accepted deviation of charges and bond orders that are equal in exact arithmetic.
-const TOLERANCE = 1e-10;
+const TOLERANCE = 1e-12;
 
 /// Water at the HF/STO-3G minimum in angstrom.
 const water = [_]zinq.molecular_system.Atom{
