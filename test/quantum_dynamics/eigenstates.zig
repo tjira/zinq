@@ -16,6 +16,9 @@ const SPLITTING_TOLERANCE = 7e-5;
 /// Largest accepted deviation in Eh of the energies in cylindrical coordinates from an independent diagonalization.
 const CYLINDRICAL_TOLERANCE = 3e-6;
 
+/// Largest accepted deviation in Eh of the energies extrapolated to zero grid spacing from the exact ones, given by the next order.
+const EXTRAPOLATION_TOLERANCE = 4e-4;
+
 /// Largest accepted deviation of the equal populations of two coupled states.
 const POPULATION_TOLERANCE = 2e-8;
 
@@ -135,23 +138,33 @@ test "Lowest Radial States of a Three-Dimensional Oscillator with Angular Moment
     }
 }
 
-// Calculates the two lowest states of a three-dimensional isotropic oscillator in cylindrical coordinates, where the angle about the axis is removed and only the states symmetric about the axis remain. The effective radial potential -1/8mr^2 is singular on the axis, and the energies on a finite grid converge to the exact 3/2 and 5/2 only very slowly. They are therefore compared with the energies of the same grid from a separate Python program, which diagonalizes the radial Hamiltonian in the space of odd functions, and must differ from each other by the exact quantum of the vibration along the axis.
-test "Cylindrical Coordinates Give the Energies of an Independent Diagonalization on the Same Grid" {
-    var opt = reference;
+// Calculates the two lowest states of a three-dimensional isotropic oscillator in cylindrical coordinates, where the angle about the axis is removed and only the states symmetric about the axis remain. The effective radial potential -1/8mr^2 is singular on the axis, but it is matched to the grid, so the error of the energies decreases with the square of the grid spacing. The energies are compared with those of a separate Python program, which diagonalizes the radial Hamiltonian on the same grid in the space of odd functions, and their extrapolation from two grids to zero spacing with the exact 3/2 and 5/2.
+test "Cylindrical Coordinates Give the Energies of an Independent Diagonalization and the Exact Ones in the Limit of a Fine Grid" {
+    var energies: [2][2]f64 = undefined;
 
-    opt.potential, opt.mass = .{ .{ .harmonic = .{ .k = &.{ 1, 1 } } }, &.{ 1, 1 } };
+    for (&energies, [_]u32{ 32, 64 }, [_]f64{ 1.54055243169775, 1.50991013720592 }) |*pair, npoint, expected| {
+        var opt = reference;
 
-    opt.grid = .{ .bounds = &.{ .{ -8, 8 }, .{ -8, 8 } }, .npoint = 64, .cylindrical = true };
+        opt.potential, opt.mass = .{ .{ .harmonic = .{ .k = &.{ 1, 1 } } }, &.{ 1, 1 } };
 
-    opt.initial_conditions = .{ .position = &.{ 0.5, 0 }, .momentum = &.{ 0, 0 }, .gamma = &.{ 1, 1 } };
+        opt.grid = .{ .bounds = &.{ .{ -8, 8 }, .{ -8, 8 } }, .npoint = npoint, .cylindrical = true };
 
-    opt.imaginary = .{ .nstate = 2, .tolerance = 1 };
+        opt.initial_conditions = .{ .position = &.{ 0.5, 0 }, .momentum = &.{ 0, 0 }, .gamma = &.{ 1, 1 } };
 
-    var res = try solve(opt);
-    defer res.deinit(gpa);
+        opt.imaginary, opt.iterations, opt.time_step = .{ .{ .nstate = 2, .tolerance = 1 }, 3000, 0.005 };
 
-    for (res.observables.items, [_]f64{ 1.75689793511156, 2.75689793511156 }) |obs, energy| {
-        try std.testing.expectApproxEqAbs(energy, obs.etot.?, CYLINDRICAL_TOLERANCE);
+        var res = try solve(opt);
+        defer res.deinit(gpa);
+
+        for (pair, res.observables.items, 0..) |*energy, obs, quanta| {
+            energy.* = obs.etot.?;
+
+            try std.testing.expectApproxEqAbs(expected + @as(f64, @floatFromInt(quanta)), energy.*, CYLINDRICAL_TOLERANCE);
+        }
+    }
+
+    for (energies[0], energies[1], [_]f64{ 1.5, 2.5 }) |coarse, fine, exact| {
+        try std.testing.expectApproxEqAbs(exact, (4 * fine - coarse) / 3, EXTRAPOLATION_TOLERANCE);
     }
 }
 

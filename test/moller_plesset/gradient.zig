@@ -6,7 +6,15 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const expectClose = @import("../support.zig").expectClose;
+const expectNoRigidMotion = @import("../support.zig").expectNoRigidMotion;
+const expectNumericGradients = @import("../support.zig").expectNumericGradients;
+const expectNumericGradientsOfBoth = @import("../support.zig").expectNumericGradientsOfBoth;
+const expectSameMatrices = @import("../support.zig").expectSameMatrices;
+const rotate = @import("../molecules.zig").rotate;
+const rotated = @import("../molecules.zig").rotated;
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").distorted_water;
+const withNumericGradient = @import("../support.zig").withNumericGradient;
 
 /// Largest accepted deviation in Eh/Bohr of gradients and forces that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
@@ -16,15 +24,6 @@ const DIFFERENCE_TOLERANCE = 1e-8;
 
 /// Largest accepted deviation in Eh/Bohr with density fitting, whose energies carry more round-off into the finite differences.
 const FITTING_TOLERANCE = 1e-6;
-
-/// Water with unequal bonds in a general orientation in angstrom, on which no gradient component vanishes.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{  0.00, 0.00,  0.10 } },
-    .{ .element = "H", .coordinates = .{  0.80, 0.10, -0.40 } },
-    .{ .element = "H", .coordinates = .{ -0.30, 0.85,  0.30 } },
-    // zig fmt: on
-};
 
 /// Tightly converged closed-shell calculation of the analytic MP2 gradient of water.
 const reference = zinq.moller_plesset.Options{
@@ -39,7 +38,7 @@ const reference = zinq.moller_plesset.Options{
 
 // Compares the analytic gradient with central differences of the energy. The correlation energy is not stationary with respect to the orbitals, so its derivative contains the response of the orbitals and of their energies besides the derivatives of the integrals. The finite differences use only energies and none of this code, so the agreement confirms all contributions. The generalized gradient is compared with the same restricted numbers because both methods have the same energy for closed-shell water.
 test "Analytic MP2 Gradients of Water Match Finite Differences for RHF and GHF (STO-3G)" {
-    try expectNumericGradient(reference, DIFFERENCE_TOLERANCE);
+    try expectNumericGradientsOfBoth(reference, DIFFERENCE_TOLERANCE);
 }
 
 // Compares the analytic gradients above second order with central differences. These orders are differentiated through the whole recursion of the perturbation theory, and the third and the fourth order end by different cases of the 2n+1 rule, so both are needed.
@@ -49,7 +48,7 @@ test "Analytic MP3 and MP4 Gradients of Water Match Finite Differences for RHF a
 
         opt.order = order;
 
-        try expectNumericGradient(opt, DIFFERENCE_TOLERANCE);
+        try expectNumericGradientsOfBoth(opt, DIFFERENCE_TOLERANCE);
     }
 }
 
@@ -62,7 +61,7 @@ test "Analytic Density-Fitted MP2 and MP3 Gradients of Water Match Finite Differ
 
         opt.hartree_fock.aux_basis = opt.aux_basis;
 
-        try expectNumericGradient(opt, FITTING_TOLERANCE);
+        try expectNumericGradientsOfBoth(opt, FITTING_TOLERANCE);
     }
 }
 
@@ -72,12 +71,7 @@ test "Analytic MP2 Gradient of Water with d Functions Matches Finite Differences
 
     opt.hartree_fock.basis = "builtin:cc-pvdz";
 
-    var analytic, var numeric = .{ try solve(opt), try solveNumeric(opt) };
-
-    defer analytic.deinit(gpa);
-    defer numeric.deinit(gpa);
-
-    try expectSameGradient(numeric, analytic, DIFFERENCE_TOLERANCE);
+    try expectNumericGradients(opt, DIFFERENCE_TOLERANCE);
 }
 
 // Compares the analytic gradient of planar formaldehyde with central differences at the C-O bond length where the pi orbital and the lone pair have the same energy. An out-of-plane displacement mixes and splits them, and the derivatives of the orbital energies belong to the split combinations, so the orbitals must be rotated to these for every coordinate. A degeneracy caused by symmetry would not test this because its partners contribute equally to the energy, while these two orbitals do not.
@@ -96,7 +90,7 @@ test "Analytic MP2 and MP3 Gradients of Formaldehyde with Accidentally Degenerat
 
         opt.order, opt.hartree_fock.system = .{ order, .{ .atoms = &formaldehyde } };
 
-        var analytic, var numeric = .{ try solve(opt), try solveNumeric(opt) };
+        var analytic, var numeric = .{ try solve(opt), try solve(withNumericGradient(opt)) };
 
         defer analytic.deinit(gpa);
         defer numeric.deinit(gpa);
@@ -105,7 +99,7 @@ test "Analytic MP2 and MP3 Gradients of Formaldehyde with Accidentally Degenerat
 
         try std.testing.expectApproxEqAbs(e_mo.at(6), e_mo.at(7), TOLERANCE);
 
-        try expectSameGradient(numeric, analytic, DIFFERENCE_TOLERANCE);
+        try expectSameMatrices(numeric.grad, analytic.grad, DIFFERENCE_TOLERANCE);
     }
 }
 
@@ -118,15 +112,7 @@ test "Analytic MP2 and MP3 Gradients of the Water Cation Doublet Match Finite Di
 
         opt.hartree_fock.generalized = .{};
 
-        var analytic, var numeric = .{ try solve(opt), try solveNumeric(opt) };
-
-        defer {
-            analytic.deinit(gpa);
-
-            numeric.deinit(gpa);
-        }
-
-        try expectSameGradient(numeric, analytic, DIFFERENCE_TOLERANCE);
+        try expectNumericGradients(opt, DIFFERENCE_TOLERANCE);
     }
 }
 
@@ -136,7 +122,7 @@ test "Analytic MP2 Gradient of Quintet Water with an Occupied Orbital Above an E
 
     opt.hartree_fock.basis, opt.hartree_fock.generalized, opt.hartree_fock.multiplicity = .{ "builtin:6-31g", .{}, 5 };
 
-    var analytic, var numeric = .{ try solve(opt), try solveNumeric(opt) };
+    var analytic, var numeric = .{ try solve(opt), try solve(withNumericGradient(opt)) };
 
     defer {
         analytic.deinit(gpa);
@@ -148,7 +134,7 @@ test "Analytic MP2 Gradient of Quintet Water with an Occupied Orbital Above an E
 
     try std.testing.expect(std.mem.max(f64, e_mo[0..10]) > std.mem.min(f64, e_mo[10..]));
 
-    try expectSameGradient(numeric, analytic, DIFFERENCE_TOLERANCE);
+    try expectSameMatrices(numeric.grad, analytic.grad, DIFFERENCE_TOLERANCE);
 }
 
 // Sums the gradient over all atoms and its cross products with the atomic positions. The energy does not change when the whole molecule is translated or rotated, so the net force and the net torque must vanish exactly at any geometry in every order. This holds without any reference value and is violated when a part of the gradient is assigned to a wrong atom or the orbital response is inaccurate.
@@ -161,34 +147,17 @@ test "Net Force and Torque on Water Vanish in the Analytic MP2 and MP3 Gradients
         var res = try solve(opt);
         defer res.deinit(gpa);
 
-        const g, const x = .{ res.grad[0].data, res.hartree_fock.ints.sys.coors };
-
-        for (0..3) |i| {
-            const j, const k = .{ (i + 1) % 3, (i + 2) % 3 };
-
-            var force: f64, var torque: f64 = .{ 0, 0 };
-
-            for (0..water.len) |A| {
-                force += g[3 * A + i];
-
-                torque += x[3 * A + j] * g[3 * A + k] - x[3 * A + k] * g[3 * A + j];
-            }
-
-            try std.testing.expectApproxEqAbs(0, force, TOLERANCE);
-            try std.testing.expectApproxEqAbs(0, torque, TOLERANCE);
-        }
+        try expectNoRigidMotion(res.hartree_fock.ints.sys.coors, res.grad[0].data, TOLERANCE);
     };
 }
 
 // Compares the gradient of rotated water with the rotated gradient of the original molecule. The energy is a scalar and does not depend on the orientation, so its gradient is a vector on every atom that turns together with the molecule.
 test "Analytic MP2 Gradient of Rotated Water Equals the Rotated Gradient of Water (STO-3G)" {
-    var rotated = water;
-
-    for (&rotated, water) |*atom, original| atom.coordinates = rotate(original.coordinates);
+    const atoms = rotated(water);
 
     var opt = reference;
 
-    opt.hartree_fock.system = .{ .atoms = &rotated };
+    opt.hartree_fock.system = .{ .atoms = &atoms };
 
     var res, var res_rotated = .{ try solve(reference), try solve(opt) };
 
@@ -261,42 +230,4 @@ test "Correlation Lowers the MP2 Gradient of H2 Along the Bond for Short, Equili
 
         try std.testing.expect(res.grad[0].at(1, 2) < res.hartree_fock.grad[0].at(1, 2) - 1e-3);
     }
-}
-
-/// Expects the analytic gradients on the restricted and generalized references to match finite differences of the energy.
-fn expectNumericGradient(opt: zinq.moller_plesset.Options, tolerance: f64) !void {
-    var numeric = try solveNumeric(opt);
-    defer numeric.deinit(gpa);
-
-    for ([_]bool{ false, true }) |generalized| {
-        var analytic_opt = opt;
-
-        analytic_opt.hartree_fock.generalized = if (generalized) .{} else null;
-
-        var analytic = try solve(analytic_opt);
-        defer analytic.deinit(gpa);
-
-        try expectSameGradient(numeric, analytic, tolerance);
-    }
-}
-
-/// Expects the gradients of two calculations to agree element-wise.
-fn expectSameGradient(expected: zinq.moller_plesset.Result(f64), actual: zinq.moller_plesset.Result(f64), tolerance: f64) !void {
-    try expectClose(expected.grad[0].data, actual.grad[0].data, tolerance);
-}
-
-/// Rotates a vector by fixed angles about the z axis and then about the x axis.
-fn rotate(r: [3]f64) [3]f64 {
-    const x, const y = .{ @cos(0.4) * r[0] - @sin(0.4) * r[1], @sin(0.4) * r[0] + @cos(0.4) * r[1] };
-
-    return .{ x, @cos(1.1) * y - @sin(1.1) * r[2], @sin(1.1) * y + @cos(1.1) * r[2] };
-}
-
-/// Runs the calculation of the input with the gradient from central differences of the energy.
-fn solveNumeric(opt: zinq.moller_plesset.Options) !zinq.moller_plesset.Result(f64) {
-    var numeric = opt;
-
-    numeric.gradient = .{ .numeric = .{ .threshold = 1e-12 } };
-
-    return try solve(numeric);
 }

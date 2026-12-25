@@ -5,17 +5,14 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const h2 = @import("../molecules.zig").h2;
+const nitrogen = @import("../molecules.zig").nitrogen;
+const run = @import("../support.zig").solve;
+const symmetric_water = @import("../molecules.zig").symmetric_water;
+const water = @import("../molecules.zig").minimum_water;
+
 /// Largest accepted deviation of charges and bond orders that are equal in exact arithmetic.
 const TOLERANCE = 1e-12;
-
-/// Water at the HF/STO-3G minimum in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ -0.04258450997111, -0.01476388998998, -0.01697828998848 } },
-    .{ .element = "H", .coordinates = .{  0.65343267955670, -0.51640034964967,  0.47581993967720 } },
-    .{ .element = "H", .coordinates = .{  0.38535181973857,  0.87626423940553, -0.06024164995913 } },
-    // zig fmt: on
-};
 
 // Compares the charges and bond orders of water with numbers stored from Zinq, which a separate Hartree-Fock program with its own integral code reproduced. They are determined uniquely by the density and overlap matrices, so the test notices any change of the formulas, including those that keep the sums and symmetries checked by the other tests.
 test "Mulliken and Löwdin Charges and Mayer and Wiberg Bond Orders of Water Match Stored Reference Values (STO-3G)" {
@@ -51,15 +48,7 @@ test "Mulliken and Löwdin Charges Sum to 0 for Water and to 1 for Its Cation (S
 
 // Analyses water with two equivalent hydrogen atoms. The mirror symmetry exchanges them, so their charges and their bonds to oxygen must be equal, and oxygen is much more electronegative than hydrogen and attracts electrons, so its charge must be negative.
 test "Symmetric Water Has a Negative Oxygen, Equal Hydrogen Charges, and Equal O-H Bond Orders (STO-3G)" {
-    const symmetric = [_]zinq.molecular_system.Atom{
-        // zig fmt: off
-        .{ .element = "O", .coordinates = .{ 0.000,  0.000,  0.117 } },
-        .{ .element = "H", .coordinates = .{ 0.000,  0.757, -0.470 } },
-        .{ .element = "H", .coordinates = .{ 0.000, -0.757, -0.470 } },
-        // zig fmt: on
-    };
-
-    var res = try solve(&symmetric, 0, 1, false);
+    var res = try solve(&symmetric_water, 0, 1, false);
     defer res.deinit(gpa);
 
     for ([_]zinq.tensor.Vector(f64){ res.properties.mulliken.?, res.properties.lowdin.? }) |charges| {
@@ -75,14 +64,7 @@ test "Symmetric Water Has a Negative Oxygen, Equal Hydrogen Charges, and Equal O
 
 // Analyses H2 with one basis function on each atom. The two electrons occupy the symmetric combination of the two functions, whose coefficients follow from the symmetry alone, and inserting them into the formulas gives a bond order of exactly 1 at any bond length, as expected for a single bond. The atoms are identical, so each must hold exactly one electron and be neutral.
 test "H2 Has Mayer and Wiberg Bond Orders of Exactly 1 and Zero Atomic Charges (STO-3G)" {
-    const hydrogen = [_]zinq.molecular_system.Atom{
-        // zig fmt: off
-        .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
-        .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.74 } },
-        // zig fmt: on
-    };
-
-    var res = try solve(&hydrogen, 0, 1, false);
+    var res = try solve(&h2, 0, 1, false);
     defer res.deinit(gpa);
 
     for ([_]zinq.tensor.Matrix(f64){ res.properties.mayer.?, res.properties.wiberg.? }) |orders| {
@@ -96,13 +78,6 @@ test "H2 Has Mayer and Wiberg Bond Orders of Exactly 1 and Zero Atomic Charges (
 
 // Rounds the bond orders of N2 to whole numbers. Its electronic structure contains one sigma and two pi bonds, so the bond order must be close to 3. The value does not have to be a whole number because the lone pairs contribute slightly to the sigma bond order, therefore only the rounded value is compared.
 test "N2 Has Mayer and Wiberg Bond Orders of a Triple Bond (STO-3G)" {
-    const nitrogen = [_]zinq.molecular_system.Atom{
-        // zig fmt: off
-        .{ .element = "N", .coordinates = .{ 0.00, 0.00, 0.00 } },
-        .{ .element = "N", .coordinates = .{ 0.00, 0.00, 1.10 } },
-        // zig fmt: on
-    };
-
     var res = try solve(&nitrogen, 0, 1, false);
     defer res.deinit(gpa);
 
@@ -141,5 +116,5 @@ fn solve(atoms: []const zinq.molecular_system.Atom, charge: i32, multiplicity: u
         .wiberg = true,
     };
 
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    return try run(opt);
 }

@@ -11,10 +11,13 @@ const Potential = @import("potential.zig").Potential;
 const Vector = @import("tensor.zig").Vector;
 
 const alignColumnSign = @import("linear_algebra.zig").alignColumnSign;
+const fft = @import("fourier_transform.zig").fft;
 const fftScratch = @import("fourier_transform.zig").fftScratch;
 const fftn = @import("fourier_transform.zig").fftn;
 const syevd = @import("linear_algebra.zig").syevd;
 const syevdBatch = @import("linear_algebra.zig").syevdBatch;
+
+const J0_ZERO = @import("constants.zig").J0_ZERO;
 
 /// Representation of kinetic energy and potential energy operators on the grid.
 pub fn Hamiltonian(comptime T: type) type {
@@ -23,6 +26,8 @@ pub fn Hamiltonian(comptime T: type) type {
         W: ?Matrix(T),
         U: ?Matrix(T),
         K: ?Vector(T),
+
+        V_axial: ?Vector(T),
 
         mass: []const T,
         cylindric: bool,
@@ -41,6 +46,9 @@ pub fn Hamiltonian(comptime T: type) type {
             errdefer gpa.free(mass);
 
             @memcpy(mass, m);
+
+            var V_axial = if (grid.cylindrical) try axialPotential(T, grid, mass[grid.ncol() - 1], gpa) else null;
+            errdefer if (V_axial) |*V| V.deinit(gpa);
 
             if (optimize_memory) {
                 const nstate = pot.nstate();
@@ -62,6 +70,7 @@ pub fn Hamiltonian(comptime T: type) type {
                     .W = null,
                     .U = null,
                     .K = null,
+                    .V_axial = V_axial,
                     .mass = mass,
                     .cylindric = grid.cylindrical,
                     .j_quantn = j_quantn,
@@ -92,6 +101,7 @@ pub fn Hamiltonian(comptime T: type) type {
                 .W = W,
                 .U = U,
                 .K = K,
+                .V_axial = V_axial,
                 .mass = mass,
                 .cylindric = grid.cylindrical,
                 .j_quantn = j_quantn,
@@ -120,6 +130,13 @@ pub fn Hamiltonian(comptime T: type) type {
             if (self.W) |*W| W.deinit(gpa);
             if (self.U) |*U| U.deinit(gpa);
             if (self.K) |*K| K.deinit(gpa);
+
+            if (self.V_axial) |*V| V.deinit(gpa);
+        }
+
+        /// Returns the effective potential of the cylindrical radius at grid point i, which is a part of the kinetic energy.
+        pub fn axialPotentialAt(self: @This(), i: usize) T {
+            return if (self.V_axial) |V| V.at(i % V.length()) else 0;
         }
 
         /// Returns the free-particle kinetic energy sum_j k_j^2 / 2 m_j at momentum grid point i, cached or evaluated on the fly.
@@ -204,17 +221,11 @@ pub fn Hamiltonian(comptime T: type) type {
             };
         }
 
-        /// Adds the cylindrical -1/(8 m rho^2) and centrifugal J(J+1)/(2 m r^2) terms and scales the Coriolis couplings at grid point i.
+        /// Adds the cylindrical effective potential and the centrifugal J(J+1)/(2 m r^2) terms and scales the Coriolis couplings at grid point i.
         fn addEffectivePotential(self: @This(), V: []T, grid: Grid(T), nstate: usize, i: usize) void {
-            var shift: T = 0;
+            var shift = self.axialPotentialAt(i);
 
             if (self.rotational) scaleRotationalCoupling(T, V, nstate, @intCast(self.j_quantn));
-
-            if (self.cylindric) {
-                const r, const m = .{ grid.getR(i, grid.ncol() - 1), self.mass[grid.ncol() - 1] };
-
-                if (r != 0) shift -= 1 / (8 * m * r * r);
-            }
 
             if (self.j_quantn > 0) {
                 const j, const r, const m = .{ @as(T, @floatFromInt(self.j_quantn)), grid.getR(i, 0), self.mass[0] };
@@ -549,6 +560,53 @@ pub fn Wavefunction(comptime T: type) type {
             }
         }
     };
+}
+
+/// Tabulates the potential -1/(8 m r^2) of the cylindrical radius, matched to the grid so that the lowest free state in the cylinder is exact.
+fn axialPotential(comptime T: type, grid: Grid(T), mass: T, gpa: Allocator) !Vector(T) {
+    const n, const axis = .{ grid.npoint, grid.ncol() - 1 };
+
+    const wavenumber = J0_ZERO / grid.lim[axis][1];
+
+    var V = try Vector(T).initZero(n, gpa);
+    errdefer V.deinit(gpa);
+
+    const scratch = try fftScratch(T, n, gpa);
+    defer gpa.free(scratch);
+
+    const roots, const kinetic = .{ scratch[0..n], scratch[n..] };
+
+    for (kinetic, 0..) |*z, i| z.* = Complex(T).init(axialState(T, grid.getR(i, axis), wavenumber), 0);
+
+    fft(T, kinetic, kinetic, roots, -1);
+
+    for (kinetic, 0..) |*z, i| {
+        const k = grid.getK(i, axis);
+
+        z.* = z.mul(Complex(T).init(0.5 * k * k / mass, 0));
+    }
+
+    fft(T, kinetic, kinetic, roots, 1);
+
+    // odd functions vanish on the axis and at the boundary, where the potential has no effect and stays zero
+    for (V.data, kinetic, 0..) |*v, z, i| if (i != 0 and i != n / 2) {
+        v.* = 0.5 * wavenumber * wavenumber / mass - z.re / axialState(T, grid.getR(i, axis), wavenumber);
+    };
+
+    return V;
+}
+
+/// Evaluates the odd extension sgn(r) sqrt(|r|) J0(k r) of a free state that is regular on the axis by the power series of J0.
+fn axialState(comptime T: type, r: T, k: T) T {
+    var sum: T, var term: T, var i: T = .{ 1, 1, 1 };
+
+    while (@abs(term) > std.math.floatEps(T)) : (i += 1) {
+        term *= -0.25 * k * k * r * r / (i * i);
+
+        sum += term;
+    }
+
+    return std.math.sign(r) * @sqrt(@abs(r)) * sum;
 }
 
 /// Sets each eigenvector column sign to +1, or to the sign of its overlap with the matching reference column when one is given.

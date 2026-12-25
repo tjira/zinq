@@ -5,16 +5,12 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const energyOfOrder = @import("../support.zig").energyOfOrder;
+const hydroxyl = @import("../molecules.zig").hydroxyl;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
-
-/// Hydroxyl radical in angstrom.
-const hydroxyl = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ 0.00, 0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.97 } },
-    // zig fmt: on
-};
 
 /// Tightly converged doublet reference of the hydroxyl radical from which the tested inputs are derived.
 const reference = zinq.hartree_fock.Options{
@@ -29,7 +25,7 @@ const reference = zinq.hartree_fock.Options{
 test "MP2 to MP6 Energies of the OH Doublet Match Stored Reference Values (STO-3G)" {
     const expected = [_]f64{ -74.37848006485116, -74.38390110176230, -74.38588485056921, -74.38663500015153, -74.38692900918775 };
 
-    for (expected, 2..) |energy, order| try std.testing.expectApproxEqAbs(energy, try energyOf(reference, @intCast(order)), TOLERANCE);
+    for (expected, 2..) |energy, order| try std.testing.expectApproxEqAbs(energy, try energyOfOrder(reference, @intCast(order)), TOLERANCE);
 }
 
 // Compares a very high order of the series of a radical with the full CI energy. The converged series is the exact energy in the given basis whatever the spin of the reference, and the spin contamination of the reference must disappear with increasing order because the exact wavefunction is a pure doublet.
@@ -38,10 +34,10 @@ test "MP60 Energy of the OH Doublet Converges to the Full CI Energy (STO-3G)" {
 
     const ci = zinq.configuration_interaction.Options{ .hartree_fock = reference, .space = .{ .excitations = .{ .levels = &levels } } };
 
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, ci, false, gpa);
+    var res = try solve(ci);
     defer res.deinit(gpa);
 
-    try std.testing.expectApproxEqAbs(res.energy[0], try energyOf(reference, 60), TOLERANCE);
+    try std.testing.expectApproxEqAbs(res.energy[0], try energyOfOrder(reference, 60), TOLERANCE);
 }
 
 // Compares triplet H2 with a very long bond with two hydrogen atoms. Each atom has a single electron, which has no partner to correlate with, and the interaction of the distant atoms vanishes, so the molecule must have the energy of the two atoms in every order.
@@ -60,7 +56,7 @@ test "MP2 and MP3 Energies of Triplet H2 Stretched to 50 Angstrom Equal Two Hydr
     atom.basis, molecule.basis, molecule.multiplicity = .{ "builtin:6-31g", "builtin:6-31g", 3 };
 
     for ([_]u32{ 2, 3 }) |order| {
-        try std.testing.expectApproxEqAbs(2 * try energyOf(atom, order), try energyOf(molecule, order), TOLERANCE);
+        try std.testing.expectApproxEqAbs(2 * try energyOfOrder(atom, order), try energyOfOrder(molecule, order), TOLERANCE);
     }
 }
 
@@ -75,9 +71,9 @@ test "MP2 and MP3 Energies of the OH Doublet and a Helium Atom 50 Angstrom Away 
     atom.system, both.system, atom.multiplicity = .{ .{ .atoms = &.{helium} }, .{ .atoms = &(hydroxyl ++ .{helium}) }, 1 };
 
     for ([_]u32{ 2, 3 }) |order| {
-        const sum = try energyOf(radical, order) + try energyOf(atom, order);
+        const sum = try energyOfOrder(radical, order) + try energyOfOrder(atom, order);
 
-        try std.testing.expectApproxEqAbs(sum, try energyOf(both, order), TOLERANCE);
+        try std.testing.expectApproxEqAbs(sum, try energyOfOrder(both, order), TOLERANCE);
     }
 }
 
@@ -86,7 +82,7 @@ test "MP2 to MP4 Energies of the OH Doublet Do Not Change When Its Spins Are Rot
     for ([_]u32{ 2, 3, 4 }) |order| {
         const opt = zinq.moller_plesset.Options{ .hartree_fock = reference, .order = order };
 
-        var hf = try zinq.electronic_structure.run(f64, std.testing.io, reference, false, gpa);
+        var hf = try solve(reference);
 
         const n, const cos, const sin = .{ hf.ints.sys.nbf, @cos(0.4), @sin(0.4) };
 
@@ -99,16 +95,6 @@ test "MP2 to MP4 Energies of the OH Doublet Do Not Change When Its Spins Are Rot
         var res = try zinq.moller_plesset.solve(f64, std.testing.io, opt, hf, false, gpa);
         defer res.deinit(gpa);
 
-        try std.testing.expectApproxEqAbs(try energyOf(reference, order), res.energy[0], TOLERANCE);
+        try std.testing.expectApproxEqAbs(try energyOfOrder(reference, order), res.energy[0], TOLERANCE);
     }
-}
-
-/// Returns the total Møller-Plesset energy of the order in Eh on the Hartree-Fock reference.
-fn energyOf(hf: zinq.hartree_fock.Options, order: u32) !f64 {
-    const opt = zinq.moller_plesset.Options{ .hartree_fock = hf, .order = order };
-
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
-    defer res.deinit(gpa);
-
-    return res.energy[0];
 }

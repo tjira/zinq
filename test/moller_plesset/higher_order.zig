@@ -5,6 +5,12 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const energyOfOrder = @import("../support.zig").energyOfOrder;
+const h2 = @import("../molecules.zig").h2;
+const helium_pair = @import("../molecules.zig").helium_pair;
+const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").minimum_water;
+
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -14,23 +20,6 @@ const FITTING_TOLERANCE = 1e-4;
 /// Highest order of the series compared with the exactly solvable model.
 const MODEL_ORDER = 9;
 
-/// Hydrogen molecule in angstrom.
-const h2 = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.74 } },
-    // zig fmt: on
-};
-
-/// Water at the HF/STO-3G minimum in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ -0.04258450997111, -0.01476388998998, -0.01697828998848 } },
-    .{ .element = "H", .coordinates = .{  0.65343267955670, -0.51640034964967,  0.47581993967720 } },
-    .{ .element = "H", .coordinates = .{  0.38535181973857,  0.87626423940553, -0.06024164995913 } },
-    // zig fmt: on
-};
-
 /// Tightly converged closed-shell reference of water from which the tested inputs are derived.
 const reference = zinq.hartree_fock.Options{ .system = .{ .atoms = &water }, .basis = "builtin:sto-3g", .threshold = 1e-12 };
 
@@ -39,7 +28,7 @@ test "Restricted MP3 to MP6 Energies of Water Match Stored Reference Values (STO
     const expected = [_]f64{ -75.01545551195017, -75.01870398906357, -75.01978763539283, -75.02017545884165 };
 
     for (expected, 3..) |energy, order| {
-        try std.testing.expectApproxEqAbs(energy, try energyOf(reference, @intCast(order)), TOLERANCE);
+        try std.testing.expectApproxEqAbs(energy, try energyOfOrder(reference, @intCast(order)), TOLERANCE);
     }
 }
 
@@ -47,7 +36,7 @@ test "Restricted MP3 to MP6 Energies of Water Match Stored Reference Values (STO
 test "MP5 Corrections of Water Start with the MP2 Correlation Energy and Sum to the Total Energy (STO-3G)" {
     const opt = zinq.moller_plesset.Options{ .hartree_fock = reference, .order = 5 };
 
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    var res = try solve(opt);
     defer res.deinit(gpa);
 
     try std.testing.expectEqual(4, res.corrections.len);
@@ -57,7 +46,7 @@ test "MP5 Corrections of Water Start with the MP2 Correlation Energy and Sum to 
     for (res.corrections, 2..) |correction, order| {
         total += correction;
 
-        try std.testing.expectApproxEqAbs(try energyOf(reference, @intCast(order)), total, TOLERANCE);
+        try std.testing.expectApproxEqAbs(try energyOfOrder(reference, @intCast(order)), total, TOLERANCE);
     }
 
     try std.testing.expectApproxEqAbs(res.energy[0], total, TOLERANCE);
@@ -75,7 +64,7 @@ test "MP2 to MP9 Energies of H2 Equal the Exact Series of a Two-State Model (STO
         .space = .{ .excitations = .{ .levels = &.{2} } },
     };
 
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, ci, false, gpa);
+    var res = try solve(ci);
     defer res.deinit(gpa);
 
     const e_hf, const e_mo = .{ res.hartree_fock.energy[0], res.hartree_fock.e_mo };
@@ -95,7 +84,7 @@ test "MP2 to MP9 Energies of H2 Equal the Exact Series of a Two-State Model (STO
     var total = e_hf + E[2];
 
     for (2..MODEL_ORDER + 1) |m| {
-        try std.testing.expectApproxEqAbs(total, try energyOf(opt, @intCast(m)), TOLERANCE);
+        try std.testing.expectApproxEqAbs(total, try energyOfOrder(opt, @intCast(m)), TOLERANCE);
 
         if (m == MODEL_ORDER) break;
 
@@ -117,10 +106,10 @@ test "MP40 Energy of Water Converges to the Full CI Energy (STO-3G)" {
 
     const ci = zinq.configuration_interaction.Options{ .hartree_fock = reference, .space = .{ .excitations = .{ .levels = &levels } } };
 
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, ci, false, gpa);
+    var res = try solve(ci);
     defer res.deinit(gpa);
 
-    try std.testing.expectApproxEqAbs(res.energy[0], try energyOf(reference, 40), TOLERANCE);
+    try std.testing.expectApproxEqAbs(res.energy[0], try energyOfOrder(reference, 40), TOLERANCE);
 }
 
 // Solves closed-shell water with spin orbitals and with doubly occupied spatial orbitals. Both describe the same determinants of the same spin orbitals, so the energies must be equal in every order.
@@ -130,40 +119,33 @@ test "Generalized MP3 and MP4 Energies of Closed-Shell Water Equal the Restricte
     opt.generalized = .{};
 
     for ([_]u32{ 3, 4 }) |order| {
-        try std.testing.expectApproxEqAbs(try energyOf(reference, order), try energyOf(opt, order), TOLERANCE);
+        try std.testing.expectApproxEqAbs(try energyOfOrder(reference, order), try energyOfOrder(opt, order), TOLERANCE);
     }
 }
 
 // Compares two distant helium atoms with one atom for several orders. The energy of two systems that do not interact must be the sum of their energies, which holds for perturbation theory in every order separately. From the fourth order on it requires that the simultaneous excitations of both atoms cancel the products of lower orders, so the test checks the quadruple excitations and the renormalization terms.
 test "MP2 to MP5 Energies of Two Helium Atoms 50 Angstrom Apart Equal Twice the Energy of One Atom (6-31G)" {
-    const helium = [_]zinq.molecular_system.Atom{
-        // zig fmt: off
-        .{ .element = "He", .coordinates = .{ 0.00, 0.00,  0.00 } },
-        .{ .element = "He", .coordinates = .{ 0.00, 0.00, 50.00 } },
-        // zig fmt: on
-    };
-
     var single, var pair = .{ reference, reference };
 
-    single.system, pair.system = .{ .{ .atoms = helium[0..1] }, .{ .atoms = &helium } };
+    single.system, pair.system = .{ .{ .atoms = helium_pair[0..1] }, .{ .atoms = &helium_pair } };
 
     single.basis, pair.basis = .{ "builtin:6-31g", "builtin:6-31g" };
 
     for ([_]u32{ 2, 3, 4, 5 }) |order| {
-        try std.testing.expectApproxEqAbs(2 * try energyOf(single, order), try energyOf(pair, order), TOLERANCE);
+        try std.testing.expectApproxEqAbs(2 * try energyOfOrder(single, order), try energyOfOrder(pair, order), TOLERANCE);
     }
 }
 
 // Compares the third-order energy with integrals expanded in an auxiliary basis with the energy with exact ones. Above second order all types of integrals are fitted, not only those that excite electrons, and the error must remain as small as that of the reference.
 test "Density-Fitted MP3 Energy of Water Is Close to the Exact Energy for RHF and GHF (STO-3G)" {
-    const exact = try energyOf(reference, 3);
+    const exact = try energyOfOrder(reference, 3);
 
     for ([_]bool{ false, true }) |generalized| {
         var opt = reference;
 
         opt.aux_basis, opt.generalized = .{ "builtin:def2-universal-jkfit", if (generalized) .{} else null };
 
-        try std.testing.expectApproxEqAbs(exact, try energyOf(opt, 3), FITTING_TOLERANCE);
+        try std.testing.expectApproxEqAbs(exact, try energyOfOrder(opt, 3), FITTING_TOLERANCE);
     }
 }
 
@@ -178,19 +160,9 @@ test "MP3 Correlation Energy Vanishes for One Electron and Without Empty Orbital
     helium.system = .{ .atoms = &.{.{ .element = "He", .coordinates = .{ 0, 0, 0 } }} };
 
     for ([_]zinq.hartree_fock.Options{ hydrogen, helium }) |opt| {
-        var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+        var res = try solve(opt);
         defer res.deinit(gpa);
 
-        try std.testing.expectApproxEqAbs(res.energy[0], try energyOf(opt, 3), TOLERANCE);
+        try std.testing.expectApproxEqAbs(res.energy[0], try energyOfOrder(opt, 3), TOLERANCE);
     }
-}
-
-/// Returns the total Møller-Plesset energy of the order in Eh on the Hartree-Fock reference, with the same auxiliary basis for both.
-fn energyOf(hf: zinq.hartree_fock.Options, order: u32) !f64 {
-    const opt = zinq.moller_plesset.Options{ .hartree_fock = hf, .aux_basis = hf.aux_basis, .order = order };
-
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
-    defer res.deinit(gpa);
-
-    return res.energy[0];
 }

@@ -5,31 +5,19 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const energyOf = @import("../support.zig").energyOf;
 const expectClose = @import("../support.zig").expectClose;
+const h2 = @import("../molecules.zig").h2;
+const helium_pair = @import("../molecules.zig").helium_pair;
+const moved = @import("../molecules.zig").moved;
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").minimum_water;
 
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
 /// Largest accepted error in Eh of the energies with density fitting and with the COSX reference.
 const FITTING_TOLERANCE = 1e-4;
-
-/// Hydrogen molecule in angstrom.
-const h2 = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.74 } },
-    // zig fmt: on
-};
-
-/// Water at the HF/STO-3G minimum in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ -0.04258450997111, -0.01476388998998, -0.01697828998848 } },
-    .{ .element = "H", .coordinates = .{  0.65343267955670, -0.51640034964967,  0.47581993967720 } },
-    .{ .element = "H", .coordinates = .{  0.38535181973857,  0.87626423940553, -0.06024164995913 } },
-    // zig fmt: on
-};
 
 /// Tightly converged CI calculation of six states of water with single and double excitations from which the tested inputs are derived.
 const reference = zinq.configuration_interaction.Options{
@@ -143,20 +131,13 @@ test "No Energy of Six States of Water Rises When Excitation Levels Are Added (S
 
 // Places two helium atoms so far apart that they do not interact. Full CI must give exactly twice the energy of one atom. CISD cannot, because the simultaneous correlation of both atoms is a quadruple excitation, which it leaves out, so its energy must be higher. This well-known defect of truncated CI confirms that both the included and the omitted excitations are the right ones.
 test "Full CI Energy of Two Distant Helium Atoms Is Twice That of One Atom but the CISD Energy Is Higher (6-31G)" {
-    const helium = [_]zinq.molecular_system.Atom{
-        // zig fmt: off
-        .{ .element = "He", .coordinates = .{ 0.00, 0.00,  0.00 } },
-        .{ .element = "He", .coordinates = .{ 0.00, 0.00, 50.00 } },
-        // zig fmt: on
-    };
-
     var atom = reference;
 
-    atom.hartree_fock.system, atom.hartree_fock.basis, atom.nstate = .{ .{ .atoms = helium[0..1] }, "builtin:6-31g", 1 };
+    atom.hartree_fock.system, atom.hartree_fock.basis, atom.nstate = .{ .{ .atoms = helium_pair[0..1] }, "builtin:6-31g", 1 };
 
     var pair = atom;
 
-    pair.hartree_fock.system = .{ .atoms = &helium };
+    pair.hartree_fock.system = .{ .atoms = &helium_pair };
 
     const separated = 2 * try energyOf(atom);
 
@@ -252,19 +233,11 @@ test "CISD Energies of Water Are the Same with One and Three Threads (STO-3G)" {
 
 // Moves water by a rotation about two axes and a translation and lists its atoms in a different order. The Hamiltonian contains only distances between particles and the order only permutes the basis functions, so the energy of no state can change.
 test "CISD Energies of Water Do Not Change When It Is Rotated, Translated, and Its Atoms Are Reordered (STO-3G)" {
-    var moved = [_]zinq.molecular_system.Atom{ water[2], water[0], water[1] };
-
-    for (&moved) |*atom| {
-        const x, const y, const z = atom.coordinates;
-
-        const u, const v = .{ @cos(0.7) * x - @sin(0.7) * y, @sin(0.7) * x + @cos(0.7) * y };
-
-        atom.coordinates = .{ u + 1.5, @cos(1.1) * v - @sin(1.1) * z - 2.5, @sin(1.1) * v + @cos(1.1) * z + 0.5 };
-    }
+    const atoms = moved([_]zinq.molecular_system.Atom{ water[2], water[0], water[1] });
 
     var opt = reference;
 
-    opt.hartree_fock.system = .{ .atoms = &moved };
+    opt.hartree_fock.system = .{ .atoms = &atoms };
 
     try expectSameEnergies(reference, opt, TOLERANCE);
 }
@@ -278,14 +251,6 @@ fn coreIntegral(hf: zinq.hartree_fock.Result(f64), p: usize) f64 {
     };
 
     return sum;
-}
-
-/// Returns the ground state energy of the input in Eh.
-fn energyOf(opt: zinq.configuration_interaction.Options) !f64 {
-    var res = try solve(opt);
-    defer res.deinit(gpa);
-
-    return res.energy[0];
 }
 
 /// Expects two inputs to give the same energies of all their requested states within the tolerance.

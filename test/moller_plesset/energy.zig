@@ -5,20 +5,17 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const energyOf = @import("../support.zig").energyOf;
+const expectSameEnergy = @import("../support.zig").expectSameEnergy;
+const moved = @import("../molecules.zig").moved;
+const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").minimum_water;
+
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
 /// Largest accepted error in Eh of the energies with density fitting and with the COSX reference.
 const FITTING_TOLERANCE = 1e-4;
-
-/// Water at the HF/STO-3G minimum in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ -0.04258450997111, -0.01476388998998, -0.01697828998848 } },
-    .{ .element = "H", .coordinates = .{  0.65343267955670, -0.51640034964967,  0.47581993967720 } },
-    .{ .element = "H", .coordinates = .{  0.38535181973857,  0.87626423940553, -0.06024164995913 } },
-    // zig fmt: on
-};
 
 /// Tightly converged closed-shell MP2 calculation of water from which the tested inputs are derived.
 const reference = zinq.moller_plesset.Options{
@@ -81,7 +78,7 @@ test "Fitted Integrals Are Stored Only with an Auxiliary Basis and Four-Center O
     const expected = [_][2]bool{ .{ true, false }, .{ true, true }, .{ false, true } };
 
     for ([_]zinq.moller_plesset.Options{ reference, correlation, both }, expected) |opt, stored| {
-        var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+        var res = try solve(opt);
         defer res.deinit(gpa);
 
         const ints = res.hartree_fock.ints;
@@ -112,7 +109,7 @@ test "MP2 Correlation Energy Vanishes for One Electron and Without Empty Orbital
     helium.hartree_fock.system = .{ .atoms = &.{.{ .element = "He", .coordinates = .{ 0, 0, 0 } }} };
 
     for ([_]zinq.moller_plesset.Options{ hydrogen, helium }) |opt| {
-        var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+        var res = try solve(opt);
         defer res.deinit(gpa);
 
         try std.testing.expectApproxEqAbs(res.hartree_fock.energy[0], res.energy[0], TOLERANCE);
@@ -138,15 +135,7 @@ test "MP2 and Density-Fitted MP2 Energies of Water Are the Same with One and Thr
 
 // Moves water by a rotation about two axes and a translation. The Hamiltonian contains only distances between particles, and complete shells of basis functions span the same space after a rotation, so neither the reference nor the correlation energy can change. The empty orbitals contain much of the d functions, which the reference energy hardly notices.
 test "MP2 Energy of Water Does Not Change When the Molecule Is Rotated and Translated (cc-pVDZ)" {
-    var moved = water;
-
-    for (&moved, water) |*atom, original| {
-        const x, const y, const z = original.coordinates;
-
-        const u, const v = .{ @cos(0.7) * x - @sin(0.7) * y, @sin(0.7) * x + @cos(0.7) * y };
-
-        atom.coordinates = .{ u + 1.5, @cos(1.1) * v - @sin(1.1) * z - 2.5, @sin(1.1) * v + @cos(1.1) * z + 0.5 };
-    }
+    const atoms = moved(water);
 
     var original = reference;
 
@@ -154,7 +143,7 @@ test "MP2 Energy of Water Does Not Change When the Molecule Is Rotated and Trans
 
     var opt = original;
 
-    opt.hartree_fock.system = .{ .atoms = &moved };
+    opt.hartree_fock.system = .{ .atoms = &atoms };
 
     try expectSameEnergy(original, opt, TOLERANCE);
 }
@@ -166,17 +155,4 @@ test "MP2 Energy of Water Does Not Change When Its Atoms Are Reordered (STO-3G)"
     opt.hartree_fock.system = .{ .atoms = &.{ water[2], water[0], water[1] } };
 
     try expectSameEnergy(reference, opt, TOLERANCE);
-}
-
-/// Returns the total Møller-Plesset energy of the input in Eh.
-fn energyOf(opt: zinq.moller_plesset.Options) !f64 {
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
-    defer res.deinit(gpa);
-
-    return res.energy[0];
-}
-
-/// Expects two inputs to give the same total energy within the tolerance in Eh.
-fn expectSameEnergy(expected: zinq.moller_plesset.Options, actual: zinq.moller_plesset.Options, tolerance: f64) !void {
-    try std.testing.expectApproxEqAbs(try energyOf(expected), try energyOf(actual), tolerance);
 }

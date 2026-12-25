@@ -4,15 +4,10 @@ const std = @import("std");
 const zinq = @import("zinq");
 
 const expectFailure = @import("../support.zig").expectFailure;
+const expectFieldRejected = @import("../support.zig").expectFieldRejected;
+const expectReferenceRejected = @import("../support.zig").expectReferenceRejected;
 const expectRejected = @import("../support.zig").expectRejected;
-
-/// Hydrogen molecule close to its equilibrium geometry in angstrom.
-const h2 = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.74 } },
-    // zig fmt: on
-};
+const h2 = @import("../molecules.zig").h2;
 
 /// Valid input from which every rejected input differs in the tested options only.
 const valid = zinq.configuration_interaction.Options{ .hartree_fock = .{ .system = .{ .atoms = &h2 }, .basis = "builtin:sto-3g" } };
@@ -58,7 +53,7 @@ test "Empty, Zero, and Repeated Excitation Levels Are Rejected" {
         "CI EXCITATION LEVELS MUST NOT BE REPEATED",
     };
 
-    for (levels, messages) |l, message| try expectFieldRejected("space", .{ .excitations = .{ .levels = l } }, message);
+    for (levels, messages) |l, message| try expectFieldRejected(valid, "space", .{ .excitations = .{ .levels = l } }, message);
 }
 
 // Rejects inconsistent requests for the spin of the states. The target must be reachable with the number of electrons of the molecule, and it is reached only by the penalty, whose strength cannot be negative because it would then favor the wrong states. The penalty is defined for determinants of alpha and beta orbitals with the same spatial part, which a generalized reference does not have.
@@ -84,7 +79,7 @@ test "Inconsistent Target Multiplicities and Spin Penalties of the Excitation Sp
         "CI SPIN PENALTY MUST BE FINITE AND NON-NEGATIVE",
     };
 
-    for (spaces, messages) |space, message| try expectFieldRejected("space", .{ .excitations = space }, message);
+    for (spaces, messages) |space, message| try expectFieldRejected(valid, "space", .{ .excitations = space }, message);
 
     var opt = valid;
 
@@ -123,7 +118,7 @@ test "Active Spaces That Cannot Hold the Electrons with the Requested Spin Are R
         "CASCI SPIN PENALTY MUST BE FINITE AND NON-NEGATIVE",
     };
 
-    for (spaces, messages) |space, message| try expectFieldRejected("space", .{ .cas = space }, message);
+    for (spaces, messages) |space, message| try expectFieldRejected(valid, "space", .{ .cas = space }, message);
 }
 
 // Rejects sizes that can be compared only with the molecule, after its reference is solved. H2 in a minimal basis has two electrons in two orbitals and six determinants, so larger numbers of active electrons, active orbitals, or states do not exist.
@@ -147,17 +142,17 @@ test "Active Spaces and State Counts Exceeding the Orbitals, Electrons, and Dete
 
 // Rejects requests for states that are not calculated and empty or ambiguous lists of states. The states are counted from zero, so the number of states itself is already out of range, a coupling needs two different states, and an optimization follows the surface of exactly one.
 test "Gradients, Hessians, Couplings, and Optimizations of States That Are Not Calculated Are Rejected" {
-    try expectFieldRejected("nstate", 0, "NUMBER OF CI STATES MUST BE GREATER THAN 0");
+    try expectFieldRejected(valid, "nstate", 0, "NUMBER OF CI STATES MUST BE GREATER THAN 0");
 
-    try expectFieldRejected("gradient", .{ .analytic = .{ .states = &.{} } }, "CI GRADIENT STATES LIST MUST NOT BE EMPTY");
+    try expectFieldRejected(valid, "gradient", .{ .analytic = .{ .states = &.{} } }, "CI GRADIENT STATES LIST MUST NOT BE EMPTY");
 
-    try expectFieldRejected("gradient", .{ .analytic = .{ .states = &.{1} } }, "GRADIENT STATE MUST BE LESS THAN NUMBER OF STATES");
+    try expectFieldRejected(valid, "gradient", .{ .analytic = .{ .states = &.{1} } }, "GRADIENT STATE MUST BE LESS THAN NUMBER OF STATES");
 
-    try expectFieldRejected("hessian", .{ .numeric = .{ .states = &.{} } }, "CI HESSIAN STATES LIST MUST NOT BE EMPTY");
+    try expectFieldRejected(valid, "hessian", .{ .numeric = .{ .states = &.{} } }, "CI HESSIAN STATES LIST MUST NOT BE EMPTY");
 
-    try expectFieldRejected("hessian", .{ .seminumeric = .{ .states = &.{1} } }, "HESSIAN STATE MUST BE LESS THAN NUMBER OF STATES");
+    try expectFieldRejected(valid, "hessian", .{ .seminumeric = .{ .states = &.{1} } }, "HESSIAN STATE MUST BE LESS THAN NUMBER OF STATES");
 
-    try expectFieldRejected("nacv", .{ .numeric = .{} }, "AT LEAST 2 STATES ARE REQUIRED FOR NACV CALCULATION");
+    try expectFieldRejected(valid, "nacv", .{ .numeric = .{} }, "AT LEAST 2 STATES ARE REQUIRED FOR NACV CALCULATION");
 
     const pairs = [_][]const [2]u32{ &.{}, &.{.{ 1, 1 }}, &.{.{ 0, 2 }} };
 
@@ -206,11 +201,11 @@ test "DFT, Integral-Direct, Fitted, and Open-Shell References That CI Cannot Use
         "HARTREE-FOCK USES AUX_BASIS BUT CI AUX_BASIS IS NOT SPECIFIED",
     };
 
-    try expectReferenceRejected("dft", .{ .exchange_correlation = "hyb_gga_xc_b3lyp" }, dft);
+    try expectReferenceRejected(valid, "dft", .{ .exchange_correlation = "hyb_gga_xc_b3lyp" }, dft);
 
-    try expectReferenceRejected("integral_direct", .{}, direct);
+    try expectReferenceRejected(valid, "integral_direct", .{}, direct);
 
-    try expectReferenceRejected("aux_basis", "builtin:def2-universal-jkfit", fitted);
+    try expectReferenceRejected(valid, "aux_basis", "builtin:def2-universal-jkfit", fitted);
 
     var opt = valid;
 
@@ -231,63 +226,45 @@ test "DFT, Integral-Direct, Fitted, and Open-Shell References That CI Cannot Use
 
 // Rejects invalid options of the reference inside a CI input. The reference is an ordinary Hartree-Fock calculation, so its rules apply here as well.
 test "Invalid Options of the Hartree-Fock Reference of CI Are Rejected" {
-    try expectReferenceRejected("multiplicity", 3, "OPEN SHELL IS NOT SUPPORTED UNLESS GENERALIZED HARTREE-FOCK IS ENABLED");
+    try expectReferenceRejected(valid, "multiplicity", 3, "OPEN SHELL IS NOT SUPPORTED UNLESS GENERALIZED HARTREE-FOCK IS ENABLED");
 
-    try expectReferenceRejected("threshold", 0, "SCF CONVERGENCE THRESHOLD MUST BE GREATER THAN 0");
+    try expectReferenceRejected(valid, "threshold", 0, "SCF CONVERGENCE THRESHOLD MUST BE GREATER THAN 0");
 
-    try expectReferenceRejected("system", .{ .atoms = &.{} }, "MOLECULAR SYSTEM CONTAINS NO ATOMS");
+    try expectReferenceRejected(valid, "system", .{ .atoms = &.{} }, "MOLECULAR SYSTEM CONTAINS NO ATOMS");
 }
 
 // Rejects numerical settings with which a calculation could not run or finish. At least one thread and one iteration are needed, the Davidson subspace must have room for a correction besides the current vector, and no convergence threshold or finite step can be zero.
 test "Nonpositive Threads and Settings of the Davidson Solver, Finite Differences, and Optimization Are Rejected" {
-    try expectFieldRejected("nthreads", 0, "THREAD COUNT MUST BE GREATER THAN 0");
+    try expectFieldRejected(valid, "nthreads", 0, "THREAD COUNT MUST BE GREATER THAN 0");
 
-    try expectFieldRejected("davidson", .{ .iterations = 0 }, "DAVIDSON ITERATION COUNT MUST BE GREATER THAN 0");
+    try expectFieldRejected(valid, "davidson", .{ .iterations = 0 }, "DAVIDSON ITERATION COUNT MUST BE GREATER THAN 0");
 
-    try expectFieldRejected("davidson", .{ .subspace = 1 }, "DAVIDSON SUBSPACE SIZE PER ROOT MUST BE AT LEAST 2");
+    try expectFieldRejected(valid, "davidson", .{ .subspace = 1 }, "DAVIDSON SUBSPACE SIZE PER ROOT MUST BE AT LEAST 2");
 
-    try expectFieldRejected("davidson", .{ .threshold = 0 }, "DAVIDSON THRESHOLD MUST BE FINITE AND POSITIVE");
+    try expectFieldRejected(valid, "davidson", .{ .threshold = 0 }, "DAVIDSON THRESHOLD MUST BE FINITE AND POSITIVE");
 
-    try expectFieldRejected("davidson", .{ .coupling = 0 }, "DAVIDSON BLOCK COUPLING MUST BE FINITE AND POSITIVE");
+    try expectFieldRejected(valid, "davidson", .{ .coupling = 0 }, "DAVIDSON BLOCK COUPLING MUST BE FINITE AND POSITIVE");
 
-    try expectFieldRejected("gradient", .{ .numeric = .{ .step = 0 } }, "FINITE DIFFERENCE STEP MUST BE GREATER THAN 0");
+    try expectFieldRejected(valid, "gradient", .{ .numeric = .{ .step = 0 } }, "FINITE DIFFERENCE STEP MUST BE GREATER THAN 0");
 
-    try expectFieldRejected("hessian", .{ .seminumeric = .{ .step = 0 } }, "FINITE DIFFERENCE STEP MUST BE GREATER THAN 0");
+    try expectFieldRejected(valid, "hessian", .{ .seminumeric = .{ .step = 0 } }, "FINITE DIFFERENCE STEP MUST BE GREATER THAN 0");
 
-    try expectFieldRejected("nacv", .{ .numeric = .{ .step = 0 } }, "FINITE DIFFERENCE STEP MUST BE GREATER THAN 0");
+    try expectFieldRejected(valid, "nacv", .{ .numeric = .{ .step = 0 } }, "FINITE DIFFERENCE STEP MUST BE GREATER THAN 0");
 
-    try expectFieldRejected("optimize", .{ .bfgs = .{ .iterations = 0 } }, "OPTIMIZATION ITERATIONS MUST BE GREATER THAN 0");
+    try expectFieldRejected(valid, "optimize", .{ .bfgs = .{ .iterations = 0 } }, "OPTIMIZATION ITERATIONS MUST BE GREATER THAN 0");
 }
 
 // Rejects the output or analysis of quantities that the calculation does not produce. The density cube is refused because only the density of the reference is available, and writing it under the name of the correlated method would be misleading.
 test "Frequencies, Files, and a Density Cube That a CI Input Does Not Calculate Are Rejected" {
-    try expectFieldRejected("frequency", .{}, "FREQUENCY CALCULATION REQUESTED BUT HESSIAN IS NOT CALCULATED");
+    try expectFieldRejected(valid, "frequency", .{}, "FREQUENCY CALCULATION REQUESTED BUT HESSIAN IS NOT CALCULATED");
 
-    try expectFieldRejected("write", .{ .gradient = "g.mat" }, "GRADIENT WRITE REQUESTED BUT GRADIENT IS NOT CALCULATED");
+    try expectFieldRejected(valid, "write", .{ .gradient = "g.mat" }, "GRADIENT WRITE REQUESTED BUT GRADIENT IS NOT CALCULATED");
 
-    try expectFieldRejected("write", .{ .hessian = "h.mat" }, "HESSIAN WRITE REQUESTED BUT HESSIAN IS NOT CALCULATED");
+    try expectFieldRejected(valid, "write", .{ .hessian = "h.mat" }, "HESSIAN WRITE REQUESTED BUT HESSIAN IS NOT CALCULATED");
 
-    try expectFieldRejected("write", .{ .nacv = "d.mat" }, "NACV WRITE REQUESTED BUT NACV IS NOT CALCULATED");
+    try expectFieldRejected(valid, "write", .{ .nacv = "d.mat" }, "NACV WRITE REQUESTED BUT NACV IS NOT CALCULATED");
 
     const density = "CI DENSITY CUBE IS NOT SUPPORTED BECAUSE ONLY THE HARTREE-FOCK REFERENCE DENSITY IS AVAILABLE";
 
-    try expectFieldRejected("write", .{ .cube = .{ .density = "d.cube" } }, density);
-}
-
-/// Expects the valid input to be rejected with the message after one of its options is replaced.
-fn expectFieldRejected(comptime field: []const u8, value: @FieldType(zinq.configuration_interaction.Options, field), message: []const u8) !void {
-    var opt = valid;
-
-    @field(opt, field) = value;
-
-    try expectRejected(opt, message);
-}
-
-/// Expects the valid input to be rejected with the message after one of the options of its Hartree-Fock reference is replaced.
-fn expectReferenceRejected(comptime field: []const u8, value: @FieldType(zinq.hartree_fock.Options, field), message: []const u8) !void {
-    var opt = valid;
-
-    @field(opt.hartree_fock, field) = value;
-
-    try expectRejected(opt, message);
+    try expectFieldRejected(valid, "write", .{ .cube = .{ .density = "d.cube" } }, density);
 }

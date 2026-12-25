@@ -5,8 +5,13 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const energyOf = @import("../support.zig").energyOf;
 const expectClose = @import("../support.zig").expectClose;
+const h2 = @import("../molecules.zig").h2;
+const moved = @import("../molecules.zig").moved;
 const solve = @import("../support.zig").solve;
+const stretched_h2 = @import("../molecules.zig").stretched_h2;
+const water = @import("../molecules.zig").minimum_water;
 
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
@@ -16,15 +21,6 @@ const STATE_TOLERANCE = 1e-10;
 
 /// Largest accepted error in Eh of the density-fitted energies.
 const FITTING_TOLERANCE = 5e-5;
-
-/// Water at the HF/STO-3G minimum in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ -0.04258450997111, -0.01476388998998, -0.01697828998848 } },
-    .{ .element = "H", .coordinates = .{  0.65343267955670, -0.51640034964967,  0.47581993967720 } },
-    .{ .element = "H", .coordinates = .{  0.38535181973857,  0.87626423940553, -0.06024164995913 } },
-    // zig fmt: on
-};
 
 /// Tightly converged CASSCF calculation of the ground state of water with four electrons in four active orbitals.
 const reference = zinq.casscf.Options{
@@ -84,7 +80,7 @@ test "CASSCF with All Electrons and Orbitals Active Equals the Full CI Energy of
         .space = .{ .excitations = .{ .levels = &.{ 1, 2, 3, 4 } } },
     };
 
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, ci, false, gpa);
+    var res = try solve(ci);
     defer res.deinit(gpa);
 
     try std.testing.expectApproxEqAbs(res.energy[0], try energyOf(opt), TOLERANCE);
@@ -104,7 +100,7 @@ test "Optimized Orbitals and Larger Active Spaces Lower the Energy of Water (6-3
             .space = .{ .cas = .{ .active_electrons = space[0], .active_orbitals = space[1], .spin_penalty = 2 } },
         };
 
-        var res = try zinq.electronic_structure.run(f64, std.testing.io, ci, false, gpa);
+        var res = try solve(ci);
         defer res.deinit(gpa);
 
         const energy = try energyOf(opt);
@@ -119,24 +115,17 @@ test "Optimized Orbitals and Larger Active Spaces Lower the Energy of Water (6-3
 
 // Stretches H2 until it consists of two hydrogen atoms. Two electrons in the bonding and the antibonding orbital are the smallest active space that describes two neutral atoms, so the energies of the singlet and of the triplet must equal two isolated atoms. Restricted Hartree-Fock keeps half of the wavefunction on two ions and is far too high, the well-known failure that this method corrects.
 test "CASSCF(2,2) Singlet and Triplet of H2 Stretched to 8 Angstrom Equal Two Hydrogen Atoms (6-31G)" {
-    const h2 = [_]zinq.molecular_system.Atom{
-        // zig fmt: off
-        .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
-        .{ .element = "H", .coordinates = .{ 0.00, 0.00, 8.00 } },
-        // zig fmt: on
-    };
-
     var atom = reference.hartree_fock;
 
-    atom.system, atom.generalized, atom.multiplicity = .{ .{ .atoms = h2[0..1] }, .{}, 2 };
+    atom.system, atom.generalized, atom.multiplicity = .{ .{ .atoms = stretched_h2[0..1] }, .{}, 2 };
 
-    var res_atom = try zinq.electronic_structure.run(f64, std.testing.io, atom, false, gpa);
+    var res_atom = try solve(atom);
     defer res_atom.deinit(gpa);
 
     for ([_]u32{ 1, 3 }) |multiplicity| {
         var opt = reference;
 
-        opt.hartree_fock.system, opt.multiplicity = .{ .{ .atoms = &h2 }, multiplicity };
+        opt.hartree_fock.system, opt.multiplicity = .{ .{ .atoms = &stretched_h2 }, multiplicity };
 
         opt.active_electrons, opt.active_orbitals = .{ 2, 2 };
 
@@ -153,10 +142,7 @@ test "CASSCF(2,2) Singlet and Triplet of H2 Stretched to 8 Angstrom Equal Two Hy
 test "CASSCF(2,2) Triplet of H2 Equals the Generalized Hartree-Fock Triplet (cc-pVDZ)" {
     var opt = reference;
 
-    opt.hartree_fock.system = .{ .atoms = &.{
-        .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
-        .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.74 } },
-    } };
+    opt.hartree_fock.system = .{ .atoms = &h2 };
 
     opt.hartree_fock.basis, opt.multiplicity, opt.active_electrons, opt.active_orbitals = .{ "builtin:cc-pvdz", 3, 2, 2 };
 
@@ -164,7 +150,7 @@ test "CASSCF(2,2) Triplet of H2 Equals the Generalized Hartree-Fock Triplet (cc-
 
     hf.generalized, hf.multiplicity = .{ .{}, 3 };
 
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, hf, false, gpa);
+    var res = try solve(hf);
     defer res.deinit(gpa);
 
     try std.testing.expectApproxEqAbs(res.energy[0], try energyOf(opt), TOLERANCE);
@@ -225,21 +211,13 @@ test "Density-Fitted CASSCF(4,4) Energy of Water Is Close to the Exact Energy (6
 
 // Moves water by a rotation about two axes and a translation, lists its atoms in a different order, and uses three threads instead of one. None of this changes the Hamiltonian, and the optimization starts from the same orbitals, so it must find the same minimum.
 test "CASSCF(4,4) Energy of Water Does Not Depend on Its Orientation, the Order of Its Atoms, or the Number of Threads (6-31G)" {
-    var moved = [_]zinq.molecular_system.Atom{ water[2], water[0], water[1] };
-
-    for (&moved) |*atom| {
-        const x, const y, const z = atom.coordinates;
-
-        const u, const v = .{ @cos(0.7) * x - @sin(0.7) * y, @sin(0.7) * x + @cos(0.7) * y };
-
-        atom.coordinates = .{ u + 1.5, @cos(1.1) * v - @sin(1.1) * z - 2.5, @sin(1.1) * v + @cos(1.1) * z + 0.5 };
-    }
+    const atoms = moved([_]zinq.molecular_system.Atom{ water[2], water[0], water[1] });
 
     var single, var parallel = .{ reference, reference };
 
     single.nthreads, single.hartree_fock.nthreads = .{ 1, 1 };
 
-    parallel.nthreads, parallel.hartree_fock.nthreads, parallel.hartree_fock.system = .{ 3, 3, .{ .atoms = &moved } };
+    parallel.nthreads, parallel.hartree_fock.nthreads, parallel.hartree_fock.system = .{ 3, 3, .{ .atoms = &atoms } };
 
     try std.testing.expectApproxEqAbs(try energyOf(single), try energyOf(parallel), TOLERANCE);
 }
@@ -251,12 +229,4 @@ fn averaged(opt: zinq.casscf.Options) zinq.casscf.Options {
     average.nstate = 2;
 
     return average;
-}
-
-/// Returns the ground state energy of the input in Eh.
-fn energyOf(opt: zinq.casscf.Options) !f64 {
-    var res = try solve(opt);
-    defer res.deinit(gpa);
-
-    return res.energy[0];
 }

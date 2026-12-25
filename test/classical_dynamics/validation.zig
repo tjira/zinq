@@ -4,7 +4,9 @@ const std = @import("std");
 const zinq = @import("zinq");
 
 const expectError = @import("../support.zig").expectError;
+const expectFieldRejected = @import("../support.zig").expectFieldRejected;
 const expectRejected = @import("../support.zig").expectRejected;
+const h2 = @import("../molecules.zig").h2;
 const solve = @import("../support.zig").solve;
 
 const Method = zinq.configuration_interaction.Options;
@@ -25,7 +27,7 @@ const valid = zinq.classical_dynamics.Options{
 
 /// Hartree-Fock calculation of the hydrogen molecule used by the ab initio potentials.
 const hartree_fock = zinq.hartree_fock.Options{
-    .system = .{ .atoms = &.{ .{ .element = "H", .coordinates = .{ 0, 0, 0 } }, .{ .element = "H", .coordinates = .{ 0, 0, 0.74 } } } },
+    .system = .{ .atoms = &h2 },
     .basis = "builtin:sto-3g",
 };
 
@@ -101,18 +103,18 @@ test "Minimal, Thermostated, Nonadiabatic, and Ab Initio Inputs Pass the Validat
 // Rejects time steps, counts, and masses that do not define trajectories, and vectors that do not have one value for every coordinate. The number of coordinates and states of the potential is known only when it is created, so inputs that do not fit to it are reported at the start of the run.
 test "Invalid Steps, Counts, Masses, and Initial Vectors Are Rejected" {
     for ([_]f64{ 0, -1, std.math.nan(f64), std.math.inf(f64) }) |step| {
-        try expectFieldRejected("time_step", step, "TIME STEP MUST BE GREATER THAN 0");
+        try expectFieldRejected(valid, "time_step", step, "TIME STEP MUST BE GREATER THAN 0");
     }
 
-    try expectFieldRejected("trajectories", 0, "NUMBER OF TRAJECTORIES MUST BE GREATER THAN 0");
+    try expectFieldRejected(valid, "trajectories", 0, "NUMBER OF TRAJECTORIES MUST BE GREATER THAN 0");
 
-    try expectFieldRejected("log_interval", 0, "LOG INTERVAL MUST BE GREATER THAN 0");
+    try expectFieldRejected(valid, "log_interval", 0, "LOG INTERVAL MUST BE GREATER THAN 0");
 
-    try expectFieldRejected("mass", null, "MASS VECTOR MUST BE PROVIDED FOR MODEL POTENTIALS");
+    try expectFieldRejected(valid, "mass", null, "MASS VECTOR MUST BE PROVIDED FOR MODEL POTENTIALS");
 
-    try expectFieldRejected("mass", &.{0}, "MASS MUST BE GREATER THAN 0");
+    try expectFieldRejected(valid, "mass", &.{0}, "MASS MUST BE GREATER THAN 0");
 
-    try expectFieldRejected("mass", &.{ 1, 1 }, "MASS VECTOR MUST HAVE THE SAME LENGTH AS POSITION VECTOR");
+    try expectFieldRejected(valid, "mass", &.{ 1, 1 }, "MASS VECTOR MUST HAVE THE SAME LENGTH AS POSITION VECTOR");
 
     const missing, const lengths = .{
         "INITIAL POSITION VECTOR MUST BE PROVIDED FOR MODEL POTENTIALS",
@@ -120,9 +122,9 @@ test "Invalid Steps, Counts, Masses, and Initial Vectors Are Rejected" {
         "INITIAL MOMENTUM AND POSITION VECTORS MUST HAVE THE SAME LENGTH",
     };
 
-    try expectFieldRejected("initial_conditions", .{}, missing);
+    try expectFieldRejected(valid, "initial_conditions", .{}, missing);
 
-    try expectFieldRejected("initial_conditions", .{ .position = &.{1}, .momentum = &.{ 1, 1 } }, lengths);
+    try expectFieldRejected(valid, "initial_conditions", .{ .position = &.{1}, .momentum = &.{ 1, 1 } }, lengths);
 
     var opt = valid;
 
@@ -193,7 +195,7 @@ test "Invalid Thermal and Wigner Distributions in Model Potentials Are Rejected"
 
     const msg = "AB INITIO METHOD FOR WIGNER SAMPLING IS NOT SUPPORTED FOR MODEL POTENTIALS";
 
-    try expectFieldRejected("initial_conditions", .{ .distribution = .{ .wigner = .{ .method = method } } }, msg);
+    try expectFieldRejected(valid, "initial_conditions", .{ .distribution = .{ .wigner = .{ .method = method } } }, msg);
 }
 
 // Rejects Wigner sampling of molecules with given positions, momenta, or widths, because all of them follow from the vibrations. A separate method for the sampling must calculate the Hessian of exactly one state and nothing else, and its molecule must be the one of the dynamics, which is checked at the start of the run.
@@ -367,7 +369,7 @@ test "Invalid Surface Hopping and Ehrenfest Options Are Rejected" {
     };
 
     for (hops, hop_messages) |options, message| {
-        try expectFieldRejected("nonadiabatic", .{ .surface_hopping = .{ .fewest_switches = options } }, message);
+        try expectFieldRejected(valid, "nonadiabatic", .{ .surface_hopping = .{ .fewest_switches = options } }, message);
     }
 
     const fields = [_]zinq.ehrenfest_dynamics.Options{
@@ -380,7 +382,7 @@ test "Invalid Surface Hopping and Ehrenfest Options Are Rejected" {
 
     const field_messages = [_][]const u8{ "TIME-DERIVATIVE COUPLING MUST BE EXPLICITLY PROVIDED FOR ADIABATIC EHRENFEST", substeps, norm };
 
-    for (fields, field_messages) |options, message| try expectFieldRejected("nonadiabatic", .{ .ehrenfest = options }, message);
+    for (fields, field_messages) |options, message| try expectFieldRejected(valid, "nonadiabatic", .{ .ehrenfest = options }, message);
 
     var opt = valid;
 
@@ -433,7 +435,7 @@ test "Invalid Thermostats and Missing Electronic Coefficients Are Rejected" {
         "FRICTION COEFFICIENT MUST BE NON-NEGATIVE",
     };
 
-    for (thermostats, messages) |thermostat, message| try expectFieldRejected("thermostat", thermostat, message);
+    for (thermostats, messages) |thermostat, message| try expectFieldRejected(valid, "thermostat", thermostat, message);
 
     var opt = valid;
 
@@ -443,7 +445,7 @@ test "Invalid Thermostats and Missing Electronic Coefficients Are Rejected" {
 
     const message = "STATE COEFFICIENT OUTPUT IS ONLY SUPPORTED WITH FEWEST SWITCHES OR EHRENFEST";
 
-    try expectFieldRejected("write", .{ .state_coefficient = "c.mat" }, message);
+    try expectFieldRejected(valid, "write", .{ .state_coefficient = "c.mat" }, message);
 
     opt = valid;
 
@@ -457,15 +459,6 @@ fn expectFailure(opt: zinq.classical_dynamics.Options, message: []const u8) !voi
     try zinq.validation.checkInvalidInput(opt);
 
     try expectError(error.InvalidInput, message, solve, .{opt});
-}
-
-/// Expects the valid input to be rejected with the message after one of its options is replaced.
-fn expectFieldRejected(comptime field: []const u8, value: @FieldType(zinq.classical_dynamics.Options, field), message: []const u8) !void {
-    var opt = valid;
-
-    @field(opt, field) = value;
-
-    try expectRejected(opt, message);
 }
 
 /// Expects nonadiabatic dynamics on ab initio surfaces to be rejected after one option of the electronic structure is replaced.

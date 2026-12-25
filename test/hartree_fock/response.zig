@@ -6,6 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").distorted_water;
 
 /// Displacement in Bohr of the central differences.
 const STEP = 5e-5;
@@ -18,15 +19,6 @@ const DIFFERENCE_TOLERANCE = 1e-8;
 
 /// Largest accepted deviation with density fitting, which has more round-off, and for quintet water, whose energies are more curved.
 const LOOSE_DIFFERENCE_TOLERANCE = 1e-7;
-
-/// Water with unequal bonds in a general orientation in angstrom, on which all spatial orbitals are nondegenerate.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{  0.00, 0.00,  0.10 } },
-    .{ .element = "H", .coordinates = .{  0.80, 0.10, -0.40 } },
-    .{ .element = "H", .coordinates = .{ -0.30, 0.85,  0.30 } },
-    // zig fmt: on
-};
 
 /// Tightly converged closed-shell calculation of the orbital response of water.
 const reference = zinq.hartree_fock.Options{

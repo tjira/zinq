@@ -5,7 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectNoRigidMotion = @import("../support.zig").expectNoRigidMotion;
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").centered_water;
 
 /// Largest accepted deviation in atomic units of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
@@ -15,15 +17,6 @@ const ENERGY_TOLERANCE = 3e-6;
 
 /// Largest accepted deviation in Eh of the total energy in nonadiabatic dynamics with strongly coupled states.
 const HOP_TOLERANCE = 2.5e-5;
-
-/// Water with unequal bonds in a general orientation in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ 0.00,  0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.80,  0.10, 0.50 } },
-    .{ .element = "H", .coordinates = .{ 0.30, -0.85, 0.20 } },
-    // zig fmt: on
-};
 
 /// Momentum in atomic units that shortens both bonds of water and mixes its excited states.
 const stretch = [_]f64{ 0, 0, 0, -8, -1, -5, 3, -8.5, 2 };
@@ -108,7 +101,7 @@ test "Potential Energy of a Trajectory Equals a Separate Calculation at Its Fina
 
     hf.system = .{ .atoms = &atoms };
 
-    var single = try zinq.electronic_structure.run(f64, std.testing.io, hf, false, gpa);
+    var single = try solve(hf);
     defer single.deinit(gpa);
 
     try std.testing.expectApproxEqAbs(single.energy[0], res.observables.epot.?, TOLERANCE);
@@ -124,23 +117,7 @@ test "Water Does Not Start to Move or Rotate as a Whole with or without a Thermo
         var res = try solve(opt);
         defer res.deinit(gpa);
 
-        for (0..3) |c| {
-            const a, const b = .{ (c + 1) % 3, (c + 2) % 3 };
-
-            var momentum: f64, var angular: f64 = .{ 0, 0 };
-
-            for (0..3) |k| {
-                const r, const p = .{ res.position.rowSlice(0)[3 * k ..][0..3], res.momentum.rowSlice(0)[3 * k ..][0..3] };
-
-                momentum += p[c];
-
-                angular += r[a] * p[b] - r[b] * p[a];
-            }
-
-            try std.testing.expectApproxEqAbs(0, momentum, TOLERANCE);
-
-            try std.testing.expectApproxEqAbs(0, angular, TOLERANCE);
-        }
+        try expectNoRigidMotion(res.position.rowSlice(0), res.momentum.rowSlice(0), TOLERANCE);
     }
 }
 

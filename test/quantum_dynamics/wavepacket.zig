@@ -91,14 +91,14 @@ test "Center of a Packet in a Two-Dimensional Oscillator Follows the Classical V
     var quantum = try solve(oscillator);
     defer quantum.deinit(gpa);
 
-    var classical = try zinq.classical_dynamics.run(f64, std.testing.io, .{
+    var classical = try solve(zinq.classical_dynamics.Options{
         .potential = oscillator.potential,
         .initial_conditions = .{ .position = &.{ 1.2, -0.7 }, .momentum = &.{ -0.5, 0.9 } },
         .mass = oscillator.mass,
         .iterations = oscillator.iterations,
         .time_step = oscillator.time_step,
         .trajectories = 1,
-    }, false, gpa);
+    });
 
     defer classical.deinit(gpa);
 

@@ -10,6 +10,7 @@ const gpa = std.testing.allocator;
 
 const run = @import("../support.zig").solve;
 const tmpPath = @import("../support.zig").tmpPath;
+const water = @import("../molecules.zig").centered_water;
 
 /// Largest accepted deviation in Eh of integrals that are equal in exact arithmetic.
 const TOLERANCE = 1e-15;
@@ -22,15 +23,6 @@ const FITTING_TOLERANCE = 3e-5;
 
 /// Largest accepted deviation in atomic units of the squares of three-center integrals restored with the metric.
 const METRIC_TOLERANCE = 1e-10;
-
-/// Water in a general orientation in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ 0.00,  0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.80,  0.10, 0.50 } },
-    .{ .element = "H", .coordinates = .{ 0.30, -0.85, 0.20 } },
-    // zig fmt: on
-};
 
 /// Repulsion integrals of water in a minimal basis.
 const reference = Options{ .system = .{ .atoms = &water }, .basis = "builtin:sto-3g" };

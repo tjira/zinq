@@ -8,6 +8,8 @@ const Verdict = zinq.prime_numbers.Verdict;
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+
 /// Number of the smallest integers whose verdicts are compared with a sieve.
 const SIEVE_LENGTH = 100000;
 
@@ -90,7 +92,7 @@ test "Trial Division Finds a Small Divisor of a Large Integer and Proves a Ten-D
 fn expectVerdict(expected: Verdict, digits: []const u8, algorithm: Algorithm) !void {
     const opt = zinq.prime_numbers.CheckOptions{ .number = .{ .decimal = digits }, .algorithm = algorithm };
 
-    var res = try zinq.prime_numbers.run(std.testing.io, .{ .operation = .{ .check = opt } }, false, gpa);
+    var res = try solve(zinq.prime_numbers.Options{ .operation = .{ .check = opt } });
     defer res.deinit(gpa);
 
     try std.testing.expectEqual(expected, res.check);

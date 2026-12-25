@@ -6,7 +6,12 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const expectClose = @import("../support.zig").expectClose;
+const expectNoRigidMotion = @import("../support.zig").expectNoRigidMotion;
+const expectNumericGradients = @import("../support.zig").expectNumericGradients;
+const rotate = @import("../molecules.zig").rotate;
+const rotated = @import("../molecules.zig").rotated;
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").distorted_water;
 
 /// Largest accepted deviation in Eh/Bohr of gradients and forces that are equal in exact arithmetic but limited by the orbital convergence.
 const TOLERANCE = 1e-9;
@@ -16,15 +21,6 @@ const DIFFERENCE_TOLERANCE = 5e-8;
 
 /// Largest accepted deviation in Eh/Bohr with density fitting, whose energies carry more round-off into the finite differences.
 const FITTING_TOLERANCE = 1e-6;
-
-/// Water with unequal bonds in a general orientation in angstrom, on which no gradient component vanishes.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{  0.00, 0.00,  0.10 } },
-    .{ .element = "H", .coordinates = .{  0.80, 0.10, -0.40 } },
-    .{ .element = "H", .coordinates = .{ -0.30, 0.85,  0.30 } },
-    // zig fmt: on
-};
 
 /// Tightly converged calculation of the analytic gradients of the two lowest singlets of water in averaged orbitals.
 const reference = zinq.casscf.Options{
@@ -119,34 +115,16 @@ test "Net Force and Torque on Water Vanish in the State-Averaged CASSCF Gradient
     var res = try solve(reference);
     defer res.deinit(gpa);
 
-    const x = res.hartree_fock.ints.sys.coors;
-
-    for (res.grad) |grad| for (0..3) |i| {
-        const g, const j, const k = .{ grad.data, (i + 1) % 3, (i + 2) % 3 };
-
-        var force: f64, var torque: f64 = .{ 0, 0 };
-
-        for (0..water.len) |A| {
-            force += g[3 * A + i];
-
-            torque += x[3 * A + j] * g[3 * A + k] - x[3 * A + k] * g[3 * A + j];
-        }
-
-        try std.testing.expectApproxEqAbs(0, force, TOLERANCE);
-
-        try std.testing.expectApproxEqAbs(0, torque, TOLERANCE);
-    };
+    for (res.grad) |grad| try expectNoRigidMotion(res.hartree_fock.ints.sys.coors, grad.data, TOLERANCE);
 }
 
 // Compares the gradients of rotated water with the rotated gradients of the original molecule. The energies are scalars and do not depend on the orientation, so their gradients are vectors on every atom that turn together with the molecule.
 test "Analytic CASSCF Gradients of Rotated Water Equal the Rotated Gradients of Water (STO-3G)" {
-    var rotated = water;
-
-    for (&rotated, water) |*atom, original| atom.coordinates = rotate(original.coordinates);
+    const atoms = rotated(water);
 
     var opt = reference;
 
-    opt.hartree_fock.system = .{ .atoms = &rotated };
+    opt.hartree_fock.system = .{ .atoms = &atoms };
 
     var res, var res_rotated = .{ try solve(reference), try solve(opt) };
 
@@ -161,42 +139,6 @@ test "Analytic CASSCF Gradients of Rotated Water Equal the Rotated Gradients of 
 
         try expectClose(&expected, g_rotated.rowSlice(A), TOLERANCE);
     };
-}
-
-/// Expects the analytic gradients of all requested states to match finite differences of their energies.
-fn expectNumericGradients(opt: zinq.casscf.Options, tolerance: f64) !void {
-    // the round-off of the fitted energies divided by the step outweighs its other error, so they need a larger step
-    const step: f64 = if (opt.aux_basis == null) 5e-5 else 1e-4;
-
-    var numeric = opt;
-
-    numeric.gradient = .{ .numeric = .{ .states = opt.gradient.?.analytic.states, .step = step, .threshold = 1e-12 } };
-
-    try expectSameGradients(numeric, opt, tolerance);
-}
-
-/// Expects two inputs to give the same gradients of all requested states element-wise.
-fn expectSameGradients(expected: zinq.casscf.Options, actual: zinq.casscf.Options, tolerance: f64) !void {
-    var res_expected, var res_actual = .{ try solve(expected), try solve(actual) };
-
-    defer {
-        res_expected.deinit(gpa);
-
-        res_actual.deinit(gpa);
-    }
-
-    try std.testing.expectEqual(res_expected.grad.len, res_actual.grad.len);
-
-    for (res_expected.grad, res_actual.grad) |g_expected, g_actual| {
-        try expectClose(g_expected.data, g_actual.data, tolerance);
-    }
-}
-
-/// Rotates a vector by fixed angles about the z axis and then about the x axis.
-fn rotate(r: [3]f64) [3]f64 {
-    const x, const y = .{ @cos(0.4) * r[0] - @sin(0.4) * r[1], @sin(0.4) * r[0] + @cos(0.4) * r[1] };
-
-    return .{ x, @cos(1.1) * y - @sin(1.1) * r[2], @sin(1.1) * y + @cos(1.1) * r[2] };
 }
 
 /// Returns the input for the ground state alone in its own optimized orbitals.

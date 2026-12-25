@@ -6,6 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const expectError = @import("../support.zig").expectError;
+const solveTensor = @import("../support.zig").solveTensor;
 const tmpPath = @import("../support.zig").tmpPath;
 
 /// Random matrix with more columns than rows.
@@ -100,7 +101,7 @@ fn diagonalize(text: []const u8) !void {
 
     const operation = zinq.tensor.Operation{ .eig = .{ .matrix = .{ .file = path } } };
 
-    var res = try zinq.tensor.run(f64, std.testing.io, .{ .operation = operation }, false, gpa);
+    var res = try solveTensor(f64, operation);
     res.deinit(gpa);
 }
 
@@ -125,7 +126,5 @@ fn expectFileRejected(text: []const u8, reader: Reader, message: []const u8) !vo
 
 /// Expects a tensor operation to fail with exactly the given message.
 fn expectRejected(operation: zinq.tensor.Operation, message: []const u8) !void {
-    const args = .{ f64, std.testing.io, zinq.tensor.Options{ .operation = operation }, false, gpa };
-
-    try expectError(null, message, zinq.tensor.run, args);
+    try expectError(null, message, solveTensor, .{ f64, operation });
 }

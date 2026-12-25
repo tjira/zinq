@@ -5,7 +5,7 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
-const solve = @import("../support.zig").solve;
+const energyOf = @import("../support.zig").energyOf;
 const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
@@ -96,12 +96,4 @@ test "Energy of Water Does Not Change Under a Rotation for Hybrid Functionals (6
 /// Returns the tightly converged calculation of the molecule with the functional.
 fn inputOf(atoms: []const zinq.molecular_system.Atom, functional: []const u8) zinq.hartree_fock.Options {
     return .{ .system = .{ .atoms = atoms }, .basis = "builtin:6-31g", .dft = .{ .exchange_correlation = functional }, .threshold = 1e-12 };
-}
-
-/// Returns the total energy of the calculation.
-fn energyOf(opt: zinq.hartree_fock.Options) !f64 {
-    var res = try solve(opt);
-    defer res.deinit(gpa);
-
-    return res.energy[0];
 }

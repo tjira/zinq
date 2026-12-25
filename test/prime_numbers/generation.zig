@@ -7,6 +7,7 @@ const GenerateOptions = zinq.prime_numbers.GenerateOptions;
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
 const tmpPath = @import("../support.zig").tmpPath;
 
 // Generates the first 10000 primes with both algorithms and the first 100000 with the faster one. The last ones are known to be 104729 and 1299709, and because a single missing or additional prime would shift the sequence, they confirm all the primes before them.
@@ -93,7 +94,7 @@ fn expectFile(tmp: std.testing.TmpDir, name: []const u8, primes: []const f64) !v
 
 /// Expects the digits of the last generated number and the position of the first one that is only a probable prime.
 fn expectLast(digits: []const u8, first_probable: ?usize, opt: GenerateOptions) !void {
-    var res = try zinq.prime_numbers.run(std.testing.io, .{ .operation = .{ .generate = opt } }, false, gpa);
+    var res = try solve(zinq.prime_numbers.Options{ .operation = .{ .generate = opt } });
     defer res.deinit(gpa);
 
     const last = try res.generate.last.toString(gpa, 10, .lower);

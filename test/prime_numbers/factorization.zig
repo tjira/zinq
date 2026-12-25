@@ -8,6 +8,8 @@ const Number = zinq.prime_numbers.Number;
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+
 // Factorizes numbers with known factors: a product of four primes, the Fermat number 2^32 + 1, which Fermat believed to be prime until Euler found the divisor 641, the Mersenne number 2^59 - 1, the pure power 2^64, a square of a prime, and a prime. The power does not fit into 64 bits while the other numbers do, so both kinds of integer arithmetic are used.
 test "Factors of Fermat, Mersenne, and Other Numbers Match the Known Ones" {
     try expectFactors(.{ .decimal = "600851475143" }, &.{ .{ 71, 1 }, .{ 839, 1 }, .{ 1471, 1 }, .{ 6857, 1 } });
@@ -103,5 +105,5 @@ fn expectFactors(number: Number, expected: []const [2]u64) !void {
 fn factorize(number: Number) !zinq.prime_numbers.Result {
     const opt = zinq.prime_numbers.FactorizeOptions{ .number = number };
 
-    return try zinq.prime_numbers.run(std.testing.io, .{ .operation = .{ .factorize = opt } }, false, gpa);
+    return try solve(zinq.prime_numbers.Options{ .operation = .{ .factorize = opt } });
 }

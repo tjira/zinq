@@ -6,6 +6,10 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const expectClose = @import("../support.zig").expectClose;
+const h2 = @import("../molecules.zig").h2;
+const hydroxyl = @import("../molecules.zig").hydroxyl;
+const run = @import("../support.zig").solve;
+const water = @import("../molecules.zig").symmetric_water;
 
 /// Largest accepted deviation in atomic units of two quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
@@ -29,30 +33,11 @@ const hydrogen = [_]zinq.molecular_system.Atom{.{ .element = "H", .coordinates =
 /// Isolated oxygen atom.
 const oxygen = [_]zinq.molecular_system.Atom{.{ .element = "O", .coordinates = .{ 0, 0, 0 } }};
 
-/// Hydroxyl radical in angstrom.
-const hydroxyl = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ 0.00, 0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.97 } },
-    // zig fmt: on
-};
-
-/// Water in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ 0.000,  0.000,  0.117 } },
-    .{ .element = "H", .coordinates = .{ 0.000,  0.757, -0.470 } },
-    .{ .element = "H", .coordinates = .{ 0.000, -0.757, -0.470 } },
-    // zig fmt: on
-};
-
 // Evaluates the total spin of two states in which all electrons have the same spin. A determinant with only alpha electrons is an exact eigenfunction of the spin operator without any contamination, so the expectation value must be S(S+1), which is 0.75 for one electron and 2 for two. Both initial guesses are used because the fixed spin must keep the triplet no matter where the SCF starts.
 test "Spin <S^2> Is Exactly 0.75 for the Hydrogen Atom and 2 for Triplet H2 from Both Initial Guesses (STO-3G)" {
     const doublet = try solve(&hydrogen, 0, 2);
 
     try std.testing.expectApproxEqAbs(0.75, doublet.spin_squared, TOLERANCE);
-
-    const h2 = [_]zinq.molecular_system.Atom{ hydrogen[0], .{ .element = "H", .coordinates = .{ 0, 0, 0.74 } } };
 
     for ([_]zinq.hartree_fock.Guess{ .sad, .core }) |guess| {
         const triplet = try solveWith(.{ .guess = guess }, &h2, 0, 3);
@@ -113,7 +98,7 @@ test "Spin <S^2> of the OH Doublet Does Not Change When Its Spins Are Rotated (S
         .threshold = 1e-12,
     };
 
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    var res = try run(opt);
     defer res.deinit(gpa);
 
     var rotated = try zinq.tensor.Matrix(f64).init(res.P_ao.nrow(), res.P_ao.ncol(), gpa);
@@ -154,9 +139,9 @@ test "Spin Eigenvalue S(S+1) Is Exact for Singlet to Quartet Multiplicities" {
 
 // Compares triplet H2 with a very long bond with two hydrogen atoms. Two electrons of the same spin occupy one orbital on each atom without any ionic contributions, and the electrostatic interactions of two distant neutral atoms cancel, so the energy must be the sum of the atomic energies. Restricted Hartree-Fock fails to describe this limit, while a determinant of spin orbitals describes it exactly.
 test "Energy of Triplet H2 Stretched to 30 Angstrom Equals Two Hydrogen Atoms (STO-3G)" {
-    const h2 = [_]zinq.molecular_system.Atom{ hydrogen[0], .{ .element = "H", .coordinates = .{ 0, 0, 30 } } };
+    const distant = [_]zinq.molecular_system.Atom{ hydrogen[0], .{ .element = "H", .coordinates = .{ 0, 0, 30 } } };
 
-    const atom, const molecule = .{ try solve(&hydrogen, 0, 2), try solve(&h2, 0, 3) };
+    const atom, const molecule = .{ try solve(&hydrogen, 0, 2), try solve(&distant, 0, 3) };
 
     try std.testing.expectApproxEqAbs(2 * atom.energy, molecule.energy, TOLERANCE);
 }
@@ -174,7 +159,7 @@ test "Water Cation Doublet Has a Higher Energy Than Neutral Water and Little Spi
 test "Triplet Oxygen Atom Has a Lower Energy Than the Restricted Singlet by Hund's Rule (STO-3G)" {
     const opt = zinq.hartree_fock.Options{ .system = .{ .atoms = &oxygen }, .basis = "builtin:sto-3g" };
 
-    var singlet = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    var singlet = try run(opt);
     defer singlet.deinit(gpa);
 
     const triplet = try solve(&oxygen, 0, 3);
@@ -199,7 +184,7 @@ fn solveWith(selection: Selection, atoms: []const zinq.molecular_system.Atom, ch
         .threshold = 1e-12,
     };
 
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    var res = try run(opt);
     defer res.deinit(gpa);
 
     const n = res.ints.sys.nbf;

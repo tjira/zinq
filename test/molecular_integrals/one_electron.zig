@@ -10,7 +10,9 @@ const Result = zinq.molecular_integrals.Result(f64);
 const gpa = std.testing.allocator;
 
 const expectClose = @import("../support.zig").expectClose;
+const moved = @import("../molecules.zig").moved;
 const run = @import("../support.zig").solve;
+const water = @import("../molecules.zig").centered_water;
 
 /// Largest accepted deviation in atomic units of integrals that are equal in exact arithmetic.
 const TOLERANCE = 2e-15;
@@ -33,15 +35,6 @@ const h3 = [_]zinq.molecular_system.Atom{
     .{ .element = "H", .coordinates = .{ 0.00, 0.10,  0.00 } },
     .{ .element = "H", .coordinates = .{ 0.70, 0.00,  0.30 } },
     .{ .element = "H", .coordinates = .{ 0.20, 0.90, -0.50 } },
-    // zig fmt: on
-};
-
-/// Water in a general orientation in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ 0.00,  0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.80,  0.10, 0.50 } },
-    .{ .element = "H", .coordinates = .{ 0.30, -0.85, 0.20 } },
     // zig fmt: on
 };
 
@@ -79,10 +72,10 @@ test "Kinetic Integrals Equal the Second Derivative of the Overlap for Functions
 
         const calculate = zinq.molecular_integrals.Calculate{ .overlap_d1 = true, .coulomb = false };
 
-        var moved = try run(Options{ .system = .{ .atoms = &atoms }, .basis = reference.basis, .calculate = calculate });
-        defer moved.deinit(gpa);
+        var displaced = try run(Options{ .system = .{ .atoms = &atoms }, .basis = reference.basis, .calculate = calculate });
+        defer displaced.deinit(gpa);
 
-        for (laplacian.data, moved.dS.?.slice(c).data) |*x, derivative| x.* += sign * derivative / (2 * step);
+        for (laplacian.data, displaced.dS.?.slice(c).data) |*x, derivative| x.* += sign * derivative / (2 * step);
     };
 
     for (0..res.sys.nbf) |i| for (0..res.sys.nbf) |j| if (res.sys.bf2at[i] == 0 and res.sys.bf2at[j] != 0) {
@@ -114,15 +107,7 @@ test "One-Electron Matrices Are Symmetric with a Normalized Diagonal and Add up 
 
 // Moves and rotates the whole molecule and compares the eigenvalues of the matrices. A rotation mixes the p functions and the d functions of an atom among themselves, which changes the individual integrals but not the space of the functions, so the eigenvalues must stay the same. This holds only if all five d functions are correct and equally normalized.
 test "Eigenvalues of the Integral Matrices Do Not Change When the Molecule Is Moved and Rotated (cc-pVDZ)" {
-    var atoms = water;
-
-    for (&atoms) |*atom| {
-        const x, const y, const z = atom.coordinates;
-
-        const u, const v = .{ @cos(0.7) * x - @sin(0.7) * y, @sin(0.7) * x + @cos(0.7) * y };
-
-        atom.coordinates = .{ u + 1.5, @cos(1.1) * v - @sin(1.1) * z - 0.8, @sin(1.1) * v + @cos(1.1) * z + 2.3 };
-    }
+    const atoms = moved(water);
 
     var opt = reference;
 

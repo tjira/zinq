@@ -7,6 +7,7 @@ const Matrix = zinq.tensor.Matrix(f64);
 
 const gpa = std.testing.allocator;
 
+const solveTensor = @import("../support.zig").solveTensor;
 const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation of quantities that are equal in exact arithmetic.
@@ -25,13 +26,13 @@ test "Products of Rectangular Matrices Equal the Direct Summation for All Transp
 
         const b = zinq.tensor.RandomOptions{ .shape = if (trans_b) .{ 13, 11 } else .{ 11, 13 }, .seed = 2 };
 
-        var A = try run(f64, .{ .random = a });
+        var A = try solveTensor(f64, .{ .random = a });
         defer A.deinit(gpa);
 
-        var B = try run(f64, .{ .random = b });
+        var B = try solveTensor(f64, .{ .random = b });
         defer B.deinit(gpa);
 
-        var C = try run(f64, .{ .matmul = .{
+        var C = try solveTensor(f64, .{ .matmul = .{
             .a = .{ .random = a },
             .b = .{ .random = b },
 
@@ -59,7 +60,7 @@ test "Products of Rectangular Matrices Equal the Direct Summation for All Transp
 test "Product of a Matrix with Its Transpose Is Symmetric and Independent of the Number of Threads" {
     const source = zinq.tensor.MatrixSource{ .random = .{ .shape = .{ 200, 300 }, .seed = 1 } };
 
-    var A = try run(f64, .{ .random = source.random });
+    var A = try solveTensor(f64, .{ .random = source.random });
     defer A.deinit(gpa);
 
     var squares: f64 = 0;
@@ -69,7 +70,7 @@ test "Product of a Matrix with Its Transpose Is Symmetric and Independent of the
     var products: [2]zinq.tensor.Result(f64) = undefined;
 
     for (&products, [_]u32{ 1, 4 }) |*product, nthreads| {
-        product.* = try run(f64, .{ .matmul = .{ .a = source, .b = source, .trans_b = true, .nthreads = nthreads } });
+        product.* = try solveTensor(f64, .{ .matmul = .{ .a = source, .b = source, .trans_b = true, .nthreads = nthreads } });
     }
 
     defer for (&products) |*product| product.deinit(gpa);
@@ -96,13 +97,13 @@ test "Product of Matrices from Files Is Written Correctly and Agrees in Single P
     for (&paths, [_][]const u8{ "0", "1", "2" }) |*path, name| path.* = try tmpPath(tmp, name, arena.allocator());
 
     for (paths[0..2], [_][2]usize{ .{ 9, 20 }, .{ 20, 5 } }, 1..) |path, shape, seed| {
-        var factor = try run(f64, .{ .random = .{ .shape = shape, .seed = seed, .write = .{ .matrix = path } } });
+        var factor = try solveTensor(f64, .{ .random = .{ .shape = shape, .seed = seed, .write = .{ .matrix = path } } });
         factor.deinit(gpa);
     }
 
     var opt = zinq.tensor.MatmulOptions{ .a = .{ .file = paths[0] }, .b = .{ .file = paths[1] }, .write = .{ .product = paths[2] } };
 
-    var double = try run(f64, .{ .matmul = opt });
+    var double = try solveTensor(f64, .{ .matmul = opt });
     defer double.deinit(gpa);
 
     const written = try zinq.read_write.readMatrix(f64, std.testing.io, paths[2], arena.allocator());
@@ -111,7 +112,7 @@ test "Product of Matrices from Files Is Written Correctly and Agrees in Single P
 
     opt.write = .{};
 
-    var single = try run(f32, .{ .matmul = opt });
+    var single = try solveTensor(f32, .{ .matmul = opt });
     defer single.deinit(gpa);
 
     for (double.tensors[0].data, written.data, single.tensors[0].data) |expected, a, b| {
@@ -123,9 +124,4 @@ test "Product of Matrices from Files Is Written Correctly and Agrees in Single P
 /// Returns an element of a matrix or of its transpose.
 fn element(A: Matrix, i: usize, j: usize, transposed: bool) f64 {
     return if (transposed) A.at(j, i) else A.at(i, j);
-}
-
-/// Runs a tensor operation in the given precision.
-fn run(comptime T: type, operation: zinq.tensor.Operation) !zinq.tensor.Result(T) {
-    return try zinq.tensor.run(T, std.testing.io, .{ .operation = operation }, false, gpa);
 }

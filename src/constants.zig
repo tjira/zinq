@@ -1,4 +1,4 @@
-//! Defines physical constants and atomic properties according to the CODATA 2022 recommendation.
+//! Defines physical and mathematical constants and atomic properties according to the CODATA 2022 recommendation.
 
 const std = @import("std");
 
@@ -21,6 +21,8 @@ pub const AU2K = Eh / kB; // ATOMIC UNIT OF ENERGY TO KELVIN
 pub const CM2AU = (1e2 * h * c) / Eh; // CM^-1 TO HARTREE
 pub const CM2EV = (1e2 * h * c) / e; // CM^-1 TO EV
 pub const EV2AU = e / Eh; // EV TO ATOMIC UNIT OF ENERGY
+
+pub const J0_ZERO = 2.4048255576957728; // FIRST ZERO OF THE BESSEL FUNCTION J0
 
 /// Maps element symbols to their atomic numbers.
 pub const AN2SM = std.StaticStringMap(i32).initComptime(.{

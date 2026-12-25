@@ -5,7 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectNoRigidMotion = @import("../support.zig").expectNoRigidMotion;
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").minimum_water;
 
 /// Largest accepted deviation in atomic units of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-13;
@@ -15,15 +17,6 @@ const STANDARD_ERRORS = 3;
 
 /// Number of sampled trajectories in model potentials.
 const TRAJECTORIES = 100000;
-
-/// Water at the HF/STO-3G minimum in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ -0.04258450997111, -0.01476388998998, -0.01697828998848 } },
-    .{ .element = "H", .coordinates = .{  0.65343267955670, -0.51640034964967,  0.47581993967720 } },
-    .{ .element = "H", .coordinates = .{  0.38535181973857,  0.87626423940553, -0.06024164995913 } },
-    // zig fmt: on
-};
 
 /// Initial conditions of many trajectories in two dimensions without any propagation.
 const model = zinq.classical_dynamics.Options{
@@ -99,7 +92,7 @@ test "Thermal Molecules Have No Rigid Motion and Exactly the Requested Average T
         var res = try solve(opt);
         defer res.deinit(gpa);
 
-        for (0..opt.trajectories) |k| try expectNoRigidMotion(res.position.rowSlice(k), res.momentum.rowSlice(k));
+        for (0..opt.trajectories) |k| try expectNoRigidMotion(res.position.rowSlice(k), res.momentum.rowSlice(k), TOLERANCE);
 
         try std.testing.expectApproxEqAbs(0.5 * vibrations * 400 / zinq.constants.AU2K, res.observables.ekin.?, TOLERANCE);
     }
@@ -111,7 +104,7 @@ test "Wigner Samples of Water Have the Quantum Kinetic Energy and Displacement o
 
     hf.gradient, hf.hessian, hf.frequency = .{ null, .{ .seminumeric = .{} }, .{} };
 
-    var reference = try zinq.electronic_structure.run(f64, std.testing.io, hf, false, gpa);
+    var reference = try solve(hf);
     defer reference.deinit(gpa);
 
     for ([_]f64{ 0, 3000 }) |temperature| {
@@ -144,7 +137,7 @@ test "Wigner Samples of Water Have the Quantum Kinetic Energy and Displacement o
 
         try std.testing.expectApproxEqAbs(averages[1], displacement, STANDARD_ERRORS * @sqrt(variances[1] / n));
 
-        try expectNoRigidMotion(res.position.rowSlice(0), res.momentum.rowSlice(0));
+        try expectNoRigidMotion(res.position.rowSlice(0), res.momentum.rowSlice(0), TOLERANCE);
     }
 }
 
@@ -167,25 +160,6 @@ test "Equal Seeds Repeat the Samples and Different or Zero Seeds Change Them" {
 
         try std.testing.expectEqual(equal, std.mem.eql(f64, a.position.data, b.position.data));
         try std.testing.expectEqual(equal, std.mem.eql(f64, a.momentum.data, b.momentum.data));
-    }
-}
-
-/// Expects the momentum and the angular momentum of a molecule to vanish.
-fn expectNoRigidMotion(r: []const f64, p: []const f64) !void {
-    for (0..3) |c| {
-        const a, const b = .{ (c + 1) % 3, (c + 2) % 3 };
-
-        var momentum: f64, var angular: f64 = .{ 0, 0 };
-
-        for (0..r.len / 3) |k| {
-            momentum += p[3 * k + c];
-
-            angular += r[3 * k + a] * p[3 * k + b] - r[3 * k + b] * p[3 * k + a];
-        }
-
-        try std.testing.expectApproxEqAbs(0, momentum, TOLERANCE);
-
-        try std.testing.expectApproxEqAbs(0, angular, TOLERANCE);
     }
 }
 

@@ -6,6 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const expectClose = @import("../support.zig").expectClose;
+const h2 = @import("../molecules.zig").h2;
 const solve = @import("../support.zig").solve;
 const tmpPath = @import("../support.zig").tmpPath;
 
@@ -14,14 +15,6 @@ const TOLERANCE = 1e-13;
 
 /// Largest accepted deviation of the number of electrons, given by the spacing of the grid.
 const ELECTRON_TOLERANCE = 1e-4;
-
-/// Hydrogen molecule close to its equilibrium geometry in angstrom.
-const h2 = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.74 } },
-    // zig fmt: on
-};
 
 // Writes the orbitals, the density matrix, the Fock matrix, and the electron density of H2. The matrices read from the files must be the returned ones. The density on the grid summed over all points and multiplied by the volume of one of them must give the two electrons, which holds only if the density, the grid, and the order of the file are complete.
 test "Written Matrices Match the Result and the Written Density of H2 Contains Two Electrons (6-31G)" {

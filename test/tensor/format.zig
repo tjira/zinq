@@ -5,6 +5,7 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const solveTensor = @import("../support.zig").solveTensor;
 const tmpPath = @import("../support.zig").tmpPath;
 
 // Rewrites a matrix whose numbers are separated by spaces, tabs, and empty lines and written in several notations. The dimensions in the first line and the order of the numbers decide their places, not the line breaks, and the output must be the standardized text with one row in a line and 14 decimals.
@@ -81,7 +82,7 @@ fn expectFormatted(raw: []const u8, formatted: []const u8, complex: bool, values
 
     const opt = zinq.tensor.FormatOptions{ .matrix = paths[0], .complex = complex, .write = .{ .matrix = paths[1] } };
 
-    var res = try zinq.tensor.run(f64, std.testing.io, .{ .operation = .{ .format = opt } }, false, gpa);
+    var res = try solveTensor(f64, .{ .format = opt });
     defer res.deinit(gpa);
 
     const data = if (complex) std.mem.bytesAsSlice(f64, std.mem.sliceAsBytes(res.complex.?.data)) else res.tensors[0].data;

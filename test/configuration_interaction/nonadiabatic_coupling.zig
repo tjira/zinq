@@ -6,22 +6,17 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const expectFailure = @import("../support.zig").expectFailure;
+const hydrogen = @import("../molecules.zig").hydrogen;
+const rotate = @import("../molecules.zig").rotate;
+const rotated = @import("../molecules.zig").rotated;
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").distorted_water;
 
 /// Largest accepted deviation in 1/Bohr of couplings that differ only by the errors of the finite differences.
 const TOLERANCE = 5e-8;
 
 /// Hydrogen molecule with a stretched bond of 2 Bohr in angstrom.
 const h2 = hydrogen(2);
-
-/// Water with unequal bonds in a general orientation in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{  0.00, 0.00,  0.10 } },
-    .{ .element = "H", .coordinates = .{  0.80, 0.10, -0.40 } },
-    .{ .element = "H", .coordinates = .{ -0.30, 0.85,  0.30 } },
-    // zig fmt: on
-};
 
 /// Tightly converged calculation of the coupling between the two lowest singlets of water in an active space.
 const reference = zinq.configuration_interaction.Options{
@@ -87,13 +82,11 @@ test "CISD Coupling of Water Changes Its Sign When the States Are Exchanged (STO
 
 // Compares the coupling of rotated water with the rotated coupling of the original molecule. The states turn together with the molecule, so their coupling is a vector on every atom that turns as well. The signs of the states are arbitrary in each calculation, so the vectors may differ by one common sign, which is taken from their scalar product.
 test "CASCI Coupling Vector of Rotated Water Equals the Rotated Vector up to a Common Sign (STO-3G)" {
-    var rotated = water;
-
-    for (&rotated, water) |*atom, original| atom.coordinates = rotate(original.coordinates);
+    const atoms = rotated(water);
 
     var opt = reference;
 
-    opt.hartree_fock.system = .{ .atoms = &rotated };
+    opt.hartree_fock.system = .{ .atoms = &atoms };
 
     var res, var res_rotated = .{ try solve(reference), try solve(opt) };
 
@@ -125,16 +118,6 @@ test "Coupling Between a Singlet and a Triplet of H2 Is Rejected (STO-3G)" {
     try expectFailure(opt, message);
 }
 
-/// Returns the hydrogen molecule with the bond length in Bohr along the z axis.
-fn hydrogen(length: f64) [2]zinq.molecular_system.Atom {
-    return .{
-        // zig fmt: off
-        .{ .element = "H", .coordinates = .{ 0, 0,                              0 } },
-        .{ .element = "H", .coordinates = .{ 0, 0, length / zinq.constants.A2BOHR } },
-        // zig fmt: on
-    };
-}
-
 /// Returns the input of the three singlets of the hydrogen molecule without a coupling.
 fn hydrogenInput(atoms: []const zinq.molecular_system.Atom) zinq.configuration_interaction.Options {
     var opt = reference;
@@ -155,11 +138,4 @@ fn mixingAngle(length: f64) !f64 {
     try std.testing.expectEqualSlices(usize, &.{ 2, 3 }, res.dets.items[3]);
 
     return std.math.atan(res.C_ci.at(3, 0) / res.C_ci.at(0, 0));
-}
-
-/// Rotates a vector by fixed angles about the z axis and then about the x axis.
-fn rotate(r: [3]f64) [3]f64 {
-    const x, const y = .{ @cos(0.4) * r[0] - @sin(0.4) * r[1], @sin(0.4) * r[0] + @cos(0.4) * r[1] };
-
-    return .{ x, @cos(1.1) * y - @sin(1.1) * r[2], @sin(1.1) * y + @cos(1.1) * r[2] };
 }

@@ -8,6 +8,7 @@ const Matrix = zinq.tensor.Matrix(f64);
 const gpa = std.testing.allocator;
 
 const expectClose = @import("../support.zig").expectClose;
+const solveTensor = @import("../support.zig").solveTensor;
 const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation of quantities that are equal in exact arithmetic.
@@ -65,11 +66,11 @@ test "Degenerate Eigenvectors Are Orthonormal and Reproduce the Matrix" {
 test "Eigenvalues and Eigenvectors of a Random Symmetric Matrix Reproduce It with One and Several Threads" {
     const source = zinq.tensor.RandomOptions{ .shape = .{ N, N }, .seed = 1, .symmetric = true };
 
-    var random = try run(f64, .{ .random = source });
+    var random = try solveTensor(f64, .{ .random = source });
     defer random.deinit(gpa);
 
     for ([_]u32{ 1, 4 }) |nthreads| {
-        var res = try run(f64, .{ .eig = .{ .matrix = .{ .random = source }, .nthreads = nthreads } });
+        var res = try solveTensor(f64, .{ .eig = .{ .matrix = .{ .random = source }, .nthreads = nthreads } });
         defer res.deinit(gpa);
 
         for (1..N) |j| try std.testing.expect(res.tensors[0].at(j - 1, 0) < res.tensors[0].at(j, 0));
@@ -92,7 +93,7 @@ test "Written Files Hold the Returned Decomposition and Single Precision Gives t
 
     const source = zinq.tensor.RandomOptions{ .shape = .{ N, N }, .seed = 1, .symmetric = true, .write = .{ .matrix = paths[0] } };
 
-    var random = try run(f64, .{ .random = source });
+    var random = try solveTensor(f64, .{ .random = source });
     defer random.deinit(gpa);
 
     const opt = zinq.tensor.EigOptions{
@@ -100,7 +101,7 @@ test "Written Files Hold the Returned Decomposition and Single Precision Gives t
         .write = .{ .eigenvalues = paths[1], .eigenvectors = paths[2] },
     };
 
-    var double = try run(f64, .{ .eig = opt });
+    var double = try solveTensor(f64, .{ .eig = opt });
     defer double.deinit(gpa);
 
     for (double.tensors, paths[1..]) |expected, path| {
@@ -111,7 +112,7 @@ test "Written Files Hold the Returned Decomposition and Single Precision Gives t
         try expectClose(expected.data, written.data, TOLERANCE);
     }
 
-    var single = try run(f32, .{ .eig = .{ .matrix = .{ .file = paths[0] } } });
+    var single = try solveTensor(f32, .{ .eig = .{ .matrix = .{ .file = paths[0] } } });
     defer single.deinit(gpa);
 
     for (double.tensors[0].data, single.tensors[0].data) |a, b| try std.testing.expectApproxEqAbs(a, b, SINGLE_TOLERANCE);
@@ -127,7 +128,7 @@ fn diagonalize(A: Matrix) !zinq.tensor.Result(f64) {
 
     try zinq.read_write.writeMatrix(f64, std.testing.io, path, A);
 
-    return try run(f64, .{ .eig = .{ .matrix = .{ .file = path } } });
+    return try solveTensor(f64, .{ .eig = .{ .matrix = .{ .file = path } } });
 }
 
 /// Expects orthonormal columns of eigenvectors that together with the eigenvalues reproduce the matrix.
@@ -147,9 +148,4 @@ fn expectDecomposition(A: Matrix, res: zinq.tensor.Result(f64)) !void {
 
         try std.testing.expectApproxEqAbs(A.at(i, j), element, TOLERANCE);
     };
-}
-
-/// Runs a tensor operation in the given precision.
-fn run(comptime T: type, operation: zinq.tensor.Operation) !zinq.tensor.Result(T) {
-    return try zinq.tensor.run(T, std.testing.io, .{ .operation = operation }, false, gpa);
 }

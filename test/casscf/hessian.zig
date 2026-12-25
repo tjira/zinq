@@ -5,8 +5,12 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
-const expectClose = @import("../support.zig").expectClose;
+const expectBondCurvature = @import("../support.zig").expectBondCurvature;
+const expectSameHessians = @import("../support.zig").expectSameHessians;
+const expectTranslationInvariance = @import("../support.zig").expectTranslationInvariance;
+const hydrogen = @import("../molecules.zig").hydrogen;
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").distorted_water;
 
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-12;
@@ -16,15 +20,6 @@ const DIFFERENCE_TOLERANCE = 1e-6;
 
 /// Largest accepted deviation in Eh/Bohr^2 of the differences of energies, which are divided by the square of the step and less accurate.
 const ENERGY_DIFFERENCE_TOLERANCE = 3e-5;
-
-/// Water with unequal bonds in a general orientation in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{  0.00, 0.00,  0.10 } },
-    .{ .element = "H", .coordinates = .{  0.80, 0.10, -0.40 } },
-    .{ .element = "H", .coordinates = .{ -0.30, 0.85,  0.30 } },
-    // zig fmt: on
-};
 
 /// Calculation of the Hessians of the two lowest singlets of water in averaged orbitals from analytic gradients.
 const reference = zinq.casscf.Options{
@@ -44,19 +39,7 @@ test "State-Averaged CASSCF Hessians of Two Singlets of Water from Analytic Grad
 
     opt.hessian = .{ .numeric = .{ .states = &.{ 0, 1 }, .step = 5e-4, .threshold = 1e-12 } };
 
-    var res, var res_numeric = .{ try solve(reference), try solve(opt) };
-
-    defer {
-        res.deinit(gpa);
-
-        res_numeric.deinit(gpa);
-    }
-
-    try std.testing.expectEqual(2, res.hess.len);
-
-    for (res.hess, res_numeric.hess) |H, H_numeric| {
-        try expectClose(H.data, H_numeric.data, ENERGY_DIFFERENCE_TOLERANCE);
-    }
+    try expectSameHessians(reference, opt, ENERGY_DIFFERENCE_TOLERANCE);
 }
 
 // Sums every row of the Hessians over the atoms for each Cartesian direction. The gradient does not change when all atoms move together, and this sum is the change of one gradient component under such a common translation, so it must be zero at any geometry and in every state without any reference value.
@@ -64,40 +47,16 @@ test "Rows of the State-Averaged CASSCF Hessians of Two Singlets of Water Sum to
     var res = try solve(reference);
     defer res.deinit(gpa);
 
-    for (res.hess) |H| {
-        try std.testing.expectEqual(3 * water.len, H.nrow());
+    try std.testing.expectEqual(2, res.hess.len);
 
-        for (0..H.nrow()) |r| for (0..3) |axis| {
-            var sum: f64 = 0;
-
-            for (0..water.len) |B| sum += H.at(r, 3 * B + axis);
-
-            try std.testing.expectApproxEqAbs(0, sum, DIFFERENCE_TOLERANCE);
-        };
-    }
+    try expectTranslationInvariance(res.hess, water.len, DIFFERENCE_TOLERANCE);
 }
 
 // Compares the Hessian elements along the bond of H2 with the second derivative of the CASSCF energy as a function of the bond length, obtained from five energies by a formula of fourth order. Moving one atom along the axis changes the bond length by the same amount, so the diagonal element equals the curvature of the energy curve, and moving the other atom changes it in the opposite direction, so the off-diagonal element has the opposite sign. This also confirms the units of the Hessian.
 test "CASSCF(2,2) Hessian of H2 Along the Bond Equals the Second Derivative of the Energy Curve (6-31G)" {
-    const step = 1e-2;
+    const opt = hydrogenInput(&hydrogen(1.4), .{ .seminumeric = .{ .step = 1e-4, .threshold = 1e-12 } });
 
-    var energies: [5]f64 = undefined;
-
-    for (&energies, 0..) |*energy, i| {
-        var res = try solve(hydrogenInput(&hydrogen(1.4 + step * (@as(f64, @floatFromInt(i)) - 2)), null));
-        defer res.deinit(gpa);
-
-        energy.* = res.energy[0];
-    }
-
-    var res = try solve(hydrogenInput(&hydrogen(1.4), .{ .seminumeric = .{ .step = 1e-4, .threshold = 1e-12 } }));
-    defer res.deinit(gpa);
-
-    const curvature = (16 * (energies[1] + energies[3]) - energies[0] - energies[4] - 30 * energies[2]) / (12 * step * step);
-
-    try std.testing.expectApproxEqAbs(curvature, res.hess[0].at(5, 5), DIFFERENCE_TOLERANCE);
-
-    try std.testing.expectApproxEqAbs(-curvature, res.hess[0].at(2, 5), DIFFERENCE_TOLERANCE);
+    try expectBondCurvature(opt, DIFFERENCE_TOLERANCE);
 }
 
 // Compares the vibration of H2 with an active space and with Hartree-Fock at the same bond length. The second active orbital lets the bond dissociate into neutral atoms instead of partly into ions, which softens it and lowers its wavenumber, the well-known correction of the vibrations that Hartree-Fock overestimates. The zero-point energy of the single vibration must be half of its quantum, which confirms the units of the wavenumbers.
@@ -113,7 +72,7 @@ test "CASSCF(2,2) Wavenumber of H2 Is Lower Than the Hartree-Fock One (6-31G)" {
 
     opt.hartree_fock.hessian, opt.hartree_fock.frequency = .{ .{ .seminumeric = .{ .step = 1e-4, .threshold = 1e-12 } }, .{} };
 
-    var uncorrelated = try zinq.electronic_structure.run(f64, std.testing.io, opt.hartree_fock, false, gpa);
+    var uncorrelated = try solve(opt.hartree_fock);
     defer uncorrelated.deinit(gpa);
 
     const cas, const hf = .{ zinq.constants.AU2CM * correlated.freqs[0].at(5), zinq.constants.AU2CM * uncorrelated.freqs[0].at(5) };
@@ -121,16 +80,6 @@ test "CASSCF(2,2) Wavenumber of H2 Is Lower Than the Hartree-Fock One (6-31G)" {
     try std.testing.expect(cas > 4000 and cas < hf - 50);
 
     try std.testing.expectApproxEqAbs(0.5 * cas * zinq.constants.CM2AU, correlated.thermo[0].E_zpve, TOLERANCE);
-}
-
-/// Returns the hydrogen molecule with the bond length in Bohr along the z axis.
-fn hydrogen(length: f64) [2]zinq.molecular_system.Atom {
-    return .{
-        // zig fmt: off
-        .{ .element = "H", .coordinates = .{ 0, 0,                              0 } },
-        .{ .element = "H", .coordinates = .{ 0, 0, length / zinq.constants.A2BOHR } },
-        // zig fmt: on
-    };
 }
 
 /// Returns the CASSCF(2,2) input of the ground state of the hydrogen molecule with the given Hessian.

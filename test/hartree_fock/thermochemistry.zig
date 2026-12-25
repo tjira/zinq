@@ -7,6 +7,10 @@ const MolecularSystem = zinq.molecular_system.MolecularSystem(f64);
 
 const gpa = std.testing.allocator;
 
+const h2 = @import("../molecules.zig").h2;
+const rotated = @import("../molecules.zig").rotated;
+const water = @import("../molecules.zig").symmetric_water;
+
 /// Gas constant in cal/(mol K).
 const GAS_CONSTANT = zinq.constants.R / zinq.constants.CAL2J;
 
@@ -18,23 +22,6 @@ const TOLERANCE = 1e-12;
 
 /// Uncertainty in J/(mol K) of the CODATA standard entropy of helium.
 const HELIUM_TOLERANCE = 2e-3;
-
-/// Hydrogen molecule with the bond length of 0.74 angstrom.
-const hydrogen = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.74 } },
-    // zig fmt: on
-};
-
-/// Water in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ 0.000,  0.000,  0.117 } },
-    .{ .element = "H", .coordinates = .{ 0.000,  0.757, -0.470 } },
-    .{ .element = "H", .coordinates = .{ 0.000, -0.757, -0.470 } },
-    // zig fmt: on
-};
 
 // Compares the entropy of helium with the standard value recommended by CODATA (https://www.codata.info/resources/databases/key1.html). Helium gas at this temperature and pressure behaves as an ideal gas of atoms, which have no rotation, vibration, or unpaired electrons, so its whole entropy is translational and is given by the Sackur-Tetrode equation. For the same reason all other contributions must be exactly zero and the thermal energy must be 3/2 kT.
 test "Translational Entropy of Helium Matches the CODATA Standard Entropy at 298.15 K and 1 bar" {
@@ -49,7 +36,7 @@ test "Translational Entropy of Helium Matches the CODATA Standard Entropy at 298
 
 // Compares the results for H2 with the rigid rotor formulas evaluated in the test. The moment of inertia follows from the reduced mass and the bond length, the partition function is T divided by the rotational temperature and by the symmetry number 2 of two identical atoms, and the entropy is R (ln q + 1). A linear molecule has 3 translations and 2 rotations with kT/2 each, so its thermal energy without vibrations must be 5/2 kT.
 test "Rotational Entropy and Thermal Energy of H2 Match the Linear Rigid Rotor Formulas" {
-    const th = try calculate(&hydrogen, &.{}, .{}, 1);
+    const th = try calculate(&h2, &.{}, .{}, 1);
 
     const partition = rotationalTerm(298.15, 0.5 * zinq.constants.AN2M.get("H").? * 0.74 * 0.74) / 2;
 
@@ -79,17 +66,9 @@ test "Rotational Entropy and Thermal Energy of Water Match the Nonlinear Rigid R
 
 // Turns water into a general orientation and repeats the calculation. The entropy depends only on the principal moments of inertia and the symmetry number, which are properties of the shape of the molecule and not of its orientation. In the original orientation the inertia tensor is already diagonal, so only the rotated molecule tests its off-diagonal elements and its diagonalization.
 test "Rotational Entropy and Symmetry Number of Water Do Not Change When the Molecule Is Rotated" {
-    var rotated = water;
+    const atoms = rotated(water);
 
-    for (&rotated, water) |*atom, original| {
-        const x, const y, const z = original.coordinates;
-
-        const u, const v = .{ @cos(0.4) * x - @sin(0.4) * y, @sin(0.4) * x + @cos(0.4) * y };
-
-        atom.coordinates = .{ u, @cos(1.1) * v - @sin(1.1) * z, @sin(1.1) * v + @cos(1.1) * z };
-    }
-
-    const expected, const actual = .{ try calculate(&water, &.{}, .{}, 1), try calculate(&rotated, &.{}, .{}, 1) };
+    const expected, const actual = .{ try calculate(&water, &.{}, .{}, 1), try calculate(&atoms, &.{}, .{}, 1) };
 
     try std.testing.expectEqual(expected.N_symm, actual.N_symm);
 
@@ -100,7 +79,7 @@ test "Rotational Entropy and Symmetry Number of Water Do Not Change When the Mol
 test "Zero-Point Energy, Thermal Energy, and Entropy of One 500 cm^-1 Mode Match the Harmonic Oscillator" {
     const wavenumber, const temperature = .{ 500.0, 400.0 };
 
-    const th = try calculate(&hydrogen, &.{wavenumber}, .{ .temperature = temperature }, 1);
+    const th = try calculate(&h2, &.{wavenumber}, .{ .temperature = temperature }, 1);
 
     const quantum = wavenumber * zinq.constants.CM2AU;
 
@@ -187,7 +166,7 @@ test "Detected Symmetry Numbers of H2, Hydrogen Fluoride, Water, Pyramidal and P
 
     const pyramidal, const planar = .{ ammonia(0.38), ammonia(0) };
 
-    const molecules = [_][]const zinq.molecular_system.Atom{ &hydrogen, &fluoride, &water, &pyramidal, &planar, &methane };
+    const molecules = [_][]const zinq.molecular_system.Atom{ &h2, &fluoride, &water, &pyramidal, &planar, &methane };
 
     for (molecules, [_]u32{ 2, 1, 2, 3, 6, 12 }) |atoms, expected| {
         const th = try calculate(atoms, &.{}, .{}, 1);

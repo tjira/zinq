@@ -7,6 +7,7 @@ const gpa = std.testing.allocator;
 
 const expectClose = @import("../support.zig").expectClose;
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").minimum_water;
 
 /// Largest accepted deviation of energies in Eh, overlaps, and spins that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
@@ -16,15 +17,6 @@ const STATIONARY_TOLERANCE = 1e-8;
 
 /// Largest accepted deviation in Eh of a single state in an average, whose energy depends on the convergence of the orbitals.
 const STATE_TOLERANCE = 1e-9;
-
-/// Water at the HF/STO-3G minimum in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ -0.04258450997111, -0.01476388998998, -0.01697828998848 } },
-    .{ .element = "H", .coordinates = .{  0.65343267955670, -0.51640034964967,  0.47581993967720 } },
-    .{ .element = "H", .coordinates = .{  0.38535181973857,  0.87626423940553, -0.06024164995913 } },
-    // zig fmt: on
-};
 
 /// Tightly converged CASSCF calculation of the average of two singlets of water with four electrons in four active orbitals.
 const reference = zinq.casscf.Options{
@@ -160,7 +152,7 @@ fn energiesIn(C: zinq.tensor.Matrix(f64), active: u32, pair: [2]usize, angle: f6
         .space = .{ .cas = .{ .active_electrons = active, .active_orbitals = active, .spin_penalty = 2 } },
     };
 
-    var hf = try zinq.electronic_structure.run(f64, std.testing.io, reference.hartree_fock, false, gpa);
+    var hf = try solve(reference.hartree_fock);
 
     hf.C_mo.copyFrom(C);
 

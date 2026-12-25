@@ -109,22 +109,14 @@ pub fn Observables(comptime T: type) type {
     };
 }
 
-/// Evaluates the Langer quantum centrifugal correction for cylindrical coordinate grids.
+/// Evaluates the kinetic energy contained in the effective potential of cylindrical coordinates with the opposite sign.
 fn computeLangerCorrection(comptime T: type, wfn: anytype, grid: anytype, hams: anytype, needed: bool) T {
     if (!hams.cylindric or !needed) return 0;
 
     var langer: T = 0;
 
-    const radial_idx = grid.ncol() - 1;
-
-    const m = hams.mass[radial_idx];
-
-    for (0..wfn.W.nrow()) |s| for (0..wfn.W.rowSlice(s).len) |j| {
-        const r = grid.getR(j, radial_idx);
-
-        if (r != 0) {
-            langer += wfn.W.at(s, j).squaredMagnitude() / (8 * m * r * r);
-        }
+    for (0..wfn.W.nrow()) |s| for (wfn.W.rowSlice(s), 0..) |z, j| {
+        langer -= z.squaredMagnitude() * hams.axialPotentialAt(j);
     };
 
     return langer * grid.dr;

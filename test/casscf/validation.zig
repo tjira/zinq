@@ -5,16 +5,11 @@ const zinq = @import("zinq");
 
 const expectError = @import("../support.zig").expectError;
 const expectFailure = @import("../support.zig").expectFailure;
+const expectFieldRejected = @import("../support.zig").expectFieldRejected;
+const expectReferenceRejected = @import("../support.zig").expectReferenceRejected;
 const expectRejected = @import("../support.zig").expectRejected;
+const h2 = @import("../molecules.zig").h2;
 const solve = @import("../support.zig").solve;
-
-/// Hydrogen molecule close to its equilibrium geometry in angstrom.
-const h2 = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.74 } },
-    // zig fmt: on
-};
 
 /// Valid input from which every rejected input differs in the tested options only.
 const valid = zinq.casscf.Options{
@@ -67,16 +62,16 @@ test "CASSCF Active Spaces That Cannot Hold the Electrons with the Requested Spi
         try expectRejected(opt, message);
     }
 
-    try expectFieldRejected("spin_penalty", -1, "CASSCF SPIN PENALTY MUST BE FINITE AND NON-NEGATIVE");
+    try expectFieldRejected(valid, "spin_penalty", -1, "CASSCF SPIN PENALTY MUST BE FINITE AND NON-NEGATIVE");
 }
 
 // Rejects selections of active orbitals that do not fit the active space. The orbitals are counted from one, each can be active only once, and their number is given by the active space. Which of them are occupied is known only after the reference is solved, so an orbital that does not exist and a selection with a wrong number of occupied orbitals are reported then.
 test "Active Orbital Selections with Wrong Counts, Numbers, or Occupations Are Rejected (STO-3G)" {
-    try expectFieldRejected("active_indices", &.{1}, "CASSCF ACTIVE INDICES COUNT MUST MATCH ACTIVE ORBITALS");
+    try expectFieldRejected(valid, "active_indices", &.{1}, "CASSCF ACTIVE INDICES COUNT MUST MATCH ACTIVE ORBITALS");
 
-    try expectFieldRejected("active_indices", &.{ 0, 1 }, "CASSCF ACTIVE INDICES MUST BE 1-BASED");
+    try expectFieldRejected(valid, "active_indices", &.{ 0, 1 }, "CASSCF ACTIVE INDICES MUST BE 1-BASED");
 
-    try expectFieldRejected("active_indices", &.{ 1, 1 }, "CASSCF ACTIVE INDICES MUST BE UNIQUE");
+    try expectFieldRejected(valid, "active_indices", &.{ 1, 1 }, "CASSCF ACTIVE INDICES MUST BE UNIQUE");
 
     var opt = valid;
 
@@ -141,15 +136,15 @@ test "CASSCF That Does Not Converge Within the Allowed Iterations Fails with a M
 
 // Rejects requests for states that are not calculated and empty or ambiguous lists of states. The states are counted from zero, so the number of states itself is already out of range, a coupling needs two different states, and an optimization follows the surface of exactly one.
 test "Gradients, Hessians, Couplings, and Optimizations of States That Are Not Calculated Are Rejected" {
-    try expectFieldRejected("gradient", .{ .analytic = .{ .states = &.{} } }, "CASSCF GRADIENT STATES LIST MUST NOT BE EMPTY");
+    try expectFieldRejected(valid, "gradient", .{ .analytic = .{ .states = &.{} } }, "CASSCF GRADIENT STATES LIST MUST NOT BE EMPTY");
 
-    try expectFieldRejected("gradient", .{ .analytic = .{ .states = &.{1} } }, "GRADIENT STATE MUST BE LESS THAN NUMBER OF STATES");
+    try expectFieldRejected(valid, "gradient", .{ .analytic = .{ .states = &.{1} } }, "GRADIENT STATE MUST BE LESS THAN NUMBER OF STATES");
 
-    try expectFieldRejected("hessian", .{ .numeric = .{ .states = &.{} } }, "CASSCF HESSIAN STATES LIST MUST NOT BE EMPTY");
+    try expectFieldRejected(valid, "hessian", .{ .numeric = .{ .states = &.{} } }, "CASSCF HESSIAN STATES LIST MUST NOT BE EMPTY");
 
-    try expectFieldRejected("hessian", .{ .seminumeric = .{ .states = &.{1} } }, "HESSIAN STATE MUST BE LESS THAN NUMBER OF STATES");
+    try expectFieldRejected(valid, "hessian", .{ .seminumeric = .{ .states = &.{1} } }, "HESSIAN STATE MUST BE LESS THAN NUMBER OF STATES");
 
-    try expectFieldRejected("nacv", .{ .numeric = .{} }, "AT LEAST 2 STATES ARE REQUIRED FOR NACV CALCULATION");
+    try expectFieldRejected(valid, "nacv", .{ .numeric = .{} }, "AT LEAST 2 STATES ARE REQUIRED FOR NACV CALCULATION");
 
     const pairs = [_][]const [2]u32{ &.{}, &.{.{ 1, 1 }}, &.{.{ 0, 2 }} };
 
@@ -198,15 +193,15 @@ test "Open-Shell, Generalized, DFT, Integral-Direct, Fitted, and Invalid Referen
         "HARTREE-FOCK USES AUX_BASIS BUT CASSCF AUX_BASIS IS NOT SPECIFIED",
     };
 
-    try expectReferenceRejected("dft", .{ .exchange_correlation = "hyb_gga_xc_b3lyp" }, dft);
+    try expectReferenceRejected(valid, "dft", .{ .exchange_correlation = "hyb_gga_xc_b3lyp" }, dft);
 
-    try expectReferenceRejected("integral_direct", .{}, direct);
+    try expectReferenceRejected(valid, "integral_direct", .{}, direct);
 
-    try expectReferenceRejected("aux_basis", "builtin:def2-universal-jkfit", fitted);
+    try expectReferenceRejected(valid, "aux_basis", "builtin:def2-universal-jkfit", fitted);
 
-    try expectReferenceRejected("generalized", .{}, "GENERALIZED HARTREE-FOCK IS NOT SUPPORTED FOR CASSCF");
+    try expectReferenceRejected(valid, "generalized", .{}, "GENERALIZED HARTREE-FOCK IS NOT SUPPORTED FOR CASSCF");
 
-    try expectReferenceRejected("threshold", 0, "SCF CONVERGENCE THRESHOLD MUST BE GREATER THAN 0");
+    try expectReferenceRejected(valid, "threshold", 0, "SCF CONVERGENCE THRESHOLD MUST BE GREATER THAN 0");
 
     var opt = valid;
 
@@ -224,47 +219,29 @@ test "Nonpositive Threads, Iterations, States, Thresholds, and Finite-Difference
     };
 
     inline for (.{ "nthreads", "iterations", "nstate", "threshold", "orbital_threshold" }) |field| {
-        try expectFieldRejected(field, 0, message);
+        try expectFieldRejected(valid, field, 0, message);
     }
 
-    try expectFieldRejected("gradient", .{ .numeric = .{ .step = 0 } }, step);
+    try expectFieldRejected(valid, "gradient", .{ .numeric = .{ .step = 0 } }, step);
 
-    try expectFieldRejected("hessian", .{ .seminumeric = .{ .step = 0 } }, step);
+    try expectFieldRejected(valid, "hessian", .{ .seminumeric = .{ .step = 0 } }, step);
 
-    try expectFieldRejected("nacv", .{ .numeric = .{ .step = 0 } }, step);
+    try expectFieldRejected(valid, "nacv", .{ .numeric = .{ .step = 0 } }, step);
 
-    try expectFieldRejected("optimize", .{ .bfgs = .{ .iterations = 0 } }, "OPTIMIZATION ITERATIONS MUST BE GREATER THAN 0");
+    try expectFieldRejected(valid, "optimize", .{ .bfgs = .{ .iterations = 0 } }, "OPTIMIZATION ITERATIONS MUST BE GREATER THAN 0");
 }
 
 // Rejects the output or analysis of quantities that the calculation does not produce. The density cube is refused because only the density of the reference is available, and writing it under the name of the correlated method would be misleading.
 test "Frequencies, Files, and a Density Cube That a CASSCF Input Does Not Calculate Are Rejected" {
-    try expectFieldRejected("frequency", .{}, "FREQUENCY CALCULATION REQUESTED BUT HESSIAN IS NOT CALCULATED");
+    try expectFieldRejected(valid, "frequency", .{}, "FREQUENCY CALCULATION REQUESTED BUT HESSIAN IS NOT CALCULATED");
 
-    try expectFieldRejected("write", .{ .gradient = "g.mat" }, "GRADIENT WRITE REQUESTED BUT GRADIENT IS NOT CALCULATED");
+    try expectFieldRejected(valid, "write", .{ .gradient = "g.mat" }, "GRADIENT WRITE REQUESTED BUT GRADIENT IS NOT CALCULATED");
 
-    try expectFieldRejected("write", .{ .hessian = "h.mat" }, "HESSIAN WRITE REQUESTED BUT HESSIAN IS NOT CALCULATED");
+    try expectFieldRejected(valid, "write", .{ .hessian = "h.mat" }, "HESSIAN WRITE REQUESTED BUT HESSIAN IS NOT CALCULATED");
 
-    try expectFieldRejected("write", .{ .nacv = "d.mat" }, "NACV WRITE REQUESTED BUT NACV IS NOT CALCULATED");
+    try expectFieldRejected(valid, "write", .{ .nacv = "d.mat" }, "NACV WRITE REQUESTED BUT NACV IS NOT CALCULATED");
 
     const density = "CASSCF DENSITY CUBE IS NOT SUPPORTED BECAUSE ONLY THE HARTREE-FOCK REFERENCE DENSITY IS AVAILABLE";
 
-    try expectFieldRejected("write", .{ .cube = .{ .density = "d.cube" } }, density);
-}
-
-/// Expects the valid input to be rejected with the message after one of its options is replaced.
-fn expectFieldRejected(comptime field: []const u8, value: @FieldType(zinq.casscf.Options, field), message: []const u8) !void {
-    var opt = valid;
-
-    @field(opt, field) = value;
-
-    try expectRejected(opt, message);
-}
-
-/// Expects the valid input to be rejected with the message after one of the options of its Hartree-Fock reference is replaced.
-fn expectReferenceRejected(comptime field: []const u8, value: @FieldType(zinq.hartree_fock.Options, field), message: []const u8) !void {
-    var opt = valid;
-
-    @field(opt.hartree_fock, field) = value;
-
-    try expectRejected(opt, message);
+    try expectFieldRejected(valid, "write", .{ .cube = .{ .density = "d.cube" } }, density);
 }

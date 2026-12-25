@@ -6,18 +6,12 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const expectClose = @import("../support.zig").expectClose;
+const hydroxyl = @import("../molecules.zig").hydroxyl;
 const solve = @import("../support.zig").solve;
+const stretched_h2 = @import("../molecules.zig").stretched_h2;
 
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
-
-/// Hydroxyl radical in angstrom.
-const hydroxyl = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ 0.00, 0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.97 } },
-    // zig fmt: on
-};
 
 /// Tightly converged CISD calculation of four states of the hydroxyl radical on its doublet reference.
 const reference = zinq.configuration_interaction.Options{
@@ -66,24 +60,17 @@ test "CI States of the Hydrogen Atom Are Spin-Degenerate and Start with the Hart
 
 // Stretches H2 so far that it consists of two hydrogen atoms. Each atom carries one electron with two directions of its spin, so four states, a singlet and three components of a triplet, must have the energy of two isolated atoms. The restricted reference describes the singlet with half of its weight on two ions, which only CI can remove, while the triplet reference has the right energy from the start.
 test "Four Lowest Full CI States of H2 Stretched to 8 Angstrom Equal Two Hydrogen Atoms (6-31G)" {
-    const h2 = [_]zinq.molecular_system.Atom{
-        // zig fmt: off
-        .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
-        .{ .element = "H", .coordinates = .{ 0.00, 0.00, 8.00 } },
-        // zig fmt: on
-    };
-
     var atom = reference.hartree_fock;
 
-    atom.system, atom.basis = .{ .{ .atoms = h2[0..1] }, "builtin:6-31g" };
+    atom.system, atom.basis = .{ .{ .atoms = stretched_h2[0..1] }, "builtin:6-31g" };
 
-    var res_atom = try zinq.electronic_structure.run(f64, std.testing.io, atom, false, gpa);
+    var res_atom = try solve(atom);
     defer res_atom.deinit(gpa);
 
     for ([_]u32{ 1, 3 }) |multiplicity| {
         var opt = reference;
 
-        opt.hartree_fock.system, opt.hartree_fock.basis = .{ .{ .atoms = &h2 }, "builtin:6-31g" };
+        opt.hartree_fock.system, opt.hartree_fock.basis = .{ .{ .atoms = &stretched_h2 }, "builtin:6-31g" };
 
         opt.hartree_fock.generalized, opt.hartree_fock.multiplicity = .{ if (multiplicity == 1) null else .{}, multiplicity };
 
@@ -96,7 +83,7 @@ test "Four Lowest Full CI States of H2 Stretched to 8 Angstrom Equal Two Hydroge
 
 // Rotates the spins of all orbitals of a converged radical by the same angle and solves the CI again. The Hamiltonian does not contain spin, so the choice of the spin axes cannot change any energy. The rotated orbitals mix alpha and beta, so all matrix elements between spins that vanish for the usual orbitals contribute here.
 test "CISD Energies of the OH Doublet Do Not Change When Its Spins Are Rotated (STO-3G)" {
-    var hf = try zinq.electronic_structure.run(f64, std.testing.io, reference.hartree_fock, false, gpa);
+    var hf = try solve(reference.hartree_fock);
 
     const n, const cos, const sin = .{ hf.ints.sys.nbf, @cos(0.4), @sin(0.4) };
 

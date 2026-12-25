@@ -5,9 +5,7 @@ const zinq = @import("zinq");
 
 const Operation = zinq.prime_numbers.Operation;
 
-const gpa = std.testing.allocator;
-
-const expectError = @import("../support.zig").expectError;
+const expectFailure = @import("../support.zig").expectFailure;
 
 // Validates inputs with the required options only and with explicit algorithms, seeds, and output files. All of them are consistent and must be accepted. This guards against checks that are too strict.
 test "Minimal Inputs and Consistent Algorithm and Write Options Pass the Validation" {
@@ -90,7 +88,5 @@ test "Search for Mersenne Primes Beyond the 32-Bit Exponents Is Rejected" {
 
 /// Expects a prime number operation to fail with exactly the given message.
 fn expectRejected(operation: Operation, message: []const u8) !void {
-    const args = .{ std.testing.io, zinq.prime_numbers.Options{ .operation = operation }, false, gpa };
-
-    try expectError(error.InvalidInput, message, zinq.prime_numbers.run, args);
+    try expectFailure(zinq.prime_numbers.Options{ .operation = operation }, message);
 }

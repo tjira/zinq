@@ -3,9 +3,10 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
-const gpa = std.testing.allocator;
-
 const expectClose = @import("../support.zig").expectClose;
+const expectSameMinimum = @import("../support.zig").expectSameMinimum;
+const optimize = @import("../support.zig").optimize;
+const water = @import("../molecules.zig").distorted_water;
 
 /// Largest accepted deviation in atomic units of the bonds of the same minimum and of its vanishing gradient.
 const TOLERANCE = 5e-8;
@@ -15,22 +16,6 @@ const ENERGY_TOLERANCE = 1e-11;
 
 /// Largest accepted deviation in Bohr of the bonds optimized with density fitting.
 const FITTING_TOLERANCE = 5e-5;
-
-/// Energy in Eh, largest gradient component in Eh/Bohr, and distances of both hydrogen atoms from oxygen in Bohr.
-const Minimum = struct {
-    energy: f64,
-    gradient: f64,
-    bonds: [2]f64,
-};
-
-/// Water distorted from its minimum in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{  0.00, 0.00,  0.10 } },
-    .{ .element = "H", .coordinates = .{  0.80, 0.10, -0.40 } },
-    .{ .element = "H", .coordinates = .{ -0.30, 0.85,  0.30 } },
-    // zig fmt: on
-};
 
 /// Optimization of water at the MP2 level by the default BFGS algorithm.
 const reference = zinq.moller_plesset.Options{
@@ -65,12 +50,11 @@ test "MP2 Minimum of Water Has Longer O-H Bonds Than the Hartree-Fock Minimum (S
 
     opt.optimize = reference.optimize;
 
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
-    defer res.deinit(gpa);
+    opt.gradient = .{ .analytic = .{} };
 
-    const minimum = try optimize(reference);
+    const uncorrelated, const minimum = .{ try optimize(opt), try optimize(reference) };
 
-    for (minimum.bonds, bondsOf(res.ints.sys.coors)) |mp2, hf| try std.testing.expect(mp2 > hf + 0.01);
+    for (minimum.bonds, uncorrelated.bonds) |mp2, hf| try std.testing.expect(mp2 > hf + 0.01);
 }
 
 // Optimizes water by simple steps along the negative gradient and by the BFGS algorithm. Both methods stop only where the gradient vanishes and start in the basin of the same minimum, so they must find the same energy and bonds although they take different paths.
@@ -79,7 +63,7 @@ test "Steepest Descent Finds the Same MP2 Minimum of Water as BFGS (STO-3G)" {
 
     opt.optimize = .{ .steepest_descent = .{ .convergence = reference.optimize.?.bfgs.convergence, .iterations = 1000, .step = 0.5 } };
 
-    try expectSameMinimum(try optimize(reference), try optimize(opt));
+    try expectSameMinimum(try optimize(reference), try optimize(opt), ENERGY_TOLERANCE, TOLERANCE);
 }
 
 // Optimizes water with gradients from finite differences of the energy instead of analytic ones. Both are derivatives of the same energy and agree up to small numerical errors, so the point at which they vanish must be the same within the tolerance.
@@ -88,7 +72,7 @@ test "BFGS with Numeric Gradients Finds the Same MP2 Minimum of Water as with An
 
     opt.optimize.?.bfgs.gradient = .{ .numeric = .{ .threshold = 1e-12 } };
 
-    try expectSameMinimum(try optimize(reference), try optimize(opt));
+    try expectSameMinimum(try optimize(reference), try optimize(opt), ENERGY_TOLERANCE, TOLERANCE);
 }
 
 // Optimizes water on the generalized and on the restricted reference. Both have the same energy for a closed-shell molecule at every geometry visited, so they follow the same energy surface and must find the same minimum.
@@ -97,7 +81,7 @@ test "BFGS with a Generalized Reference Finds the Same MP2 Minimum of Water as w
 
     opt.hartree_fock.generalized = .{};
 
-    try expectSameMinimum(try optimize(reference), try optimize(opt));
+    try expectSameMinimum(try optimize(reference), try optimize(opt), ENERGY_TOLERANCE, TOLERANCE);
 }
 
 // Optimizes water with density fitting and with exact integrals. The fitting error is small and varies smoothly with the geometry, so the bonds must stay close, and the gradient of the fitted energy must still vanish at its own minimum, which confirms that it is the consistent derivative of the fitted energy.
@@ -111,24 +95,4 @@ test "BFGS with Density Fitting Finds O-H Bonds of Water Close to the Exact MP2 
     try std.testing.expectApproxEqAbs(0, fitted.gradient, TOLERANCE);
 
     try expectClose(&exact.bonds, &fitted.bonds, FITTING_TOLERANCE);
-}
-
-/// Returns the distances in Bohr of the second and third atom from the first.
-fn bondsOf(x: []const f64) [2]f64 {
-    return .{ zinq.rigid_body.distance(f64, x[0..3].*, x[3..6].*), zinq.rigid_body.distance(f64, x[0..3].*, x[6..9].*) };
-}
-
-/// Expects two optimizations to end in the same minimum within the tolerance.
-fn expectSameMinimum(expected: Minimum, actual: Minimum) !void {
-    try std.testing.expectApproxEqAbs(expected.energy, actual.energy, ENERGY_TOLERANCE);
-
-    try expectClose(&expected.bonds, &actual.bonds, TOLERANCE);
-}
-
-/// Optimizes the geometry and returns the properties of the minimum.
-fn optimize(opt: zinq.moller_plesset.Options) !Minimum {
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
-    defer res.deinit(gpa);
-
-    return .{ .energy = res.energy[0], .gradient = res.grad[0].maxAbs(), .bonds = bondsOf(res.hartree_fock.ints.sys.coors) };
 }

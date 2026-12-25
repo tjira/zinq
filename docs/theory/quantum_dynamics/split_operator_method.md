@@ -116,7 +116,15 @@ $$
 V_{\text{eff}}(z,r)=V(z,r)-\frac{1}{8\mu_rr^2}
 $$
 
-The regularity condition $\psi(z,0)=0$ is imposed by extending the radial grid to $[-R,R]$ with the odd initial function $\psi=\text{sgn}(r)\sqrt{|r|}\Psi$. The Fourier kinetic propagator preserves this parity, so $\psi$ vanishes on the axis at all times. Transverse Gaussian normalization along $r$ is two-dimensional, which replaces the factor $\sqrt{\gamma/\pi}$ of a Cartesian transverse coordinate by $\gamma/\pi$.
+The regularity of $\Psi$ on the axis requires $\psi\propto\sqrt{r}$ for small $r$. The radial grid is extended to $[-R,R]$ with the odd initial function $\psi=\text{sgn}(r)\sqrt{|r|}\Psi$, and the Fourier kinetic propagator preserves this parity, so $\psi$ vanishes on the axis at all times. This condition alone does not select the regular solution, because the irregular one $\sqrt{r}\ln r$ vanishes on the axis as well. Moreover, the Fourier representation of the second derivative is inaccurate for $\sqrt{r}$, so its error does not cancel the singular potential, and the energies would converge only logarithmically with the number of grid points. The effective potential is therefore matched to the grid. The lowest state of a free particle in a cylinder of radius $R$ is $\phi=\text{sgn}(r)\sqrt{|r|}J_0(\kappa r)$, where $\kappa=j_{0,1}/R$ and $j_{0,1}$ is the first zero of the Bessel function $J_0$. It has the kinetic energy $\kappa^2/(2\mu_r)$, and requiring the same energy from the kinetic energy operator $\hat{T}_r$ of the grid replaces the effective potential at every grid point $r_j$ by
+
+$$
+-\frac{1}{8\mu_rr_j^2}\rightarrow\frac{\kappa^2}{2\mu_r}-\frac{(\hat{T}_r\phi)_j}{\phi_j}
+$$
+
+without any adjustable parameter. All regular functions have the same form near the axis, so the errors decrease with the square of the grid spacing. The matched potential is a part of the kinetic energy, to which its expectation value is added. The time step must resolve the largest radial kinetic energy $\pi^2/(2\mu_r\Delta r^2)$ of the grid, which requires approximately $\Delta t<2\mu_r\Delta r^2/\pi$. The matched potential grows as $1/\Delta r^2$ next to the axis, so the error of the splitting depends on the ratio $\Delta t/(\mu_r\Delta r^2)$ and decreases with its square in real time. It does not vanish when only the grid is refined, and a converged result requires that this ratio is decreased together with the grid spacing.
+
+Transverse Gaussian normalization along $r$ is two-dimensional, which replaces the factor $\sqrt{\gamma/\pi}$ of a Cartesian transverse coordinate by $\gamma/\pi$.
 
 ### Cross Sections and Partial Waves
 

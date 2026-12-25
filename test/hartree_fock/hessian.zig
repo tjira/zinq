@@ -5,8 +5,11 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
-const expectClose = @import("../support.zig").expectClose;
+const expectBondCurvature = @import("../support.zig").expectBondCurvature;
+const expectSameHessians = @import("../support.zig").expectSameHessians;
+const expectTranslationInvariance = @import("../support.zig").expectTranslationInvariance;
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").distorted_water;
 
 /// Largest accepted deviation in Eh/Bohr^2 of Hessians calculated by the same finite differences of equal gradients.
 const TOLERANCE = 1e-9;
@@ -16,15 +19,6 @@ const DIFFERENCE_TOLERANCE = 2e-6;
 
 /// Largest accepted sum in Eh/Bohr^2 of a Hessian row, in which the errors of the finite differences partly cancel.
 const TRANSLATION_TOLERANCE = 2e-7;
-
-/// Water with unequal bonds in a general orientation in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{  0.00, 0.00,  0.10 } },
-    .{ .element = "H", .coordinates = .{  0.80, 0.10, -0.40 } },
-    .{ .element = "H", .coordinates = .{ -0.30, 0.85,  0.30 } },
-    // zig fmt: on
-};
 
 /// Closed-shell calculation of the Hessian of water from analytic gradients.
 const reference = zinq.hartree_fock.Options{
@@ -40,7 +34,7 @@ test "Hessian of Water from Analytic Gradients Matches the Hessian from Energies
 
     opt.hessian = .{ .numeric = .{ .threshold = 1e-12 } };
 
-    try expectSameHessian(reference, opt, DIFFERENCE_TOLERANCE);
+    try expectSameHessians(reference, opt, DIFFERENCE_TOLERANCE);
 }
 
 // Compares the Hessians of the restricted and the generalized method for closed-shell water. Both methods have the same energy not only at one geometry but at all nearby ones, because the ground state stays closed-shell, so all derivatives of their energies must be equal as well.
@@ -49,7 +43,7 @@ test "Generalized Hessian of Closed-Shell Water Equals the Restricted Hessian (S
 
     opt.generalized = .{};
 
-    try expectSameHessian(reference, opt, TOLERANCE);
+    try expectSameHessians(reference, opt, TOLERANCE);
 }
 
 // Compares the Hessians with recomputed and with stored integrals. The energy surface does not depend on how the integrals are processed, so its curvature must be the same. Differences of gradients amplify the noise of insufficiently converged orbitals, which makes the Hessian a sensitive test of the screening of integrals.
@@ -58,7 +52,7 @@ test "Integral-Direct Hessian of Water Equals the In-Core Hessian (STO-3G)" {
 
     opt.integral_direct = .{};
 
-    try expectSameHessian(reference, opt, TOLERANCE);
+    try expectSameHessians(reference, opt, TOLERANCE);
 }
 
 // Sums every row of the Hessian over the atoms for each Cartesian direction. The gradient does not change when all atoms move together, and this sum is the change of one gradient component under such a common translation, so it must be zero at any geometry without any reference value.
@@ -66,67 +60,12 @@ test "Rows of the Hessian of Water Sum to Zero over Atoms for a Rigid Translatio
     var res = try solve(reference);
     defer res.deinit(gpa);
 
-    const H = res.hess[0];
+    try std.testing.expectEqual(1, res.hess.len);
 
-    try std.testing.expectEqual(3 * water.len, H.nrow());
-
-    for (0..H.nrow()) |r| for (0..3) |axis| {
-        var sum: f64 = 0;
-
-        for (0..water.len) |B| sum += H.at(r, 3 * B + axis);
-
-        try std.testing.expectApproxEqAbs(0, sum, TRANSLATION_TOLERANCE);
-    };
+    try expectTranslationInvariance(res.hess, water.len, TRANSLATION_TOLERANCE);
 }
 
 // Compares the Hessian elements along the bond of H2 with the second derivative of the energy as a function of the bond length, obtained from five energies by a formula of fourth order. Moving one atom along the axis changes the bond length by the same amount, so the diagonal element equals the curvature of the energy curve, and moving the other atom changes it in the opposite direction, so the off-diagonal element is the negative of it.
 test "Hessian of H2 Along the Bond Equals the Second Derivative of the Energy Curve (STO-3G)" {
-    const step = 1e-2;
-
-    var energies: [5]f64 = undefined;
-
-    for (&energies, 0..) |*energy, i| {
-        var res = try solveHydrogen(1.4 + step * (@as(f64, @floatFromInt(i)) - 2), false);
-        defer res.deinit(gpa);
-
-        energy.* = res.energy[0];
-    }
-
-    var res = try solveHydrogen(1.4, true);
-    defer res.deinit(gpa);
-
-    const curvature = (16 * (energies[1] + energies[3]) - energies[0] - energies[4] - 30 * energies[2]) / (12 * step * step);
-
-    try std.testing.expectApproxEqAbs(curvature, res.hess[0].at(5, 5), DIFFERENCE_TOLERANCE);
-
-    try std.testing.expectApproxEqAbs(-curvature, res.hess[0].at(2, 5), DIFFERENCE_TOLERANCE);
-}
-
-/// Expects two inputs to give the same Hessian element-wise within the tolerance.
-fn expectSameHessian(expected: zinq.hartree_fock.Options, actual: zinq.hartree_fock.Options, tolerance: f64) !void {
-    var res_expected = try solve(expected);
-    defer res_expected.deinit(gpa);
-
-    var res_actual = try solve(actual);
-    defer res_actual.deinit(gpa);
-
-    try expectClose(res_expected.hess[0].data, res_actual.hess[0].data, tolerance);
-}
-
-/// Runs the hydrogen molecule with the bond length in Bohr along the z axis, optionally with its Hessian.
-fn solveHydrogen(length: f64, hessian: bool) !zinq.hartree_fock.Result(f64) {
-    const atoms = [_]zinq.molecular_system.Atom{
-        // zig fmt: off
-        .{ .element = "H", .coordinates = .{ 0, 0,                              0 } },
-        .{ .element = "H", .coordinates = .{ 0, 0, length / zinq.constants.A2BOHR } },
-        // zig fmt: on
-    };
-
-    var opt = reference;
-
-    opt.system = .{ .atoms = &atoms };
-
-    if (!hessian) opt.hessian = null;
-
-    return try solve(opt);
+    try expectBondCurvature(reference, DIFFERENCE_TOLERANCE);
 }

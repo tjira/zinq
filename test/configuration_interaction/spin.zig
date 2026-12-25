@@ -7,18 +7,10 @@ const gpa = std.testing.allocator;
 
 const expectClose = @import("../support.zig").expectClose;
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").minimum_water;
 
 /// Largest accepted deviation of energies in Eh and of spin expectation values that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
-
-/// Water at the HF/STO-3G minimum in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ -0.04258450997111, -0.01476388998998, -0.01697828998848 } },
-    .{ .element = "H", .coordinates = .{  0.65343267955670, -0.51640034964967,  0.47581993967720 } },
-    .{ .element = "H", .coordinates = .{  0.38535181973857,  0.87626423940553, -0.06024164995913 } },
-    // zig fmt: on
-};
 
 /// Tightly converged CISD calculation of twelve states of water without any selection of the spin.
 const reference = zinq.configuration_interaction.Options{

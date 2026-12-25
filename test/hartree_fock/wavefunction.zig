@@ -5,17 +5,11 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").distorted_water;
+
 /// Largest accepted deviation in atomic units of two quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
-
-/// Water with unequal bonds in a general orientation in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{  0.00, 0.00,  0.10 } },
-    .{ .element = "H", .coordinates = .{  0.80, 0.10, -0.40 } },
-    .{ .element = "H", .coordinates = .{ -0.30, 0.85,  0.30 } },
-    // zig fmt: on
-};
 
 // Multiplies the orbital coefficients with the overlap matrix. The basis functions of different atoms overlap and are not orthogonal, but the SCF equations are solved under the constraint that the orbitals are orthonormal, so C^T S C must be the unit matrix for all occupied and virtual orbitals.
 test "Molecular Orbitals of Water Are Orthonormal, C^T S C = 1, for RHF and GHF (6-31G)" {
@@ -142,7 +136,7 @@ test "Hydrogen Atom Energy Equals the Lowest Core Hamiltonian Eigenvalue Without
         .threshold = 1e-12,
     };
 
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    var res = try solve(opt);
     defer res.deinit(gpa);
 
     var S = try res.ints.S.?.clone(gpa);
@@ -179,5 +173,5 @@ fn solveWater(generalized: bool) !zinq.hartree_fock.Result(f64) {
         .threshold = 1e-12,
     };
 
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    return try solve(opt);
 }

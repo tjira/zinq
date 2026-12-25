@@ -10,19 +10,12 @@ const gpa = std.testing.allocator;
 
 const expectClose = @import("../support.zig").expectClose;
 const expectFailure = @import("../support.zig").expectFailure;
+const h2 = @import("../molecules.zig").h2;
 const run = @import("../support.zig").solve;
 const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation of integrals read from a file, which holds 14 decimals.
 const TOLERANCE = 1e-14;
-
-/// Hydrogen molecule close to its equilibrium geometry in angstrom.
-const h2 = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.74 } },
-    // zig fmt: on
-};
 
 /// Valid input from which every rejected input differs in the tested options only.
 const valid = Options{ .system = .{ .atoms = &h2 }, .basis = "builtin:sto-3g" };

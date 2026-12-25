@@ -4,6 +4,7 @@ const std = @import("std");
 const zinq = @import("zinq");
 
 const expectError = @import("../support.zig").expectError;
+const expectFieldRejected = @import("../support.zig").expectFieldRejected;
 const expectRejected = @import("../support.zig").expectRejected;
 const solve = @import("../support.zig").solve;
 
@@ -67,14 +68,14 @@ test "Minimal Input and Consistent Scattering, Eigenstate, and Cylindrical Input
 // Rejects time steps, masses, and grids that do not define a propagation. The Fourier transform needs a power of two of grid points, every axis needs a finite positive length, and the momentum of the packet must be smaller than the largest one the grid can represent, pi divided by the grid spacing, or it would appear as a different one.
 test "Invalid Time Steps, Masses, Grids, and Momenta beyond the Grid Limit Are Rejected" {
     for ([_]f64{ 0, -1, std.math.nan(f64), std.math.inf(f64) }) |step| {
-        try expectFieldRejected("time_step", step, "TIME STEP MUST BE FINITE AND GREATER THAN 0");
+        try expectFieldRejected(valid, "time_step", step, "TIME STEP MUST BE FINITE AND GREATER THAN 0");
     }
 
-    try expectFieldRejected("mass", &.{0}, "MASS MUST BE FINITE AND GREATER THAN 0");
+    try expectFieldRejected(valid, "mass", &.{0}, "MASS MUST BE FINITE AND GREATER THAN 0");
 
-    try expectFieldRejected("mass", &.{ 1, 1 }, "MASS VECTOR MUST HAVE THE SAME LENGTH AS POSITION VECTOR");
+    try expectFieldRejected(valid, "mass", &.{ 1, 1 }, "MASS VECTOR MUST HAVE THE SAME LENGTH AS POSITION VECTOR");
 
-    try expectFieldRejected("log_interval", 0, "LOG INTERVAL MUST BE GREATER THAN 0");
+    try expectFieldRejected(valid, "log_interval", 0, "LOG INTERVAL MUST BE GREATER THAN 0");
 
     const limits = "GRID BOUNDS MIN MUST BE FINITE AND LESS THAN MAX";
 
@@ -82,15 +83,15 @@ test "Invalid Time Steps, Masses, Grids, and Momenta beyond the Grid Limit Are R
 
     const uneven = "GRID POINT COUNT 48 MUST BE A POWER OF TWO FOR THE FOURIER TRANSFORM";
 
-    try expectFieldRejected("grid", .{ .bounds = &.{.{ -8, 8 }}, .npoint = 1 }, single);
+    try expectFieldRejected(valid, "grid", .{ .bounds = &.{.{ -8, 8 }}, .npoint = 1 }, single);
 
-    try expectFieldRejected("grid", .{ .bounds = &.{.{ -8, 8 }}, .npoint = 48 }, uneven);
+    try expectFieldRejected(valid, "grid", .{ .bounds = &.{.{ -8, 8 }}, .npoint = 48 }, uneven);
 
-    try expectFieldRejected("grid", .{ .bounds = &.{}, .npoint = 32 }, "GRID BOUNDS MUST NOT BE EMPTY");
+    try expectFieldRejected(valid, "grid", .{ .bounds = &.{}, .npoint = 32 }, "GRID BOUNDS MUST NOT BE EMPTY");
 
-    try expectFieldRejected("grid", .{ .bounds = &.{.{ 8, 8 }}, .npoint = 32 }, limits);
+    try expectFieldRejected(valid, "grid", .{ .bounds = &.{.{ 8, 8 }}, .npoint = 32 }, limits);
 
-    try expectFieldRejected("grid", .{ .bounds = &.{.{ -8, std.math.inf(f64) }}, .npoint = 32 }, limits);
+    try expectFieldRejected(valid, "grid", .{ .bounds = &.{.{ -8, std.math.inf(f64) }}, .npoint = 32 }, limits);
 
     var opt = valid;
 
@@ -164,10 +165,10 @@ test "Invalid Absorbing Boundaries and Spectrum Windows Are Rejected" {
         "ABSORBING POTENTIAL BOUNDS MUST LIE WITHIN GRID BOUNDS AND CB[0] < CB[1]",
     };
 
-    try expectFieldRejected("absorbing_potential", .{ .bounds = &.{ .{ -6, 6 }, .{ -6, 6 } } }, dimension);
+    try expectFieldRejected(valid, "absorbing_potential", .{ .bounds = &.{ .{ -6, 6 }, .{ -6, 6 } } }, dimension);
 
     for ([_][1][2]f64{ .{.{ -9, 6 }}, .{.{ -6, 9 }}, .{.{ 6, -6 }} }) |bounds| {
-        try expectFieldRejected("absorbing_potential", .{ .bounds = &bounds }, limits);
+        try expectFieldRejected(valid, "absorbing_potential", .{ .bounds = &bounds }, limits);
     }
 
     const exponent, const norm = .{
@@ -176,12 +177,12 @@ test "Invalid Absorbing Boundaries and Spectrum Windows Are Rejected" {
         "ABSORBING POTENTIAL STOP_NORM MUST BE BETWEEN 0 AND 1",
     };
 
-    try expectFieldRejected("absorbing_potential", .{ .bounds = &.{.{ -6, 6 }}, .exponent = 0 }, exponent);
+    try expectFieldRejected(valid, "absorbing_potential", .{ .bounds = &.{.{ -6, 6 }}, .exponent = 0 }, exponent);
 
     for ([_]f64{ 0, 1 }) |stop_norm| {
-        try expectFieldRejected("absorbing_potential", .{ .bounds = &.{.{ -6, 6 }}, .stop_norm = stop_norm }, norm);
+        try expectFieldRejected(valid, "absorbing_potential", .{ .bounds = &.{.{ -6, 6 }}, .stop_norm = stop_norm }, norm);
 
-        try expectFieldRejected("spectrum", .{ .threshold = stop_norm }, "SPECTRUM THRESHOLD MUST BE BETWEEN 0 AND 1");
+        try expectFieldRejected(valid, "spectrum", .{ .threshold = stop_norm }, "SPECTRUM THRESHOLD MUST BE BETWEEN 0 AND 1");
     }
 }
 
@@ -351,7 +352,7 @@ test "Ab Initio, Non-Square, and Asymmetric Potentials Are Rejected" {
 
     const hartree_fock = zinq.potential.Options{ .ab_initio = .{ .hartree_fock = .{ .system = system, .basis = "builtin:sto-3g" } } };
 
-    try expectFieldRejected("potential", hartree_fock, "AB INITIO POTENTIAL IS NOT SUPPORTED FOR QUANTUM DYNAMICS");
+    try expectFieldRejected(valid, "potential", hartree_fock, "AB INITIO POTENTIAL IS NOT SUPPORTED FOR QUANTUM DYNAMICS");
 
     var opt = valid;
 
@@ -369,15 +370,6 @@ fn expectFailure(opt: zinq.quantum_dynamics.Options, message: []const u8) !void 
     try zinq.validation.checkInvalidInput(opt);
 
     try expectError(null, message, solve, .{opt});
-}
-
-/// Expects the valid input to be rejected with the message after one of its options is replaced.
-fn expectFieldRejected(comptime field: []const u8, value: @FieldType(zinq.quantum_dynamics.Options, field), message: []const u8) !void {
-    var opt = valid;
-
-    @field(opt, field) = value;
-
-    try expectRejected(opt, message);
 }
 
 /// Expects the valid flux analysis to be rejected with the message after one of its options is replaced.

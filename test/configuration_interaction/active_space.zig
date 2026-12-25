@@ -7,21 +7,13 @@ const gpa = std.testing.allocator;
 
 const expectClose = @import("../support.zig").expectClose;
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").minimum_water;
 
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
 /// Largest accepted error in Eh of the density-fitted energies.
 const FITTING_TOLERANCE = 5e-5;
-
-/// Water at the HF/STO-3G minimum in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ -0.04258450997111, -0.01476388998998, -0.01697828998848 } },
-    .{ .element = "H", .coordinates = .{  0.65343267955670, -0.51640034964967,  0.47581993967720 } },
-    .{ .element = "H", .coordinates = .{  0.38535181973857,  0.87626423940553, -0.06024164995913 } },
-    // zig fmt: on
-};
 
 /// Tightly converged calculation of two states of water with four electrons in four active orbitals.
 const reference = zinq.configuration_interaction.Options{
@@ -124,7 +116,7 @@ test "CASCI Energies of Water Are Invariant to Rotations Within the Core and the
     defer res.deinit(gpa);
 
     for ([_][2]usize{ .{ 0, 2 }, .{ 3, 4 }, .{ 4, 5 }, .{ 2, 3 } }, [_]bool{ true, true, true, false }) |pair, invariant| {
-        var hf = try zinq.electronic_structure.run(f64, std.testing.io, reference.hartree_fock, false, gpa);
+        var hf = try solve(reference.hartree_fock);
 
         for (0..hf.C_mo.nrow()) |mu| {
             const a, const b = .{ hf.C_mo.at(mu, pair[0]), hf.C_mo.at(mu, pair[1]) };

@@ -66,7 +66,7 @@ test "Ehrenfest Dynamics of the First Tully Model Matches an Independent Solutio
 test "Ehrenfest Populations of the Time-Dependent Linear Crossing Equal the Quantum Ones" {
     const potential = zinq.potential.Options{ .time_linear = .{ .a = 4, .g = 1 } };
 
-    var quantum = try zinq.quantum_dynamics.run(f64, std.testing.io, .{
+    var quantum = try solve(zinq.quantum_dynamics.Options{
         .potential = potential,
         .grid = .{ .bounds = &.{.{ -8, 8 }}, .npoint = 16 },
         .initial_conditions = .{ .position = &.{0}, .momentum = &.{0}, .gamma = &.{1}, .adiabatic = true },
@@ -74,7 +74,7 @@ test "Ehrenfest Populations of the Time-Dependent Linear Crossing Equal the Quan
         .adiabatic = true,
         .iterations = 16000,
         .time_step = 0.0005,
-    }, false, gpa);
+    });
 
     defer quantum.deinit(gpa);
 

@@ -8,6 +8,8 @@ const Verdict = zinq.prime_numbers.Verdict;
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+
 /// Exponents p below 1300 for which 2^p - 1 is prime.
 const exponents = [_]u32{ 2, 3, 5, 7, 13, 17, 19, 31, 61, 89, 107, 127, 521, 607, 1279 };
 
@@ -53,7 +55,7 @@ test "Large Known Mersenne Primes Are Confirmed with the Fourier Transform" {
 fn check(p: u32, algorithm: ?Algorithm) !Verdict {
     const opt = zinq.prime_numbers.CheckOptions{ .number = .{ .mersenne = p }, .algorithm = algorithm };
 
-    var res = try zinq.prime_numbers.run(std.testing.io, .{ .operation = .{ .check = opt } }, false, gpa);
+    var res = try solve(zinq.prime_numbers.Options{ .operation = .{ .check = opt } });
     defer res.deinit(gpa);
 
     return res.check;

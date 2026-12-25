@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const solveTensor = @import("../support.zig").solveTensor;
+
 /// Largest accepted deviation of a sampled quantity from its expectation value in units of its standard error.
 const STANDARD_ERRORS = 3;
 
@@ -13,7 +15,9 @@ const N = 1000;
 
 // Compares the mean, variance, and fourth central moment of a million normally distributed numbers with the requested mean m and standard deviation s, whose moments are m, s^2, and 3 s^4. The fourth moment would be 9/5 s^4 for a uniform distribution, so it confirms the shape. The accepted deviations are three standard errors, for which the variances of the second and fourth power are 2 s^4 and 96 s^8.
 test "Normal Matrix Has the Requested Mean and Variance and the Kurtosis of a Normal Distribution" {
-    var res = try run(f64, .{ .shape = .{ N, N }, .seed = 1, .distribution = .{ .normal = .{ .mean = -2, .std = 1.5 } } });
+    const distribution = zinq.tensor.RandomDistribution{ .normal = .{ .mean = -2, .std = 1.5 } };
+
+    var res = try solveTensor(f64, .{ .random = .{ .shape = .{ N, N }, .seed = 1, .distribution = distribution } });
     defer res.deinit(gpa);
 
     const variance = 1.5 * 1.5;
@@ -25,7 +29,9 @@ test "Normal Matrix Has the Requested Mean and Variance and the Kurtosis of a No
 
 // Compares the same moments of uniformly distributed numbers with those of the interval from a to b of the width w, (a + b)/2, w^2/12, and w^4/80. No number may lie outside the interval, and a million numbers must come close to both of its ends.
 test "Uniform Matrix Fills the Requested Interval with Constant Density" {
-    var res = try run(f64, .{ .shape = .{ N, N }, .seed = 1, .distribution = .{ .uniform = .{ .min = -3, .max = 5 } } });
+    const distribution = zinq.tensor.RandomDistribution{ .uniform = .{ .min = -3, .max = 5 } };
+
+    var res = try solveTensor(f64, .{ .random = .{ .shape = .{ N, N }, .seed = 1, .distribution = distribution } });
     defer res.deinit(gpa);
 
     var min: f64, var max: f64 = .{ std.math.inf(f64), -std.math.inf(f64) };
@@ -43,10 +49,10 @@ test "Uniform Matrix Fills the Requested Interval with Constant Density" {
 
 // Compares a symmetric random matrix with the ordinary one from the same seed. The symmetric matrix must be the average of the ordinary matrix and its transpose, which keeps the diagonal and makes opposite elements exactly equal.
 test "Symmetric Random Matrix Is the Average of the Ordinary Matrix and Its Transpose" {
-    var ordinary = try run(f64, .{ .shape = .{ 20, 20 }, .seed = 1 });
+    var ordinary = try solveTensor(f64, .{ .random = .{ .shape = .{ 20, 20 }, .seed = 1 } });
     defer ordinary.deinit(gpa);
 
-    var symmetric = try run(f64, .{ .shape = .{ 20, 20 }, .seed = 1, .symmetric = true });
+    var symmetric = try solveTensor(f64, .{ .random = .{ .shape = .{ 20, 20 }, .seed = 1, .symmetric = true } });
     defer symmetric.deinit(gpa);
 
     const A, const B = .{ ordinary.tensors[0], symmetric.tensors[0] };
@@ -62,10 +68,10 @@ test "Symmetric Random Matrix Is the Average of the Ordinary Matrix and Its Tran
 test "Equal Seeds Repeat a Random Matrix and Different or Zero Seeds Change It" {
     inline for (.{ f32, f64 }) |T| {
         for ([_]u64{ 1, 1, 0 }, [_]u64{ 1, 2, 0 }, [_]bool{ true, false, false }) |first, second, equal| {
-            var a = try run(T, .{ .shape = .{ 3, 5 }, .seed = first });
+            var a = try solveTensor(T, .{ .random = .{ .shape = .{ 3, 5 }, .seed = first } });
             defer a.deinit(gpa);
 
-            var b = try run(T, .{ .shape = .{ 3, 5 }, .seed = second });
+            var b = try solveTensor(T, .{ .random = .{ .shape = .{ 3, 5 }, .seed = second } });
             defer b.deinit(gpa);
 
             try std.testing.expectEqual([2]usize{ 3, 5 }, a.tensors[0].shape);
@@ -91,9 +97,4 @@ fn expectMoments(A: zinq.tensor.Matrix(f64), moments: [3]f64, deviations: [3]f64
     for (sums, moments, deviations) |sum, moment, deviation| {
         try std.testing.expectApproxEqAbs(moment, sum, STANDARD_ERRORS * deviation / @sqrt(n));
     }
-}
-
-/// Generates a random matrix in the given precision.
-fn run(comptime T: type, opt: zinq.tensor.RandomOptions) !zinq.tensor.Result(T) {
-    return try zinq.tensor.run(T, std.testing.io, .{ .operation = .{ .random = opt } }, false, gpa);
 }

@@ -5,23 +5,19 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const energyOf = @import("../support.zig").energyOf;
 const expectError = @import("../support.zig").expectError;
+const expectSameEnergy = @import("../support.zig").expectSameEnergy;
+const helium_pair = @import("../molecules.zig").helium_pair;
+const moved = @import("../molecules.zig").moved;
 const solve = @import("../support.zig").solve;
+const water = @import("../molecules.zig").minimum_water;
 
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
 /// Largest accepted error in Eh of the density-fitted and COSX energies.
 const FITTING_TOLERANCE = 1e-4;
-
-/// Water at the HF/STO-3G minimum in angstrom.
-const water = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "O", .coordinates = .{ -0.04258450997111, -0.01476388998998, -0.01697828998848 } },
-    .{ .element = "H", .coordinates = .{  0.65343267955670, -0.51640034964967,  0.47581993967720 } },
-    .{ .element = "H", .coordinates = .{  0.38535181973857,  0.87626423940553, -0.06024164995913 } },
-    // zig fmt: on
-};
 
 /// Tightly converged closed-shell calculation of water from which the tested inputs are derived.
 const reference = zinq.hartree_fock.Options{ .system = .{ .atoms = &water }, .basis = "builtin:sto-3g", .threshold = 1e-12 };
@@ -85,7 +81,7 @@ test "Four-Center Integrals Are Stored Only In-Core and the Fitted Ones Only wit
     const expected = [_][2]bool{ .{ true, false }, .{ false, false }, .{ false, true } };
 
     for ([_]zinq.hartree_fock.Options{ reference, direct, fitted }, expected) |opt, stored| {
-        var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+        var res = try solve(opt);
         defer res.deinit(gpa);
 
         try std.testing.expectEqual(stored, [2]bool{ res.ints.g != null, res.ints.B != null });
@@ -187,19 +183,11 @@ test "Integral-Direct Energy of Water Is the Same with One and Three Threads (ST
 
 // Moves water by a rotation about two axes and a translation. The Hamiltonian contains only distances between particles, and the basis functions move with the atoms while every complete shell of p or d functions spans the same space after a rotation, so the energy must stay the same. The basis with d functions also checks the relative normalization of the functions within a shell.
 test "Energy of Water Does Not Change When the Molecule Is Rotated and Translated (cc-pVDZ)" {
-    var moved = water;
-
-    for (&moved, water) |*atom, original| {
-        const x, const y, const z = original.coordinates;
-
-        const u, const v = .{ @cos(0.7) * x - @sin(0.7) * y, @sin(0.7) * x + @cos(0.7) * y };
-
-        atom.coordinates = .{ u + 1.5, @cos(1.1) * v - @sin(1.1) * z - 2.5, @sin(1.1) * v + @cos(1.1) * z + 0.5 };
-    }
+    const atoms = moved(water);
 
     var opt = reference;
 
-    opt.system, opt.basis = .{ .{ .atoms = &moved }, "builtin:cc-pvdz" };
+    opt.system, opt.basis = .{ .{ .atoms = &atoms }, "builtin:cc-pvdz" };
 
     var original = reference;
 
@@ -219,16 +207,9 @@ test "Energy of Water Does Not Change When Its Atoms Are Reordered (STO-3G)" {
 
 // Compares two distant helium atoms with one atom. At this distance the overlap of the atoms is zero and the electrostatic interactions of the neutral spherical atoms cancel, and the restricted determinant of closed-shell fragments is size consistent, so the total energy must be the sum of the energies of the fragments.
 test "Energy of Two Helium Atoms 50 Angstrom Apart Equals Twice the Energy of One Atom (STO-3G)" {
-    const near = [_]zinq.molecular_system.Atom{
-        // zig fmt: off
-        .{ .element = "He", .coordinates = .{ 0.00, 0.00,  0.00 } },
-        .{ .element = "He", .coordinates = .{ 0.00, 0.00, 50.00 } },
-        // zig fmt: on
-    };
-
     var single, var pair = .{ reference, reference };
 
-    single.system, pair.system = .{ .{ .atoms = near[0..1] }, .{ .atoms = &near } };
+    single.system, pair.system = .{ .{ .atoms = helium_pair[0..1] }, .{ .atoms = &helium_pair } };
 
     try std.testing.expectApproxEqAbs(2 * try energyOf(single), try energyOf(pair), TOLERANCE);
 }
@@ -242,23 +223,10 @@ test "SCF Stopped After 2 Iterations Returns the Convergence Error with Its Mess
     try expectError(error.ScfDidNotConverge, "SELF CONSISTENT FIELD DID NOT CONVERGE WITHIN 2 ITERATIONS", solve, .{opt});
 }
 
-/// Returns the total Hartree-Fock energy of the input in Eh.
-fn energyOf(opt: zinq.hartree_fock.Options) !f64 {
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
-    defer res.deinit(gpa);
-
-    return res.energy[0];
-}
-
 /// Returns the number of SCF iterations needed to converge the input.
 fn iterationsOf(opt: zinq.hartree_fock.Options) !usize {
-    var res = try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    var res = try solve(opt);
     defer res.deinit(gpa);
 
     return res.iterations;
-}
-
-/// Expects two inputs to give the same total energy within the tolerance in Eh.
-fn expectSameEnergy(expected: zinq.hartree_fock.Options, actual: zinq.hartree_fock.Options, tolerance: f64) !void {
-    try std.testing.expectApproxEqAbs(try energyOf(expected), try energyOf(actual), tolerance);
 }

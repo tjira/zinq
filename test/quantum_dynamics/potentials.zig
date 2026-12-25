@@ -5,6 +5,7 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
 const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation of wavefunctions that are equal in exact arithmetic.
@@ -129,7 +130,7 @@ fn expectEqualRuns(opt: zinq.quantum_dynamics.Options, expected: zinq.potential.
 
         input.potential = potential;
 
-        result.* = try zinq.quantum_dynamics.run(f64, std.testing.io, input, false, gpa);
+        result.* = try solve(input);
     }
 
     defer for (&runs) |*result| result.deinit(gpa);
