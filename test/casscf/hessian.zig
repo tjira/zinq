@@ -6,6 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const expectBondCurvature = @import("../support.zig").expectBondCurvature;
+const expectLoweredWavenumber = @import("../support.zig").expectLoweredWavenumber;
 const expectSameHessians = @import("../support.zig").expectSameHessians;
 const expectTranslationInvariance = @import("../support.zig").expectTranslationInvariance;
 const hydrogen = @import("../molecules.zig").hydrogen;
@@ -61,25 +62,9 @@ test "CASSCF(2,2) Hessian of H2 Along the Bond Equals the Second Derivative of t
 
 // Compares the vibration of H2 with an active space and with Hartree-Fock at the same bond length. The second active orbital lets the bond dissociate into neutral atoms instead of partly into ions, which softens it and lowers its wavenumber, the well-known correction of the vibrations that Hartree-Fock overestimates. The zero-point energy of the single vibration must be half of its quantum, which confirms the units of the wavenumbers.
 test "CASSCF(2,2) Wavenumber of H2 Is Lower Than the Hartree-Fock One (6-31G)" {
-    const atoms = hydrogen(1.4);
+    const opt = hydrogenInput(&hydrogen(1.4), .{ .seminumeric = .{ .step = 1e-4, .threshold = 1e-12 } });
 
-    var opt = hydrogenInput(&atoms, .{ .seminumeric = .{ .step = 1e-4, .threshold = 1e-12 } });
-
-    opt.frequency = .{};
-
-    var correlated = try solve(opt);
-    defer correlated.deinit(gpa);
-
-    opt.hartree_fock.hessian, opt.hartree_fock.frequency = .{ .{ .seminumeric = .{ .step = 1e-4, .threshold = 1e-12 } }, .{} };
-
-    var uncorrelated = try solve(opt.hartree_fock);
-    defer uncorrelated.deinit(gpa);
-
-    const cas, const hf = .{ zinq.constants.AU2CM * correlated.freqs[0].at(5), zinq.constants.AU2CM * uncorrelated.freqs[0].at(5) };
-
-    try std.testing.expect(cas > 4000 and cas < hf - 50);
-
-    try std.testing.expectApproxEqAbs(0.5 * cas * zinq.constants.CM2AU, correlated.thermo[0].E_zpve, TOLERANCE);
+    try expectLoweredWavenumber(opt, TOLERANCE);
 }
 
 /// Returns the CASSCF(2,2) input of the ground state of the hydrogen molecule with the given Hessian.

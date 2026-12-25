@@ -3,11 +3,9 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
-const gpa = std.testing.allocator;
-
 const expectError = @import("../support.zig").expectError;
+const expectFileRejected = @import("../support.zig").expectFileRejected;
 const solve = @import("../support.zig").solve;
-const tmpPath = @import("../support.zig").tmpPath;
 
 // Rejects tensors with an axis whose length is not a power of two, because the algorithm halves the transform repeatedly, and tensors with no or more than five dimensions. The message must name the wrong length or rank.
 test "Axis Lengths Other Than Powers of Two and Unsupported Ranks Are Rejected" {
@@ -26,33 +24,22 @@ test "Axis Lengths Other Than Powers of Two and Unsupported Ranks Are Rejected" 
 test "Missing, Incomplete, and Damaged Files Are Rejected" {
     try expectRejected(.{ .tensor = .{ .file = "missing.mat" } }, "FILE 'missing.mat' COULD NOT BE READ");
 
-    try expectFileRejected("\n1 2\n", false, "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF THE TENSOR DIMENSIONS");
+    try expectReadRejected("\n1 2\n", false, "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF THE TENSOR DIMENSIONS");
 
-    try expectFileRejected("2 x\n1 2\n", false, "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF 2 TENSOR DIMENSIONS");
+    try expectReadRejected("2 x\n1 2\n", false, "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF 2 TENSOR DIMENSIONS");
 
-    try expectFileRejected("4\n1 2 3\n", false, "FILE '{s}' HOLDS 3 INSTEAD OF THE 4 NUMBERS GIVEN BY ITS DIMENSIONS");
+    try expectReadRejected("4\n1 2 3\n", false, "FILE '{s}' HOLDS 3 INSTEAD OF THE 4 NUMBERS GIVEN BY ITS DIMENSIONS");
 
-    try expectFileRejected("4\n1 2 3 4\n", true, "FILE '{s}' HOLDS 4 INSTEAD OF THE 8 NUMBERS GIVEN BY ITS DIMENSIONS");
+    try expectReadRejected("4\n1 2 3 4\n", true, "FILE '{s}' HOLDS 4 INSTEAD OF THE 8 NUMBERS GIVEN BY ITS DIMENSIONS");
 
-    try expectFileRejected("4\n1 2 3 4 5\n", false, "FILE '{s}' HOLDS MORE THAN THE 4 NUMBERS GIVEN BY ITS DIMENSIONS");
+    try expectReadRejected("4\n1 2 3 4 5\n", false, "FILE '{s}' HOLDS MORE THAN THE 4 NUMBERS GIVEN BY ITS DIMENSIONS");
 
-    try expectFileRejected("4\n1 2 y 4\n", false, "VALUE 'y' IN THE '{s}' FILE IS NOT A NUMBER");
+    try expectReadRejected("4\n1 2 y 4\n", false, "VALUE 'y' IN THE '{s}' FILE IS NOT A NUMBER");
 }
 
 /// Expects a file with the given text to be rejected with the message, in which its path is inserted.
-fn expectFileRejected(text: []const u8, complex: bool, message: []const u8) !void {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "A.mat", .data = text });
-
-    const path = try tmpPath(tmp, "A.mat", gpa);
-    defer gpa.free(path);
-
-    const expected = try std.mem.replaceOwned(u8, gpa, message, "{s}", path);
-    defer gpa.free(expected);
-
-    try expectRejected(.{ .tensor = .{ .file = path }, .complex = complex }, expected);
+fn expectReadRejected(text: []const u8, complex: bool, message: []const u8) !void {
+    try expectFileRejected(text, message, transformFile, .{complex});
 }
 
 /// Expects the transform to fail with exactly the given message.
@@ -63,4 +50,9 @@ fn expectRejected(opt: zinq.fourier_transform.Options, message: []const u8) !voi
 /// Expects the transform of a random tensor with the given shape to fail with exactly the given message.
 fn expectShapeRejected(shape: []const usize, message: []const u8) !void {
     try expectRejected(.{ .tensor = .{ .random = .{ .shape = shape } } }, message);
+}
+
+/// Transforms the real or complex tensor in the file.
+fn transformFile(path: []const u8, complex: bool) !zinq.fourier_transform.Result(f64) {
+    return try solve(zinq.fourier_transform.Options{ .tensor = .{ .file = path }, .complex = complex });
 }

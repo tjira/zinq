@@ -6,6 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const expectError = @import("../support.zig").expectError;
+const expectFileRejected = @import("../support.zig").expectFileRejected;
 const solveTensor = @import("../support.zig").solveTensor;
 const tmpPath = @import("../support.zig").tmpPath;
 
@@ -42,13 +43,13 @@ test "Eigenvalue Decomposition of a Non-Symmetric Matrix Is Rejected" {
 
     const first = "EIGENVALUE DECOMPOSITION REQUIRES A SYMMETRIC MATRIX BUT ELEMENT (1, 2) DIFFERS FROM ELEMENT (2, 1)";
 
-    try expectFileRejected("2 2\n0 1\n-1 0\n", .eig, first);
+    try expectReadRejected("2 2\n0 1\n-1 0\n", .eig, first);
 
-    try expectFileRejected("2 2\n1 nan\nnan 1\n", .eig, first);
+    try expectReadRejected("2 2\n1 nan\nnan 1\n", .eig, first);
 
     const last = "EIGENVALUE DECOMPOSITION REQUIRES A SYMMETRIC MATRIX BUT ELEMENT (2, 3) DIFFERS FROM ELEMENT (3, 2)";
 
-    try expectFileRejected("3 3\n1 2 3\n2 4 5\n3 5.0006 6\n", .eig, last);
+    try expectReadRejected("3 3\n1 2 3\n2 4 5\n3 5.0006 6\n", .eig, last);
 
     try expectRejected(.{ .eig = .{ .matrix = .{ .random = .{ .shape = .{ 2, 2 }, .seed = 1 } } } }, first);
 }
@@ -64,23 +65,23 @@ test "Zero Threads Are Rejected" {
 
 // Rejects files whose first line is not a shape or whose numbers do not fit to it. The message must name the file and the number of values that were found or expected, so that the user can correct the file. A tensor of rank three must not be used where a matrix is needed, and a result that cannot be written must be reported.
 test "Missing, Damaged, and Unsuitable Files Are Rejected" {
-    try expectFileRejected("\n1 2\n", .format, "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF THE TENSOR DIMENSIONS");
+    try expectReadRejected("\n1 2\n", .format, "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF THE TENSOR DIMENSIONS");
 
-    try expectFileRejected("2 x\n1 2\n", .format, "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF 2 TENSOR DIMENSIONS");
+    try expectReadRejected("2 x\n1 2\n", .format, "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF 2 TENSOR DIMENSIONS");
 
-    try expectFileRejected("1 1 1 1 1 1\n1\n", .format, "TENSOR OF RANK 6 IS NOT SUPPORTED, THE RANK MUST BE BETWEEN 1 AND 5");
+    try expectReadRejected("1 1 1 1 1 1\n1\n", .format, "TENSOR OF RANK 6 IS NOT SUPPORTED, THE RANK MUST BE BETWEEN 1 AND 5");
 
-    try expectFileRejected("2 2\n1 2 3\n", .format, "FILE '{s}' HOLDS 3 INSTEAD OF THE 4 NUMBERS GIVEN BY ITS DIMENSIONS");
+    try expectReadRejected("2 2\n1 2 3\n", .format, "FILE '{s}' HOLDS 3 INSTEAD OF THE 4 NUMBERS GIVEN BY ITS DIMENSIONS");
 
-    try expectFileRejected("2 2\n1 2 3 4\n", .format_complex, "FILE '{s}' HOLDS 4 INSTEAD OF THE 8 NUMBERS GIVEN BY ITS DIMENSIONS");
+    try expectReadRejected("2 2\n1 2 3 4\n", .format_complex, "FILE '{s}' HOLDS 4 INSTEAD OF THE 8 NUMBERS GIVEN BY ITS DIMENSIONS");
 
-    try expectFileRejected("2 2\n1 2 3 4 5\n", .format, "FILE '{s}' HOLDS MORE THAN THE 4 NUMBERS GIVEN BY ITS DIMENSIONS");
+    try expectReadRejected("2 2\n1 2 3 4 5\n", .format, "FILE '{s}' HOLDS MORE THAN THE 4 NUMBERS GIVEN BY ITS DIMENSIONS");
 
-    try expectFileRejected("2 2\n1 2 y 4\n", .format, "VALUE 'y' IN THE '{s}' FILE IS NOT A NUMBER");
+    try expectReadRejected("2 2\n1 2 y 4\n", .format, "VALUE 'y' IN THE '{s}' FILE IS NOT A NUMBER");
 
     try expectRejected(.{ .format = .{ .matrix = "missing.mat" } }, "FILE 'missing.mat' COULD NOT BE READ");
 
-    try expectFileRejected("1 1 1\n1\n", .eig, "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF 2 TENSOR DIMENSIONS");
+    try expectReadRejected("1 1 1\n1\n", .eig, "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF 2 TENSOR DIMENSIONS");
 
     var opt = wide;
 
@@ -106,25 +107,19 @@ fn diagonalize(text: []const u8) !void {
 }
 
 /// Expects a file with the given text to be rejected with the message, in which its path is inserted.
-fn expectFileRejected(text: []const u8, reader: Reader, message: []const u8) !void {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "A.mat", .data = text });
-
-    const path = try tmpPath(tmp, "A.mat", gpa);
-    defer gpa.free(path);
-
-    const expected = try std.mem.replaceOwned(u8, gpa, message, "{s}", path);
-    defer gpa.free(expected);
-
-    try expectRejected(switch (reader) {
-        .eig => .{ .eig = .{ .matrix = .{ .file = path } } },
-        .format, .format_complex => .{ .format = .{ .matrix = path, .complex = reader == .format_complex } },
-    }, expected);
+fn expectReadRejected(text: []const u8, reader: Reader, message: []const u8) !void {
+    try expectFileRejected(text, message, readFile, .{reader});
 }
 
 /// Expects a tensor operation to fail with exactly the given message.
 fn expectRejected(operation: zinq.tensor.Operation, message: []const u8) !void {
     try expectError(null, message, solveTensor, .{ f64, operation });
+}
+
+/// Reads the file by the operation that belongs to the reader.
+fn readFile(path: []const u8, reader: Reader) !zinq.tensor.Result(f64) {
+    return try solveTensor(f64, switch (reader) {
+        .eig => .{ .eig = .{ .matrix = .{ .file = path } } },
+        .format, .format_complex => .{ .format = .{ .matrix = path, .complex = reader == .format_complex } },
+    });
 }

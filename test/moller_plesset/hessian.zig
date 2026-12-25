@@ -6,6 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const expectBondCurvature = @import("../support.zig").expectBondCurvature;
+const expectLoweredWavenumber = @import("../support.zig").expectLoweredWavenumber;
 const expectSameHessians = @import("../support.zig").expectSameHessians;
 const expectTranslationInvariance = @import("../support.zig").expectTranslationInvariance;
 const hydrogen = @import("../molecules.zig").hydrogen;
@@ -77,19 +78,7 @@ test "MP2 Wavenumber of H2 Is Lower Than the Hartree-Fock One (STO-3G)" {
 
     var opt = reference;
 
-    opt.hartree_fock.system, opt.frequency = .{ .{ .atoms = &atoms }, .{} };
+    opt.hartree_fock.system = .{ .atoms = &atoms };
 
-    var correlated = try solve(opt);
-    defer correlated.deinit(gpa);
-
-    opt.hartree_fock.hessian, opt.hartree_fock.frequency = .{ opt.hessian, .{} };
-
-    var uncorrelated = try solve(opt.hartree_fock);
-    defer uncorrelated.deinit(gpa);
-
-    const mp2, const hf = .{ zinq.constants.AU2CM * correlated.freqs[0].at(5), zinq.constants.AU2CM * uncorrelated.freqs[0].at(5) };
-
-    try std.testing.expect(mp2 > 4000 and mp2 < hf - 50);
-
-    try std.testing.expectApproxEqAbs(0.5 * mp2 * zinq.constants.CM2AU, correlated.thermo[0].E_zpve, TOLERANCE);
+    try expectLoweredWavenumber(opt, TOLERANCE);
 }

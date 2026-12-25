@@ -8,6 +8,8 @@ const Matrix = zinq.tensor.Matrix(f64);
 const gpa = std.testing.allocator;
 
 const hydrogen = @import("molecules.zig").hydrogen;
+const rotate = @import("molecules.zig").rotate;
+const rotated = @import("molecules.zig").rotated;
 
 /// Energy in Eh, largest gradient component in Eh/Bohr, and distances in Bohr of up to two atoms from the first one.
 pub const Minimum = struct {
@@ -135,6 +137,95 @@ pub fn expectNumericGradientsOfBoth(opt: anytype, tolerance: f64) !void {
     }
 }
 
+/// Expects the gradients of all requested states to turn together with the molecule, because the energies do not depend on its orientation.
+pub fn expectRotatedGradients(opt: anytype, atoms: anytype, tolerance: f64) !void {
+    const turned = rotated(atoms);
+
+    var res, var res_rotated = .{ try solve(withAtoms(opt, &atoms)), try solve(withAtoms(opt, &turned)) };
+
+    defer {
+        res.deinit(gpa);
+
+        res_rotated.deinit(gpa);
+    }
+
+    try std.testing.expect(res.grad.len > 0);
+
+    try std.testing.expectEqual(res.grad.len, res_rotated.grad.len);
+
+    for (res.grad, res_rotated.grad) |g, g_rotated| for (0..atoms.len) |A| {
+        const expected = rotate(g.rowSlice(A)[0..3].*);
+
+        try expectClose(&expected, g_rotated.rowSlice(A), tolerance);
+    };
+}
+
+/// Expects the first coupling vector to turn together with the molecule up to a common sign, because the signs of the states are arbitrary.
+pub fn expectRotatedCoupling(opt: anytype, atoms: anytype, tolerance: f64) !void {
+    const turned = rotated(atoms);
+
+    var res, var res_rotated = .{ try solve(withAtoms(opt, &atoms)), try solve(withAtoms(opt, &turned)) };
+
+    defer {
+        res.deinit(gpa);
+
+        res_rotated.deinit(gpa);
+    }
+
+    var expected: [3 * atoms.len]f64 = undefined;
+
+    for (0..atoms.len) |A| expected[3 * A ..][0..3].* = rotate(res.nacv[0].rowSlice(A)[0..3].*);
+
+    var product: f64 = 0;
+
+    for (expected, res_rotated.nacv[0].data) |e, a| product += e * a;
+
+    for (&expected) |*e| e.* *= std.math.sign(product);
+
+    try expectClose(&expected, res_rotated.nacv[0].data, tolerance);
+}
+
+/// Expects the coupling of the two lowest states to be nonzero and to change only its sign when the states are exchanged.
+pub fn expectAntisymmetricCoupling(opt: anytype, tolerance: f64) !void {
+    var exchanged = opt;
+
+    exchanged.nacv.?.numeric.pairs = &.{ .{ 0, 1 }, .{ 1, 0 } };
+
+    var res = try solve(exchanged);
+    defer res.deinit(gpa);
+
+    try std.testing.expectEqual(2, res.nacv.len);
+
+    try std.testing.expect(res.nacv[0].maxAbs() > 0.1);
+
+    for (res.nacv[0].data, res.nacv[1].data) |forward, backward| try std.testing.expectApproxEqAbs(-forward, backward, tolerance);
+}
+
+/// Expects correlation to lower the wavenumber in cm^-1 of a diatomic molecule and half of its quantum in Eh to be the zero-point energy.
+pub fn expectLoweredWavenumber(opt: anytype, tolerance: f64) !void {
+    const options = opt.hessian.?.seminumeric;
+
+    var input = opt;
+
+    input.frequency = .{};
+
+    var correlated = try solve(input);
+    defer correlated.deinit(gpa);
+
+    input.hartree_fock.hessian = .{ .seminumeric = .{ .step = options.step, .threshold = options.threshold } };
+
+    input.hartree_fock.frequency = .{};
+
+    var uncorrelated = try solve(input.hartree_fock);
+    defer uncorrelated.deinit(gpa);
+
+    const wavenumber = zinq.constants.AU2CM * correlated.freqs[0].at(5);
+
+    try std.testing.expect(wavenumber > 4000 and wavenumber < zinq.constants.AU2CM * uncorrelated.freqs[0].at(5) - 50);
+
+    try std.testing.expectApproxEqAbs(0.5 * wavenumber * zinq.constants.CM2AU, correlated.thermo[0].E_zpve, tolerance);
+}
+
 /// Expects two inputs to give the same Hessians of all requested states.
 pub fn expectSameHessians(expected: anytype, actual: @TypeOf(expected), tolerance: f64) !void {
     var res_expected, var res_actual = .{ try solve(expected), try solve(actual) };
@@ -248,6 +339,29 @@ pub fn expectError(expected: ?anyerror, message: []const u8, comptime function: 
 /// Expects the calculation to fail as an invalid input with the message.
 pub fn expectFailure(opt: anytype, message: []const u8) !void {
     try expectError(error.InvalidInput, message, solve, .{opt});
+}
+
+/// Expects an input that passes the validation to fail with the message when it is calculated.
+pub fn expectRunFailure(opt: anytype, message: []const u8) !void {
+    try zinq.validation.checkInvalidInput(opt);
+
+    try expectFailure(opt, message);
+}
+
+/// Expects a function of the path and the arguments to reject a file with the text, whose path is inserted in the message.
+pub fn expectFileRejected(text: []const u8, message: []const u8, comptime function: anytype, args: anytype) !void {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "A.mat", .data = text });
+
+    const path = try tmpPath(tmp, "A.mat", gpa);
+    defer gpa.free(path);
+
+    const expected = try std.mem.replaceOwned(u8, gpa, message, "{s}", path);
+    defer gpa.free(expected);
+
+    try expectError(null, expected, function, .{path} ++ args);
 }
 
 /// Expects the validation to reject the input with the message before anything is calculated.

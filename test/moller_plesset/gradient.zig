@@ -9,9 +9,8 @@ const expectClose = @import("../support.zig").expectClose;
 const expectNoRigidMotion = @import("../support.zig").expectNoRigidMotion;
 const expectNumericGradients = @import("../support.zig").expectNumericGradients;
 const expectNumericGradientsOfBoth = @import("../support.zig").expectNumericGradientsOfBoth;
+const expectRotatedGradients = @import("../support.zig").expectRotatedGradients;
 const expectSameMatrices = @import("../support.zig").expectSameMatrices;
-const rotate = @import("../molecules.zig").rotate;
-const rotated = @import("../molecules.zig").rotated;
 const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").distorted_water;
 const withNumericGradient = @import("../support.zig").withNumericGradient;
@@ -153,25 +152,7 @@ test "Net Force and Torque on Water Vanish in the Analytic MP2 and MP3 Gradients
 
 // Compares the gradient of rotated water with the rotated gradient of the original molecule. The energy is a scalar and does not depend on the orientation, so its gradient is a vector on every atom that turns together with the molecule.
 test "Analytic MP2 Gradient of Rotated Water Equals the Rotated Gradient of Water (STO-3G)" {
-    const atoms = rotated(water);
-
-    var opt = reference;
-
-    opt.hartree_fock.system = .{ .atoms = &atoms };
-
-    var res, var res_rotated = .{ try solve(reference), try solve(opt) };
-
-    defer {
-        res.deinit(gpa);
-
-        res_rotated.deinit(gpa);
-    }
-
-    for (0..water.len) |A| {
-        const expected = rotate(res.grad[0].rowSlice(A)[0..3].*);
-
-        try expectClose(&expected, res_rotated.grad[0].rowSlice(A), TOLERANCE);
-    }
+    try expectRotatedGradients(reference, water, TOLERANCE);
 }
 
 // Calculates the gradient of an atom away from the origin. The energy of an isolated atom does not depend on its position, so no force can act on it, although its p orbitals are threefold degenerate and the contributions of the integrals and of the orbital response must cancel each other.

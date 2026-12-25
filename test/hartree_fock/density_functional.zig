@@ -1,4 +1,4 @@
-//! Tests of density functional theory: the analytic exchange energy, equivalent algorithms, and invariance to rotations.
+//! Tests of density functional theory: the analytic exchange energy, reference values, equivalent algorithms, and invariance to rotations.
 
 const std = @import("std");
 const zinq = @import("zinq");
@@ -6,6 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const energyOf = @import("../support.zig").energyOf;
+const hydrogen = @import("../molecules.zig").hydrogen;
 const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
@@ -17,11 +18,14 @@ const GRID_TOLERANCE = 1e-8;
 /// Largest accepted change in Eh of the energy under a rotation, which moves the points of the grid relative to the molecule.
 const ROTATION_TOLERANCE = 1e-8;
 
+/// Largest accepted deviation in Eh from the reference values, given by the error of the fine grid.
+const REFERENCE_TOLERANCE = 1e-11;
+
 /// Water with one hydrogen atom on an axis in angstrom.
 const water = [_]zinq.molecular_system.Atom{
     // zig fmt: off
-    .{ .element = "O", .coordinates = .{ 0.00, 0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.96, 0.00, 0.00 } },
+    .{ .element = "O", .coordinates = .{  0.00, 0.00, 0.00 } },
+    .{ .element = "H", .coordinates = .{  0.96, 0.00, 0.00 } },
     .{ .element = "H", .coordinates = .{ -0.24, 0.93, 0.00 } },
     // zig fmt: on
 };
@@ -53,6 +57,29 @@ test "Slater Exchange of a Gaussian Density Equals the Analytic Integral" {
         std.math.pow(f64, 3 * pi / 6.4, 1.5);
 
     try std.testing.expectApproxEqAbs(slater + 2 * @sqrt(0.8 / pi), try energyOf(opt) - exact, GRID_TOLERANCE);
+}
+
+// Compares the energies of H2 with numbers from a separate program for exchange functionals of the density, of its gradient, and of the kinetic energy density. That program does not use the potential of the functional or the atomic grid as Zinq does, but minimizes the energy directly with respect to the only free parameter of the orbital and integrates it in spheroidal coordinates. The energies therefore agree only if the potential is the exact derivative of the energy, because a wrong one converges to another orbital with a higher energy.
+test "Energies of H2 with Three Exchange Functionals Match Independent Reference Values (6-31G)" {
+    const references = [_]struct { []const u8, f64 }{
+        .{ "lda_x", -1.03861778675869 },
+
+        .{ "gga_x_pbe", -1.11876521378282 },
+
+        .{ "mgga_x_tpss", -1.13356556368956 },
+    };
+
+    const atoms = hydrogen(1.4);
+
+    for (references) |reference| {
+        const functional, const energy = reference;
+
+        var opt = inputOf(&atoms, functional);
+
+        opt.dft = .{ .exchange = functional, .grid = .{ .radial = 150, .angular = 974 } };
+
+        try std.testing.expectApproxEqAbs(energy, try energyOf(opt), REFERENCE_TOLERANCE);
+    }
 }
 
 // Compares energies with integrals recomputed in every iteration with the ones with stored integrals for three hybrid functionals. The exchange-correlation part is the same, and the exact exchange with its fraction must not depend on the way the integrals are handled.

@@ -5,10 +5,10 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectAntisymmetricCoupling = @import("../support.zig").expectAntisymmetricCoupling;
 const expectFailure = @import("../support.zig").expectFailure;
+const expectRotatedCoupling = @import("../support.zig").expectRotatedCoupling;
 const hydrogen = @import("../molecules.zig").hydrogen;
-const rotate = @import("../molecules.zig").rotate;
-const rotated = @import("../molecules.zig").rotated;
 const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").distorted_water;
 
@@ -78,45 +78,12 @@ test "CASSCF(2,2) Coupling of Two Singlets of H2 Equals the Derivative of Their 
 
 // Requests the coupling of the same two states in both orders. The states are orthogonal at every geometry, so the derivative of their vanishing overlap shows that the coupling only changes its sign when the states are exchanged. Both are calculated in one run, where the arbitrary signs of the states are the same.
 test "CASSCF Coupling of Water Changes Its Sign When the States Are Exchanged (STO-3G)" {
-    var opt = reference;
-
-    opt.nacv.?.numeric.pairs = &.{ .{ 0, 1 }, .{ 1, 0 } };
-
-    var res = try solve(opt);
-    defer res.deinit(gpa);
-
-    try std.testing.expectEqual(2, res.nacv.len);
-
-    try std.testing.expect(res.nacv[0].maxAbs() > 0.1);
-
-    for (res.nacv[0].data, res.nacv[1].data) |forward, backward| try std.testing.expectApproxEqAbs(-forward, backward, TOLERANCE);
+    try expectAntisymmetricCoupling(reference, TOLERANCE);
 }
 
 // Compares the coupling of rotated water with the rotated coupling of the original molecule. The states turn together with the molecule, so their coupling is a vector on every atom that turns as well. The signs of the states are arbitrary in each calculation, so the vectors may differ by one common sign, which is taken from their scalar product.
 test "CASSCF Coupling Vector of Rotated Water Equals the Rotated Vector up to a Common Sign (STO-3G)" {
-    const atoms = rotated(water);
-
-    var opt = reference;
-
-    opt.hartree_fock.system = .{ .atoms = &atoms };
-
-    var res, var res_rotated = .{ try solve(reference), try solve(opt) };
-
-    defer {
-        res.deinit(gpa);
-
-        res_rotated.deinit(gpa);
-    }
-
-    var expected: [9]f64 = undefined;
-
-    for (0..water.len) |A| expected[3 * A ..][0..3].* = rotate(res.nacv[0].rowSlice(A)[0..3].*);
-
-    var product: f64 = 0;
-
-    for (expected, res_rotated.nacv[0].data) |e, a| product += e * a;
-
-    for (expected, res_rotated.nacv[0].data) |e, a| try std.testing.expectApproxEqAbs(std.math.sign(product) * e, a, TOLERANCE);
+    try expectRotatedCoupling(reference, water, TOLERANCE);
 }
 
 // Requests the coupling between a singlet and a triplet, which are the two lowest states when no spin is selected. The derivative with respect to the nuclear positions does not act on the spin, so states of different spin never couple, and the request is most likely a mistake that must be reported with the spins of both states.

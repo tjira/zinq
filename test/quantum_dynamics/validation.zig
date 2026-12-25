@@ -6,6 +6,7 @@ const zinq = @import("zinq");
 const expectError = @import("../support.zig").expectError;
 const expectFieldRejected = @import("../support.zig").expectFieldRejected;
 const expectRejected = @import("../support.zig").expectRejected;
+const expectRunFailure = @import("../support.zig").expectRunFailure;
 const solve = @import("../support.zig").solve;
 
 /// Valid input from which every rejected input differs in the tested options only.
@@ -142,19 +143,19 @@ test "Initial Packets That Do Not Fit the Grid or the Potential Are Rejected" {
 
     opt.potential = .{ .henon_heiles = .{} };
 
-    try expectFailure(opt, "POTENTIAL DIMENSION 2 DOES NOT MATCH THE 1 DIMENSIONS OF THE GRID");
+    try expectRunFailure(opt, "POTENTIAL DIMENSION 2 DOES NOT MATCH THE 1 DIMENSIONS OF THE GRID");
 
     opt = valid;
 
     opt.initial_conditions.state = 1;
 
-    try expectFailure(opt, "REQUESTED ELECTRONIC STATE EXCEEDS NUMBER OF AVAILABLE STATES");
+    try expectRunFailure(opt, "REQUESTED ELECTRONIC STATE EXCEEDS NUMBER OF AVAILABLE STATES");
 
     opt = valid;
 
     opt.initial_conditions.position = &.{1e3};
 
-    try expectFailure(opt, "INITIAL WAVEPACKET WITH GRID NORM 0e0 CANNOT BE NORMALIZED");
+    try expectRunFailure(opt, "INITIAL WAVEPACKET WITH GRID NORM 0e0 CANNOT BE NORMALIZED");
 }
 
 // Rejects absorbing boundaries outside the grid, without a strength, or with a limit of the norm that is never or immediately reached, and spectra whose window does not decay.
@@ -358,18 +359,13 @@ test "Ab Initio, Non-Square, and Asymmetric Potentials Are Rejected" {
 
     opt.potential = .{ .custom = .{ .matrix = &.{ &.{ "r1", "0" }, &.{"0"} }, .ndim = 1 } };
 
-    try expectFailure(opt, "POTENTIAL MATRIX MUST BE SQUARE BUT ROW 2 OF 2 HAS 1 ELEMENTS");
+    try zinq.validation.checkInvalidInput(opt);
+
+    try expectError(error.NonSquareMatrix, "POTENTIAL MATRIX MUST BE SQUARE BUT ROW 2 OF 2 HAS 1 ELEMENTS", solve, .{opt});
 
     opt.potential = .{ .custom = .{ .matrix = &.{ &.{ "r1", "0.1" }, &.{ "0.2", "r1" } }, .ndim = 1 } };
 
-    try expectFailure(opt, "CUSTOM POTENTIAL ELEMENTS (0, 1) AND (1, 0) ARE NOT FINITE OR NOT SYMMETRIC");
-}
-
-/// Expects the run of an input that passes the validation to fail with the message.
-fn expectFailure(opt: zinq.quantum_dynamics.Options, message: []const u8) !void {
-    try zinq.validation.checkInvalidInput(opt);
-
-    try expectError(null, message, solve, .{opt});
+    try expectRunFailure(opt, "CUSTOM POTENTIAL ELEMENTS (0, 1) AND (1, 0) ARE NOT FINITE OR NOT SYMMETRIC");
 }
 
 /// Expects the valid flux analysis to be rejected with the message after one of its options is replaced.

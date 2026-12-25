@@ -6,6 +6,7 @@ const zinq = @import("zinq");
 const gpa = std.testing.allocator;
 
 const expectBondCurvature = @import("../support.zig").expectBondCurvature;
+const expectLoweredWavenumber = @import("../support.zig").expectLoweredWavenumber;
 const expectSameHessians = @import("../support.zig").expectSameHessians;
 const expectTranslationInvariance = @import("../support.zig").expectTranslationInvariance;
 const hydrogen = @import("../molecules.zig").hydrogen;
@@ -62,25 +63,9 @@ test "Full CI Hessian of H2 Along the Bond Equals the Second Derivative of the E
 
 // Compares the vibration of H2 with full CI and with Hartree-Fock at the same bond length. Correlation lets the bond dissociate into neutral atoms instead of partly into ions, which softens it and lowers its wavenumber, the well-known correction of the vibrations that Hartree-Fock overestimates. The zero-point energy of the single vibration must be half of its quantum, which confirms the units of the wavenumbers.
 test "Full CI Wavenumber of H2 Is Lower Than the Hartree-Fock One (STO-3G)" {
-    const atoms = hydrogen(1.4);
+    const opt = hydrogenInput(&hydrogen(1.4), .{ .seminumeric = .{ .step = 1e-4, .threshold = 1e-12 } });
 
-    var opt = hydrogenInput(&atoms, .{ .seminumeric = .{ .step = 1e-4, .threshold = 1e-12 } });
-
-    opt.frequency = .{};
-
-    var correlated = try solve(opt);
-    defer correlated.deinit(gpa);
-
-    opt.hartree_fock.hessian, opt.hartree_fock.frequency = .{ .{ .seminumeric = .{ .step = 1e-4, .threshold = 1e-12 } }, .{} };
-
-    var uncorrelated = try solve(opt.hartree_fock);
-    defer uncorrelated.deinit(gpa);
-
-    const ci, const hf = .{ zinq.constants.AU2CM * correlated.freqs[0].at(5), zinq.constants.AU2CM * uncorrelated.freqs[0].at(5) };
-
-    try std.testing.expect(ci > 4000 and ci < hf - 50);
-
-    try std.testing.expectApproxEqAbs(0.5 * ci * zinq.constants.CM2AU, correlated.thermo[0].E_zpve, TOLERANCE);
+    try expectLoweredWavenumber(opt, TOLERANCE);
 }
 
 /// Returns the full CI input of the ground state of the hydrogen molecule with the given Hessian.

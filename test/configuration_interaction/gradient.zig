@@ -8,9 +8,8 @@ const gpa = std.testing.allocator;
 const expectClose = @import("../support.zig").expectClose;
 const expectNoRigidMotion = @import("../support.zig").expectNoRigidMotion;
 const expectNumericGradients = @import("../support.zig").expectNumericGradients;
+const expectRotatedGradients = @import("../support.zig").expectRotatedGradients;
 const expectSameGradients = @import("../support.zig").expectSameGradients;
-const rotate = @import("../molecules.zig").rotate;
-const rotated = @import("../molecules.zig").rotated;
 const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").distorted_water;
 
@@ -141,25 +140,7 @@ test "Net Force and Torque on Water Vanish in the CISD and CASCI Gradients of Tw
 
 // Compares the gradients of rotated water with the rotated gradients of the original molecule. The energies are scalars and do not depend on the orientation, so their gradients are vectors on every atom that turn together with the molecule.
 test "Analytic CISD Gradients of Rotated Water Equal the Rotated Gradients of Water (STO-3G)" {
-    const atoms = rotated(water);
-
-    var opt = reference;
-
-    opt.hartree_fock.system = .{ .atoms = &atoms };
-
-    var res, var res_rotated = .{ try solve(reference), try solve(opt) };
-
-    defer {
-        res.deinit(gpa);
-
-        res_rotated.deinit(gpa);
-    }
-
-    for (res.grad, res_rotated.grad) |g, g_rotated| for (0..water.len) |A| {
-        const expected = rotate(g.rowSlice(A)[0..3].*);
-
-        try expectClose(&expected, g_rotated.rowSlice(A), TOLERANCE);
-    };
+    try expectRotatedGradients(reference, water, TOLERANCE);
 }
 
 /// Returns the input with singlets of four electrons in four active orbitals instead of the excitations from the reference.

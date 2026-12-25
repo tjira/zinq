@@ -3,11 +3,10 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
-const expectError = @import("../support.zig").expectError;
 const expectFieldRejected = @import("../support.zig").expectFieldRejected;
 const expectRejected = @import("../support.zig").expectRejected;
+const expectRunFailure = @import("../support.zig").expectRunFailure;
 const h2 = @import("../molecules.zig").h2;
-const solve = @import("../support.zig").solve;
 
 const Method = zinq.configuration_interaction.Options;
 
@@ -136,13 +135,13 @@ test "Invalid Steps, Counts, Masses, and Initial Vectors Are Rejected" {
 
     opt.potential = .{ .henon_heiles = .{} };
 
-    try expectFailure(opt, "INPUT VECTOR OF LENGTH 1 DOES NOT MATCH THE 2 DIMENSIONS OF THE POTENTIAL");
+    try expectRunFailure(opt, "INPUT VECTOR OF LENGTH 1 DOES NOT MATCH THE 2 DIMENSIONS OF THE POTENTIAL");
 
     opt = valid;
 
     opt.initial_conditions.state = 2;
 
-    try expectFailure(opt, "REQUESTED ELECTRONIC STATE EXCEEDS NUMBER OF AVAILABLE STATES");
+    try expectRunFailure(opt, "REQUESTED ELECTRONIC STATE EXCEEDS NUMBER OF AVAILABLE STATES");
 }
 
 // Rejects distributions with a negative temperature or with widths that are missing, not positive, or given in two ways. The widths of a Gaussian packet have no temperature, and a model potential has no molecule whose vibrations could be calculated.
@@ -249,7 +248,7 @@ test "Invalid Wigner Distributions of Molecules Are Rejected" {
 
     opt.initial_conditions = .{ .distribution = .{ .wigner = .{ .method = .{ .hartree_fock = helium } } } };
 
-    try expectFailure(opt, "WIGNER REFERENCE ATOMS MUST MATCH THE DYNAMICS POTENTIAL IN NUMBER, ELEMENT, AND ORDER");
+    try expectRunFailure(opt, "WIGNER REFERENCE ATOMS MUST MATCH THE DYNAMICS POTENTIAL IN NUMBER, ELEMENT, AND ORDER");
 }
 
 // Rejects ab initio potentials without gradients, with calculations that make no sense in every step of a trajectory, and with derivatives restricted to some states, because the dynamics chooses the states itself. The masses are the ones of the atoms, only adiabatic states exist, and the methods with a single state have no excited surface.
@@ -452,13 +451,6 @@ test "Invalid Thermostats and Missing Electronic Coefficients Are Rejected" {
     opt.nonadiabatic, opt.stream = .{ .{ .surface_hopping = .{ .landau_zener = .{} } }, .{ .state_coefficient = "c.mat" } };
 
     try expectRejected(opt, message);
-}
-
-/// Expects the run of an input that passes the validation to fail with the message.
-fn expectFailure(opt: zinq.classical_dynamics.Options, message: []const u8) !void {
-    try zinq.validation.checkInvalidInput(opt);
-
-    try expectError(error.InvalidInput, message, solve, .{opt});
 }
 
 /// Expects nonadiabatic dynamics on ab initio surfaces to be rejected after one option of the electronic structure is replaced.
