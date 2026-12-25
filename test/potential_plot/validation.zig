@@ -5,7 +5,7 @@ const zinq = @import("zinq");
 
 const Options = zinq.potential_plot.Options;
 
-const gpa = std.testing.allocator;
+const expectFailure = @import("../support.zig").expectFailure;
 
 /// Valid input from which every rejected input differs in the tested options only.
 const valid = Options{ .potential = .{ .harmonic = .{} }, .grid = .{ .bounds = &.{.{ -8, 8 }}, .npoint = 5 } };
@@ -27,18 +27,18 @@ test "Grids Without Points, Axes, or a Positive Length Are Rejected" {
 
     opt.grid.npoint = 0;
 
-    try expectRejected(opt, "POTENTIAL PLOT GRID MUST HAVE POINTS AND BOUNDS");
+    try expectFailure(opt, "POTENTIAL PLOT GRID MUST HAVE POINTS AND BOUNDS");
 
     opt = valid;
 
     opt.grid.bounds = &.{};
 
-    try expectRejected(opt, "POTENTIAL PLOT GRID MUST HAVE POINTS AND BOUNDS");
+    try expectFailure(opt, "POTENTIAL PLOT GRID MUST HAVE POINTS AND BOUNDS");
 
-    for ([_][1][2]f64{ .{.{ 1, 1 }}, .{.{ 8, -8 }}, .{.{ std.math.nan(f64), 8 }} }) |bounds| {
+    for ([_][1][2]f64{ .{.{ 1, 1 }}, .{.{ 8, -8 }}, .{.{ std.math.nan(f64), 8 }}, .{.{ -std.math.inf(f64), 8 }} }) |bounds| {
         opt.grid.bounds = &bounds;
 
-        try expectRejected(opt, "GRID BOUNDS MIN MUST BE LESS THAN MAX");
+        try expectFailure(opt, "GRID BOUNDS MIN MUST BE FINITE AND LESS THAN MAX");
     }
 }
 
@@ -48,25 +48,11 @@ test "Grid with Another Dimension Than the Potential Is Rejected" {
 
     opt.potential = .{ .henon_heiles = .{} };
 
-    try expectRejected(opt, "POTENTIAL DIMENSION 2 DOES NOT MATCH THE 1 DIMENSIONS OF THE GRID");
+    try expectFailure(opt, "POTENTIAL DIMENSION 2 DOES NOT MATCH THE 1 DIMENSIONS OF THE GRID");
 
     opt = valid;
 
     opt.grid.bounds = &.{ .{ -8, 8 }, .{ -8, 8 } };
 
-    try expectRejected(opt, "POTENTIAL DIMENSION 1 DOES NOT MATCH THE 2 DIMENSIONS OF THE GRID");
-}
-
-/// Expects the run of the input to fail with exactly the given message.
-fn expectRejected(opt: Options, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    try std.testing.expectError(error.InvalidInput, zinq.potential_plot.run(f64, std.testing.io, opt, false, gpa));
-
-    try std.testing.expectEqualStrings(message, writer.buffered());
+    try expectFailure(opt, "POTENTIAL DIMENSION 1 DOES NOT MATCH THE 2 DIMENSIONS OF THE GRID");
 }

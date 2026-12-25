@@ -3,7 +3,10 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
-const gpa = std.testing.allocator;
+const expectError = @import("../support.zig").expectError;
+const expectFailure = @import("../support.zig").expectFailure;
+const expectRejected = @import("../support.zig").expectRejected;
+const solve = @import("../support.zig").solve;
 
 /// Hydrogen molecule close to its equilibrium geometry in angstrom.
 const h2 = [_]zinq.molecular_system.Atom{
@@ -129,20 +132,11 @@ test "CASSCF Spaces and State Counts Exceeding the Electrons, Orbitals, and Dete
 
 // Limits the optimization of the orbitals to a single iteration, which cannot be enough because the change of the energy is known only from the second one. The unconverged energy must not be returned as a result, so the calculation has to end with an error that names the number of iterations.
 test "CASSCF That Does Not Converge Within the Allowed Iterations Fails with a Message (6-31G)" {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
     var opt = valid;
 
     opt.hartree_fock.basis, opt.iterations = .{ "builtin:6-31g", 1 };
 
-    try std.testing.expectError(error.CasscfDidNotConverge, zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa));
-
-    try std.testing.expectEqualStrings("CASSCF DID NOT CONVERGE WITHIN 1 ITERATIONS", writer.buffered());
+    try expectError(error.CasscfDidNotConverge, "CASSCF DID NOT CONVERGE WITHIN 1 ITERATIONS", solve, .{opt});
 }
 
 // Rejects requests for states that are not calculated and empty or ambiguous lists of states. The states are counted from zero, so the number of states itself is already out of range, a coupling needs two different states, and an optimization follows the surface of exactly one.
@@ -257,20 +251,6 @@ test "Frequencies, Files, and a Density Cube That a CASSCF Input Does Not Calcul
     try expectFieldRejected("write", .{ .cube = .{ .density = "d.cube" } }, density);
 }
 
-/// Expects the calculation to fail as an invalid input with exactly the given message.
-fn expectFailure(opt: zinq.casscf.Options, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    try std.testing.expectError(error.InvalidInput, zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa));
-
-    try std.testing.expectEqualStrings(message, writer.buffered());
-}
-
 /// Expects the valid input to be rejected with the message after one of its options is replaced.
 fn expectFieldRejected(comptime field: []const u8, value: @FieldType(zinq.casscf.Options, field), message: []const u8) !void {
     var opt = valid;
@@ -287,18 +267,4 @@ fn expectReferenceRejected(comptime field: []const u8, value: @FieldType(zinq.ha
     @field(opt.hartree_fock, field) = value;
 
     try expectRejected(opt, message);
-}
-
-/// Expects the validation to reject the input with exactly the given message.
-fn expectRejected(opt: zinq.casscf.Options, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    try std.testing.expectError(error.InvalidInput, zinq.validation.checkInvalidInput(opt));
-
-    try std.testing.expectEqualStrings(message, writer.buffered());
 }

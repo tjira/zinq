@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-12;
 
@@ -53,7 +56,7 @@ test "CISD Hessians of Two Singlets of Water from Analytic Gradients Match the H
     try std.testing.expectEqual(2, res.hess.len);
 
     for (res.hess, res_numeric.hess) |H, H_numeric| {
-        for (H.data, H_numeric.data) |e, a| try std.testing.expectApproxEqAbs(e, a, ENERGY_DIFFERENCE_TOLERANCE);
+        try expectClose(H.data, H_numeric.data, ENERGY_DIFFERENCE_TOLERANCE);
     }
 }
 
@@ -138,9 +141,4 @@ fn hydrogenInput(atoms: []const zinq.molecular_system.Atom, hessian: @FieldType(
     opt.hartree_fock.system, opt.hessian, opt.nstate = .{ .{ .atoms = atoms }, hessian, 1 };
 
     return opt;
-}
-
-/// Runs the CI calculation of the input.
-fn solve(opt: zinq.configuration_interaction.Options) !zinq.configuration_interaction.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }

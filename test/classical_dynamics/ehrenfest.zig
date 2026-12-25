@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -113,7 +115,7 @@ test "Ehrenfest Dynamics Conserves the Energy at a Conical Intersection in Both 
             var res = try solve(opt);
             defer res.deinit(gpa);
 
-            energy.* = res.observables.ekin.? + res.observables.epot.?;
+            energy.* = res.observables.etot.?;
 
             if (iterations > 0) try std.testing.expect(res.observables.pop.?.at(0) > 0.02 and res.observables.pop.?.at(1) > 0.02);
         }
@@ -134,9 +136,4 @@ fn expectFinalState(opt: zinq.classical_dynamics.Options, expected: [4]f64) !voi
     inline for (0..4) |i| try std.testing.expectApproxEqAbs(expected[i], actual[i], TIME_STEP_TOLERANCE);
 
     try std.testing.expectApproxEqAbs(1, actual[2] + actual[3], TOLERANCE);
-}
-
-/// Runs the classical dynamics of the input.
-fn solve(opt: zinq.classical_dynamics.Options) !zinq.classical_dynamics.Result(f64) {
-    return try zinq.classical_dynamics.run(f64, std.testing.io, opt, false, gpa);
 }

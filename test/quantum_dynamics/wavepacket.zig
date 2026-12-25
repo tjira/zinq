@@ -7,6 +7,9 @@ const Complex = std.math.Complex;
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+const tmpPath = @import("../support.zig").tmpPath;
+
 /// Largest accepted deviation in atomic units of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-13;
 
@@ -215,7 +218,7 @@ test "Written Time Series Start with the Initial Conditions and End with the Ret
     const names = .{ "position", "momentum", "kinetic_energy", "potential_energy", "total_energy" };
 
     inline for (names) |name| {
-        @field(opt.write, name) = try std.fmt.allocPrint(arena.allocator(), ".zig-cache/tmp/{s}/{s}.mat", .{ tmp.sub_path, name });
+        @field(opt.write, name) = try tmpPath(tmp, name, arena.allocator());
     }
 
     var res = try solve(opt);
@@ -241,7 +244,7 @@ test "Written Time Series Start with the Initial Conditions and End with the Ret
         try std.testing.expectApproxEqAbs(series[2].at(i, 1) + series[3].at(i, 1), series[4].at(i, 1), TOLERANCE);
     }
 
-    try std.testing.expectApproxEqAbs(obs.ekin.? + obs.epot.?, series[4].at(last, 1), TOLERANCE);
+    try std.testing.expectApproxEqAbs(obs.etot.?, series[4].at(last, 1), TOLERANCE);
 }
 
 /// Returns the analytic wavefunction at x of a free Gaussian packet at the end of the propagation.
@@ -259,11 +262,6 @@ fn freeGaussian(x: f64, opt: zinq.quantum_dynamics.Options) Complex(f64) {
     return exponential.div(std.math.complex.sqrt(spread)).mul(Complex(f64).init(std.math.pow(f64, gamma / std.math.pi, 0.25), 0));
 }
 
-/// Runs the quantum dynamics of the input.
-fn solve(opt: zinq.quantum_dynamics.Options) !zinq.quantum_dynamics.Result(f64) {
-    return try zinq.quantum_dynamics.run(f64, std.testing.io, opt, false, gpa);
-}
-
 /// Returns the final total energy after checking that the norm of the packet is still one.
 fn totalEnergy(opt: zinq.quantum_dynamics.Options) !f64 {
     var res = try solve(opt);
@@ -271,5 +269,5 @@ fn totalEnergy(opt: zinq.quantum_dynamics.Options) !f64 {
 
     try std.testing.expectApproxEqAbs(1, res.observables.items[0].norm.?, TOLERANCE);
 
-    return res.observables.items[0].ekin.? + res.observables.items[0].epot.?;
+    return res.observables.items[0].etot.?;
 }

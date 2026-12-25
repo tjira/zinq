@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectError = @import("../support.zig").expectError;
+const tmpPath = @import("../support.zig").tmpPath;
+
 /// Random matrix with more columns than rows.
 const wide = zinq.tensor.RandomOptions{ .shape = .{ 2, 3 }, .seed = 1 };
 
@@ -92,7 +95,7 @@ fn diagonalize(text: []const u8) !void {
 
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "A.mat", .data = text });
 
-    const path = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/A.mat", .{tmp.sub_path});
+    const path = try tmpPath(tmp, "A.mat", gpa);
     defer gpa.free(path);
 
     const operation = zinq.tensor.Operation{ .eig = .{ .matrix = .{ .file = path } } };
@@ -108,7 +111,7 @@ fn expectFileRejected(text: []const u8, reader: Reader, message: []const u8) !vo
 
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "A.mat", .data = text });
 
-    const path = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/A.mat", .{tmp.sub_path});
+    const path = try tmpPath(tmp, "A.mat", gpa);
     defer gpa.free(path);
 
     const expected = try std.mem.replaceOwned(u8, gpa, message, "{s}", path);
@@ -122,18 +125,7 @@ fn expectFileRejected(text: []const u8, reader: Reader, message: []const u8) !vo
 
 /// Expects a tensor operation to fail with exactly the given message.
 fn expectRejected(operation: zinq.tensor.Operation, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
+    const args = .{ f64, std.testing.io, zinq.tensor.Options{ .operation = operation }, false, gpa };
 
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    var res = zinq.tensor.run(f64, std.testing.io, .{ .operation = operation }, false, gpa) catch {
-        return try std.testing.expectEqualStrings(message, writer.buffered());
-    };
-
-    res.deinit(gpa);
-
-    return error.TestUnexpectedResult;
+    try expectError(null, message, zinq.tensor.run, args);
 }

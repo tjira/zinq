@@ -7,6 +7,8 @@ const Matrix = zinq.tensor.Matrix(f64);
 
 const gpa = std.testing.allocator;
 
+const tmpPath = @import("../support.zig").tmpPath;
+
 /// Largest accepted deviation of quantities that are equal in exact arithmetic.
 const TOLERANCE = 7e-15;
 
@@ -91,7 +93,7 @@ test "Product of Matrices from Files Is Written Correctly and Agrees in Single P
 
     var paths: [3][]const u8 = undefined;
 
-    for (&paths, 0..) |*path, i| path.* = try std.fmt.allocPrint(arena.allocator(), ".zig-cache/tmp/{s}/{d}.mat", .{ tmp.sub_path, i });
+    for (&paths, [_][]const u8{ "0", "1", "2" }) |*path, name| path.* = try tmpPath(tmp, name, arena.allocator());
 
     for (paths[0..2], [_][2]usize{ .{ 9, 20 }, .{ 20, 5 } }, 1..) |path, shape, seed| {
         var factor = try run(f64, .{ .random = .{ .shape = shape, .seed = seed, .write = .{ .matrix = path } } });

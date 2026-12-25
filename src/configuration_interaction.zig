@@ -60,6 +60,7 @@ const scatterSpatialToSpin = @import("integral_transform.zig").scatterSpatialToS
 const scatterSpatialToSpin1e = @import("integral_transform.zig").scatterSpatialToSpin1e;
 const sigma = @import("slater_condon.zig").sigma;
 const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
+const stateSpinSquared = @import("determinant.zig").stateSpinSquared;
 const syevd = @import("linear_algebra.zig").syevd;
 const transformInts = @import("integral_transform.zig").transformInts;
 
@@ -138,6 +139,11 @@ pub fn Result(comptime T: type) type {
             if (self.thermo.len > 0) gpa.free(self.thermo);
 
             freeDeterminants(&self.dets, gpa);
+        }
+
+        /// Returns the expectation value <S^2> of the state, which is S(S+1) for a state with the total spin S.
+        pub fn spinSquared(self: @This(), state: usize) f64 {
+            return stateSpinSquared(T, self.C_ci, state, self.dets.items);
         }
     };
 }

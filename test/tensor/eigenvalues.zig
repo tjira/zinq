@@ -7,6 +7,9 @@ const Matrix = zinq.tensor.Matrix(f64);
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const tmpPath = @import("../support.zig").tmpPath;
+
 /// Largest accepted deviation of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-14;
 
@@ -85,7 +88,7 @@ test "Written Files Hold the Returned Decomposition and Single Precision Gives t
 
     var paths: [3][]const u8 = undefined;
 
-    for (&paths, 0..) |*path, i| path.* = try std.fmt.allocPrint(arena.allocator(), ".zig-cache/tmp/{s}/{d}.mat", .{ tmp.sub_path, i });
+    for (&paths, [_][]const u8{ "0", "1", "2" }) |*path, name| path.* = try tmpPath(tmp, name, arena.allocator());
 
     const source = zinq.tensor.RandomOptions{ .shape = .{ N, N }, .seed = 1, .symmetric = true, .write = .{ .matrix = paths[0] } };
 
@@ -105,7 +108,7 @@ test "Written Files Hold the Returned Decomposition and Single Precision Gives t
 
         try std.testing.expectEqual(expected.shape, written.shape);
 
-        for (expected.data, written.data) |a, b| try std.testing.expectApproxEqAbs(a, b, TOLERANCE);
+        try expectClose(expected.data, written.data, TOLERANCE);
     }
 
     var single = try run(f32, .{ .eig = .{ .matrix = .{ .file = paths[0] } } });
@@ -119,7 +122,7 @@ fn diagonalize(A: Matrix) !zinq.tensor.Result(f64) {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const path = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/A.mat", .{tmp.sub_path});
+    const path = try tmpPath(tmp, "A.mat", gpa);
     defer gpa.free(path);
 
     try zinq.read_write.writeMatrix(f64, std.testing.io, path, A);

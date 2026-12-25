@@ -33,7 +33,7 @@ test "Factors of All Integers up to 20000 Are Ascending Primes and Multiply to t
     for (2..20001) |n| {
         var buffer: [8]u8 = undefined;
 
-        var res = try factorize(.{ .decimal = try std.fmt.bufPrint(&buffer, "{d}", .{n}) }, null);
+        var res = try factorize(.{ .decimal = try std.fmt.bufPrint(&buffer, "{d}", .{n}) });
         defer res.deinit(gpa);
 
         var product: u64, var last: u64 = .{ 1, 1 };
@@ -69,7 +69,7 @@ test "Multiplicities of the Factors of 100! Follow the Formula of Legendre" {
     const digits = try factorial.toString(gpa, 10, .lower);
     defer gpa.free(digits);
 
-    var res = try factorize(.{ .decimal = digits }, null);
+    var res = try factorize(.{ .decimal = digits });
     defer res.deinit(gpa);
 
     try std.testing.expectEqual(25, res.factorize.items.len);
@@ -87,7 +87,7 @@ test "Multiplicities of the Factors of 100! Follow the Formula of Legendre" {
 
 /// Expects the given primes and multiplicities as the factors of a number.
 fn expectFactors(number: Number, expected: []const [2]u64) !void {
-    var res = try factorize(number, null);
+    var res = try factorize(number);
     defer res.deinit(gpa);
 
     try std.testing.expectEqual(expected.len, res.factorize.items.len);
@@ -99,9 +99,9 @@ fn expectFactors(number: Number, expected: []const [2]u64) !void {
     }
 }
 
-/// Factorizes a number and optionally writes the factors to a file.
-fn factorize(number: Number, path: ?[]const u8) !zinq.prime_numbers.Result {
-    const opt = zinq.prime_numbers.FactorizeOptions{ .number = number, .write = .{ .factors = path } };
+/// Factorizes a number.
+fn factorize(number: Number) !zinq.prime_numbers.Result {
+    const opt = zinq.prime_numbers.FactorizeOptions{ .number = number };
 
     return try zinq.prime_numbers.run(std.testing.io, .{ .operation = .{ .factorize = opt } }, false, gpa);
 }

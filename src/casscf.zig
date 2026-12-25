@@ -45,6 +45,7 @@ const printDeterminants = @import("determinant.zig").printDeterminants;
 const printf = @import("read_write.zig").printf;
 const resolveThreads = @import("threading.zig").resolveThreads;
 const spinEigenvalue = @import("spin_analysis.zig").spinEigenvalue;
+const stateSpinSquared = @import("determinant.zig").stateSpinSquared;
 const symmetricMatrixFunction = @import("linear_algebra.zig").symmetricMatrixFunction;
 
 /// Initial trust radius, the largest norm of the orbital rotation step, which keeps the quadratic model and Cayley transform accurate.
@@ -128,6 +129,11 @@ pub fn Result(comptime T: type) type {
             if (self.thermo.len > 0) gpa.free(self.thermo);
 
             freeDeterminants(&self.dets, gpa);
+        }
+
+        /// Returns the expectation value <S^2> of the state, which is S(S+1) for a state with the total spin S.
+        pub fn spinSquared(self: @This(), state: usize) f64 {
+            return stateSpinSquared(T, self.C_ci, state, self.dets.items);
         }
     };
 }

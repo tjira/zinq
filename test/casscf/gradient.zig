@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh/Bohr of gradients and forces that are equal in exact arithmetic but limited by the orbital convergence.
 const TOLERANCE = 1e-9;
 
@@ -91,7 +94,7 @@ test "CASSCF Gradient of Water with Completely Filled Active Orbitals Equals the
     var res = try solve(opt);
     defer res.deinit(gpa);
 
-    for (res.hartree_fock.grad[0].data, res.grad[0].data) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+    try expectClose(res.hartree_fock.grad[0].data, res.grad[0].data, TOLERANCE);
 }
 
 // Requests the gradients of the averaged states in the opposite order. The gradients must be returned in the order of the request, so the same numbers have to appear at the exchanged places. An excited state exchanged with the ground state would otherwise lead to wrong forces without any other sign.
@@ -108,7 +111,7 @@ test "CASSCF Gradients of Water Are Returned in the Order of the Requested State
         res_swapped.deinit(gpa);
     }
 
-    for (0..2) |k| for (res.grad[k].data, res_swapped.grad[1 - k].data) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+    for (0..2) |k| try expectClose(res.grad[k].data, res_swapped.grad[1 - k].data, TOLERANCE);
 }
 
 // Sums the gradients over all atoms and their cross products with the atomic positions. The energy of no state changes when the whole molecule is translated or rotated, so the net force and the net torque must vanish exactly at any geometry. This holds without any reference value and is violated when a part of the gradient is assigned to a wrong atom or the response of the orbitals is inaccurate.
@@ -156,7 +159,7 @@ test "Analytic CASSCF Gradients of Rotated Water Equal the Rotated Gradients of 
     for (res.grad, res_rotated.grad) |g, g_rotated| for (0..water.len) |A| {
         const expected = rotate(g.rowSlice(A)[0..3].*);
 
-        for (expected, g_rotated.rowSlice(A)) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+        try expectClose(&expected, g_rotated.rowSlice(A), TOLERANCE);
     };
 }
 
@@ -185,7 +188,7 @@ fn expectSameGradients(expected: zinq.casscf.Options, actual: zinq.casscf.Option
     try std.testing.expectEqual(res_expected.grad.len, res_actual.grad.len);
 
     for (res_expected.grad, res_actual.grad) |g_expected, g_actual| {
-        for (g_expected.data, g_actual.data) |e, a| try std.testing.expectApproxEqAbs(e, a, tolerance);
+        try expectClose(g_expected.data, g_actual.data, tolerance);
     }
 }
 
@@ -203,9 +206,4 @@ fn singleState(opt: zinq.casscf.Options) zinq.casscf.Options {
     single.nstate, single.gradient = .{ 1, .{ .analytic = .{ .states = &.{0} } } };
 
     return single;
-}
-
-/// Runs the CASSCF calculation of the input.
-fn solve(opt: zinq.casscf.Options) !zinq.casscf.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }

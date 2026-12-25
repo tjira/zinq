@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation of energies in Eh and of spin expectation values that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -33,12 +36,12 @@ test "CISD States of Water Are Pure Singlets and Threefold Degenerate Triplets (
     var counts = [_]usize{ 0, 0 };
 
     while (k < 10) {
-        const triplet = spinOf(res, k) > 1;
+        const triplet = res.spinSquared(k) > 1;
 
         counts[@intFromBool(triplet)] += 1;
 
         for (k..k + @as(usize, if (triplet) 3 else 1)) |l| {
-            try std.testing.expectApproxEqAbs(@as(f64, if (triplet) 2 else 0), spinOf(res, l), TOLERANCE);
+            try std.testing.expectApproxEqAbs(@as(f64, if (triplet) 2 else 0), res.spinSquared(l), TOLERANCE);
 
             try std.testing.expectApproxEqAbs(res.energy[k], res.energy[l], TOLERANCE);
         }
@@ -66,7 +69,7 @@ test "Spin Penalty Selects the Singlets and Triplets of Water Without Changing T
 
         var found: usize = 0;
 
-        for (0..res.energy.len) |k| if (@abs(spinOf(res, k) - spin) < 1e-6) {
+        for (0..res.energy.len) |k| if (@abs(res.spinSquared(k) - spin) < 1e-6) {
             if (found == 2 * degeneracy) break;
 
             try std.testing.expectApproxEqAbs(res.energy[k], selected.energy[found / degeneracy], TOLERANCE);
@@ -76,7 +79,7 @@ test "Spin Penalty Selects the Singlets and Triplets of Water Without Changing T
 
         try std.testing.expectEqual(2 * degeneracy, found);
 
-        for (0..2) |k| try std.testing.expectApproxEqAbs(spin, spinOf(selected, k), TOLERANCE);
+        for (0..2) |k| try std.testing.expectApproxEqAbs(spin, selected.spinSquared(k), TOLERANCE);
     }
 }
 
@@ -95,7 +98,7 @@ test "Singlet Energies of Water Do Not Depend on the Size of the Spin Penalty or
         var other = try solve(opt);
         defer other.deinit(gpa);
 
-        for (res.energy[0..3], other.energy[0..3]) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+        try expectClose(res.energy[0..3], other.energy[0..3], TOLERANCE);
     };
 }
 
@@ -118,23 +121,13 @@ test "Quintet of Water Has the Same Energy in the Active Spaces of Triplet and Q
 
     try std.testing.expectEqual(1, res_quintet.dets.items.len);
 
-    try std.testing.expectApproxEqAbs(6, spinOf(res_quintet, 0), TOLERANCE);
+    try std.testing.expectApproxEqAbs(6, res_quintet.spinSquared(0), TOLERANCE);
 
-    for (0..res_triplet.energy.len) |k| if (spinOf(res_triplet, k) > 5) {
-        try std.testing.expectApproxEqAbs(6, spinOf(res_triplet, k), TOLERANCE);
+    for (0..res_triplet.energy.len) |k| if (res_triplet.spinSquared(k) > 5) {
+        try std.testing.expectApproxEqAbs(6, res_triplet.spinSquared(k), TOLERANCE);
 
         return try std.testing.expectApproxEqAbs(res_quintet.energy[0], res_triplet.energy[k], TOLERANCE);
     };
 
     return error.QuintetNotFound;
-}
-
-/// Runs the CI calculation of the input.
-fn solve(opt: zinq.configuration_interaction.Options) !zinq.configuration_interaction.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
-}
-
-/// Returns the expectation value of S^2 of the state.
-fn spinOf(res: zinq.configuration_interaction.Result(f64), state: usize) f64 {
-    return zinq.determinant.stateSpinSquared(f64, res.C_ci, state, res.dets.items);
 }

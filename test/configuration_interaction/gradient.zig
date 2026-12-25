@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh/Bohr of gradients and forces that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -102,7 +105,7 @@ test "Ground State Gradient of Water with Single Excitations Only Equals the Har
     var res = try solve(opt);
     defer res.deinit(gpa);
 
-    for (res.hartree_fock.grad[0].data, res.grad[0].data) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+    try expectClose(res.hartree_fock.grad[0].data, res.grad[0].data, TOLERANCE);
 }
 
 // Requests the gradients of the states in the opposite order and of the excited state alone. The gradients must be returned in the order of the request, so the same numbers have to appear at the corresponding places. An excited state exchanged with the ground state would otherwise lead to wrong forces without any other sign.
@@ -123,10 +126,10 @@ test "CISD Gradients of Water Are Returned in the Order of the Requested States 
 
     try std.testing.expectEqual(1, res_single.grad.len);
 
-    for (res.grad[0].data, res_swapped.grad[1].data) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
-    for (res.grad[1].data, res_swapped.grad[0].data) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+    try expectClose(res.grad[0].data, res_swapped.grad[1].data, TOLERANCE);
+    try expectClose(res.grad[1].data, res_swapped.grad[0].data, TOLERANCE);
 
-    for (res.grad[1].data, res_single.grad[0].data) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+    try expectClose(res.grad[1].data, res_single.grad[0].data, TOLERANCE);
 }
 
 // Sums the gradients over all atoms and their cross products with the atomic positions. The energy of no state changes when the whole molecule is translated or rotated, so the net force and the net torque must vanish exactly at any geometry. This holds without any reference value and is violated when a part of the gradient is assigned to a wrong atom or the orbital response is inaccurate.
@@ -176,7 +179,7 @@ test "Analytic CISD Gradients of Rotated Water Equal the Rotated Gradients of Wa
     for (res.grad, res_rotated.grad) |g, g_rotated| for (0..water.len) |A| {
         const expected = rotate(g.rowSlice(A)[0..3].*);
 
-        for (expected, g_rotated.rowSlice(A)) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+        try expectClose(&expected, g_rotated.rowSlice(A), TOLERANCE);
     };
 }
 
@@ -205,7 +208,7 @@ fn expectSameGradients(expected: zinq.configuration_interaction.Options, actual:
     try std.testing.expectEqual(res_expected.grad.len, res_actual.grad.len);
 
     for (res_expected.grad, res_actual.grad) |g_expected, g_actual| {
-        for (g_expected.data, g_actual.data) |e, a| try std.testing.expectApproxEqAbs(e, a, tolerance);
+        try expectClose(g_expected.data, g_actual.data, tolerance);
     }
 }
 
@@ -214,11 +217,6 @@ fn rotate(r: [3]f64) [3]f64 {
     const x, const y = .{ @cos(0.4) * r[0] - @sin(0.4) * r[1], @sin(0.4) * r[0] + @cos(0.4) * r[1] };
 
     return .{ x, @cos(1.1) * y - @sin(1.1) * r[2], @sin(1.1) * y + @cos(1.1) * r[2] };
-}
-
-/// Runs the CI calculation of the input.
-fn solve(opt: zinq.configuration_interaction.Options) !zinq.configuration_interaction.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }
 
 /// Returns the input with singlets of four electrons in four active orbitals instead of the excitations from the reference.

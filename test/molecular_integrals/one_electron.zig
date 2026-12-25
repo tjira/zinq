@@ -9,6 +9,9 @@ const Result = zinq.molecular_integrals.Result(f64);
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const run = @import("../support.zig").solve;
+
 /// Largest accepted deviation in atomic units of integrals that are equal in exact arithmetic.
 const TOLERANCE = 2e-15;
 
@@ -47,7 +50,7 @@ const reference = Options{ .system = .{ .atoms = &water }, .basis = "builtin:cc-
 
 // Compares the integrals of three hydrogen atoms with the closed formulas for contracted s functions, which are evaluated here from the exponents and coefficients of the basis set. The product of two Gaussians is a Gaussian at a point between them, so the overlap and kinetic integrals are elementary, and the attraction to a nucleus needs only the Boys function. The atoms form a general triangle, so every integral with two and three different centers is tested.
 test "Integrals of Three Hydrogen Atoms Match the Closed Formulas for s Functions (STO-3G)" {
-    var res = try run(.{ .system = .{ .atoms = &h3 }, .basis = "builtin:sto-3g", .calculate = .{ .coulomb = false }, .charge = 1 });
+    var res = try run(Options{ .system = .{ .atoms = &h3 }, .basis = "builtin:sto-3g", .calculate = .{ .coulomb = false }, .charge = 1 });
     defer res.deinit(gpa);
 
     for (0..3) |i| for (0..3) |j| {
@@ -76,7 +79,7 @@ test "Kinetic Integrals Equal the Second Derivative of the Overlap for Functions
 
         const calculate = zinq.molecular_integrals.Calculate{ .overlap_d1 = true, .coulomb = false };
 
-        var moved = try run(.{ .system = .{ .atoms = &atoms }, .basis = reference.basis, .calculate = calculate });
+        var moved = try run(Options{ .system = .{ .atoms = &atoms }, .basis = reference.basis, .calculate = calculate });
         defer moved.deinit(gpa);
 
         for (laplacian.data, moved.dS.?.slice(c).data) |*x, derivative| x.* += sign * derivative / (2 * step);
@@ -138,7 +141,7 @@ test "Eigenvalues of the Integral Matrices Do Not Change When the Molecule Is Mo
         var actual = try eigenvalues(@field(rotated, name).?);
         defer actual.deinit(gpa);
 
-        for (expected.data, actual.data) |a, b| try std.testing.expectApproxEqAbs(a, b, EIGENVALUE_TOLERANCE);
+        try expectClose(expected.data, actual.data, EIGENVALUE_TOLERANCE);
     }
 }
 
@@ -240,9 +243,4 @@ fn squaredDistance(a: [3]f64, b: [3]f64) f64 {
     for (a, b) |x, y| sum += (x - y) * (x - y);
 
     return sum;
-}
-
-/// Calculates the integrals of the input.
-fn run(opt: Options) !Result {
-    return try zinq.molecular_integrals.run(f64, std.testing.io, opt, false, gpa);
 }

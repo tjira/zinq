@@ -111,8 +111,8 @@ const Quantity = enum {
     temperature,
     total_energy,
 
-    /// Returns the field of the averaged observables struct that stores this quantity, if any.
-    fn field(comptime self: @This()) ?[]const u8 {
+    /// Returns the field of the averaged observables struct that stores this quantity.
+    fn field(comptime self: @This()) []const u8 {
         return switch (self) {
             .kinetic_energy => "ekin",
             .momentum => "mom",
@@ -122,7 +122,7 @@ const Quantity = enum {
             .state_coefficient => "state_coef",
             .state_potential_energy => "state_epot",
             .temperature => "temp",
-            .total_energy => null,
+            .total_energy => "etot",
         };
     }
 
@@ -287,6 +287,7 @@ fn Observables(comptime T: type) type {
 
         epot: ?T = null,
         ekin: ?T = null,
+        etot: ?T = null,
         temp: ?T = null,
 
         /// Computes the ensemble-averaged observables needed for logging or writing from the current simulation state.
@@ -294,14 +295,15 @@ fn Observables(comptime T: type) type {
             var obs = @This(){};
             errdefer obs.deinit(gpa);
 
-            const ndim, const nstate, const etot = .{ sim.elpoten.ndim(), sim.elpoten.nstate(), write.total_energy != null };
+            const ndim, const nstate = .{ sim.elpoten.ndim(), sim.elpoten.nstate() };
 
-            inline for (comptime std.enums.values(Quantity)) |q| if (comptime q.field()) |name| {
+            inline for (comptime std.enums.values(Quantity)) |q| {
+                const name = comptime q.field();
+
                 const needed = switch (q) {
                     .temperature => (log and has_thermo) or write.temperature != null,
                     .state_coefficient => (log or write.state_coefficient != null) and sim.propag.coefs() != null,
                     .state_potential_energy => log or write.state_potential_energy != null,
-                    .kinetic_energy, .potential_energy => log or etot or @field(write, @tagName(q)) != null,
                     else => log or @field(write, @tagName(q)) != null,
                 };
 
@@ -316,7 +318,7 @@ fn Observables(comptime T: type) type {
                         @field(obs, name) = v.at(0);
                     } else @field(obs, name) = v;
                 }
-            };
+            }
 
             return obs;
         }
@@ -730,9 +732,7 @@ fn printHeader(io: std.Io, ndim: usize, nstate: usize, has_thermo: bool) !void {
 
 /// Prints the current iteration step's physical observables and elapsed time.
 fn printIteration(comptime T: type, io: std.Io, obs: Observables(T), i: usize, has_thermo: bool, timer: *std.Io.Timestamp) !void {
-    const ekin, const epot = .{ obs.ekin orelse std.math.nan(T), obs.epot orelse std.math.nan(T) };
-
-    try printf(io, "{d:8} {d:12.6} {d:12.6} {d:12.6} ", .{ i, ekin, epot, ekin + epot });
+    try printf(io, "{d:8} {d:12.6} {d:12.6} {d:12.6} ", .{ i, obs.ekin.?, obs.epot.?, obs.etot.? });
 
     if (has_thermo) if (obs.temp) |temp| try printf(io, "{d:12.2} ", .{temp});
 

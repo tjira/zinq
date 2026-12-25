@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectError = @import("../support.zig").expectError;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -232,20 +235,11 @@ test "Energy of Two Helium Atoms 50 Angstrom Apart Equals Twice the Energy of On
 
 // Allows only 2 iterations with a tight threshold, in which water cannot converge. The calculation must then return an error instead of an unconverged energy that could be mistaken for a result, and the message must state the number of iterations that was exceeded.
 test "SCF Stopped After 2 Iterations Returns the Convergence Error with Its Message" {
-    var buffer: [256]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
     var opt = reference;
 
     opt.iterations = 2;
 
-    try std.testing.expectError(error.ScfDidNotConverge, energyOf(opt));
-
-    try std.testing.expectEqualStrings("SELF CONSISTENT FIELD DID NOT CONVERGE WITHIN 2 ITERATIONS", writer.buffered());
+    try expectError(error.ScfDidNotConverge, "SELF CONSISTENT FIELD DID NOT CONVERGE WITHIN 2 ITERATIONS", solve, .{opt});
 }
 
 /// Returns the total Hartree-Fock energy of the input in Eh.

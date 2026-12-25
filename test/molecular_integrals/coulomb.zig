@@ -8,6 +8,9 @@ const Result = zinq.molecular_integrals.Result(f64);
 
 const gpa = std.testing.allocator;
 
+const run = @import("../support.zig").solve;
+const tmpPath = @import("../support.zig").tmpPath;
+
 /// Largest accepted deviation in Eh of integrals that are equal in exact arithmetic.
 const TOLERANCE = 1e-15;
 
@@ -61,10 +64,10 @@ test "Repulsion by Point-Like Densities at the Nuclei Equals the Nuclear Attract
 
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "compact.g94", .data = compact });
 
-    const path = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/compact.g94", .{tmp.sub_path});
+    const path = try tmpPath(tmp, "compact.g94", gpa);
     defer gpa.free(path);
 
-    var res = try run(.{ .system = .{ .atoms = &water }, .basis = path });
+    var res = try run(Options{ .system = .{ .atoms = &water }, .basis = path });
     defer res.deinit(gpa);
 
     const points = [_]usize{ 0, 10, 12 };
@@ -140,12 +143,12 @@ test "Fitting Is Exact When the Auxiliary Basis Contains the Product of the Orbi
 
         try tmp.dir.writeFile(std.testing.io, .{ .sub_path = exponent, .data = text });
 
-        path.* = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/{s}", .{ tmp.sub_path, exponent });
+        path.* = try tmpPath(tmp, exponent, gpa);
     }
 
     defer for (paths) |path| gpa.free(path);
 
-    var res = try run(.{
+    var res = try run(Options{
         .system = .{ .atoms = &.{.{ .element = "He", .coordinates = .{ 0, 0, 0 } }} },
         .basis = paths[0],
         .aux_basis = paths[1],
@@ -166,7 +169,13 @@ test "Fitted Self-Repulsion Never Exceeds the Exact One and Large Auxiliary Base
     for ([_][]const u8{ "builtin:cc-pvdz-rifit", "builtin:cc-pv5z-rifit" }) |aux_basis| {
         const calculate = zinq.molecular_integrals.Calculate{ .coulomb_ri = true };
 
-        var res = try run(.{ .system = reference.system, .basis = "builtin:cc-pvdz", .aux_basis = aux_basis, .calculate = calculate });
+        var res = try run(Options{
+            .system = reference.system,
+            .basis = "builtin:cc-pvdz",
+            .aux_basis = aux_basis,
+            .calculate = calculate,
+        });
+
         defer res.deinit(gpa);
 
         const B, const n = .{ res.B.?, res.sys.nbf };
@@ -185,7 +194,7 @@ test "Fitted Self-Repulsion Never Exceeds the Exact One and Large Auxiliary Base
 
 // Multiplies the fitted integrals B = I J^-1/2 of every product of two orbitals with the metric J from both sides. The two factors J^-1/2 cancel the metric, so the result must be the sum of the squares of the three-center integrals I. This tests the inverse square root of the metric without any error of the fit.
 test "Fitted Integrals Multiplied with the Metric Give Back the Three-Center Integrals (STO-3G)" {
-    var res = try run(.{
+    var res = try run(Options{
         .system = reference.system,
         .basis = reference.basis,
         .aux_basis = "builtin:def2-universal-jkfit",
@@ -207,9 +216,4 @@ test "Fitted Integrals Multiplied with the Metric Give Back the Three-Center Int
 
         try std.testing.expectApproxEqAbs(squares, product, METRIC_TOLERANCE);
     };
-}
-
-/// Calculates the integrals of the input.
-fn run(opt: Options) !Result {
-    return try zinq.molecular_integrals.run(f64, std.testing.io, opt, false, gpa);
 }

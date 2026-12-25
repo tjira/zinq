@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-12;
 
@@ -52,7 +55,7 @@ test "State-Averaged CASSCF Hessians of Two Singlets of Water from Analytic Grad
     try std.testing.expectEqual(2, res.hess.len);
 
     for (res.hess, res_numeric.hess) |H, H_numeric| {
-        for (H.data, H_numeric.data) |e, a| try std.testing.expectApproxEqAbs(e, a, ENERGY_DIFFERENCE_TOLERANCE);
+        try expectClose(H.data, H_numeric.data, ENERGY_DIFFERENCE_TOLERANCE);
     }
 }
 
@@ -139,9 +142,4 @@ fn hydrogenInput(atoms: []const zinq.molecular_system.Atom, hessian: @FieldType(
     opt.active_electrons, opt.active_orbitals, opt.nstate = .{ 2, 2, 1 };
 
     return opt;
-}
-
-/// Runs the CASSCF calculation of the input.
-fn solve(opt: zinq.casscf.Options) !zinq.casscf.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }

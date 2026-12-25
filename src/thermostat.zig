@@ -9,6 +9,9 @@ const seededPrng = @import("random.zig").seededPrng;
 
 const AU2K = @import("constants.zig").AU2K;
 
+/// Constant mixed into the seed so that the random forces are independent of the momenta sampled with an equal seed.
+const SEED_MASK = 0x4C414E474556494E;
+
 /// Tagged union for thermostat configuration options.
 pub const Options = union(enum) {
     berendsen: BerendsenOptions,
@@ -72,7 +75,7 @@ pub fn Langevin(comptime T: type) type {
 
         /// Initializes Langevin thermal parameters and pseudo-random number generator.
         pub fn init(opt: LangevinOptions, dt: T) @This() {
-            const rng = seededPrng(opt.seed);
+            const rng = seededPrng(opt.seed ^ SEED_MASK);
 
             return .{ .gamma_dt = opt.gamma * dt, .target_t = opt.temperature / AU2K, .rng = rng };
         }

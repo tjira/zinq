@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh/Bohr^2 of Hessians calculated by the same finite differences of equal gradients.
 const TOLERANCE = 1e-10;
 
@@ -135,7 +138,7 @@ fn expectSameHessian(expected: zinq.moller_plesset.Options, actual: zinq.moller_
     var res_actual = try solve(actual);
     defer res_actual.deinit(gpa);
 
-    for (res_expected.hess[0].data, res_actual.hess[0].data) |e, a| try std.testing.expectApproxEqAbs(e, a, tolerance);
+    try expectClose(res_expected.hess[0].data, res_actual.hess[0].data, tolerance);
 }
 
 /// Returns the hydrogen molecule with the bond length in Bohr along the z axis.
@@ -148,16 +151,11 @@ fn hydrogen(length: f64) [2]zinq.molecular_system.Atom {
     };
 }
 
-/// Runs the Møller-Plesset calculation of the input.
-fn solve(opt: zinq.moller_plesset.Options) !zinq.moller_plesset.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
-}
-
 /// Runs the hydrogen molecule with the bond length in Bohr at the perturbation order, optionally with its Hessian.
 fn solveHydrogen(length: f64, order: u32, hessian: bool) !zinq.moller_plesset.Result(f64) {
     const atoms = hydrogen(length);
 
-    return try solve(.{
+    return try solve(zinq.moller_plesset.Options{
         .hartree_fock = referenceOf(&atoms),
         .hessian = if (hessian) reference.hessian else null,
         .order = order,

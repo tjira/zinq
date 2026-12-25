@@ -180,16 +180,17 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
                 if (has_gradient) return fail("GRADIENT MUST NOT BE SPECIFIED IN ELECTRONIC STRUCTURE FOR WIGNER SAMPLING");
 
-                if (mopt == .configuration_interaction) {
-                    const ci = mopt.configuration_interaction;
-
-                    if (ci.nacv != null) return fail("NACV MUST NOT BE SPECIFIED IN CONFIGURATION INTERACTION FOR WIGNER SAMPLING");
-
-                    if (ci.hartree_fock.gradient != null) return fail("GRADIENT MUST NOT BE SPECIFIED IN HARTREE-FOCK FOR WIGNER SAMPLING");
+                switch (mopt) {
+                    .hartree_fock => {},
+                    inline else => |m| if (m.hartree_fock.gradient != null) {
+                        return fail("GRADIENT MUST NOT BE SPECIFIED IN HARTREE-FOCK FOR WIGNER SAMPLING");
+                    },
                 }
 
                 switch (mopt) {
                     inline .configuration_interaction, .casscf => |m| {
+                        if (m.nacv != null) return fail("NACV MUST NOT BE SPECIFIED IN ELECTRONIC STRUCTURE FOR WIGNER SAMPLING");
+
                         const states = switch (m.hessian.?) {
                             inline else => |h| h.states orelse &[_]u32{0},
                         };
@@ -730,7 +731,9 @@ fn checkNumericDerivatives(opt: anytype) !void {
 fn checkPotentialPlot(opt: potential_plot.Options) !void {
     if (opt.grid.npoint == 0 or opt.grid.bounds.len == 0) return fail("POTENTIAL PLOT GRID MUST HAVE POINTS AND BOUNDS");
 
-    for (opt.grid.bounds) |b| if (!(b[0] < b[1])) return fail("GRID BOUNDS MIN MUST BE LESS THAN MAX");
+    for (opt.grid.bounds) |b| if (!std.math.isFinite(b[0]) or !std.math.isFinite(b[1]) or !(b[0] < b[1])) {
+        return fail("GRID BOUNDS MIN MUST BE FINITE AND LESS THAN MAX");
+    };
 }
 
 /// Validates that a Miller-Rabin test uses at least one random base where its fixed bases are not a proof.
@@ -1004,7 +1007,6 @@ fn isLebedevSize(points: usize) bool {
     };
 }
 
-/// Validates the active space shared by CASSCF and CASCI: non-empty, positive multiplicity, parity-compatible spin, and valid penalty.
 /// Constructs the effective Hartree-Fock options applied when generating post-SCF references.
 fn effectiveHartreeFock(opt: anytype) hartree_fock.Options {
     var hf_opt = opt.hartree_fock;

@@ -24,12 +24,14 @@ comptime {
     _ = @import("configuration_interaction/validation.zig");
     _ = @import("fourier_transform/transform.zig");
     _ = @import("fourier_transform/validation.zig");
+    _ = @import("hartree_fock/density_functional.zig");
     _ = @import("hartree_fock/energy.zig");
     _ = @import("hartree_fock/frequency.zig");
     _ = @import("hartree_fock/gradient.zig");
     _ = @import("hartree_fock/hessian.zig");
     _ = @import("hartree_fock/open_shell.zig");
     _ = @import("hartree_fock/optimization.zig");
+    _ = @import("hartree_fock/output.zig");
     _ = @import("hartree_fock/population.zig");
     _ = @import("hartree_fock/response.zig");
     _ = @import("hartree_fock/thermochemistry.zig");

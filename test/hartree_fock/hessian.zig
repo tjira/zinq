@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh/Bohr^2 of Hessians calculated by the same finite differences of equal gradients.
 const TOLERANCE = 1e-9;
 
@@ -107,12 +110,7 @@ fn expectSameHessian(expected: zinq.hartree_fock.Options, actual: zinq.hartree_f
     var res_actual = try solve(actual);
     defer res_actual.deinit(gpa);
 
-    for (res_expected.hess[0].data, res_actual.hess[0].data) |e, a| try std.testing.expectApproxEqAbs(e, a, tolerance);
-}
-
-/// Runs the Hartree-Fock calculation of the input.
-fn solve(opt: zinq.hartree_fock.Options) !zinq.hartree_fock.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    try expectClose(res_expected.hess[0].data, res_actual.hess[0].data, tolerance);
 }
 
 /// Runs the hydrogen molecule with the bond length in Bohr along the z axis, optionally with its Hessian.

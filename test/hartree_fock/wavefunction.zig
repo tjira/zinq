@@ -163,7 +163,7 @@ test "Hydrogen Atom Energy Equals the Lowest Core Hamiltonian Eigenvalue Without
 
 /// Returns the matrix product AB or A^T B.
 fn product(A: zinq.tensor.Matrix(f64), B: zinq.tensor.Matrix(f64), transpose: bool) !zinq.tensor.Matrix(f64) {
-    var C = try zinq.tensor.Matrix(f64).init(A.nrow(), B.ncol(), gpa);
+    var C = try zinq.tensor.Matrix(f64).init(if (transpose) A.ncol() else A.nrow(), B.ncol(), gpa);
 
     zinq.linear_algebra.gemm(f64, &C, A, B, 1, 0, transpose, false);
 

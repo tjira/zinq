@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation of populations that are equal in exact arithmetic.
 const TOLERANCE = 1e-13;
 
@@ -175,7 +177,7 @@ test "Energy Error at the Conical Intersection of the Jahn-Teller Model Falls wi
 
         try std.testing.expectApproxEqAbs(1, obs.pop.?.at(0) + obs.pop.?.at(1), TOLERANCE);
 
-        energy.* = obs.ekin.? + obs.epot.?;
+        energy.* = obs.etot.?;
     }
 
     try std.testing.expectApproxEqAbs(4, (energies[1] - energies[0]) / (energies[2] - energies[0]), ORDER_TOLERANCE);
@@ -190,9 +192,4 @@ fn expectPopulations(opt: zinq.quantum_dynamics.Options, expected: [2]f64, toler
     for (expected, 0..) |population, i| {
         try std.testing.expectApproxEqAbs(population, res.observables.items[0].pop.?.at(i), tolerance);
     }
-}
-
-/// Runs the quantum dynamics of the input.
-fn solve(opt: zinq.quantum_dynamics.Options) !zinq.quantum_dynamics.Result(f64) {
-    return try zinq.quantum_dynamics.run(f64, std.testing.io, opt, false, gpa);
 }

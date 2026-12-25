@@ -5,6 +5,10 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+const tmpPath = @import("../support.zig").tmpPath;
+
 /// Largest accepted deviation in atomic units of quantities that are equal in exact arithmetic.
 const TOLERANCE = 5e-13;
 
@@ -140,7 +144,7 @@ test "Written and Streamed Time Series Start with the Initial Conditions and End
 
     var opt, var paths: [4][]const u8, var series: [4]zinq.tensor.Matrix(f64) = .{ reference, undefined, undefined };
 
-    for (&paths, 0..) |*path, i| path.* = try std.fmt.allocPrint(arena.allocator(), ".zig-cache/tmp/{s}/{d}.mat", .{ tmp.sub_path, i });
+    for (&paths, [_][]const u8{ "0", "1", "2", "3" }) |*path, name| path.* = try tmpPath(tmp, name, arena.allocator());
 
     opt.write, opt.stream = .{ .{ .position = paths[0], .momentum = paths[1], .total_energy = paths[2] }, .{ .position = paths[3] } };
 
@@ -159,11 +163,11 @@ test "Written and Streamed Time Series Start with the Initial Conditions and End
         try std.testing.expectApproxEqAbs(res.momentum.at(0, i), series[1].at(last, i + 1), TOLERANCE);
     }
 
-    try std.testing.expectApproxEqAbs(res.observables.ekin.? + res.observables.epot.?, series[2].at(last, 1), TOLERANCE);
+    try std.testing.expectApproxEqAbs(res.observables.etot.?, series[2].at(last, 1), TOLERANCE);
 
     try std.testing.expectApproxEqAbs(opt.time_step * @as(f64, @floatFromInt(last)), series[2].at(last, 0), TOLERANCE);
 
-    for (series[0].data, series[3].data) |average, streamed| try std.testing.expectApproxEqAbs(average, streamed, TOLERANCE);
+    try expectClose(series[0].data, series[3].data, TOLERANCE);
 }
 
 /// Expects a built-in potential and the matrix of custom formulas to give the same adiabatic trajectory on every state.
@@ -201,10 +205,5 @@ fn totalEnergy(opt: zinq.classical_dynamics.Options) !f64 {
     var res = try solve(opt);
     defer res.deinit(gpa);
 
-    return res.observables.ekin.? + res.observables.epot.?;
-}
-
-/// Runs the classical dynamics of the input.
-fn solve(opt: zinq.classical_dynamics.Options) !zinq.classical_dynamics.Result(f64) {
-    return try zinq.classical_dynamics.run(f64, std.testing.io, opt, false, gpa);
+    return res.observables.etot.?;
 }

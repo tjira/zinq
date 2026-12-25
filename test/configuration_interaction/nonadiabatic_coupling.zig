@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectFailure = @import("../support.zig").expectFailure;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in 1/Bohr of couplings that differ only by the errors of the finite differences.
 const TOLERANCE = 5e-8;
 
@@ -113,22 +116,13 @@ test "CASCI Coupling Vector of Rotated Water Equals the Rotated Vector up to a C
 
 // Requests the coupling between a singlet and a triplet, which are the two lowest states when no spin is selected. The derivative with respect to the nuclear positions does not act on the spin, so states of different spin never couple, and the request is most likely a mistake that must be reported with the spins of both states.
 test "Coupling Between a Singlet and a Triplet of H2 Is Rejected (STO-3G)" {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
     var opt = hydrogenInput(&h2);
 
     opt.nacv, opt.space = .{ .{ .numeric = .{} }, .{ .cas = .{ .active_electrons = 2, .active_orbitals = 2 } } };
 
-    try std.testing.expectError(error.InvalidInput, solve(opt));
-
     const message = "NONADIABATIC COUPLING REQUIRES MATCHING SPIN (<S^2> = 0.00 VS 2.00) ACROSS STATE PAIRS";
 
-    try std.testing.expectEqualStrings(message, writer.buffered());
+    try expectFailure(opt, message);
 }
 
 /// Returns the hydrogen molecule with the bond length in Bohr along the z axis.
@@ -168,9 +162,4 @@ fn rotate(r: [3]f64) [3]f64 {
     const x, const y = .{ @cos(0.4) * r[0] - @sin(0.4) * r[1], @sin(0.4) * r[0] + @cos(0.4) * r[1] };
 
     return .{ x, @cos(1.1) * y - @sin(1.1) * r[2], @sin(1.1) * y + @cos(1.1) * r[2] };
-}
-
-/// Runs the CI calculation of the input.
-fn solve(opt: zinq.configuration_interaction.Options) !zinq.configuration_interaction.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }

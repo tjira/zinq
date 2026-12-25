@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -79,7 +82,7 @@ test "Full CI Energies of All Six States of H2 Equal the Closed Formulas of the 
 
     const expected = [_]f64{ mean - root, triplet, triplet, triplet, triplet + 2 * K12, mean + root };
 
-    for (expected, res.energy) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+    try expectClose(&expected, res.energy, TOLERANCE);
 }
 
 // Includes only single excitations and checks the ground state. The Brillouin theorem states that converged Hartree-Fock orbitals do not mix the reference with any single excitation, so the ground state must stay exactly the reference. Its coefficient must be one, and a wrong Fock-like sum in the elements of singly excited determinants would break this at once.
@@ -309,11 +312,6 @@ fn repulsion(hf: zinq.hartree_fock.Result(f64), p: usize, q: usize, r: usize, s:
     };
 
     return sum;
-}
-
-/// Runs the CI calculation of the input.
-fn solve(opt: zinq.configuration_interaction.Options) !zinq.configuration_interaction.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }
 
 /// Returns the input with other excitation levels.

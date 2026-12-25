@@ -8,6 +8,8 @@ const Result = zinq.molecular_integrals.Result(f64);
 
 const gpa = std.testing.allocator;
 
+const run = @import("../support.zig").solve;
+
 /// Largest accepted deviation in atomic units of derivatives that are equal in exact arithmetic.
 const TOLERANCE = 1e-15;
 
@@ -125,9 +127,4 @@ test "Spin-Orbital Derivatives Have the Spin Blocks of the Integrals (6-31G)" {
             try std.testing.expectApproxEqAbs(expected, spin.dg.?.at(.{ c, p, q, r, s }), TOLERANCE);
         };
     };
-}
-
-/// Calculates the integrals of the input.
-fn run(opt: Options) !Result {
-    return try zinq.molecular_integrals.run(f64, std.testing.io, opt, false, gpa);
 }

@@ -3,7 +3,9 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
-const gpa = std.testing.allocator;
+const expectError = @import("../support.zig").expectError;
+const expectRejected = @import("../support.zig").expectRejected;
+const solve = @import("../support.zig").solve;
 
 const Method = zinq.configuration_interaction.Options;
 
@@ -218,9 +220,22 @@ test "Invalid Wigner Distributions of Molecules Are Rejected" {
 
     try expectWignerRejected("gradient", .{ .analytic = .{} }, gradient_message);
 
-    try expectWignerRejected("nacv", .{ .numeric = .{} }, "NACV MUST NOT BE SPECIFIED IN CONFIGURATION INTERACTION FOR WIGNER SAMPLING");
+    try expectWignerRejected("nacv", .{ .numeric = .{} }, "NACV MUST NOT BE SPECIFIED IN ELECTRONIC STRUCTURE FOR WIGNER SAMPLING");
 
     try expectWignerRejected("hartree_fock", hartree_fock_gradient, "GRADIENT MUST NOT BE SPECIFIED IN HARTREE-FOCK FOR WIGNER SAMPLING");
+
+    const cas = zinq.casscf.Options{
+        .hartree_fock = hartree_fock,
+        .active_electrons = 2,
+        .active_orbitals = 2,
+        .hessian = .{ .numeric = .{} },
+        .nacv = .{ .numeric = .{} },
+        .nstate = 2,
+    };
+
+    opt.initial_conditions = .{ .distribution = .{ .wigner = .{ .method = .{ .casscf = cas } } } };
+
+    try expectRejected(opt, "NACV MUST NOT BE SPECIFIED IN ELECTRONIC STRUCTURE FOR WIGNER SAMPLING");
 
     const states_message = "WIGNER SAMPLING REQUIRES EXACTLY ONE AVAILABLE HESSIAN STATE";
 
@@ -441,20 +456,7 @@ test "Invalid Thermostats and Missing Electronic Coefficients Are Rejected" {
 fn expectFailure(opt: zinq.classical_dynamics.Options, message: []const u8) !void {
     try zinq.validation.checkInvalidInput(opt);
 
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    var res = zinq.classical_dynamics.run(f64, std.testing.io, opt, false, gpa) catch {
-        return try std.testing.expectEqualStrings(message, writer.buffered());
-    };
-
-    res.deinit(gpa);
-
-    return error.TestUnexpectedResult;
+    try expectError(error.InvalidInput, message, solve, .{opt});
 }
 
 /// Expects the valid input to be rejected with the message after one of its options is replaced.
@@ -464,20 +466,6 @@ fn expectFieldRejected(comptime field: []const u8, value: @FieldType(zinq.classi
     @field(opt, field) = value;
 
     try expectRejected(opt, message);
-}
-
-/// Expects the validation to reject the input with exactly the given message.
-fn expectRejected(opt: zinq.classical_dynamics.Options, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    try std.testing.expectError(error.InvalidInput, zinq.validation.checkInvalidInput(opt));
-
-    try std.testing.expectEqualStrings(message, writer.buffered());
 }
 
 /// Expects nonadiabatic dynamics on ab initio surfaces to be rejected after one option of the electronic structure is replaced.

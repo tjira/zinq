@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const tmpPath = @import("../support.zig").tmpPath;
+
 /// Largest accepted deviation of wavefunctions that are equal in exact arithmetic.
 const TOLERANCE = 5e-13;
 
@@ -94,7 +96,7 @@ test "Potential Read from a File on the Same Grid Gives the Same Wavefunction as
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const path = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/V.mat", .{tmp.sub_path});
+    const path = try tmpPath(tmp, "V.mat", gpa);
     defer gpa.free(path);
 
     const model = zinq.potential.Options{ .jahn_teller = .{} };

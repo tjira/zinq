@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in atomic units of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -65,8 +68,8 @@ test "Langevin Thermostat Reduces to Pure Friction at Zero Temperature and to Fr
     var isolated = try solve(opt);
     defer isolated.deinit(gpa);
 
-    for (isolated.momentum.data, frictionless.momentum.data) |a, b| try std.testing.expectApproxEqAbs(a, b, TOLERANCE);
-    for (isolated.position.data, frictionless.position.data) |a, b| try std.testing.expectApproxEqAbs(a, b, TOLERANCE);
+    try expectClose(isolated.momentum.data, frictionless.momentum.data, TOLERANCE);
+    try expectClose(isolated.position.data, frictionless.position.data, TOLERANCE);
 }
 
 // Lets many oscillators start at rest in their minimum and equilibrate in a Langevin bath. In the canonical distribution the variance of the momentum is m kT and the variance of the position is kT/k, for every mass and force constant. The positions are heated only through the motion, so they confirm the combination of the thermostat with the forces. The accepted deviations are three standard errors of the finite sample.
@@ -97,7 +100,22 @@ test "Langevin Thermostat Equilibrates Harmonic Oscillators to the Canonical Dis
     }
 }
 
-/// Runs the classical dynamics of the input.
-fn solve(opt: zinq.classical_dynamics.Options) !zinq.classical_dynamics.Result(f64) {
-    return try zinq.classical_dynamics.run(f64, std.testing.io, opt, false, gpa);
+// Samples momenta at the temperature of the heat bath and couples free particles to it with equal seeds. The ensemble is in equilibrium from the start, so its temperature must not change. This holds only if the random forces are independent of the sampled momenta, because forces along them would heat the particles in the first steps.
+test "Langevin Thermostat Keeps an Ensemble Sampled at Its Temperature in Equilibrium" {
+    var opt = free;
+
+    opt.initial_conditions = .{ .position = &.{ 0, 0 }, .distribution = .{ .maxwell_boltzmann = .{ .temperature = TEMPERATURE } } };
+
+    opt.trajectories = 20000;
+
+    for ([_]u32{ 0, 1, 10 }) |iterations| for ([_]f64{ 0.01, 1 }) |gamma| {
+        opt.iterations, opt.thermostat = .{ iterations, .{ .langevin = .{ .gamma = gamma, .temperature = TEMPERATURE } } };
+
+        var res = try solve(opt);
+        defer res.deinit(gpa);
+
+        const standard_error = @sqrt(1 / @as(f64, @floatFromInt(opt.trajectories)));
+
+        try std.testing.expectApproxEqAbs(1, res.observables.temp.? / TEMPERATURE, STANDARD_ERRORS * standard_error);
+    };
 }

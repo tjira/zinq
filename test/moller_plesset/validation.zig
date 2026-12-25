@@ -5,6 +5,10 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectError = @import("../support.zig").expectError;
+const expectFailure = @import("../support.zig").expectFailure;
+const expectRejected = @import("../support.zig").expectRejected;
+
 /// Hydrogen molecule close to its equilibrium geometry in angstrom.
 const h2 = [_]zinq.molecular_system.Atom{
     // zig fmt: off
@@ -149,13 +153,6 @@ test "Frequencies, Files, and a Density Cube That Are Not Calculated Are Rejecte
 // Sets the energy of the empty orbital of converged H2 to that of the occupied one before the second and third order are calculated. The energy denominators then vanish and perturbation theory of a single reference is not defined, so it must stop with an explanation instead of dividing by zero. The energies are changed by hand because a converged reference is hardly ever exactly degenerate.
 test "Degenerate Occupied and Empty Orbitals with Vanishing Energy Denominators Are Rejected (STO-3G)" {
     for ([_]u32{ 2, 3 }, [_][]const u8{ "MP2 ENERGY DENOMINATOR ", "RSPT ENERGY DENOMINATOR " }) |order, message| {
-        var buffer: [512]u8 = undefined;
-
-        var writer = std.Io.Writer.fixed(&buffer);
-
-        zinq.read_write.log_capture = &writer;
-        defer zinq.read_write.log_capture = null;
-
         var opt = valid;
 
         opt.order = order;
@@ -164,9 +161,9 @@ test "Degenerate Occupied and Empty Orbitals with Vanishing Energy Denominators 
 
         hf.e_mo.data[1] = hf.e_mo.data[0];
 
-        try std.testing.expectError(error.InvalidInput, zinq.moller_plesset.solve(f64, std.testing.io, opt, hf, false, gpa));
+        const args = .{ f64, std.testing.io, opt, hf, false, gpa };
 
-        try std.testing.expectStringStartsWith(writer.buffered(), message);
+        try expectError(error.InvalidInput, message, zinq.moller_plesset.solve, args);
     }
 }
 
@@ -186,30 +183,6 @@ test "Determinant Space of N2 at Order 14 Is Rejected with Its Exact Size (cc-pV
     try expectFailure(opt, "RSPT SPACE OF 1401950721600 DETERMINANTS EXCEEDS THE 4294967295 DETERMINANT INDEX LIMIT");
 }
 
-/// Expects the calculation to fail as an invalid input with a message starting with the given text.
-fn expectFailure(opt: zinq.moller_plesset.Options, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    if (zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa)) |result| {
-        var res = result;
-
-        res.deinit(gpa);
-
-        std.debug.print("INPUT WAS ACCEPTED INSTEAD OF REJECTED WITH '{s}'\n", .{message});
-
-        return error.TestUnexpectedResult;
-    } else |err| {
-        try std.testing.expectStringStartsWith(writer.buffered(), message);
-
-        try std.testing.expectEqual(error.InvalidInput, err);
-    }
-}
-
 /// Expects the valid input to be rejected with the message after one of its options is replaced.
 fn expectFieldRejected(comptime field: []const u8, value: @FieldType(zinq.moller_plesset.Options, field), message: []const u8) !void {
     var opt = valid;
@@ -226,18 +199,4 @@ fn expectReferenceRejected(comptime field: []const u8, value: @FieldType(zinq.ha
     @field(opt.hartree_fock, field) = value;
 
     try expectRejected(opt, message);
-}
-
-/// Expects the validation to reject the input with exactly the given message.
-fn expectRejected(opt: zinq.moller_plesset.Options, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    try std.testing.expectError(error.InvalidInput, zinq.validation.checkInvalidInput(opt));
-
-    try std.testing.expectEqualStrings(message, writer.buffered());
 }

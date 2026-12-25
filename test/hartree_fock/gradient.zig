@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh/Bohr of gradients and forces that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -172,7 +175,7 @@ test "Analytic Gradient of Rotated Water Equals the Rotated Gradient of Water (S
     for (0..water.len) |A| {
         const expected = rotate(res.grad[0].rowSlice(A)[0..3].*);
 
-        for (expected, res_rotated.grad[0].rowSlice(A)) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+        try expectClose(&expected, res_rotated.grad[0].rowSlice(A), TOLERANCE);
     }
 }
 
@@ -232,7 +235,7 @@ fn expectNumericGradient(opt: zinq.hartree_fock.Options, tolerance: f64) !void {
 
 /// Expects the gradients of two calculations to agree element-wise.
 fn expectSameGradient(expected: zinq.hartree_fock.Result(f64), actual: zinq.hartree_fock.Result(f64), tolerance: f64) !void {
-    for (expected.grad[0].data, actual.grad[0].data) |e, a| try std.testing.expectApproxEqAbs(e, a, tolerance);
+    try expectClose(expected.grad[0].data, actual.grad[0].data, tolerance);
 }
 
 /// Rotates a vector by fixed angles about the z axis and then about the x axis.
@@ -240,9 +243,4 @@ fn rotate(r: [3]f64) [3]f64 {
     const x, const y = .{ @cos(0.4) * r[0] - @sin(0.4) * r[1], @sin(0.4) * r[0] + @cos(0.4) * r[1] };
 
     return .{ x, @cos(1.1) * y - @sin(1.1) * r[2], @sin(1.1) * y + @cos(1.1) * r[2] };
-}
-
-/// Runs the Hartree-Fock calculation of the input.
-fn solve(opt: zinq.hartree_fock.Options) !zinq.hartree_fock.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }

@@ -3,7 +3,9 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
-const gpa = std.testing.allocator;
+const expectError = @import("../support.zig").expectError;
+const expectRejected = @import("../support.zig").expectRejected;
+const solve = @import("../support.zig").solve;
 
 /// Hydrogen molecule close to its equilibrium geometry in angstrom.
 const h2 = [_]zinq.molecular_system.Atom{
@@ -284,26 +286,7 @@ test "Basis Set with Too Few Functions or Linearly Dependent Functions Is Reject
 
 /// Expects the calculation to fail with the given error and a message starting with the given text.
 fn expectFailure(opt: zinq.hartree_fock.Options, expected: anyerror, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    if (zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa)) |result| {
-        var res = result;
-
-        res.deinit(gpa);
-
-        std.debug.print("INPUT WAS ACCEPTED INSTEAD OF REJECTED WITH '{s}'\n", .{message});
-
-        return error.TestUnexpectedResult;
-    } else |err| {
-        try std.testing.expectStringStartsWith(writer.buffered(), message);
-
-        try std.testing.expectEqual(expected, err);
-    }
+    try expectError(expected, message, solve, .{opt});
 }
 
 /// Expects the valid input to be rejected with the message after one of its options is replaced.
@@ -313,18 +296,4 @@ fn expectFieldRejected(comptime field: []const u8, value: @FieldType(zinq.hartre
     @field(opt, field) = value;
 
     try expectRejected(opt, message);
-}
-
-/// Expects the validation to reject the input with exactly the given message.
-fn expectRejected(opt: zinq.hartree_fock.Options, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    try std.testing.expectError(error.InvalidInput, zinq.validation.checkInvalidInput(opt));
-
-    try std.testing.expectEqualStrings(message, writer.buffered());
 }

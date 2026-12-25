@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const tmpPath = @import("../support.zig").tmpPath;
+
 // Rewrites a matrix whose numbers are separated by spaces, tabs, and empty lines and written in several notations. The dimensions in the first line and the order of the numbers decide their places, not the line breaks, and the output must be the standardized text with one row in a line and 14 decimals.
 test "Free-Form Matrix Is Rewritten in Aligned Columns" {
     const text =
@@ -71,8 +73,8 @@ fn expectFormatted(raw: []const u8, formatted: []const u8, complex: bool, values
 
     var paths: [2][]const u8 = undefined;
 
-    for (&paths, [_][]const u8{ "A", "B" }) |*path, name| {
-        path.* = try std.fmt.allocPrint(arena.allocator(), ".zig-cache/tmp/{s}/{s}.mat", .{ tmp.sub_path, name });
+    for (&paths, [_][]const u8{ "A.mat", "B.mat" }) |*path, name| {
+        path.* = try tmpPath(tmp, name, arena.allocator());
     }
 
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "A.mat", .data = raw });

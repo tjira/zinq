@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -40,7 +43,7 @@ test "CISD and Full CI Energies of the OH Doublet Match Independent Reference Va
 
     const expected = [_]f64{ -74.38718443158041, -74.36491359871872, -74.36416065914716 };
 
-    for (expected, cisd.energy[0..3]) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+    try expectClose(&expected, cisd.energy[0..3], TOLERANCE);
 
     for (full.energy[0..4]) |energy| try std.testing.expectApproxEqAbs(-74.38718477149359, energy, TOLERANCE);
 }
@@ -109,12 +112,7 @@ test "CISD Energies of the OH Doublet Do Not Change When Its Spins Are Rotated (
     var res = try solve(reference);
     defer res.deinit(gpa);
 
-    for (res.energy[0..4], rotated.energy[0..4]) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
-}
-
-/// Runs the CI calculation of the input.
-fn solve(opt: zinq.configuration_interaction.Options) !zinq.configuration_interaction.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    try expectClose(res.energy[0..4], rotated.energy[0..4], TOLERANCE);
 }
 
 /// Returns the input with all excitation levels up to the third, the number of empty spin orbitals of the hydroxyl radical.

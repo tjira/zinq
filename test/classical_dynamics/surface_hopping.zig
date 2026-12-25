@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in atomic units of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-13;
 
@@ -163,6 +165,27 @@ test "Multi-State Landau-Zener Options Select Both States, the Nearest One, or t
     }
 }
 
+// Sends trajectories through an avoided crossing that depends only on the first of two coordinates. The coupling vector then has no component along the second one, and a hop exchanges energy only along the coupling, so the second momentum must keep its initial value exactly in every trajectory. A rescaling of the whole momentum would conserve the energy as well and is found only by this test.
+test "Hops Change the Momentum Only Along the Coupling Vector" {
+    var opt = tully;
+
+    opt.potential = .{ .custom = .{
+        .matrix = &.{ &.{ "0.01*tanh(1.6*r1)", "0.005*exp(-r1^2)" }, &.{ "0.005*exp(-r1^2)", "-0.01*tanh(1.6*r1)" } },
+        .ndim = 2,
+    } };
+
+    opt.initial_conditions = .{ .position = &.{ -6, 0 }, .momentum = &.{ 20, 5 } };
+
+    opt.mass, opt.trajectories = .{ &.{ 2000, 2000 }, 100 };
+
+    var res = try solve(opt);
+    defer res.deinit(gpa);
+
+    try std.testing.expect(res.observables.pop.?.at(0) > 0.1 and res.observables.pop.?.at(1) > 0.1);
+
+    for (0..opt.trajectories) |k| try std.testing.expectApproxEqAbs(5, res.momentum.at(k, 1), TOLERANCE);
+}
+
 // Sends trajectories through the crossing with a total energy below the minimum of the upper state. Hops are attempted near the crossing, but none of them is possible, so all trajectories must stay on the lower state. A rejected hop leaves the momentum unchanged by default, so all trajectories must pass, and with the reflection option it reverses the momentum, so some of them must return. The energy must be the same in all cases.
 test "Hops Without Enough Energy Are Rejected and Reverse the Momentum Only on Request" {
     for ([_]bool{ false, true }) |reflect| {
@@ -301,9 +324,4 @@ fn expectFractions(opt: zinq.classical_dynamics.Options, probabilities: []const 
 
         try std.testing.expectApproxEqAbs(p, res.observables.pop.?.at(i), STANDARD_ERRORS * standard_error);
     }
-}
-
-/// Runs the classical dynamics of the input.
-fn solve(opt: zinq.classical_dynamics.Options) !zinq.classical_dynamics.Result(f64) {
-    return try zinq.classical_dynamics.run(f64, std.testing.io, opt, false, gpa);
 }

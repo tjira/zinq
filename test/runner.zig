@@ -99,15 +99,23 @@ fn report(result: Result) void {
 
     const elapsed = start.untilNow(std.Options.debug_io, .awake);
 
+    var storage: [64]u8 = undefined;
+
+    const width = std.fmt.count("{d}", .{total});
+
+    const args = .{ .number = number, .width = width, .total = total };
+
+    const prefix = std.fmt.bufPrint(&storage, "[{[number]d: >[width]}/{[total]d}]", args) catch unreachable;
+
     setHolding(false);
 
     print(if (result == .PASSED) .green else .red, "{s: <7}", .{@tagName(result)});
 
-    std.debug.print(" [{d}/{d}] {s} ({f})\n", .{ number, total, name, elapsed });
+    std.debug.print(" {s} {s} ({f})\n", .{ prefix, name, elapsed });
 
     var lines = std.mem.tokenizeAny(u8, held.buffered(), "\r\n");
 
-    while (lines.next()) |line| std.debug.print("        [{d}/{d}] {s}\n", .{ number, total, line });
+    while (lines.next()) |line| std.debug.print("        {s} {s}\n", .{ prefix, line });
 
     if (result != .PASSED) failed.append(std.heap.page_allocator, .{ result, name }) catch {};
 }

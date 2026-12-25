@@ -3,7 +3,8 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
-const gpa = std.testing.allocator;
+const expectFailure = @import("../support.zig").expectFailure;
+const expectRejected = @import("../support.zig").expectRejected;
 
 /// Hydrogen molecule close to its equilibrium geometry in angstrom.
 const h2 = [_]zinq.molecular_system.Atom{
@@ -273,20 +274,6 @@ test "Frequencies, Files, and a Density Cube That a CI Input Does Not Calculate 
     try expectFieldRejected("write", .{ .cube = .{ .density = "d.cube" } }, density);
 }
 
-/// Expects the calculation to fail as an invalid input with exactly the given message.
-fn expectFailure(opt: zinq.configuration_interaction.Options, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    try std.testing.expectError(error.InvalidInput, zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa));
-
-    try std.testing.expectEqualStrings(message, writer.buffered());
-}
-
 /// Expects the valid input to be rejected with the message after one of its options is replaced.
 fn expectFieldRejected(comptime field: []const u8, value: @FieldType(zinq.configuration_interaction.Options, field), message: []const u8) !void {
     var opt = valid;
@@ -303,18 +290,4 @@ fn expectReferenceRejected(comptime field: []const u8, value: @FieldType(zinq.ha
     @field(opt.hartree_fock, field) = value;
 
     try expectRejected(opt, message);
-}
-
-/// Expects the validation to reject the input with exactly the given message.
-fn expectRejected(opt: zinq.configuration_interaction.Options, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    try std.testing.expectError(error.InvalidInput, zinq.validation.checkInvalidInput(opt));
-
-    try std.testing.expectEqualStrings(message, writer.buffered());
 }

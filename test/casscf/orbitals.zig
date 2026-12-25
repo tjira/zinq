@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation of energies in Eh, overlaps, and spins that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -59,7 +62,7 @@ test "CASCI in the Optimized Orbitals of Water Reproduces the CASSCF Energies (6
 
     const energies = try energiesIn(res.C_mo, 4, .{ 0, 1 }, 0);
 
-    for (res.energy[0..2], energies) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+    try expectClose(res.energy[0..2], &energies, TOLERANCE);
 }
 
 // Rotates every pair of orbitals by two small angles in both directions and solves the CI again. At a minimum the averaged energy has no slope with respect to any rotation, so the slope from four energies must vanish, and no rotation may lower the energy. The energies come from separate CI calculations that never use the orbital gradient, so this confirms the orbital gradient that decides about the convergence.
@@ -103,9 +106,7 @@ test "Averaged CASSCF States of Water Are Orthonormal and Have the Requested Spi
         defer res.deinit(gpa);
 
         for (0..2) |k| {
-            const s2 = zinq.determinant.stateSpinSquared(f64, res.C_ci, k, res.dets.items);
-
-            try std.testing.expectApproxEqAbs(spin, s2, TOLERANCE);
+            try std.testing.expectApproxEqAbs(spin, res.spinSquared(k), TOLERANCE);
 
             for (0..2) |l| {
                 var overlap: f64 = 0;
@@ -131,7 +132,7 @@ test "Selected Active Orbitals of Water Give the Default Result for the Default 
         var selected = try solve(opt);
         defer selected.deinit(gpa);
 
-        for (res.energy[0..2], selected.energy[0..2]) |e, a| try std.testing.expectApproxEqAbs(e, a, STATE_TOLERANCE);
+        try expectClose(res.energy[0..2], selected.energy[0..2], STATE_TOLERANCE);
     }
 }
 
@@ -173,9 +174,4 @@ fn energiesIn(C: zinq.tensor.Matrix(f64), active: u32, pair: [2]usize, angle: f6
     defer res.deinit(gpa);
 
     return res.energy[0..2].*;
-}
-
-/// Runs the CASSCF calculation of the input.
-fn solve(opt: zinq.casscf.Options) !zinq.casscf.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }

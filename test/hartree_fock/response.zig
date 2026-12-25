@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+
 /// Displacement in Bohr of the central differences.
 const STEP = 5e-5;
 
@@ -143,11 +145,6 @@ fn expectNumericOrbitalEnergies(opt: zinq.hartree_fock.Options, tolerance: f64) 
             try std.testing.expectApproxEqAbs((p - m) / (2 * STEP), analytic, tolerance);
         }
     }
-}
-
-/// Runs the Hartree-Fock calculation of the input.
-fn solve(opt: zinq.hartree_fock.Options) !zinq.hartree_fock.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }
 
 /// Runs the calculation without the response after displacing one Cartesian coordinate of water by the step in Bohr.

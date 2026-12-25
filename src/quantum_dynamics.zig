@@ -286,7 +286,7 @@ fn History(comptime T: type) type {
             }
 
             if (self.etot) |*etot| {
-                etot.ptr(step_idx, 0).* = obs.ekin.? + obs.epot.?;
+                etot.ptr(step_idx, 0).* = obs.etot.?;
             }
 
             if (self.acf) |*acf| {

@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh from analytic eigenvalues, given by the splitting error of the time step.
 const ENERGY_TOLERANCE = 6e-8;
 
@@ -42,7 +44,7 @@ test "Harmonic Oscillator States Have the Energies n + 1/2 with Equal Kinetic an
         try std.testing.expectApproxEqAbs(half, obs.ekin.?, SPLITTING_TOLERANCE);
         try std.testing.expectApproxEqAbs(half, obs.epot.?, SPLITTING_TOLERANCE);
 
-        try std.testing.expectApproxEqAbs(2 * half, obs.ekin.? + obs.epot.?, ENERGY_TOLERANCE);
+        try std.testing.expectApproxEqAbs(2 * half, obs.etot.?, ENERGY_TOLERANCE);
 
         try std.testing.expectApproxEqAbs(0, obs.pos.?.at(0), OVERLAP_TOLERANCE);
         try std.testing.expectApproxEqAbs(0, obs.mom.?.at(0), OVERLAP_TOLERANCE);
@@ -65,7 +67,7 @@ test "Morse Oscillator Levels Match the Analytic Formula" {
     for (res.observables.items, 0..) |obs, n| {
         const v = @as(f64, @floatFromInt(n)) + 0.5;
 
-        try std.testing.expectApproxEqAbs(w * v - w * w * v * v / 40, obs.ekin.? + obs.epot.?, ENERGY_TOLERANCE);
+        try std.testing.expectApproxEqAbs(w * v - w * w * v * v / 40, obs.etot.?, ENERGY_TOLERANCE);
     }
 }
 
@@ -85,7 +87,7 @@ test "Degenerate States of a Two-Dimensional Oscillator Are All Found and Orthon
     defer res.deinit(gpa);
 
     for (res.observables.items, [_]f64{ 1, 2, 2, 3, 3, 3 }) |obs, energy| {
-        try std.testing.expectApproxEqAbs(energy, obs.ekin.? + obs.epot.?, ENERGY_TOLERANCE);
+        try std.testing.expectApproxEqAbs(energy, obs.etot.?, ENERGY_TOLERANCE);
     }
 
     try expectOrthonormal(res, 0.5 * 0.5);
@@ -103,7 +105,7 @@ test "Constant Coupling of Two Equal Oscillators Splits Every Vibrational Level 
     defer res.deinit(gpa);
 
     for (res.observables.items, [_]f64{ 0.2, 0.8, 1.2, 1.8 }) |obs, energy| {
-        try std.testing.expectApproxEqAbs(energy, obs.ekin.? + obs.epot.?, ENERGY_TOLERANCE);
+        try std.testing.expectApproxEqAbs(energy, obs.etot.?, ENERGY_TOLERANCE);
 
         for (0..2) |i| try std.testing.expectApproxEqAbs(0.5, obs.pop.?.at(i), POPULATION_TOLERANCE);
     }
@@ -127,7 +129,7 @@ test "Lowest Radial States of a Three-Dimensional Oscillator with Angular Moment
         var res = try solve(opt);
         defer res.deinit(gpa);
 
-        const energy = res.observables.items[0].ekin.? + res.observables.items[0].epot.?;
+        const energy = res.observables.items[0].etot.?;
 
         try std.testing.expectApproxEqAbs(@as(f64, @floatFromInt(j)) + 1.5, energy, ENERGY_TOLERANCE);
     }
@@ -149,7 +151,7 @@ test "Cylindrical Coordinates Give the Energies of an Independent Diagonalizatio
     defer res.deinit(gpa);
 
     for (res.observables.items, [_]f64{ 1.75689793511156, 2.75689793511156 }) |obs, energy| {
-        try std.testing.expectApproxEqAbs(energy, obs.ekin.? + obs.epot.?, CYLINDRICAL_TOLERANCE);
+        try std.testing.expectApproxEqAbs(energy, obs.etot.?, CYLINDRICAL_TOLERANCE);
     }
 }
 
@@ -164,9 +166,4 @@ fn expectOrthonormal(res: zinq.quantum_dynamics.Result(f64), volume: f64) !void 
 
         try std.testing.expectApproxEqAbs(0, overlap.im * volume, OVERLAP_TOLERANCE);
     };
-}
-
-/// Runs the quantum dynamics of the input.
-fn solve(opt: zinq.quantum_dynamics.Options) !zinq.quantum_dynamics.Result(f64) {
-    return try zinq.quantum_dynamics.run(f64, std.testing.io, opt, false, gpa);
 }

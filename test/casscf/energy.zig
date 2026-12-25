@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -51,7 +54,7 @@ test "State-Averaged CASSCF(4,4) Energies of Two Singlets of Water Match Indepen
 
     const expected = [_]f64{ -75.99745260841941, -75.71385896441504 };
 
-    for (expected, res.energy[0..2]) |e, a| try std.testing.expectApproxEqAbs(e, a, STATE_TOLERANCE);
+    try expectClose(&expected, res.energy[0..2], STATE_TOLERANCE);
 
     try std.testing.expectApproxEqAbs(0.5 * (expected[0] + expected[1]), 0.5 * (res.energy[0] + res.energy[1]), TOLERANCE);
 }
@@ -191,7 +194,7 @@ test "State Weights Are Normalized and Shift the Optimization Toward the State w
         energy.* = res.energy[0..2].*;
     }
 
-    for (equal.energy[0..2], energies[0]) |e, a| try std.testing.expectApproxEqAbs(e, a, STATE_TOLERANCE);
+    try expectClose(equal.energy[0..2], &energies[0], STATE_TOLERANCE);
 
     try std.testing.expect(energies[1][0] < energies[0][0] - 1e-4 and energies[1][1] > energies[0][1] + 1e-4);
 
@@ -256,9 +259,4 @@ fn energyOf(opt: zinq.casscf.Options) !f64 {
     defer res.deinit(gpa);
 
     return res.energy[0];
-}
-
-/// Runs the CASSCF calculation of the input.
-fn solve(opt: zinq.casscf.Options) !zinq.casscf.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }

@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+
 /// Largest accepted deviation in atomic units of the bonds of the same minimum and of its vanishing gradient.
 const TOLERANCE = 5e-8;
 
@@ -108,7 +110,7 @@ test "BFGS with Density Fitting Finds O-H Bonds of Water Close to the Exact MP2 
 
     try std.testing.expectApproxEqAbs(0, fitted.gradient, TOLERANCE);
 
-    for (exact.bonds, fitted.bonds) |e, f| try std.testing.expectApproxEqAbs(e, f, FITTING_TOLERANCE);
+    try expectClose(&exact.bonds, &fitted.bonds, FITTING_TOLERANCE);
 }
 
 /// Returns the distances in Bohr of the second and third atom from the first.
@@ -120,7 +122,7 @@ fn bondsOf(x: []const f64) [2]f64 {
 fn expectSameMinimum(expected: Minimum, actual: Minimum) !void {
     try std.testing.expectApproxEqAbs(expected.energy, actual.energy, ENERGY_TOLERANCE);
 
-    for (expected.bonds, actual.bonds) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+    try expectClose(&expected.bonds, &actual.bonds, TOLERANCE);
 }
 
 /// Optimizes the geometry and returns the properties of the minimum.

@@ -7,6 +7,8 @@ const Complex = std.math.Complex;
 
 const gpa = std.testing.allocator;
 
+const tmpPath = @import("../support.zig").tmpPath;
+
 /// Largest accepted deviation of numbers of the order of one that are equal in exact arithmetic.
 const TOLERANCE = 1.5e-14;
 
@@ -82,7 +84,7 @@ test "Inverse Transform of a Written Real Tensor Restores It and Opposite Wavenu
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const paths = [_][]const u8{ try filePath(tmp, "A.mat"), try filePath(tmp, "F.mat") };
+    const paths = [_][]const u8{ try tmpPath(tmp, "A.mat", gpa), try tmpPath(tmp, "F.mat", gpa) };
     defer for (paths) |path| gpa.free(path);
 
     var A = try zinq.tensor.Tensor(f64, 3).init(.{ 4, 8, 16 }, gpa);
@@ -196,11 +198,6 @@ fn expectClose(expected: Complex(f64), actual: Complex(f64), tolerance: f64) !vo
     try std.testing.expectApproxEqAbs(expected.im, actual.im, tolerance);
 }
 
-/// Returns the path of a file in the temporary directory.
-fn filePath(tmp: std.testing.TmpDir, name: []const u8) ![]const u8 {
-    return try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/{s}", .{ tmp.sub_path, name });
-}
-
 /// Returns complex numbers with parts between -0.5 and 0.5 from a fixed seed.
 fn randomValues(count: usize) ![]Complex(f64) {
     const values = try gpa.alloc(Complex(f64), count);
@@ -222,7 +219,7 @@ fn transform(comptime T: type, shape: []const usize, values: []const Complex(f64
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const path = try filePath(tmp, "A.mat");
+    const path = try tmpPath(tmp, "A.mat", gpa);
     defer gpa.free(path);
 
     var text = std.Io.Writer.Allocating.init(gpa);

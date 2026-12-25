@@ -15,6 +15,9 @@ const CouplingOptions = @import("electronic_propagation.zig").CouplingOptions;
 
 const seededPrng = @import("random.zig").seededPrng;
 
+/// Constant mixed into the seed so that the hops are independent of the initial conditions sampled with an equal seed.
+const SEED_MASK = 0x484F5050494E4753;
+
 /// Kinetic energy (Eh) below which Granucci-Persico damping is skipped, its decoherence time growing without bound as E_kin -> 0.
 const DECOHERENCE_EKIN_MIN = 1e-4;
 
@@ -98,7 +101,7 @@ pub fn SurfaceHopping(comptime T: type) type {
                 inline else => false,
             };
 
-            const rng = seededPrng(seed);
+            const rng = seededPrng(seed ^ SEED_MASK);
 
             var method: Method = switch (options) {
                 .fewest_switches => |opt| .{

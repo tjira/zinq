@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -54,7 +57,7 @@ test "CASCI(4,4) Energies of Two Singlets and a Triplet of Water Match Independe
             res_triplet.deinit(gpa);
         }
 
-        for (energies[0..2], res_singlet.energy[0..2]) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+        try expectClose(energies[0..2], res_singlet.energy[0..2], TOLERANCE);
 
         try std.testing.expectApproxEqAbs(energies[2], res_triplet.energy[0], TOLERANCE);
     }
@@ -78,7 +81,7 @@ test "CASCI with All Electrons and Orbitals Active Equals Full CI for Water (STO
 
     try std.testing.expectEqual(441, res_cas.dets.items.len);
 
-    for (res_full.energy[0..2], res_cas.energy[0..2]) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+    try expectClose(res_full.energy[0..2], res_cas.energy[0..2], TOLERANCE);
 }
 
 // Fills all active orbitals with electrons, for one, three, and all five occupied orbitals of water. Only one determinant exists then, the Hartree-Fock one, so its energy must be the reference energy for every division of the electrons into the core and the active space.
@@ -160,12 +163,7 @@ test "Density-Fitted CASCI(4,4) Energies of Water Are Close to the Exact Energie
 
     try std.testing.expect(res_fitted.hartree_fock.ints.B != null);
 
-    for (res_exact.energy[0..2], res_fitted.energy[0..2]) |e, a| try std.testing.expectApproxEqAbs(e, a, FITTING_TOLERANCE);
-}
-
-/// Runs the CI calculation of the input.
-fn solve(opt: zinq.configuration_interaction.Options) !zinq.configuration_interaction.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
+    try expectClose(res_exact.energy[0..2], res_fitted.energy[0..2], FITTING_TOLERANCE);
 }
 
 /// Returns the reference input with another number of active electrons and orbitals.

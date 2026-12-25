@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-13;
 
@@ -277,9 +279,4 @@ test "Automatic Number of Partial Waves Converges the Cross Section of a Short-R
 
         try std.testing.expectApproxEqAbs(1, automatic.cross_section.?.at(i, 1) / sigma, TOLERANCE);
     }
-}
-
-/// Runs the quantum dynamics of the input.
-fn solve(opt: zinq.quantum_dynamics.Options) !zinq.quantum_dynamics.Result(f64) {
-    return try zinq.quantum_dynamics.run(f64, std.testing.io, opt, false, gpa);
 }

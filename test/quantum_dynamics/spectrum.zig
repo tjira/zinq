@@ -7,6 +7,8 @@ const Complex = std.math.Complex;
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-13;
 
@@ -89,9 +91,4 @@ test "Spectrum of a Coherent State Has Lines at n + 1/2 with Poisson-Distributed
 
         population *= QUANTA / @as(f64, @floatFromInt(n + 1));
     }
-}
-
-/// Runs the quantum dynamics of the input.
-fn solve(opt: zinq.quantum_dynamics.Options) !zinq.quantum_dynamics.Result(f64) {
-    return try zinq.quantum_dynamics.run(f64, std.testing.io, opt, false, gpa);
 }

@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in atomic units of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-13;
 
@@ -217,9 +219,4 @@ fn meanSquaredDisplacement(position: zinq.tensor.Matrix(f64)) f64 {
     };
 
     return sum / @as(f64, @floatFromInt(position.nrow()));
-}
-
-/// Runs the classical dynamics of the input.
-fn solve(opt: zinq.classical_dynamics.Options) !zinq.classical_dynamics.Result(f64) {
-    return try zinq.classical_dynamics.run(f64, std.testing.io, opt, false, gpa);
 }

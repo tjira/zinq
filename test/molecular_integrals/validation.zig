@@ -8,6 +8,11 @@ const Options = zinq.molecular_integrals.Options;
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const expectFailure = @import("../support.zig").expectFailure;
+const run = @import("../support.zig").solve;
+const tmpPath = @import("../support.zig").tmpPath;
+
 /// Largest accepted deviation of integrals read from a file, which holds 14 decimals.
 const TOLERANCE = 1e-14;
 
@@ -68,7 +73,7 @@ test "Every Written File Holds the Returned Integrals" {
     opt.calculate, opt.aux_basis = .{ everything, "builtin:cc-pvdz-rifit" };
 
     inline for (zinq.molecular_integrals.integral_table) |entry| {
-        @field(opt.write, entry.name) = try std.fmt.allocPrint(arena.allocator(), ".zig-cache/tmp/{s}/{s}", .{ tmp.sub_path, entry.file });
+        @field(opt.write, entry.name) = try tmpPath(tmp, entry.file, arena.allocator());
     }
 
     var res = try run(opt);
@@ -83,7 +88,7 @@ test "Every Written File Holds the Returned Integrals" {
 
         try std.testing.expectEqual(expected.shape, written.shape);
 
-        for (expected.data, written.data) |a, b| try std.testing.expectApproxEqAbs(a, b, TOLERANCE);
+        try expectClose(expected.data, written.data, TOLERANCE);
     }
 }
 
@@ -122,11 +127,11 @@ test "Printing or Writing Integrals That Are Not Calculated Is Rejected" {
 
         @field(opt.calculate, entry.name), @field(opt.log, entry.name) = .{ false, true };
 
-        try expectRejected(opt, name ++ " PRINT REQUESTED BUT " ++ name ++ " ARE NOT CALCULATED");
+        try expectFailure(opt, name ++ " PRINT REQUESTED BUT " ++ name ++ " ARE NOT CALCULATED");
 
         @field(opt.log, entry.name), @field(opt.write, entry.name) = .{ false, "integrals.mat" };
 
-        try expectRejected(opt, name ++ " WRITE REQUESTED BUT " ++ name ++ " ARE NOT CALCULATED");
+        try expectFailure(opt, name ++ " WRITE REQUESTED BUT " ++ name ++ " ARE NOT CALCULATED");
     }
 }
 
@@ -137,26 +142,26 @@ test "Missing Auxiliary Basis, Empty Basis Path, and Zero Threads Are Rejected" 
 
         @field(opt.calculate, name) = true;
 
-        try expectRejected(opt, "DENSITY FITTING REQUIRES AN AUXILIARY BASIS");
+        try expectFailure(opt, "DENSITY FITTING REQUIRES AN AUXILIARY BASIS");
     }
 
     var opt = valid;
 
     opt.calculate.coulomb_ri, opt.aux_basis = .{ true, "missing.g94" };
 
-    try expectRejected(opt, "AUXILIARY BASIS SET 'missing.g94' PROVIDES NO FUNCTIONS OR COULD NOT BE READ");
+    try expectFailure(opt, "AUXILIARY BASIS SET 'missing.g94' PROVIDES NO FUNCTIONS OR COULD NOT BE READ");
 
     opt = valid;
 
     opt.basis = "";
 
-    try expectRejected(opt, "BASIS SET G94 PATH IS EMPTY");
+    try expectFailure(opt, "BASIS SET G94 PATH IS EMPTY");
 
     opt = valid;
 
     opt.nthreads = 0;
 
-    try expectRejected(opt, "THREAD COUNT MUST BE GREATER THAN 0");
+    try expectFailure(opt, "THREAD COUNT MUST BE GREATER THAN 0");
 }
 
 // Rejects molecules and basis sets that do not define a system of electrons: no atoms, an unknown element or basis set, a basis set without functions for an element, no electrons, and a multiplicity that is impossible for the number of electrons. The integrals do not depend on the electrons, but a wrong charge or multiplicity shows that another molecule was intended.
@@ -165,52 +170,33 @@ test "Invalid Molecules, Basis Sets, Charges, and Multiplicities Are Rejected" {
 
     opt.system.atoms = &.{};
 
-    try expectRejected(opt, "MOLECULAR SYSTEM CONTAINS NO ATOMS");
+    try expectFailure(opt, "MOLECULAR SYSTEM CONTAINS NO ATOMS");
 
     opt.system.atoms = &.{.{ .element = "Xx", .coordinates = .{ 0, 0, 0 } }};
 
-    try expectRejected(opt, "UNKNOWN ELEMENT 'Xx' IN MOLECULAR SYSTEM");
+    try expectFailure(opt, "UNKNOWN ELEMENT 'Xx' IN MOLECULAR SYSTEM");
 
     opt = valid;
 
     opt.basis = "builtin:sto-9g";
 
-    try expectRejected(opt, "BUILTIN BASIS SET 'sto-9g' NOT FOUND");
+    try expectFailure(opt, "BUILTIN BASIS SET 'sto-9g' NOT FOUND");
 
     opt.basis, opt.system.atoms = .{ "builtin:6-311g", &.{.{ .element = "U", .coordinates = .{ 0, 0, 0 } }} };
 
-    try expectRejected(opt, "BASIS SET 'builtin:6-311g' PROVIDES NO FUNCTIONS FOR THE 'inline' SYSTEM");
+    try expectFailure(opt, "BASIS SET 'builtin:6-311g' PROVIDES NO FUNCTIONS FOR THE 'inline' SYSTEM");
 
     opt = valid;
 
     opt.charge = 2;
 
-    try expectRejected(opt, "NUMBER OF ELECTRONS MUST BE GREATER THAN 0");
+    try expectFailure(opt, "NUMBER OF ELECTRONS MUST BE GREATER THAN 0");
 
     opt.charge, opt.multiplicity = .{ 0, 2 };
 
-    try expectRejected(opt, "CHARGE AND MULTIPLICITY ARE INCOMPATIBLE WITH THE NUMBER OF ELECTRONS");
+    try expectFailure(opt, "CHARGE AND MULTIPLICITY ARE INCOMPATIBLE WITH THE NUMBER OF ELECTRONS");
 
     opt.multiplicity = 5;
 
-    try expectRejected(opt, "MULTIPLICITY IS INCOMPATIBLE WITH THE NUMBER OF ELECTRONS");
-}
-
-/// Expects the calculation to fail with exactly the given message.
-fn expectRejected(opt: Options, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    try std.testing.expectError(error.InvalidInput, run(opt));
-
-    try std.testing.expectEqualStrings(message, writer.buffered());
-}
-
-/// Calculates the integrals of the input.
-fn run(opt: Options) !zinq.molecular_integrals.Result(f64) {
-    return try zinq.molecular_integrals.run(f64, std.testing.io, opt, false, gpa);
+    try expectFailure(opt, "MULTIPLICITY IS INCOMPATIBLE WITH THE NUMBER OF ELECTRONS");
 }

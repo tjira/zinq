@@ -3,7 +3,9 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
-const gpa = std.testing.allocator;
+const expectError = @import("../support.zig").expectError;
+const expectRejected = @import("../support.zig").expectRejected;
+const solve = @import("../support.zig").solve;
 
 /// Valid input from which every rejected input differs in the tested options only.
 const valid = zinq.quantum_dynamics.Options{
@@ -366,20 +368,7 @@ test "Ab Initio, Non-Square, and Asymmetric Potentials Are Rejected" {
 fn expectFailure(opt: zinq.quantum_dynamics.Options, message: []const u8) !void {
     try zinq.validation.checkInvalidInput(opt);
 
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    var res = zinq.quantum_dynamics.run(f64, std.testing.io, opt, false, gpa) catch {
-        return try std.testing.expectEqualStrings(message, writer.buffered());
-    };
-
-    res.deinit(gpa);
-
-    return error.TestUnexpectedResult;
+    try expectError(null, message, solve, .{opt});
 }
 
 /// Expects the valid input to be rejected with the message after one of its options is replaced.
@@ -400,18 +389,4 @@ fn expectFluxRejected(comptime field: []const u8, value: @FieldType(@TypeOf(flux
     @field(opt.flux_analysis.?, field) = value;
 
     try expectRejected(opt, message);
-}
-
-/// Expects the validation to reject the input with exactly the given message.
-fn expectRejected(opt: zinq.quantum_dynamics.Options, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    try std.testing.expectError(error.InvalidInput, zinq.validation.checkInvalidInput(opt));
-
-    try std.testing.expectEqualStrings(message, writer.buffered());
 }

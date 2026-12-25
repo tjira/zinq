@@ -5,6 +5,10 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectError = @import("../support.zig").expectError;
+const solve = @import("../support.zig").solve;
+const tmpPath = @import("../support.zig").tmpPath;
+
 // Rejects tensors with an axis whose length is not a power of two, because the algorithm halves the transform repeatedly, and tensors with no or more than five dimensions. The message must name the wrong length or rank.
 test "Axis Lengths Other Than Powers of Two and Unsupported Ranks Are Rejected" {
     try expectShapeRejected(&.{12}, "TENSOR DIMENSION 12 MUST BE A POWER OF TWO");
@@ -42,7 +46,7 @@ fn expectFileRejected(text: []const u8, complex: bool, message: []const u8) !voi
 
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "A.mat", .data = text });
 
-    const path = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/A.mat", .{tmp.sub_path});
+    const path = try tmpPath(tmp, "A.mat", gpa);
     defer gpa.free(path);
 
     const expected = try std.mem.replaceOwned(u8, gpa, message, "{s}", path);
@@ -53,20 +57,7 @@ fn expectFileRejected(text: []const u8, complex: bool, message: []const u8) !voi
 
 /// Expects the transform to fail with exactly the given message.
 fn expectRejected(opt: zinq.fourier_transform.Options, message: []const u8) !void {
-    var buffer: [512]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
-    var res = zinq.fourier_transform.run(f64, std.testing.io, opt, false, gpa) catch {
-        return try std.testing.expectEqualStrings(message, writer.buffered());
-    };
-
-    res.deinit(gpa);
-
-    return error.TestUnexpectedResult;
+    try expectError(null, message, solve, .{opt});
 }
 
 /// Expects the transform of a random tensor with the given shape to fail with exactly the given message.

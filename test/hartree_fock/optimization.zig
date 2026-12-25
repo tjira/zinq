@@ -5,6 +5,10 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const expectError = @import("../support.zig").expectError;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in atomic units of the bonds of the same minimum and of its vanishing gradient.
 const TOLERANCE = 5e-8;
 
@@ -141,32 +145,25 @@ test "BFGS with Density Fitting Finds O-H Bonds of Water Close to the Exact Ones
 
     try std.testing.expectApproxEqAbs(0, fitted.gradient, TOLERANCE);
 
-    for (exact.bonds, fitted.bonds) |e, f| try std.testing.expectApproxEqAbs(e, f, FITTING_TOLERANCE);
+    try expectClose(&exact.bonds, &fitted.bonds, FITTING_TOLERANCE);
 }
 
 // Allows a single step of an optimization from a distorted geometry, which cannot reach the minimum. The calculation must then return an error instead of a geometry that is not optimized, and the message must state the number of iterations that was exceeded.
 test "Optimization Stopped After 1 Iteration Returns the Convergence Error with Its Message" {
-    var buffer: [256]u8 = undefined;
-
-    var writer = std.Io.Writer.fixed(&buffer);
-
-    zinq.read_write.log_capture = &writer;
-    defer zinq.read_write.log_capture = null;
-
     var opt = reference;
 
     opt.optimize.?.bfgs.iterations = 1;
 
-    try std.testing.expectError(error.OptimizationDidNotConverge, optimize(opt));
+    const message = "GEOMETRY OPTIMIZATION DID NOT CONVERGE WITHIN 1 ITERATIONS";
 
-    try std.testing.expectEqualStrings("GEOMETRY OPTIMIZATION DID NOT CONVERGE WITHIN 1 ITERATIONS", writer.buffered());
+    try expectError(error.OptimizationDidNotConverge, message, solve, .{opt});
 }
 
 /// Expects two optimizations to end in the same minimum within the tolerance.
 fn expectSameMinimum(expected: Minimum, actual: Minimum) !void {
     try std.testing.expectApproxEqAbs(expected.energy, actual.energy, ENERGY_TOLERANCE);
 
-    for (expected.bonds, actual.bonds) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+    try expectClose(&expected.bonds, &actual.bonds, TOLERANCE);
 }
 
 /// Runs the calculation, optimizing the geometry if requested, and returns the properties of its final geometry.

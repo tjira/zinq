@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+
 /// Largest accepted deviation in atomic units of two quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -79,7 +81,7 @@ test "Fixed Spin Keeps the Requested Numbers of Alpha and Beta Electrons from Bo
 
         const state = try solveWith(.{ .guess = guess }, atoms, charge, multiplicity);
 
-        for (expected, state.electrons) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+        try expectClose(&expected, &state.electrons, TOLERANCE);
     };
 }
 

@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in atomic units of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -167,7 +169,7 @@ test "Ehrenfest Dynamics of Water with Ab Initio Couplings Conserves the Energy 
 test "Surface Hopping of Water with Ab Initio Couplings Conserves the Energy Across a Hop (STO-3G)" {
     var opt = coupled;
 
-    opt.nonadiabatic = .{ .surface_hopping = .{ .fewest_switches = .{ .coupling = .{ .nacv = .{} }, .seed = 2 } } };
+    opt.nonadiabatic = .{ .surface_hopping = .{ .fewest_switches = .{ .coupling = .{ .nacv = .{} }, .seed = 3 } } };
 
     const energy, const population = try energyChangeAndPopulation(opt);
 
@@ -190,7 +192,7 @@ fn energyChangeAndPopulation(opt: zinq.classical_dynamics.Options) !struct { f64
 
     const a, const b = .{ initial.observables, final.observables };
 
-    return .{ b.ekin.? + b.epot.? - a.ekin.? - a.epot.?, b.pop.?.at(1) };
+    return .{ b.etot.? - a.etot.?, b.pop.?.at(1) };
 }
 
 /// Expects the total energy at the end of the trajectory to equal the initial one while the potential energy changes.
@@ -209,7 +211,7 @@ fn expectConservedEnergy(opt: zinq.classical_dynamics.Options) !void {
 
     try std.testing.expect(@abs(a.epot.? - b.epot.?) > 100 * ENERGY_TOLERANCE);
 
-    try std.testing.expectApproxEqAbs(a.ekin.? + a.epot.?, b.ekin.? + b.epot.?, ENERGY_TOLERANCE);
+    try std.testing.expectApproxEqAbs(a.etot.?, b.etot.?, ENERGY_TOLERANCE);
 }
 
 /// Returns the Hartree-Fock input with analytic gradients.
@@ -219,9 +221,4 @@ fn withGradient(opt: zinq.hartree_fock.Options) zinq.hartree_fock.Options {
     result.gradient = .{ .analytic = .{} };
 
     return result;
-}
-
-/// Runs the classical dynamics of the input.
-fn solve(opt: zinq.classical_dynamics.Options) !zinq.classical_dynamics.Result(f64) {
-    return try zinq.classical_dynamics.run(f64, std.testing.io, opt, false, gpa);
 }

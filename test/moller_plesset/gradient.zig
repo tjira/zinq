@@ -5,6 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const expectClose = @import("../support.zig").expectClose;
+const solve = @import("../support.zig").solve;
+
 /// Largest accepted deviation in Eh/Bohr of gradients and forces that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
 
@@ -198,7 +201,7 @@ test "Analytic MP2 Gradient of Rotated Water Equals the Rotated Gradient of Wate
     for (0..water.len) |A| {
         const expected = rotate(res.grad[0].rowSlice(A)[0..3].*);
 
-        for (expected, res_rotated.grad[0].rowSlice(A)) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+        try expectClose(&expected, res_rotated.grad[0].rowSlice(A), TOLERANCE);
     }
 }
 
@@ -235,7 +238,7 @@ test "Analytic MP2 and MP3 Gradients of Two Helium Atoms Without Empty Orbitals 
 
         try std.testing.expect(res.grad[0].maxAbs() > 0.01);
 
-        for (res.hartree_fock.grad[0].data, res.grad[0].data) |e, a| try std.testing.expectApproxEqAbs(e, a, TOLERANCE);
+        try expectClose(res.hartree_fock.grad[0].data, res.grad[0].data, TOLERANCE);
     }
 }
 
@@ -279,7 +282,7 @@ fn expectNumericGradient(opt: zinq.moller_plesset.Options, tolerance: f64) !void
 
 /// Expects the gradients of two calculations to agree element-wise.
 fn expectSameGradient(expected: zinq.moller_plesset.Result(f64), actual: zinq.moller_plesset.Result(f64), tolerance: f64) !void {
-    for (expected.grad[0].data, actual.grad[0].data) |e, a| try std.testing.expectApproxEqAbs(e, a, tolerance);
+    try expectClose(expected.grad[0].data, actual.grad[0].data, tolerance);
 }
 
 /// Rotates a vector by fixed angles about the z axis and then about the x axis.
@@ -287,11 +290,6 @@ fn rotate(r: [3]f64) [3]f64 {
     const x, const y = .{ @cos(0.4) * r[0] - @sin(0.4) * r[1], @sin(0.4) * r[0] + @cos(0.4) * r[1] };
 
     return .{ x, @cos(1.1) * y - @sin(1.1) * r[2], @sin(1.1) * y + @cos(1.1) * r[2] };
-}
-
-/// Runs the Møller-Plesset calculation of the input.
-fn solve(opt: zinq.moller_plesset.Options) !zinq.moller_plesset.Result(f64) {
-    return try zinq.electronic_structure.run(f64, std.testing.io, opt, false, gpa);
 }
 
 /// Runs the calculation of the input with the gradient from central differences of the energy.

@@ -19,6 +19,7 @@ pub fn Observables(comptime T: type) type {
 
         epot: ?T = null,
         ekin: ?T = null,
+        etot: ?T = null,
         norm: ?T = null,
 
         /// Computes quantum expectation values and state populations from the current wavepacket.
@@ -91,6 +92,10 @@ pub fn Observables(comptime T: type) type {
                     obs.ekin = sim.wfn.ekin(sim.hams, sim.wfn_kpgrids, langer);
                 }
             }
+
+            if (obs.ekin) |ekin| if (obs.epot) |epot| {
+                obs.etot = ekin + epot;
+            };
 
             return obs;
         }

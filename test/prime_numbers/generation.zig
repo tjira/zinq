@@ -7,6 +7,8 @@ const GenerateOptions = zinq.prime_numbers.GenerateOptions;
 
 const gpa = std.testing.allocator;
 
+const tmpPath = @import("../support.zig").tmpPath;
+
 // Generates the first 10000 primes with both algorithms and the first 100000 with the faster one. The last ones are known to be 104729 and 1299709, and because a single missing or additional prime would shift the sequence, they confirm all the primes before them.
 test "Ten-Thousandth and Hundred-Thousandth Primes Match the Known Ones" {
     try expectLast("104729", null, .{ .count = 10000 });
@@ -59,7 +61,7 @@ test "Written Primes Are Complete in One File and Divided into Intervals" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const path = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/primes.mat", .{tmp.sub_path});
+    const path = try tmpPath(tmp, "primes.mat", gpa);
     defer gpa.free(path);
 
     const primes = [_]f64{ 2, 3, 5, 7, 11, 13, 17, 19, 23, 29 };
@@ -78,7 +80,7 @@ test "Written Primes Are Complete in One File and Divided into Intervals" {
 
 /// Expects a file in the temporary directory to contain the primes in one column.
 fn expectFile(tmp: std.testing.TmpDir, name: []const u8, primes: []const f64) !void {
-    const path = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/{s}", .{ tmp.sub_path, name });
+    const path = try tmpPath(tmp, name, gpa);
     defer gpa.free(path);
 
     var written = try zinq.read_write.readMatrix(f64, std.testing.io, path, gpa);
