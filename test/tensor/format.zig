@@ -1,14 +1,13 @@
 //! Tests of the tensor file format: free-form input, the standardized output, all ranks, and real and complex numbers.
 
 const std = @import("std");
-const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const Files = @import("../support.zig").Files;
 const solveTensor = @import("../support.zig").solveTensor;
-const tmpPath = @import("../support.zig").tmpPath;
 
-// Rewrites a matrix whose numbers are separated by spaces, tabs, and empty lines and written in several notations. The dimensions in the first line and the order of the numbers decide their places, not the line breaks, and the output must be the standardized text with one row in a line and 14 decimals.
+// The dimensions and the order of the numbers decide their places, not the line breaks.
 test "Free-Form Matrix Is Rewritten in Aligned Columns" {
     const text =
         \\2 3
@@ -22,7 +21,7 @@ test "Free-Form Matrix Is Rewritten in Aligned Columns" {
     try expectFormatted("  2\t3 \r\n1 -2.5\r\n\n3e-3 4.0\t.33333333333333\n -1.2E3", text, false, &values, .{ 2, 3 });
 }
 
-// Rewrites tensors with one to five dimensions, all with the numbers from one to their number of elements. The first half of the axes, rounded up, numbers the lines of the file and the rows of the returned matrix, and the last axis runs fastest, so the numbers must stay in the same order for every rank.
+// The first half of the axes, rounded up, numbers the lines, and the last axis runs fastest.
 test "Tensors with One to Five Dimensions Keep the Order of Their Elements" {
     const shapes = [_][]const u8{ "6", "2 3", "2 3 2", "2 1 3 2", "2 1 3 2 2" };
 
@@ -52,7 +51,7 @@ test "Tensors with One to Five Dimensions Keep the Order of Their Elements" {
     }
 }
 
-// Rewrites a complex matrix, whose elements consist of two consecutive numbers, the real and the imaginary part. The dimensions in the first line count the complex elements, so there are twice as many numbers in the file.
+// The dimensions count the complex elements, so there are twice as many numbers in the file.
 test "Complex Matrix Is Read and Written as Pairs of Real and Imaginary Parts" {
     const text =
         \\2 2
@@ -66,23 +65,12 @@ test "Complex Matrix Is Read and Written as Pairs of Real and Imaginary Parts" {
 
 /// Expects a file to be read as the given numbers and shape of the returned matrix and to be rewritten as the formatted text.
 fn expectFormatted(raw: []const u8, formatted: []const u8, complex: bool, values: []const f64, shape: [2]usize) !void {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var files = Files.init();
+    defer files.deinit();
 
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
+    const input, const output = .{ try files.create("A.mat", raw), try files.path("B.mat") };
 
-    var paths: [2][]const u8 = undefined;
-
-    for (&paths, [_][]const u8{ "A.mat", "B.mat" }) |*path, name| {
-        path.* = try tmpPath(tmp, name, arena.allocator());
-    }
-
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "A.mat", .data = raw });
-
-    const opt = zinq.tensor.FormatOptions{ .matrix = paths[0], .complex = complex, .write = .{ .matrix = paths[1] } };
-
-    var res = try solveTensor(f64, .{ .format = opt });
+    var res = try solveTensor(f64, .{ .format = .{ .matrix = input, .complex = complex, .write = .{ .matrix = output } } });
     defer res.deinit(gpa);
 
     const data = if (complex) std.mem.bytesAsSlice(f64, std.mem.sliceAsBytes(res.complex.?.data)) else res.tensors[0].data;
@@ -91,7 +79,7 @@ fn expectFormatted(raw: []const u8, formatted: []const u8, complex: bool, values
 
     try std.testing.expectEqualSlices(f64, values, data);
 
-    const written = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, paths[1], arena.allocator(), .unlimited);
+    const written = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output, files.arena.allocator(), .unlimited);
 
     try std.testing.expectEqualStrings(formatted, written);
 }

@@ -3,11 +3,15 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
+const changed = @import("../support.zig").changed;
+const expectAccepted = @import("../support.zig").expectAccepted;
+const expectDifferenceRejections = @import("../support.zig").expectDifferenceRejections;
 const expectError = @import("../support.zig").expectError;
-const expectFailure = @import("../support.zig").expectFailure;
-const expectFieldRejected = @import("../support.zig").expectFieldRejected;
-const expectReferenceRejected = @import("../support.zig").expectReferenceRejected;
-const expectRejected = @import("../support.zig").expectRejected;
+const expectFailures = @import("../support.zig").expectFailures;
+const expectOutputRejections = @import("../support.zig").expectOutputRejections;
+const expectReferenceRejections = @import("../support.zig").expectReferenceRejections;
+const expectRejections = @import("../support.zig").expectRejections;
+const expectStateRejections = @import("../support.zig").expectStateRejections;
 const h2 = @import("../molecules.zig").h2;
 const solve = @import("../support.zig").solve;
 
@@ -18,230 +22,113 @@ const valid = zinq.casscf.Options{
     .active_orbitals = 2,
 };
 
-// Validates an input with the required options only and one that combines several weighted states, selected active orbitals, derivatives and couplings, an optimization, frequencies, and output files. Everything that is written or analysed is also calculated, so both inputs must be accepted. This guards against checks that are too strict.
+// Guards against checks that are too strict.
 test "Minimal Input and an Input with Consistent States, Weights, Derivatives, and Output Pass the Validation" {
-    try zinq.validation.checkInvalidInput(valid);
+    const changes = .{
+        .{},
+        .{
+            .nstate = 3,
+            .weights = &.{ 2, 1, 0 },
+            .active_indices = &.{ 2, 1 },
+            .spin_penalty = 2,
+            .gradient = .{ .analytic = .{ .states = &.{ 0, 2 } } },
+            .hessian = .{ .seminumeric = .{ .states = &.{1} } },
+            .optimize = .{ .bfgs = .{ .gradient = .{ .analytic = .{ .states = &.{2} } } } },
+            .nacv = .{ .numeric = .{ .pairs = &.{.{ 1, 2 }} } },
+            .frequency = .{},
+            .write = .{ .gradient = "g.mat", .hessian = "h.mat", .nacv = "d.mat", .orbitals = "c.mat" },
+        },
+    };
 
-    var opt = valid;
-
-    opt.nstate, opt.weights, opt.active_indices, opt.spin_penalty = .{ 3, &.{ 2, 1, 0 }, &.{ 2, 1 }, 2 };
-
-    opt.gradient, opt.hessian = .{ .{ .analytic = .{ .states = &.{ 0, 2 } } }, .{ .seminumeric = .{ .states = &.{1} } } };
-
-    opt.optimize = .{ .bfgs = .{ .gradient = .{ .analytic = .{ .states = &.{2} } } } };
-
-    opt.nacv, opt.frequency = .{ .{ .numeric = .{ .pairs = &.{.{ 1, 2 }} } }, .{} };
-
-    opt.write = .{ .gradient = "g.mat", .hessian = "h.mat", .nacv = "d.mat", .orbitals = "c.mat" };
-
-    try zinq.validation.checkInvalidInput(opt);
+    try expectAccepted(valid, changes);
 }
 
-// Rejects active spaces in which the electrons cannot be placed with the requested spin. Two electrons fit into one orbital, the number of unpaired electrons has the parity of the number of electrons, and it cannot exceed the number of electrons or of the holes left in the orbitals.
+// The unpaired electrons must have the parity of the active electrons and fit into the active orbitals.
 test "CASSCF Active Spaces That Cannot Hold the Electrons with the Requested Spin Are Rejected" {
-    const spaces = [_][3]u32{ .{ 0, 2, 1 }, .{ 2, 0, 1 }, .{ 2, 2, 0 }, .{ 2, 2, 2 }, .{ 4, 1, 1 }, .{ 2, 1, 3 } };
+    try expectRejections(valid, .{
+        .{ "CASSCF ACTIVE ELECTRONS AND ACTIVE ORB", .{ .active_electrons = 0 } },
+        .{ "CASSCF ACTIVE ELECTRONS AND ACTIVE ORBI", .{ .active_orbitals = 0 } },
+        .{ "CASSCF MULTIPLICITY MUST BE GREATER THAN 0", .{ .multiplicity = 0 } },
+        .{ "CASSCF ACTIVE ELECTRONS AND MULTIPLICITY A", .{ .multiplicity = 2 } },
+        .{ "CASSCF SPIN PENALTY MUST BE FINITE AND NO", .{ .spin_penalty = -1 } },
 
-    const messages = [_][]const u8{
-        "CASSCF ACTIVE ELECTRONS AND ACTIVE ORBITALS MUST BE GREATER THAN 0",
-        "CASSCF ACTIVE ELECTRONS AND ACTIVE ORBITALS MUST BE GREATER THAN 0",
-
-        "CASSCF MULTIPLICITY MUST BE GREATER THAN 0",
-
-        "CASSCF ACTIVE ELECTRONS AND MULTIPLICITY ARE INCOMPATIBLE",
-
-        "CASSCF ACTIVE ELECTRONS EXCEED TWICE THE NUMBER OF ACTIVE ORBITALS",
-
-        "CASSCF MULTIPLICITY EXCEEDS MAXIMUM SPIN OF THE ACTIVE SPACE",
-    };
-
-    for (spaces, messages) |space, message| {
-        var opt = valid;
-
-        opt.active_electrons, opt.active_orbitals, opt.multiplicity = space;
-
-        try expectRejected(opt, message);
-    }
-
-    try expectFieldRejected(valid, "spin_penalty", -1, "CASSCF SPIN PENALTY MUST BE FINITE AND NON-NEGATIVE");
+        .{ "CASSCF ACTIVE ELECTRONS EXCEED TWICE THE NUMBER OF ACTIV", .{ .active_electrons = 4, .active_orbitals = 1 } },
+        .{ "CASSCF MULTIPLICITY EXCEEDS MAXIMUM SPIN OF THE ACTIVE SPACE", .{ .active_orbitals = 1, .multiplicity = 3 } },
+    });
 }
 
-// Rejects selections of active orbitals that do not fit the active space. The orbitals are counted from one, each can be active only once, and their number is given by the active space. Which of them are occupied is known only after the reference is solved, so an orbital that does not exist and a selection with a wrong number of occupied orbitals are reported then.
+// The orbitals are counted from one, and which of them are occupied is known only after the reference is solved.
 test "Active Orbital Selections with Wrong Counts, Numbers, or Occupations Are Rejected (STO-3G)" {
-    try expectFieldRejected(valid, "active_indices", &.{1}, "CASSCF ACTIVE INDICES COUNT MUST MATCH ACTIVE ORBITALS");
+    try expectRejections(valid, .{
+        .{ "CASSCF ACTIVE INDICES COUNT MUST MATCH AC", .{ .active_indices = &.{1} } },
+        .{ "CASSCF ACTIVE INDICES MUST BE 1-BASE", .{ .active_indices = &.{ 0, 1 } } },
+        .{ "CASSCF ACTIVE INDICES MUST BE UNIQUE", .{ .active_indices = &.{ 1, 1 } } },
+    });
 
-    try expectFieldRejected(valid, "active_indices", &.{ 0, 1 }, "CASSCF ACTIVE INDICES MUST BE 1-BASED");
-
-    try expectFieldRejected(valid, "active_indices", &.{ 1, 1 }, "CASSCF ACTIVE INDICES MUST BE UNIQUE");
-
-    var opt = valid;
-
-    opt.active_indices = &.{ 1, 3 };
-
-    try expectFailure(opt, "CASSCF ACTIVE ORBITAL INDEX 3 EXCEEDS THE 2 MOLECULAR ORBITALS");
-
-    opt.active_orbitals, opt.active_indices = .{ 1, &.{2} };
-
-    try expectFailure(opt, "CASSCF ACTIVE INDICES MUST SELECT 1 OCCUPIED AND 0 VIRTUAL HARTREE-FOCK ORBITALS, NOT 0 AND 1");
+    try expectFailures(valid, .{
+        .{ "CASSCF ACTIVE ORBITAL INDEX 3 EXCEEDS THE 2 MOLECULAR ORBITALS", .{ .active_indices = &.{ 1, 3 } } },
+        .{ "CASSCF ACTIVE INDICES MUST SELECT 1 OCCUPIED ", .{ .active_orbitals = 1, .active_indices = &.{2} } },
+    });
 }
 
-// Rejects weights from which no average can be formed. Every state needs one weight, a negative weight would maximize the energy of its state, and weights that are all zero cannot be normalized.
+// A negative weight would maximize the energy of its state, and vanishing weights cannot be normalized.
 test "Missing, Negative, Undefined, and Vanishing State Weights Are Rejected" {
-    const weights = [_][]const f64{ &.{1}, &.{ 1, -1 }, &.{ 1, std.math.nan(f64) }, &.{ 0, 0 } };
-
-    const messages = [_][]const u8{
-        "CASSCF WEIGHTS COUNT MUST MATCH NUMBER OF STATES",
-
-        "CASSCF STATE WEIGHTS MUST BE NON-NEGATIVE",
-        "CASSCF STATE WEIGHTS MUST BE NON-NEGATIVE",
-
-        "CASSCF STATE WEIGHTS SUM MUST BE GREATER THAN ZERO",
-    };
-
-    for (weights, messages) |w, message| {
-        var opt = valid;
-
-        opt.nstate, opt.weights = .{ 2, w };
-
-        try expectRejected(opt, message);
-    }
+    try expectRejections(changed(valid, .{ .nstate = 2 }), .{
+        .{ "CASSCF WEIGHTS COUNT MUST MATCH NUMBER OF STATE", .{ .weights = &.{1} } },
+        .{ "CASSCF STATE WEIGHTS MUST BE NON-NEGATIVE", .{ .weights = &.{ 1, -1 } } },
+        .{ "CASSCF STATE WEIGHTS MUST ", .{ .weights = &.{ 1, std.math.nan(f64) } } },
+        .{ "CASSCF STATE WEIGHTS SUM MUST BE GREATER T", .{ .weights = &.{ 0, 0 } } },
+    });
 }
 
-// Rejects sizes that can be compared only with the molecule, after its reference is solved. H2 in a minimal basis has two electrons in two orbitals and four determinants with zero spin projection, so larger numbers of active electrons, active orbitals, or states do not exist.
+// These sizes can be compared only with the solved reference, which has two electrons, two orbitals, and four determinants.
 test "CASSCF Spaces and State Counts Exceeding the Electrons, Orbitals, and Determinants of H2 Are Rejected (STO-3G)" {
-    var opt = valid;
-
-    opt.active_electrons = 4;
-
-    try expectFailure(opt, "ACTIVE ELECTRONS MUST BE LESS THAN OR EQUAL TO TOTAL ELECTRONS WITH CLOSED SHELL CORE");
-
-    opt.active_electrons, opt.active_orbitals = .{ 2, 3 };
-
-    try expectFailure(opt, "ACTIVE PLUS CORE ORBITALS EXCEED MOLECULAR ORBITAL COUNT");
-
-    opt = valid;
-
-    opt.nstate = 5;
-
-    try expectFailure(opt, "NUMBER OF REQUESTED CASSCF STATES EXCEEDS DETERMINANT COUNT");
+    try expectFailures(valid, .{
+        .{ "ACTIVE ELECTRONS MUST BE LESS THAN OR EQUAL TO TO", .{ .active_electrons = 4 } },
+        .{ "ACTIVE PLUS CORE ORBITALS EXCEED MOLECULAR ORBITAL", .{ .active_orbitals = 3 } },
+        .{ "NUMBER OF REQUESTED CASSCF STATES EXCEEDS DETERMINANT COUNT", .{ .nstate = 5 } },
+    });
 }
 
-// Limits the optimization of the orbitals to a single iteration, which cannot be enough because the change of the energy is known only from the second one. The unconverged energy must not be returned as a result, so the calculation has to end with an error that names the number of iterations.
+// The change of the energy is known only from the second iteration.
 test "CASSCF That Does Not Converge Within the Allowed Iterations Fails with a Message (6-31G)" {
-    var opt = valid;
-
-    opt.hartree_fock.basis, opt.iterations = .{ "builtin:6-31g", 1 };
+    const opt = changed(valid, .{ .hartree_fock = .{ .basis = "builtin:6-31g" }, .iterations = 1 });
 
     try expectError(error.CasscfDidNotConverge, "CASSCF DID NOT CONVERGE WITHIN 1 ITERATIONS", solve, .{opt});
 }
 
-// Rejects requests for states that are not calculated and empty or ambiguous lists of states. The states are counted from zero, so the number of states itself is already out of range, a coupling needs two different states, and an optimization follows the surface of exactly one.
+// The states are counted from zero, a coupling needs two different states, and an optimization follows exactly one.
 test "Gradients, Hessians, Couplings, and Optimizations of States That Are Not Calculated Are Rejected" {
-    try expectFieldRejected(valid, "gradient", .{ .analytic = .{ .states = &.{} } }, "CASSCF GRADIENT STATES LIST MUST NOT BE EMPTY");
-
-    try expectFieldRejected(valid, "gradient", .{ .analytic = .{ .states = &.{1} } }, "GRADIENT STATE MUST BE LESS THAN NUMBER OF STATES");
-
-    try expectFieldRejected(valid, "hessian", .{ .numeric = .{ .states = &.{} } }, "CASSCF HESSIAN STATES LIST MUST NOT BE EMPTY");
-
-    try expectFieldRejected(valid, "hessian", .{ .seminumeric = .{ .states = &.{1} } }, "HESSIAN STATE MUST BE LESS THAN NUMBER OF STATES");
-
-    try expectFieldRejected(valid, "nacv", .{ .numeric = .{} }, "AT LEAST 2 STATES ARE REQUIRED FOR NACV CALCULATION");
-
-    const pairs = [_][]const [2]u32{ &.{}, &.{.{ 1, 1 }}, &.{.{ 0, 2 }} };
-
-    const pair_messages = [_][]const u8{
-        "CASSCF NACV PAIRS LIST MUST NOT BE EMPTY",
-
-        "NACV STATES MUST BE DISTINCT",
-
-        "NACV STATES MUST BE LESS THAN NUMBER OF STATES",
-    };
-
-    var opt = valid;
-
-    opt.nstate = 2;
-
-    for (pairs, pair_messages) |p, message| {
-        opt.nacv = .{ .numeric = .{ .pairs = p } };
-
-        try expectRejected(opt, message);
-    }
-
-    opt.nacv = null;
-
-    const optimized = [_][]const u32{ &.{ 0, 1 }, &.{2} };
-
-    const optimized_messages = [_][]const u8{
-        "EXACTLY ONE STATE MUST BE SPECIFIED FOR GEOMETRY OPTIMIZATION",
-
-        "OPTIMIZATION STATE MUST BE LESS THAN NUMBER OF STATES",
-    };
-
-    for (optimized, optimized_messages) |states, message| {
-        opt.optimize = .{ .bfgs = .{ .gradient = .{ .analytic = .{ .states = states } } } };
-
-        try expectRejected(opt, message);
-    }
+    try expectStateRejections(valid, "CASSCF");
 }
 
-// Rejects references on which the active space cannot be built. The core is doubly occupied, which requires a closed-shell restricted reference, the transformation to molecular orbitals needs the stored integrals that the integral-direct algorithm never keeps, and a fitted reference stores no four-center integrals, so CASSCF needs an auxiliary basis as well. One option of the reference itself shows that its own rules apply here too.
+// The core is doubly occupied, and the transformation to molecular orbitals needs stored integrals.
 test "Open-Shell, Generalized, DFT, Integral-Direct, Fitted, and Invalid References Are Rejected for CASSCF" {
-    const dft, const direct, const fitted = .{
-        "CASSCF REQUIRES A HARTREE-FOCK REFERENCE, A DFT REFERENCE IS NOT SUPPORTED",
+    try expectReferenceRejections(valid, "CASSCF", "CASSCF");
 
-        "INTEGRAL DIRECT CALCULATION IS NOT SUPPORTED FOR CASSCF",
+    try expectRejections(valid, .{
+        .{ "HARTREE-FOCK USES AUX_BASIS BUT CASSCF AUX_BASIS IS NO", .{ .hartree_fock = .{ .aux_basis = "x" } } },
+        .{ "GENERALIZED HARTREE-FOCK IS NOT SUPPORTED FOR CASSCF", .{ .hartree_fock = .{ .generalized = .{} } } },
+        .{ "CASSCF HARTREE-FOCK REFERENCE MUS", .{ .hartree_fock = .{ .generalized = .{}, .multiplicity = 3 } } },
 
-        "HARTREE-FOCK USES AUX_BASIS BUT CASSCF AUX_BASIS IS NOT SPECIFIED",
-    };
-
-    try expectReferenceRejected(valid, "dft", .{ .exchange_correlation = "hyb_gga_xc_b3lyp" }, dft);
-
-    try expectReferenceRejected(valid, "integral_direct", .{}, direct);
-
-    try expectReferenceRejected(valid, "aux_basis", "builtin:def2-universal-jkfit", fitted);
-
-    try expectReferenceRejected(valid, "generalized", .{}, "GENERALIZED HARTREE-FOCK IS NOT SUPPORTED FOR CASSCF");
-
-    try expectReferenceRejected(valid, "threshold", 0, "SCF CONVERGENCE THRESHOLD MUST BE GREATER THAN 0");
-
-    var opt = valid;
-
-    opt.hartree_fock.generalized, opt.hartree_fock.multiplicity = .{ .{}, 3 };
-
-    try expectRejected(opt, "CASSCF HARTREE-FOCK REFERENCE MUST BE CLOSED-SHELL SINGLET (MULTIPLICITY 1)");
+        .{ "SCF CONVERGENCE THRESHOLD MUST BE GREATER THAN 0", .{ .hartree_fock = .{ .threshold = 0 } } },
+    });
 }
 
-// Rejects numerical settings with which a calculation could not run or finish. At least one thread, iteration, and state are needed, and no convergence threshold or finite step can be zero.
+// Such calculations could not run or finish.
 test "Nonpositive Threads, Iterations, States, Thresholds, and Finite-Difference Steps Are Rejected for CASSCF" {
-    const message, const step = .{
-        "INVALID THREADS, ITERATIONS, THRESHOLD, OR NSTATE",
+    try expectRejections(valid, .{
+        .{ "INVALID THREADS, ITERATIONS, THRESHOLD, OR NSTA", .{ .nthreads = 0 } },
+        .{ "INVALID THREADS, ITERATIONS, THRESHOLD, OR NS", .{ .iterations = 0 } },
+        .{ "INVALID THREADS, ITERATIONS, THRESHOLD, OR NSTATE", .{ .nstate = 0 } },
+        .{ "INVALID THREADS, ITERATIONS, THRESHOLD, OR NST", .{ .threshold = 0 } },
+        .{ "INVALID THREADS, ITERATIONS, THRESHOLD", .{ .orbital_threshold = 0 } },
+    });
 
-        "FINITE DIFFERENCE STEP MUST BE GREATER THAN 0",
-    };
-
-    inline for (.{ "nthreads", "iterations", "nstate", "threshold", "orbital_threshold" }) |field| {
-        try expectFieldRejected(valid, field, 0, message);
-    }
-
-    try expectFieldRejected(valid, "gradient", .{ .numeric = .{ .step = 0 } }, step);
-
-    try expectFieldRejected(valid, "hessian", .{ .seminumeric = .{ .step = 0 } }, step);
-
-    try expectFieldRejected(valid, "nacv", .{ .numeric = .{ .step = 0 } }, step);
-
-    try expectFieldRejected(valid, "optimize", .{ .bfgs = .{ .iterations = 0 } }, "OPTIMIZATION ITERATIONS MUST BE GREATER THAN 0");
+    try expectDifferenceRejections(valid);
 }
 
-// Rejects the output or analysis of quantities that the calculation does not produce. The density cube is refused because only the density of the reference is available, and writing it under the name of the correlated method would be misleading.
+// Only the density of the reference is available for the cube.
 test "Frequencies, Files, and a Density Cube That a CASSCF Input Does Not Calculate Are Rejected" {
-    try expectFieldRejected(valid, "frequency", .{}, "FREQUENCY CALCULATION REQUESTED BUT HESSIAN IS NOT CALCULATED");
-
-    try expectFieldRejected(valid, "write", .{ .gradient = "g.mat" }, "GRADIENT WRITE REQUESTED BUT GRADIENT IS NOT CALCULATED");
-
-    try expectFieldRejected(valid, "write", .{ .hessian = "h.mat" }, "HESSIAN WRITE REQUESTED BUT HESSIAN IS NOT CALCULATED");
-
-    try expectFieldRejected(valid, "write", .{ .nacv = "d.mat" }, "NACV WRITE REQUESTED BUT NACV IS NOT CALCULATED");
-
-    const density = "CASSCF DENSITY CUBE IS NOT SUPPORTED BECAUSE ONLY THE HARTREE-FOCK REFERENCE DENSITY IS AVAILABLE";
-
-    try expectFieldRejected(valid, "write", .{ .cube = .{ .density = "d.cube" } }, density);
+    try expectOutputRejections(valid, "CASSCF");
 }

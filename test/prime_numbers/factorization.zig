@@ -10,7 +10,7 @@ const gpa = std.testing.allocator;
 
 const solve = @import("../support.zig").solve;
 
-// Factorizes numbers with known factors: a product of four primes, the Fermat number 2^32 + 1, which Fermat believed to be prime until Euler found the divisor 641, the Mersenne number 2^59 - 1, the pure power 2^64, a square of a prime, and a prime. The power does not fit into 64 bits while the other numbers do, so both kinds of integer arithmetic are used.
+// The power 2^64 does not fit into 64 bits while the other numbers do, so both kinds of integer arithmetic are used.
 test "Factors of Fermat, Mersenne, and Other Numbers Match the Known Ones" {
     try expectFactors(.{ .decimal = "600851475143" }, &.{ .{ 71, 1 }, .{ 839, 1 }, .{ 1471, 1 }, .{ 6857, 1 } });
 
@@ -25,12 +25,12 @@ test "Factors of Fermat, Mersenne, and Other Numbers Match the Known Ones" {
     try expectFactors(.{ .decimal = "1000003" }, &.{.{ 1000003, 1 }});
 }
 
-// Factorizes zero and one. One is the empty product and zero is not a product of primes, so neither has any prime factors, and the search must end for both.
+// One is the empty product and zero is not a product of primes.
 test "Zero and One Have No Prime Factors" {
     for ([_][]const u8{ "0", "1" }) |digits| try expectFactors(.{ .decimal = digits }, &.{});
 }
 
-// Factorizes all integers from 2 to 20000 and multiplies the factors again. The product must be the original number, the factors must be ascending, and each of them must have no divisor of its own, which together define the unique factorization.
+// These properties together define the unique factorization.
 test "Factors of All Integers up to 20000 Are Ascending Primes and Multiply to the Number" {
     for (2..20001) |n| {
         var buffer: [8]u8 = undefined;
@@ -56,7 +56,7 @@ test "Factors of All Integers up to 20000 Are Ascending Primes and Multiply to t
     }
 }
 
-// Factorizes the factorial of 100, a number with 158 digits. The multiplicity of a prime p in it is given by the formula of Legendre, the sum of the integer parts of 100/p, 100/p^2, and so on, so the factors of this large number are known without a calculation in arbitrary precision.
+// The multiplicity of the prime p is the sum of the integer parts of 100/p, 100/p^2, and so on.
 test "Multiplicities of the Factors of 100! Follow the Formula of Legendre" {
     var factorial = try Managed.initSet(gpa, 1);
     defer factorial.deinit();

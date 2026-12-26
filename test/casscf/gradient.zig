@@ -1,16 +1,15 @@
 //! Tests of the analytic CASSCF gradients of single and averaged states against finite differences and their behavior under rigid motion.
 
-const std = @import("std");
 const zinq = @import("zinq");
 
-const gpa = std.testing.allocator;
-
-const expectClose = @import("../support.zig").expectClose;
-const expectNoRigidMotion = @import("../support.zig").expectNoRigidMotion;
+const changed = @import("../support.zig").changed;
+const expectNoNetForce = @import("../support.zig").expectNoNetForce;
 const expectNumericGradients = @import("../support.zig").expectNumericGradients;
+const expectOrderedGradients = @import("../support.zig").expectOrderedGradients;
+const expectReferenceGradient = @import("../support.zig").expectReferenceGradient;
 const expectRotatedGradients = @import("../support.zig").expectRotatedGradients;
-const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").distorted_water;
+const withFitting = @import("../support.zig").withFitting;
 
 /// Largest accepted deviation in Eh/Bohr of gradients and forces that are equal in exact arithmetic but limited by the orbital convergence.
 const TOLERANCE = 1e-9;
@@ -33,12 +32,15 @@ const reference = zinq.casscf.Options{
     .threshold = 1e-12,
 };
 
-// Compares the analytic gradients of two states in their averaged orbitals with central differences of their energies. Only the average is stationary with respect to the orbitals, so the gradient of each state needs the response of the orbitals and of the CI coefficients. The finite differences use only energies and none of this code, so the agreement confirms all contributions.
+/// Calculation of the gradient of the ground state alone in its own optimized orbitals.
+const single = changed(reference, .{ .nstate = 1, .gradient = .{ .analytic = .{ .states = null } } });
+
+// Only the average is stationary, so the gradient of each state needs the response of the orbitals and of the CI coefficients.
 test "Analytic State-Averaged CASSCF Gradients of Two Singlets of Water Match Finite Differences (STO-3G)" {
     try expectNumericGradients(reference, DIFFERENCE_TOLERANCE);
 }
 
-// Compares the analytic gradients of three states averaged with unequal weights with central differences. The first state of planar water differs in symmetry from the other two and never mixes with them, but the second and the third have the same symmetry. A change of the orbitals mixes these two, and because their weights differ, this mixing changes the average and must be a part of the response.
+// The second and the third state have the same symmetry but different weights, so their mixing changes the average and enters the response.
 test "Analytic CASSCF Gradients of Three Singlets of Water with Unequal Weights Match Finite Differences (STO-3G)" {
     var opt = reference;
 
@@ -47,12 +49,10 @@ test "Analytic CASSCF Gradients of Three Singlets of Water with Unequal Weights 
     try expectNumericGradients(opt, DIFFERENCE_TOLERANCE);
 }
 
-// Compares the analytic gradients of a singlet and of a triplet, each in its own optimized orbitals, with central differences. The energy of a single state is stationary with respect to all its parameters, so no response is needed and the gradient follows from the densities and the derivatives of the integrals alone, which is a different path through the code than the averaged one.
+// The energy of a single state is stationary, so its gradient needs no response and follows a different path through the code.
 test "Analytic State-Specific CASSCF(2,2) Gradients of a Singlet and a Triplet of Water Match Finite Differences (6-31G)" {
     for ([_]u32{ 1, 3 }) |multiplicity| {
-        var opt = singleState(reference);
-
-        opt.hartree_fock.basis, opt.multiplicity = .{ "builtin:6-31g", multiplicity };
+        var opt = changed(single, .{ .hartree_fock = .{ .basis = "builtin:6-31g" }, .multiplicity = multiplicity });
 
         opt.active_electrons, opt.active_orbitals = .{ 2, 2 };
 
@@ -60,73 +60,38 @@ test "Analytic State-Specific CASSCF(2,2) Gradients of a Singlet and a Triplet o
     }
 }
 
-// Compares the analytic gradient in a basis with d functions on oxygen and p functions on hydrogen with central differences. A minimal basis never needs the derivatives of the integrals over d functions, and the optimized active orbitals contain these functions with much larger weights than the occupied orbitals do.
+// A minimal basis never needs the derivatives of integrals over d functions.
 test "Analytic CASSCF(2,2) Gradient of Water with d Functions Matches Finite Differences (cc-pVDZ)" {
-    var opt = singleState(reference);
+    var opt = changed(single, .{ .hartree_fock = .{ .basis = "builtin:cc-pvdz" } });
 
-    opt.hartree_fock.basis, opt.active_electrons, opt.active_orbitals = .{ "builtin:cc-pvdz", 2, 2 };
+    opt.active_electrons, opt.active_orbitals = .{ 2, 2 };
 
     try expectNumericGradients(opt, DIFFERENCE_TOLERANCE);
 }
 
-// Compares the analytic gradients of density-fitted energies with central differences of the same energies. The fitted energy is an approximation, but its gradient must be the exact derivative of it, including the derivatives of the three-center integrals and of the metric of the auxiliary basis, and the response equations must use the fitted integrals too. The tolerance is looser only because the fitted energies carry more round-off, which the division by the small step amplifies.
+// The gradient must be the exact derivative of the fitted energy, including the three-center integrals and the auxiliary metric.
 test "Analytic Density-Fitted CASSCF Gradients of Two Singlets of Water Match Finite Differences (STO-3G)" {
-    var opt = reference;
-
-    opt.aux_basis = "builtin:def2-universal-jkfit";
-
-    opt.hartree_fock.aux_basis = opt.aux_basis;
-
-    try expectNumericGradients(opt, FITTING_TOLERANCE);
+    try expectNumericGradients(withFitting(reference), FITTING_TOLERANCE);
 }
 
-// Fills all active orbitals with electrons, so that only the Hartree-Fock determinant exists. The energy equals the Hartree-Fock energy at every geometry, so the gradients must be equal as well, although one is built from the density matrices of the active space and the other from the closed-shell density.
+// Only the Hartree-Fock determinant exists, so both energies are equal at every geometry.
 test "CASSCF Gradient of Water with Completely Filled Active Orbitals Equals the Hartree-Fock Gradient (6-31G)" {
-    var opt = singleState(reference);
+    const opt = changed(single, .{ .active_orbitals = 2, .hartree_fock = .{ .basis = "builtin:6-31g" } });
 
-    opt.active_orbitals, opt.hartree_fock.basis, opt.hartree_fock.gradient = .{ 2, "builtin:6-31g", .{ .analytic = .{} } };
-
-    var res = try solve(opt);
-    defer res.deinit(gpa);
-
-    try expectClose(res.hartree_fock.grad[0].data, res.grad[0].data, TOLERANCE);
+    try expectReferenceGradient(opt, TOLERANCE);
 }
 
-// Requests the gradients of the averaged states in the opposite order. The gradients must be returned in the order of the request, so the same numbers have to appear at the exchanged places. An excited state exchanged with the ground state would otherwise lead to wrong forces without any other sign.
+// Exchanged states would give wrong forces without any other sign.
 test "CASSCF Gradients of Water Are Returned in the Order of the Requested States (STO-3G)" {
-    var opt = reference;
-
-    opt.gradient = .{ .analytic = .{ .states = &.{ 1, 0 } } };
-
-    var res, var res_swapped = .{ try solve(reference), try solve(opt) };
-
-    defer {
-        res.deinit(gpa);
-
-        res_swapped.deinit(gpa);
-    }
-
-    for (0..2) |k| try expectClose(res.grad[k].data, res_swapped.grad[1 - k].data, TOLERANCE);
+    try expectOrderedGradients(reference, TOLERANCE);
 }
 
-// Sums the gradients over all atoms and their cross products with the atomic positions. The energy of no state changes when the whole molecule is translated or rotated, so the net force and the net torque must vanish exactly at any geometry. This holds without any reference value and is violated when a part of the gradient is assigned to a wrong atom or the response of the orbitals is inaccurate.
+// The energy does not change under a rigid motion, so this holds at any geometry without a reference value.
 test "Net Force and Torque on Water Vanish in the State-Averaged CASSCF Gradients of Two Singlets (STO-3G)" {
-    var res = try solve(reference);
-    defer res.deinit(gpa);
-
-    for (res.grad) |grad| try expectNoRigidMotion(res.hartree_fock.ints.sys.coors, grad.data, TOLERANCE);
+    try expectNoNetForce(reference, TOLERANCE);
 }
 
-// Compares the gradients of rotated water with the rotated gradients of the original molecule. The energies are scalars and do not depend on the orientation, so their gradients are vectors on every atom that turn together with the molecule.
+// The energy is a scalar, so its gradient turns together with the molecule.
 test "Analytic CASSCF Gradients of Rotated Water Equal the Rotated Gradients of Water (STO-3G)" {
     try expectRotatedGradients(reference, water, TOLERANCE);
-}
-
-/// Returns the input for the ground state alone in its own optimized orbitals.
-fn singleState(opt: zinq.casscf.Options) zinq.casscf.Options {
-    var single = opt;
-
-    single.nstate, single.gradient = .{ 1, .{ .analytic = .{ .states = &.{0} } } };
-
-    return single;
 }

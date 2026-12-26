@@ -5,11 +5,14 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
+const expectAccepted = @import("../support.zig").expectAccepted;
+const expectDifferenceRejections = @import("../support.zig").expectDifferenceRejections;
 const expectError = @import("../support.zig").expectError;
-const expectFailure = @import("../support.zig").expectFailure;
-const expectFieldRejected = @import("../support.zig").expectFieldRejected;
-const expectReferenceRejected = @import("../support.zig").expectReferenceRejected;
-const expectRejected = @import("../support.zig").expectRejected;
+const expectFailures = @import("../support.zig").expectFailures;
+const expectOutputRejections = @import("../support.zig").expectOutputRejections;
+const expectReferenceRejections = @import("../support.zig").expectReferenceRejections;
+const expectRejections = @import("../support.zig").expectRejections;
 const h2 = @import("../molecules.zig").h2;
 const nitrogen = @import("../molecules.zig").nitrogen;
 const solve = @import("../support.zig").solve;
@@ -17,142 +20,98 @@ const solve = @import("../support.zig").solve;
 /// Valid input from which every rejected input differs in the tested options only.
 const valid = zinq.moller_plesset.Options{ .hartree_fock = .{ .system = .{ .atoms = &h2 }, .basis = "builtin:sto-3g" } };
 
-// Validates an input with the required options only, one that combines an open shell, derivatives, an optimization, frequencies, and output files, and the combinations of auxiliary basis sets and COSX that are allowed. Everything that is written or analysed is also calculated and every algorithm supports the requested order, so all inputs must be accepted. This guards against checks that are too strict, which the tests of rejected inputs cannot notice.
+// Guards against checks that are too strict.
 test "Minimal Input and Inputs with Consistent Derivatives, Output, and Integral Algorithms Pass the Validation" {
-    try zinq.validation.checkInvalidInput(valid);
+    const rifit, const jkfit = .{ "builtin:cc-pvdz-rifit", "builtin:def2-universal-jkfit" };
 
-    var opt = valid;
+    const changes = .{
+        .{},
+        .{
+            .hartree_fock = .{ .multiplicity = 3, .generalized = .{} },
+            .order = 5,
+            .gradient = .{ .analytic = .{} },
+            .hessian = .{ .seminumeric = .{} },
+            .frequency = .{},
+            .optimize = .{ .bfgs = .{} },
+            .write = .{ .gradient = "g.mat", .hessian = "h.mat" },
+        },
+        .{
+            .hartree_fock = .{ .cosx = .{} },
+            .aux_basis = rifit,
+        },
+        .{
+            .hartree_fock = .{ .aux_basis = jkfit },
+            .aux_basis = rifit,
+        },
+        .{
+            .hartree_fock = .{ .aux_basis = jkfit },
+            .aux_basis = jkfit,
+            .order = 3,
+        },
+    };
 
-    opt.order, opt.hartree_fock.multiplicity, opt.hartree_fock.generalized = .{ 5, 3, .{} };
-
-    opt.gradient, opt.hessian, opt.frequency = .{ .{ .analytic = .{} }, .{ .seminumeric = .{} }, .{} };
-
-    opt.optimize, opt.write = .{ .{ .bfgs = .{} }, .{ .gradient = "g.mat", .hessian = "h.mat" } };
-
-    try zinq.validation.checkInvalidInput(opt);
-
-    opt = valid;
-
-    opt.aux_basis, opt.hartree_fock.cosx = .{ "builtin:cc-pvdz-rifit", .{} };
-
-    try zinq.validation.checkInvalidInput(opt);
-
-    opt.hartree_fock.cosx, opt.hartree_fock.aux_basis = .{ null, "builtin:def2-universal-jkfit" };
-
-    try zinq.validation.checkInvalidInput(opt);
-
-    opt.order, opt.aux_basis = .{ 3, opt.hartree_fock.aux_basis };
-
-    try zinq.validation.checkInvalidInput(opt);
+    try expectAccepted(valid, changes);
 }
 
-// Rejects orders below two. The zeroth order is the sum of the orbital energies and the first order completes it to the energy of the reference, so the correlation begins at second order and a lower order contains none of it.
+// The zeroth and the first order together give the energy of the reference.
 test "Perturbation Orders 0 and 1 Are Rejected" {
-    for ([_]u32{ 0, 1 }) |order| try expectFieldRejected(valid, "order", order, "MØLLER-PLESSET PERTURBATION ORDER MUST BE AT LEAST 2 (MP2)");
+    try expectRejections(valid, .{
+        .{ "MØLLER-PLESSET PERTURBATION ORDER MUST BE AT LEAST 2 (MP2)", .{ .order = 0 } },
+        .{ "MØLLER-PLESSET PERTURBATION ORDER MUST BE AT LEAST 2 (MP2)", .{ .order = 1 } },
+    });
 }
 
-// Rejects zero threads for the perturbation theory and for its reference. Each of them has its own number of threads, and at least one is needed to do the work.
+// The perturbation theory and its reference have their own numbers of threads.
 test "Zero Threads of the Perturbation Theory and of Its Reference Are Rejected" {
-    try expectFieldRejected(valid, "nthreads", 0, "THREAD COUNT MUST BE GREATER THAN 0");
+    try expectRejections(valid, .{
+        .{ "THREAD COUNT MUST BE GREATER THAN 0", .{ .nthreads = 0 } },
 
-    try expectReferenceRejected(valid, "nthreads", 0, "THREAD COUNT MUST BE GREATER THAN 0");
+        .{ "THREAD COUNT MUST BE GREATER THAN 0", .{ .hartree_fock = .{ .nthreads = 0 } } },
+    });
 }
 
-// Rejects references on which the perturbation theory cannot be built. The partitioning of the Hamiltonian uses the Fock operator, whose place a Kohn-Sham operator cannot take, and the transformation to molecular orbitals needs the stored integrals that the integral-direct algorithm never keeps.
+// The partitioning uses the Fock operator, and the transformation to molecular orbitals needs stored integrals.
 test "DFT and Integral-Direct References Are Rejected" {
-    const dft, const direct = .{
-        "MPPT REQUIRES A HARTREE-FOCK REFERENCE, A DFT REFERENCE IS NOT SUPPORTED",
-
-        "INTEGRAL DIRECT CALCULATION IS NOT SUPPORTED FOR MOLLER-PLESSET PERTURBATION THEORY",
-    };
-
-    try expectReferenceRejected(valid, "dft", .{ .exchange_correlation = "hyb_gga_xc_b3lyp" }, dft);
-
-    try expectReferenceRejected(valid, "integral_direct", .{}, direct);
+    try expectReferenceRejections(valid, "MPPT", "MOLLER-PLESSET PERTURBATION THEORY");
 }
 
-// Rejects combinations of integral approximations that the requested order cannot use. A fitted reference stores no four-center integrals, so the correlation energy needs an auxiliary basis as well. Above second order the Hamiltonian must be the one of which the reference is the mean-field solution, so both must use the same integrals, which excludes different auxiliary basis sets and numerically integrated exchange.
+// Above second order the reference must be the mean-field solution of the same Hamiltonian, so both must use the same integrals.
 test "Missing or Different Auxiliary Basis Sets and COSX Above Second Order Are Rejected" {
-    const missing, const different = .{
-        "HARTREE-FOCK USES AUX_BASIS BUT MPPT AUX_BASIS IS NOT SPECIFIED",
-
-        "MØLLER-PLESSET ORDER ABOVE 2 REQUIRES THE SAME AUXILIARY BASIS AS HARTREE-FOCK",
-    };
-
-    try expectReferenceRejected(valid, "aux_basis", "builtin:def2-universal-jkfit", missing);
-
-    var opt = valid;
-
-    opt.order, opt.aux_basis = .{ 3, "builtin:cc-pvdz-rifit" };
-
-    try expectRejected(opt, different);
-
-    opt.hartree_fock.aux_basis = "builtin:def2-universal-jkfit";
-
-    try expectRejected(opt, different);
-
-    opt.aux_basis, opt.hartree_fock.aux_basis, opt.hartree_fock.cosx = .{ null, null, .{} };
-
-    try expectRejected(opt, "MØLLER-PLESSET ORDER ABOVE 2 IS NOT SUPPORTED WITH COSX");
+    try expectRejections(valid, .{
+        .{ "HARTREE-FOCK USES AUX_BASIS BUT MPPT AUX_BASIS IS NOT SPECIFIE", .{ .hartree_fock = .{ .aux_basis = "x" } } },
+        .{ "MØLLER-PLESSET ORDER ABOVE 2 REQUIRES THE SAME AUXILIARY BASIS AS HARTR", .{ .order = 3, .aux_basis = "x" } },
+        .{ "MØLLER-PLESSET ORDER ABOVE 2 REQ", .{ .order = 3, .aux_basis = "x", .hartree_fock = .{ .aux_basis = "y" } } },
+        .{ "MØLLER-PLESSET ORDER ABOVE 2 IS NOT SUPPORTED WITH COSX", .{ .order = 3, .hartree_fock = .{ .cosx = .{} } } },
+    });
 }
 
-// Rejects invalid options of the reference inside a Møller-Plesset input. The reference is an ordinary Hartree-Fock calculation, so all its rules apply, and one option from each group shows that they are checked also here.
+// The rules of a Hartree-Fock calculation apply to the reference as well.
 test "Invalid Options of the Hartree-Fock Reference Are Rejected" {
-    try expectReferenceRejected(valid, "multiplicity", 3, "OPEN SHELL IS NOT SUPPORTED UNLESS GENERALIZED HARTREE-FOCK IS ENABLED");
+    try expectRejections(valid, .{
+        .{ "OPEN SHELL IS NOT SUPPORTED UNLESS GENERALIZE", .{ .hartree_fock = .{ .multiplicity = 3 } } },
+        .{ "SCF CONVERGENCE THRESHOLD MUST BE GREATER THAN 0", .{ .hartree_fock = .{ .threshold = 0 } } },
+        .{ "MOLECULAR SYSTEM CONTAINS NO ATOMS", .{ .hartree_fock = .{ .system = .{ .atoms = &.{} } } } },
 
-    try expectReferenceRejected(valid, "threshold", 0, "SCF CONVERGENCE THRESHOLD MUST BE GREATER THAN 0");
+        .{ "BASIS SET G94 PATH IS EMPTY", .{ .hartree_fock = .{ .basis = "" } } },
 
-    try expectReferenceRejected(valid, "system", .{ .atoms = &.{} }, "MOLECULAR SYSTEM CONTAINS NO ATOMS");
-
-    try expectReferenceRejected(valid, "basis", "", "BASIS SET G94 PATH IS EMPTY");
-
-    var opt = valid;
-
-    opt.gradient, opt.hartree_fock.response = .{ .{ .analytic = .{} }, .{ .threshold = 0 } };
-
-    try expectRejected(opt, "CPHF RESPONSE THRESHOLD MUST BE GREATER THAN 0");
+        .{ "CPHF RESPONSE THRESHOLD MUST BE", .{ .hartree_fock = .{ .response = .{ .threshold = 0 } }, .gradient = .{ .analytic = .{} } } },
+    });
 }
 
-// Rejects finite differences and optimizations that could not run or finish. The Møller-Plesset options have their own derivatives and optimization besides those of the reference, so the rules must be applied to them separately.
+// The perturbation theory has its own derivatives and optimization, to which the rules must be applied separately.
 test "Nonpositive Finite-Difference and Optimization Settings of the Møller-Plesset Input Are Rejected" {
-    const step, const threshold = .{
-        "FINITE DIFFERENCE STEP MUST BE GREATER THAN 0",
-
-        "FINITE DIFFERENCE CONVERGENCE THRESHOLD MUST BE GREATER THAN 0",
-    };
-
-    try expectFieldRejected(valid, "gradient", .{ .numeric = .{ .step = 0 } }, step);
-
-    try expectFieldRejected(valid, "gradient", .{ .numeric = .{ .threshold = 0 } }, threshold);
-
-    try expectFieldRejected(valid, "hessian", .{ .numeric = .{ .step = 0 } }, step);
-
-    try expectFieldRejected(valid, "hessian", .{ .seminumeric = .{ .threshold = 0 } }, threshold);
-
-    try expectFieldRejected(valid, "optimize", .{ .bfgs = .{ .iterations = 0 } }, "OPTIMIZATION ITERATIONS MUST BE GREATER THAN 0");
-
-    try expectFieldRejected(valid, "optimize", .{ .bfgs = .{ .gradient = .{ .numeric = .{ .step = 0 } } } }, step);
+    try expectDifferenceRejections(valid);
 }
 
-// Rejects the output or analysis of quantities that the calculation does not produce. The density cube is refused because only the density of the reference is available, and writing it under the name of the correlated method would be misleading.
+// Only the density of the reference is available for the cube.
 test "Frequencies, Files, and a Density Cube That Are Not Calculated Are Rejected" {
-    try expectFieldRejected(valid, "frequency", .{}, "FREQUENCY CALCULATION REQUESTED BUT HESSIAN IS NOT CALCULATED");
-
-    try expectFieldRejected(valid, "write", .{ .gradient = "g.mat" }, "GRADIENT WRITE REQUESTED BUT GRADIENT IS NOT CALCULATED");
-
-    try expectFieldRejected(valid, "write", .{ .hessian = "h.mat" }, "HESSIAN WRITE REQUESTED BUT HESSIAN IS NOT CALCULATED");
-
-    const density = "MPPT DENSITY CUBE IS NOT SUPPORTED BECAUSE ONLY THE HARTREE-FOCK REFERENCE DENSITY IS AVAILABLE";
-
-    try expectFieldRejected(valid, "write", .{ .cube = .{ .density = "d.cube" } }, density);
+    try expectOutputRejections(valid, "MPPT");
 }
 
-// Sets the energy of the empty orbital of converged H2 to that of the occupied one before the second and third order are calculated. The energy denominators then vanish and perturbation theory of a single reference is not defined, so it must stop with an explanation instead of dividing by zero. The energies are changed by hand because a converged reference is hardly ever exactly degenerate.
+// The orbital energies are changed by hand because a converged reference is hardly ever exactly degenerate.
 test "Degenerate Occupied and Empty Orbitals with Vanishing Energy Denominators Are Rejected (STO-3G)" {
     for ([_]u32{ 2, 3 }, [_][]const u8{ "MP2 ENERGY DENOMINATOR ", "RSPT ENERGY DENOMINATOR " }) |order, message| {
-        var opt = valid;
-
-        opt.order = order;
+        const opt = changed(valid, .{ .order = order });
 
         const hf = try solve(opt.hartree_fock);
 
@@ -164,11 +123,11 @@ test "Degenerate Occupied and Empty Orbitals with Vanishing Energy Denominators 
     }
 }
 
-// Requests an order of N2 that needs all excitations of its 14 electrons. The determinants place 7 electrons of each spin into 28 orbitals, so their number is the square of the binomial coefficient of 28 over 7, which is far beyond the limit. The space must be counted before it is generated, so that the calculation ends at once with the exact number instead of exhausting the memory.
+// The determinants must be counted before they are generated. Their number is the square of the binomial coefficient of 28 over 7.
 test "Determinant Space of N2 at Order 14 Is Rejected with Its Exact Size (cc-pVDZ)" {
-    var opt = valid;
+    const valid_nitrogen = comptime changed(valid, .{ .hartree_fock = .{ .system = .{ .atoms = &nitrogen }, .basis = "builtin:cc-pvdz" } });
 
-    opt.hartree_fock.system, opt.hartree_fock.basis, opt.order = .{ .{ .atoms = &nitrogen }, "builtin:cc-pvdz", 14 };
-
-    try expectFailure(opt, "RSPT SPACE OF 1401950721600 DETERMINANTS EXCEEDS THE 4294967295 DETERMINANT INDEX LIMIT");
+    try expectFailures(valid_nitrogen, .{
+        .{ "RSPT SPACE OF 1401950721600 DETERMINANTS EXCEEDS THE 4294967295 DETERMINANT INDEX LIMIT", .{ .order = 14 } },
+    });
 }

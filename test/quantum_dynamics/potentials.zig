@@ -5,8 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const Files = @import("../support.zig").Files;
+const changed = @import("../support.zig").changed;
 const solve = @import("../support.zig").solve;
-const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation of wavefunctions that are equal in exact arithmetic.
 const TOLERANCE = 5e-13;
@@ -31,7 +32,7 @@ const plane = zinq.quantum_dynamics.Options{
     .time_step = 0.1,
 };
 
-// Propagates the same packet in every built-in potential with one coordinate and in a custom potential with the published formula written as text. The parameters are different from the defaults and large enough to act within the short time, so the final wavefunctions agree only if every term of the model and every parameter has its place. The time-dependent crossing confirms that the custom formula also receives the time.
+// All parameters differ from the defaults and act within the short time, so every one of them must have its place.
 test "One-Dimensional Model Potentials Equal Custom Potentials with the Published Formulas" {
     try expectSameWavefunction(line, .{ .harmonic = .{ .k = &.{1.7} } }, &.{&.{"0.5*1.7*r1^2"}});
 
@@ -64,7 +65,7 @@ test "One-Dimensional Model Potentials Equal Custom Potentials with the Publishe
     try expectSameWavefunction(line, .{ .tully_3 = .{ .A = 0.8, .B = 0.7, .C = 0.9 } }, &tully_3);
 }
 
-// Does the same for the built-in potentials with two coordinates. The linear vibronic coupling model takes its frequencies in inverse centimeters and its energies and couplings in electronvolts, so the text of its custom formula contains the converted numbers, which confirms the units.
+// The vibronic coupling model takes its frequencies in inverse centimeters and its energies in electronvolts.
 test "Two-Dimensional Model Potentials Equal Custom Potentials with the Published Formulas" {
     try expectSameWavefunction(plane, .{ .henon_heiles = .{ .k = 1.4, .l = 0.2 } }, &.{&.{"0.7*(r1^2+r2^2)+0.2*(r1^2*r2-r2^3/3)"}});
 
@@ -92,13 +93,12 @@ test "Two-Dimensional Model Potentials Equal Custom Potentials with the Publishe
     try expectSameWavefunction(plane, lvc, &matrix);
 }
 
-// Writes the two-state Jahn-Teller potential at the points of the grid into a file and propagates the packet in the potential read from it. The file is interpolated between its points, but the packet needs the potential only at the points themselves, where the interpolation returns the stored numbers, so the wavefunction must be the one of the original potential.
+// The interpolation returns the stored numbers at the points of the grid.
 test "Potential Read from a File on the Same Grid Gives the Same Wavefunction as the Model" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var files = Files.init();
+    defer files.deinit();
 
-    const path = try tmpPath(tmp, "V.mat", gpa);
-    defer gpa.free(path);
+    const path = try files.path("V.mat");
 
     const model = zinq.potential.Options{ .jahn_teller = .{} };
 
@@ -126,11 +126,7 @@ fn expectEqualRuns(opt: zinq.quantum_dynamics.Options, expected: zinq.potential.
     var runs: [2]zinq.quantum_dynamics.Result(f64) = undefined;
 
     for (&runs, [_]zinq.potential.Options{ expected, actual }) |*result, potential| {
-        var input = opt;
-
-        input.potential = potential;
-
-        result.* = try solve(input);
+        result.* = try solve(changed(opt, .{ .potential = potential }));
     }
 
     defer for (&runs) |*result| result.deinit(gpa);

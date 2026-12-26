@@ -5,8 +5,11 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
+const energyOf = @import("../support.zig").energyOf;
 const energyOfOrder = @import("../support.zig").energyOfOrder;
 const hydroxyl = @import("../molecules.zig").hydroxyl;
+const rotateSpins = @import("../support.zig").rotateSpins;
 const solve = @import("../support.zig").solve;
 
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
@@ -21,26 +24,25 @@ const reference = zinq.hartree_fock.Options{
     .threshold = 1e-12,
 };
 
-// Compares the total energies of a radical up to the sixth order with numbers stored from Zinq, which a separate program with its own integral code reproduced. The alpha and beta orbitals differ in an open shell, so unlike in closed-shell molecules an exchange of the two spins or a wrong weight of one of them cannot stay hidden.
+// The numbers are stored from Zinq and were reproduced by a separate program. Exchanged spins cannot stay hidden in an open shell.
 test "MP2 to MP6 Energies of the OH Doublet Match Stored Reference Values (STO-3G)" {
     const expected = [_]f64{ -74.37848006485116, -74.38390110176230, -74.38588485056921, -74.38663500015153, -74.38692900918775 };
 
-    for (expected, 2..) |energy, order| try std.testing.expectApproxEqAbs(energy, try energyOfOrder(reference, @intCast(order)), TOLERANCE);
+    for (expected, 2..) |energy, order| {
+        try std.testing.expectApproxEqAbs(energy, try energyOfOrder(reference, @intCast(order)), TOLERANCE);
+    }
 }
 
-// Compares a very high order of the series of a radical with the full CI energy. The converged series is the exact energy in the given basis whatever the spin of the reference, and the spin contamination of the reference must disappear with increasing order because the exact wavefunction is a pure doublet.
+// The spin contamination of the reference must disappear with increasing order.
 test "MP60 Energy of the OH Doublet Converges to the Full CI Energy (STO-3G)" {
-    const levels = [_]u32{ 1, 2, 3 };
+    const space = @FieldType(zinq.configuration_interaction.Options, "space"){ .excitations = .{ .levels = &.{ 1, 2, 3 } } };
 
-    const ci = zinq.configuration_interaction.Options{ .hartree_fock = reference, .space = .{ .excitations = .{ .levels = &levels } } };
+    const energy = try energyOf(zinq.configuration_interaction.Options{ .hartree_fock = reference, .space = space });
 
-    var res = try solve(ci);
-    defer res.deinit(gpa);
-
-    try std.testing.expectApproxEqAbs(res.energy[0], try energyOfOrder(reference, 60), TOLERANCE);
+    try std.testing.expectApproxEqAbs(energy, try energyOfOrder(reference, 60), TOLERANCE);
 }
 
-// Compares triplet H2 with a very long bond with two hydrogen atoms. Each atom has a single electron, which has no partner to correlate with, and the interaction of the distant atoms vanishes, so the molecule must have the energy of the two atoms in every order.
+// The single electron of each atom has no partner to correlate with.
 test "MP2 and MP3 Energies of Triplet H2 Stretched to 50 Angstrom Equal Two Hydrogen Atoms (6-31G)" {
     const h2 = [_]zinq.molecular_system.Atom{
         // zig fmt: off
@@ -49,26 +51,26 @@ test "MP2 and MP3 Energies of Triplet H2 Stretched to 50 Angstrom Equal Two Hydr
         // zig fmt: on
     };
 
-    var atom, var molecule = .{ reference, reference };
+    const atom = changed(reference, .{ .system = .{ .atoms = h2[0..1] }, .basis = "builtin:6-31g" });
 
-    atom.system, molecule.system = .{ .{ .atoms = h2[0..1] }, .{ .atoms = &h2 } };
-
-    atom.basis, molecule.basis, molecule.multiplicity = .{ "builtin:6-31g", "builtin:6-31g", 3 };
+    const molecule = changed(reference, .{ .system = .{ .atoms = &h2 }, .basis = "builtin:6-31g", .multiplicity = 3 });
 
     for ([_]u32{ 2, 3 }) |order| {
-        try std.testing.expectApproxEqAbs(2 * try energyOfOrder(atom, order), try energyOfOrder(molecule, order), TOLERANCE);
+        const separated = 2 * try energyOfOrder(atom, order);
+
+        try std.testing.expectApproxEqAbs(separated, try energyOfOrder(molecule, order), TOLERANCE);
     }
 }
 
-// Places a helium atom far from the radical. Fragments that do not interact must have additive energies in every order also when one of them is an open shell, whose electrons are correlated with different numbers of alpha and beta partners.
+// Fragments that do not interact have additive energies in every order.
 test "MP2 and MP3 Energies of the OH Doublet and a Helium Atom 50 Angstrom Away Are Additive (6-31G)" {
     const helium = zinq.molecular_system.Atom{ .element = "He", .coordinates = .{ 0, 0, 50 } };
 
-    var radical, var atom, var both = .{ reference, reference, reference };
+    const radical = changed(reference, .{ .basis = "builtin:6-31g" });
 
-    radical.basis, atom.basis, both.basis = .{ "builtin:6-31g", "builtin:6-31g", "builtin:6-31g" };
+    const atom = changed(reference, .{ .basis = "builtin:6-31g", .system = .{ .atoms = &.{helium} }, .multiplicity = 1 });
 
-    atom.system, both.system, atom.multiplicity = .{ .{ .atoms = &.{helium} }, .{ .atoms = &(hydroxyl ++ .{helium}) }, 1 };
+    const both = changed(reference, .{ .basis = "builtin:6-31g", .system = .{ .atoms = &(hydroxyl ++ .{helium}) } });
 
     for ([_]u32{ 2, 3 }) |order| {
         const sum = try energyOfOrder(radical, order) + try energyOfOrder(atom, order);
@@ -77,20 +79,14 @@ test "MP2 and MP3 Energies of the OH Doublet and a Helium Atom 50 Angstrom Away 
     }
 }
 
-// Rotates the spins of all orbitals of a converged radical by the same angle and calculates the correlation energy again. The Hamiltonian does not contain spin, so the choice of the spin axes cannot change any order. The rotated orbitals mix alpha and beta and have no definite spin along the usual axis, by which the excitations are otherwise selected, so all of them must be generated, which the usual orbitals never require.
+// The rotated orbitals have no definite spin, by which the excitations are otherwise selected, so all of them must be generated.
 test "MP2 to MP4 Energies of the OH Doublet Do Not Change When Its Spins Are Rotated (STO-3G)" {
     for ([_]u32{ 2, 3, 4 }) |order| {
         const opt = zinq.moller_plesset.Options{ .hartree_fock = reference, .order = order };
 
         var hf = try solve(reference);
 
-        const n, const cos, const sin = .{ hf.ints.sys.nbf, @cos(0.4), @sin(0.4) };
-
-        for (0..n) |mu| for (0..2 * n) |p| {
-            const a, const b = .{ hf.C_mo.at(mu, p), hf.C_mo.at(n + mu, p) };
-
-            hf.C_mo.ptr(mu, p).*, hf.C_mo.ptr(n + mu, p).* = .{ cos * a - sin * b, sin * a + cos * b };
-        };
+        rotateSpins(&hf.C_mo);
 
         var res = try zinq.moller_plesset.solve(f64, std.testing.io, opt, hf, false, gpa);
         defer res.deinit(gpa);

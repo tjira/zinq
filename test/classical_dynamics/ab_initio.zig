@@ -5,6 +5,8 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
+const energyOf = @import("../support.zig").energyOf;
 const expectNoRigidMotion = @import("../support.zig").expectNoRigidMotion;
 const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").centered_water;
@@ -67,28 +69,36 @@ const coupled = zinq.classical_dynamics.Options{
     .trajectories = 1,
 };
 
-// Propagates water on the surfaces of Hartree-Fock, MP2, CASCI, and CASSCF, the last two on the first excited singlet. The total energy must stay constant although the potential energy changes by much more than the accepted error, which confirms that the forces of every method are the derivatives of its energy and that the units of the masses, the time, and the positions fit together.
+// The energy is conserved only if the forces of every method are the derivatives of its energy and all units fit together.
 test "Trajectories of Water on Hartree-Fock, MP2, CASCI, and CASSCF Surfaces Conserve the Energy (STO-3G)" {
+    const mp2 = zinq.moller_plesset.Options{
+        .hartree_fock = hartree_fock,
+        .order = 2,
+        .gradient = .{ .analytic = .{} },
+    };
+
+    const ci = zinq.configuration_interaction.Options{
+        .hartree_fock = hartree_fock,
+        .space = casci,
+        .nstate = 2,
+        .gradient = .{ .analytic = .{} },
+    };
+
     const surfaces = [_]zinq.potential.MethodOptions{
         .{ .hartree_fock = withGradient(hartree_fock) },
-
-        .{ .moller_plesset = .{ .hartree_fock = hartree_fock, .order = 2, .gradient = .{ .analytic = .{} } } },
-
-        .{ .configuration_interaction = .{ .hartree_fock = hartree_fock, .space = casci, .nstate = 2, .gradient = .{ .analytic = .{} } } },
-
+        .{ .moller_plesset = mp2 },
+        .{ .configuration_interaction = ci },
         .{ .casscf = casscf },
     };
 
     for (surfaces, [_]u32{ 0, 0, 1, 1 }) |surface, state| {
-        var opt = reference;
-
-        opt.potential, opt.initial_conditions.state = .{ .{ .ab_initio = surface }, state };
+        const opt = changed(reference, .{ .potential = .{ .ab_initio = surface }, .initial_conditions = .{ .state = state } });
 
         try expectConservedEnergy(opt);
     }
 }
 
-// Compares the final potential energy of a trajectory with a separate Hartree-Fock calculation at its final geometry, which uses the positions converted from Bohr to angstrom. Each step of the trajectory starts the SCF from the density of the previous step, which must not change the converged energy.
+// Each step starts the SCF from the density of the previous one, which must not change the converged energy.
 test "Potential Energy of a Trajectory Equals a Separate Calculation at Its Final Geometry (STO-3G)" {
     var res = try solve(reference);
     defer res.deinit(gpa);
@@ -101,31 +111,22 @@ test "Potential Energy of a Trajectory Equals a Separate Calculation at Its Fina
 
     hf.system = .{ .atoms = &atoms };
 
-    var single = try solve(hf);
-    defer single.deinit(gpa);
-
-    try std.testing.expectApproxEqAbs(single.energy[0], res.observables.epot.?, TOLERANCE);
+    try std.testing.expectApproxEqAbs(try energyOf(hf), res.observables.epot.?, TOLERANCE);
 }
 
-// Checks that the momentum and the angular momentum of water stay zero during a trajectory. The initial thermal momenta have no rigid motion, and the forces between the atoms of an isolated molecule cannot create one, because the energy does not change when the whole molecule is moved or turned. The Langevin thermostat kicks every atom separately, so the rigid motion must be removed from its kicks.
+// The forces between the atoms cannot move or turn an isolated molecule, and the random kicks of the thermostat must not either.
 test "Water Does Not Start to Move or Rotate as a Whole with or without a Thermostat (STO-3G)" {
     for ([_]?zinq.thermostat.Options{ null, .{ .langevin = .{ .gamma = 0.01, .temperature = 300 } } }) |thermostat| {
-        var opt = reference;
-
-        opt.thermostat = thermostat;
-
-        var res = try solve(opt);
+        var res = try solve(changed(reference, .{ .thermostat = thermostat }));
         defer res.deinit(gpa);
 
         try expectNoRigidMotion(res.position.rowSlice(0), res.momentum.rowSlice(0), TOLERANCE);
     }
 }
 
-// Propagates water by Ehrenfest dynamics from the higher of two strongly coupled excited singlets. The force contains the gradients of all states and the coupling vectors, so the energy is conserved only if all of them are consistent with each other. The coupling at the discrete positions leaves an error proportional to the time step, so it must be halved with the step, and nothing may remain in the limit of a zero step. Much more population than the round-off must be transferred, or the coupling would not be tested.
+// The force contains the gradients and couplings of all states. The coupling at discrete positions gives a first-order error.
 test "Ehrenfest Dynamics of Water with Ab Initio Couplings Conserves the Energy in the Limit of Small Steps (STO-3G)" {
-    var opt = coupled;
-
-    opt.nonadiabatic = .{ .ehrenfest = .{ .coupling = .{ .nacv = .{} } } };
+    var opt = changed(coupled, .{ .nonadiabatic = .{ .ehrenfest = .{ .coupling = .{ .nacv = .{} } } } });
 
     var errors: [2]f64 = undefined;
 
@@ -142,7 +143,7 @@ test "Ehrenfest Dynamics of Water with Ab Initio Couplings Conserves the Energy 
     try std.testing.expectApproxEqAbs(0, 2 * errors[1] - errors[0], HOP_TOLERANCE);
 }
 
-// Propagates water by surface hopping from the same excited state until it has changed its state. The energies, gradients, and couplings come from the electronic structure, and the velocity has to be scaled and the gradient of the new state used after the hop, so the energy must be conserved across it.
+// After the hop the velocity must be scaled and the gradient of the new state used.
 test "Surface Hopping of Water with Ab Initio Couplings Conserves the Energy Across a Hop (STO-3G)" {
     var opt = coupled;
 
@@ -157,11 +158,7 @@ test "Surface Hopping of Water with Ab Initio Couplings Conserves the Energy Acr
 
 /// Returns the change of the total energy during the trajectory and the final population of the second state.
 fn energyChangeAndPopulation(opt: zinq.classical_dynamics.Options) !struct { f64, f64 } {
-    var start = opt;
-
-    start.iterations = 0;
-
-    var initial = try solve(start);
+    var initial = try solve(changed(opt, .{ .iterations = 0 }));
     defer initial.deinit(gpa);
 
     var final = try solve(opt);
@@ -174,11 +171,7 @@ fn energyChangeAndPopulation(opt: zinq.classical_dynamics.Options) !struct { f64
 
 /// Expects the total energy at the end of the trajectory to equal the initial one while the potential energy changes.
 fn expectConservedEnergy(opt: zinq.classical_dynamics.Options) !void {
-    var start = opt;
-
-    start.iterations = 0;
-
-    var initial = try solve(start);
+    var initial = try solve(changed(opt, .{ .iterations = 0 }));
     defer initial.deinit(gpa);
 
     var final = try solve(opt);
@@ -193,9 +186,5 @@ fn expectConservedEnergy(opt: zinq.classical_dynamics.Options) !void {
 
 /// Returns the Hartree-Fock input with analytic gradients.
 fn withGradient(opt: zinq.hartree_fock.Options) zinq.hartree_fock.Options {
-    var result = opt;
-
-    result.gradient = .{ .analytic = .{} };
-
-    return result;
+    return changed(opt, .{ .gradient = .{ .analytic = .{} } });
 }

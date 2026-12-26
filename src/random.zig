@@ -22,9 +22,13 @@ pub fn fillDistribution(comptime T: type, random: std.Random, distribution: anyt
     for (out) |*x| x.* = sampleDistribution(T, random, distribution);
 }
 
-/// Returns the user seed, or a seed taken from the current wall-clock time when the user seed is zero.
+/// Returns the user seed, or one from the system entropy when it is zero, since a coarse clock repeats itself in quick successive calls.
 pub fn resolveSeed(io: std.Io, seed: u64) u64 {
     if (seed != 0) return seed;
 
-    return @truncate(@as(u96, @bitCast(std.Io.Timestamp.now(io, .real).nanoseconds)));
+    var entropy: u64 = undefined;
+
+    io.random(std.mem.asBytes(&entropy));
+
+    return entropy;
 }

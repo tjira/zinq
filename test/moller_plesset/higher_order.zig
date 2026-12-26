@@ -5,11 +5,15 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
+const energyOf = @import("../support.zig").energyOf;
 const energyOfOrder = @import("../support.zig").energyOfOrder;
 const h2 = @import("../molecules.zig").h2;
 const helium_pair = @import("../molecules.zig").helium_pair;
+const references = @import("../support.zig").references;
 const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").minimum_water;
+const withFitting = @import("../support.zig").withFitting;
 
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
 const TOLERANCE = 1e-11;
@@ -21,9 +25,13 @@ const FITTING_TOLERANCE = 1e-4;
 const MODEL_ORDER = 9;
 
 /// Tightly converged closed-shell reference of water from which the tested inputs are derived.
-const reference = zinq.hartree_fock.Options{ .system = .{ .atoms = &water }, .basis = "builtin:sto-3g", .threshold = 1e-12 };
+const reference = zinq.hartree_fock.Options{
+    .system = .{ .atoms = &water },
+    .basis = "builtin:sto-3g",
+    .threshold = 1e-12,
+};
 
-// Compares the total energies of water up to the sixth order with numbers stored from Zinq, which a separate program with its own integral code reproduced by perturbation theory with a Hamiltonian matrix built from creation and annihilation operators, and at third order also by the spin-orbital formula. Even and odd orders of the 2n+1 rule and wavefunctions up to third order are all covered.
+// The numbers are stored from Zinq and were reproduced by a separate program that uses creation and annihilation operators.
 test "Restricted MP3 to MP6 Energies of Water Match Stored Reference Values (STO-3G)" {
     const expected = [_]f64{ -75.01545551195017, -75.01870398906357, -75.01978763539283, -75.02017545884165 };
 
@@ -32,7 +40,7 @@ test "Restricted MP3 to MP6 Energies of Water Match Stored Reference Values (STO
     }
 }
 
-// Compares the corrections returned for every order with the total energies. The second-order correction of a calculation of fifth order comes from the general recursion over determinants, while MP2 alone uses the closed formula over electron pairs, so their agreement connects the two implementations. The total energy must be the energy of the reference plus all corrections.
+// The second order comes from the general recursion here, while MP2 alone uses the closed formula over electron pairs.
 test "MP5 Corrections of Water Start with the MP2 Correlation Energy and Sum to the Total Energy (STO-3G)" {
     const opt = zinq.moller_plesset.Options{ .hartree_fock = reference, .order = 5 };
 
@@ -52,11 +60,9 @@ test "MP5 Corrections of Water Start with the MP2 Correlation Energy and Sum to 
     try std.testing.expectApproxEqAbs(res.energy[0], total, TOLERANCE);
 }
 
-// Compares the series of H2 in a minimal basis with perturbation theory in two dimensions. By symmetry the ground state mixes only with the doubly excited determinant, so the Hamiltonian is a 2 x 2 matrix, whose elements follow from the reference energy and from the sum and the product of its two eigenvalues, taken from a CI calculation. With the gap of the orbital energies this gives every order in a closed recursion that shares no code with the tested one.
+// By symmetry the ground state mixes only with the doubly excited determinant, for which a closed recursion gives every order.
 test "MP2 to MP9 Energies of H2 Equal the Exact Series of a Two-State Model (STO-3G)" {
-    var opt = reference;
-
-    opt.system = .{ .atoms = &h2 };
+    const opt = changed(reference, .{ .system = .{ .atoms = &h2 } });
 
     const ci = zinq.configuration_interaction.Options{
         .hartree_fock = opt,
@@ -100,69 +106,55 @@ test "MP2 to MP9 Energies of H2 Equal the Exact Series of a Two-State Model (STO
     }
 }
 
-// Compares a very high order of the series with the full CI energy. The perturbation series is the expansion of the exact energy in the given basis, and it converges for water near its equilibrium, where the reference dominates the wavefunction, so its sum must be the lowest eigenvalue of the Hamiltonian in the space of all determinants. The corrections fall below the tolerance only after about 20 orders, so an error in any order up to there would remain visible.
+// The series converges for water, and its corrections fall below the tolerance only after about 20 orders.
 test "MP40 Energy of Water Converges to the Full CI Energy (STO-3G)" {
-    const levels = [_]u32{ 1, 2, 3, 4 };
+    const space = @FieldType(zinq.configuration_interaction.Options, "space"){ .excitations = .{ .levels = &.{ 1, 2, 3, 4 } } };
 
-    const ci = zinq.configuration_interaction.Options{ .hartree_fock = reference, .space = .{ .excitations = .{ .levels = &levels } } };
+    const energy = try energyOf(zinq.configuration_interaction.Options{ .hartree_fock = reference, .space = space });
 
-    var res = try solve(ci);
-    defer res.deinit(gpa);
-
-    try std.testing.expectApproxEqAbs(res.energy[0], try energyOfOrder(reference, 40), TOLERANCE);
+    try std.testing.expectApproxEqAbs(energy, try energyOfOrder(reference, 40), TOLERANCE);
 }
 
-// Solves closed-shell water with spin orbitals and with doubly occupied spatial orbitals. Both describe the same determinants of the same spin orbitals, so the energies must be equal in every order.
+// Both references describe the same determinants of the same spin orbitals.
 test "Generalized MP3 and MP4 Energies of Closed-Shell Water Equal the Restricted Energies (STO-3G)" {
-    var opt = reference;
-
-    opt.generalized = .{};
+    const opt = changed(reference, .{ .generalized = .{} });
 
     for ([_]u32{ 3, 4 }) |order| {
         try std.testing.expectApproxEqAbs(try energyOfOrder(reference, order), try energyOfOrder(opt, order), TOLERANCE);
     }
 }
 
-// Compares two distant helium atoms with one atom for several orders. The energy of two systems that do not interact must be the sum of their energies, which holds for perturbation theory in every order separately. From the fourth order on it requires that the simultaneous excitations of both atoms cancel the products of lower orders, so the test checks the quadruple excitations and the renormalization terms.
+// From the fourth order on the simultaneous excitations of both atoms must cancel the products of lower orders.
 test "MP2 to MP5 Energies of Two Helium Atoms 50 Angstrom Apart Equal Twice the Energy of One Atom (6-31G)" {
-    var single, var pair = .{ reference, reference };
+    const pair = changed(reference, .{ .system = .{ .atoms = &helium_pair }, .basis = "builtin:6-31g" });
 
-    single.system, pair.system = .{ .{ .atoms = helium_pair[0..1] }, .{ .atoms = &helium_pair } };
-
-    single.basis, pair.basis = .{ "builtin:6-31g", "builtin:6-31g" };
+    const single = changed(pair, .{ .system = .{ .atoms = helium_pair[0..1] } });
 
     for ([_]u32{ 2, 3, 4, 5 }) |order| {
         try std.testing.expectApproxEqAbs(2 * try energyOfOrder(single, order), try energyOfOrder(pair, order), TOLERANCE);
     }
 }
 
-// Compares the third-order energy with integrals expanded in an auxiliary basis with the energy with exact ones. Above second order all types of integrals are fitted, not only those that excite electrons, and the error must remain as small as that of the reference.
+// Above second order all types of integrals are fitted.
 test "Density-Fitted MP3 Energy of Water Is Close to the Exact Energy for RHF and GHF (STO-3G)" {
     const exact = try energyOfOrder(reference, 3);
 
-    for ([_]bool{ false, true }) |generalized| {
-        var opt = reference;
-
-        opt.aux_basis, opt.generalized = .{ "builtin:def2-universal-jkfit", if (generalized) .{} else null };
+    for (references) |generalized| {
+        const opt = withFitting(changed(reference, .{ .generalized = generalized }));
 
         try std.testing.expectApproxEqAbs(exact, try energyOfOrder(opt, 3), FITTING_TOLERANCE);
     }
 }
 
-// Requests the third order for a hydrogen atom and for a helium atom in a minimal basis. The space of excited determinants is limited by the numbers of electrons and of empty orbitals and contains no coupled determinant here, so the energy must stay that of the reference.
+// The space of excited determinants contains no coupled determinant.
 test "MP3 Correlation Energy Vanishes for One Electron and Without Empty Orbitals" {
-    var hydrogen, var helium = .{ reference, reference };
+    const helium = changed(reference, .{ .system = .{ .atoms = helium_pair[0..1] } });
 
-    hydrogen.system = .{ .atoms = h2[0..1] };
+    var hydrogen = changed(reference, .{ .system = .{ .atoms = h2[0..1] } });
 
     hydrogen.basis, hydrogen.generalized, hydrogen.multiplicity = .{ "builtin:cc-pvdz", .{}, 2 };
 
-    helium.system = .{ .atoms = &.{.{ .element = "He", .coordinates = .{ 0, 0, 0 } }} };
-
     for ([_]zinq.hartree_fock.Options{ hydrogen, helium }) |opt| {
-        var res = try solve(opt);
-        defer res.deinit(gpa);
-
-        try std.testing.expectApproxEqAbs(res.energy[0], try energyOfOrder(opt, 3), TOLERANCE);
+        try std.testing.expectApproxEqAbs(try energyOf(opt), try energyOfOrder(opt, 3), TOLERANCE);
     }
 }

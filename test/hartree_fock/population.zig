@@ -5,18 +5,19 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const Atom = @import("../molecules.zig").Atom;
 const h2 = @import("../molecules.zig").h2;
+const minimum_water = @import("../molecules.zig").minimum_water;
 const nitrogen = @import("../molecules.zig").nitrogen;
 const run = @import("../support.zig").solve;
 const symmetric_water = @import("../molecules.zig").symmetric_water;
-const water = @import("../molecules.zig").minimum_water;
 
 /// Largest accepted deviation of charges and bond orders that are equal in exact arithmetic.
 const TOLERANCE = 1e-12;
 
-// Compares the charges and bond orders of water with numbers stored from Zinq, which a separate Hartree-Fock program with its own integral code reproduced. They are determined uniquely by the density and overlap matrices, so the test notices any change of the formulas, including those that keep the sums and symmetries checked by the other tests.
+// The numbers are stored from Zinq and were reproduced by a separate program with its own integral code.
 test "Mulliken and Löwdin Charges and Mayer and Wiberg Bond Orders of Water Match Stored Reference Values (STO-3G)" {
-    var res = try solve(&water, 0, 1, false);
+    var res = try solve(&minimum_water, 0, 1, false);
     defer res.deinit(gpa);
 
     try std.testing.expectApproxEqAbs(-0.33052988478523, res.properties.mulliken.?.at(0), TOLERANCE);
@@ -30,10 +31,10 @@ test "Mulliken and Löwdin Charges and Mayer and Wiberg Bond Orders of Water Mat
     try std.testing.expectApproxEqAbs(-0.23155257828572, res.properties.lowdin.?.at(0), TOLERANCE);
 }
 
-// Sums the atomic charges of water and of its cation. Both analyses only divide the electrons among the atoms without losing any of them, so the sum of the nuclear charges minus the electrons must equal the total charge of the molecule, whatever the density is.
+// Both analyses only divide the electrons among the atoms.
 test "Mulliken and Löwdin Charges Sum to 0 for Water and to 1 for Its Cation (STO-3G)" {
     for ([_]i32{ 0, 1 }, [_]u32{ 1, 2 }) |charge, multiplicity| {
-        var res = try solve(&water, charge, multiplicity, true);
+        var res = try solve(&minimum_water, charge, multiplicity, true);
         defer res.deinit(gpa);
 
         for ([_]zinq.tensor.Vector(f64){ res.properties.mulliken.?, res.properties.lowdin.? }) |charges| {
@@ -46,7 +47,7 @@ test "Mulliken and Löwdin Charges Sum to 0 for Water and to 1 for Its Cation (S
     }
 }
 
-// Analyses water with two equivalent hydrogen atoms. The mirror symmetry exchanges them, so their charges and their bonds to oxygen must be equal, and oxygen is much more electronegative than hydrogen and attracts electrons, so its charge must be negative.
+// The mirror symmetry exchanges the hydrogen atoms, and oxygen attracts electrons.
 test "Symmetric Water Has a Negative Oxygen, Equal Hydrogen Charges, and Equal O-H Bond Orders (STO-3G)" {
     var res = try solve(&symmetric_water, 0, 1, false);
     defer res.deinit(gpa);
@@ -62,7 +63,7 @@ test "Symmetric Water Has a Negative Oxygen, Equal Hydrogen Charges, and Equal O
     }
 }
 
-// Analyses H2 with one basis function on each atom. The two electrons occupy the symmetric combination of the two functions, whose coefficients follow from the symmetry alone, and inserting them into the formulas gives a bond order of exactly 1 at any bond length, as expected for a single bond. The atoms are identical, so each must hold exactly one electron and be neutral.
+// The coefficients of the bonding orbital follow from the symmetry alone at any bond length.
 test "H2 Has Mayer and Wiberg Bond Orders of Exactly 1 and Zero Atomic Charges (STO-3G)" {
     var res = try solve(&h2, 0, 1, false);
     defer res.deinit(gpa);
@@ -76,7 +77,7 @@ test "H2 Has Mayer and Wiberg Bond Orders of Exactly 1 and Zero Atomic Charges (
     }
 }
 
-// Rounds the bond orders of N2 to whole numbers. Its electronic structure contains one sigma and two pi bonds, so the bond order must be close to 3. The value does not have to be a whole number because the lone pairs contribute slightly to the sigma bond order, therefore only the rounded value is compared.
+// The lone pairs contribute slightly to the sigma bond, so only the rounded value is compared.
 test "N2 Has Mayer and Wiberg Bond Orders of a Triple Bond (STO-3G)" {
     var res = try solve(&nitrogen, 0, 1, false);
     defer res.deinit(gpa);
@@ -86,12 +87,12 @@ test "N2 Has Mayer and Wiberg Bond Orders of a Triple Bond (STO-3G)" {
     }
 }
 
-// Compares all charges and bond orders from the spatial density of the restricted method with those from the spin-orbital density of the generalized method. Both describe the same closed-shell state, and the generalized bond orders carry a factor of 2 for the separate sums over the spins, so the test confirms that the populations do not depend on the representation.
+// The generalized bond orders carry a factor of 2 for the separate sums over the spins.
 test "Charges and Bond Orders of Water Are the Same for Generalized and Restricted Hartree-Fock (STO-3G)" {
-    var restricted = try solve(&water, 0, 1, false);
+    var restricted = try solve(&minimum_water, 0, 1, false);
     defer restricted.deinit(gpa);
 
-    var generalized = try solve(&water, 0, 1, true);
+    var generalized = try solve(&minimum_water, 0, 1, true);
     defer generalized.deinit(gpa);
 
     inline for (.{ "mulliken", "lowdin", "mayer", "wiberg" }) |name| {
@@ -102,7 +103,7 @@ test "Charges and Bond Orders of Water Are the Same for Generalized and Restrict
 }
 
 /// Solves the Hartree-Fock equations in the STO-3G basis and requests all population analyses.
-fn solve(atoms: []const zinq.molecular_system.Atom, charge: i32, multiplicity: u32, generalized: bool) !zinq.hartree_fock.Result(f64) {
+fn solve(atoms: []const Atom, charge: i32, multiplicity: u32, generalized: bool) !zinq.hartree_fock.Result(f64) {
     const opt = zinq.hartree_fock.Options{
         .system = .{ .atoms = atoms },
         .basis = "builtin:sto-3g",

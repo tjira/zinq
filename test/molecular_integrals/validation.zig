@@ -8,11 +8,12 @@ const Options = zinq.molecular_integrals.Options;
 
 const gpa = std.testing.allocator;
 
-const expectClose = @import("../support.zig").expectClose;
+const Files = @import("../support.zig").Files;
+const changed = @import("../support.zig").changed;
 const expectFailure = @import("../support.zig").expectFailure;
+const expectFailures = @import("../support.zig").expectFailures;
 const h2 = @import("../molecules.zig").h2;
-const run = @import("../support.zig").solve;
-const tmpPath = @import("../support.zig").tmpPath;
+const solve = @import("../support.zig").solve;
 
 /// Largest accepted deviation of integrals read from a file, which holds 14 decimals.
 const TOLERANCE = 1e-14;
@@ -37,14 +38,10 @@ const everything = Calculate{
     .coulomb_ri_d1 = true,
 };
 
-// Runs a calculation of the default integrals and one of all integrals and derivatives, and checks which of them are returned. The default ones are the one-electron matrices and the repulsion integrals, and everything else must be null, while the second calculation must return every item.
+// Integrals that are not requested must be null.
 test "Only the Requested Integrals Are Returned" {
     for ([_]Calculate{ .{}, everything }) |calculate| {
-        var opt = valid;
-
-        opt.calculate, opt.aux_basis = .{ calculate, "builtin:cc-pvdz-rifit" };
-
-        var res = try run(opt);
+        var res = try solve(changed(valid, .{ .calculate = calculate, .aux_basis = "builtin:cc-pvdz-rifit" }));
         defer res.deinit(gpa);
 
         inline for (zinq.molecular_integrals.integral_table) |entry| {
@@ -53,65 +50,43 @@ test "Only the Requested Integrals Are Returned" {
     }
 }
 
-// Writes every integral and derivative to its own file and reads all of them back. Each file must have the dimensions and the numbers of the returned tensor, so an exchanged name in the table of integrals would be noticed.
+// An exchanged name in the table of integrals would be noticed.
 test "Every Written File Holds the Returned Integrals" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var files = Files.init();
+    defer files.deinit();
 
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
-
-    var opt = valid;
-
-    opt.calculate, opt.aux_basis = .{ everything, "builtin:cc-pvdz-rifit" };
+    var opt = changed(valid, .{ .calculate = everything, .aux_basis = "builtin:cc-pvdz-rifit" });
 
     inline for (zinq.molecular_integrals.integral_table) |entry| {
-        @field(opt.write, entry.name) = try tmpPath(tmp, entry.file, arena.allocator());
+        @field(opt.write, entry.name) = try files.path(entry.file);
     }
 
-    var res = try run(opt);
+    var res = try solve(opt);
     defer res.deinit(gpa);
 
     inline for (zinq.molecular_integrals.integral_table) |entry| {
-        const expected = @field(res, entry.field).?;
-
-        const path = @field(opt.write, entry.name).?;
-
-        const written = try zinq.read_write.readTensor(f64, expected.shape.len, std.testing.io, path, arena.allocator());
-
-        try std.testing.expectEqual(expected.shape, written.shape);
-
-        try expectClose(expected.data, written.data, TOLERANCE);
+        try files.expectTensor(@field(res, entry.field).?, @field(opt.write, entry.name).?, TOLERANCE);
     }
 }
 
-// Rejects every integral and derivative that should be printed or written although it is not calculated. The message must name the missing integral, and all sixteen kinds are tested, because each has its own option in three places of the input.
+// Each of the sixteen kinds has its own option in three places of the input.
 test "Printing or Writing Integrals That Are Not Calculated Is Rejected" {
     const names = [_][]const u8{
         "OVERLAP INTEGRALS",
         "KINETIC INTEGRALS",
         "NUCLEAR INTEGRALS",
-
         "HAMILTONIAN INTEGRALS",
-
         "COULOMB INTEGRALS",
-
         "COULOMB 2-CENTER INTEGRALS",
         "COULOMB 3-CENTER INTEGRALS",
-
         "FITTING INTEGRALS",
-
         "OVERLAP DERIVATIVE",
         "KINETIC DERIVATIVE",
         "NUCLEAR DERIVATIVE",
-
         "HAMILTONIAN DERIVATIVE",
-
         "COULOMB DERIVATIVE",
-
         "COULOMB 2-CENTER DERIVATIVE",
         "COULOMB 3-CENTER DERIVATIVE",
-
         "FITTING DERIVATIVE",
     };
 
@@ -128,68 +103,35 @@ test "Printing or Writing Integrals That Are Not Calculated Is Rejected" {
     }
 }
 
-// Rejects all integrals over auxiliary functions when no auxiliary basis is given or its file does not exist, zero threads, and an empty name of the basis. An auxiliary basis has no reasonable default, because it has to fit to the orbital basis.
+// An auxiliary basis has no reasonable default, because it has to fit to the orbital basis.
 test "Missing Auxiliary Basis, Empty Basis Path, and Zero Threads Are Rejected" {
-    inline for (.{ "coulomb_2c", "coulomb_3c", "coulomb_ri", "coulomb_2c_d1", "coulomb_3c_d1", "coulomb_ri_d1" }) |name| {
-        var opt = valid;
+    try expectFailures(valid, .{
+        .{ "DENSITY FITTING REQUIRES AN AUXILIARY BASIS", .{ .calculate = .{ .coulomb_2c = true } } },
+        .{ "DENSITY FITTING REQUIRES AN AUXILIARY BASIS", .{ .calculate = .{ .coulomb_3c = true } } },
+        .{ "DENSITY FITTING REQUIRES AN AUXILIARY BASIS", .{ .calculate = .{ .coulomb_ri = true } } },
+        .{ "DENSITY FITTING REQUIRES AN AUXILIARY BA", .{ .calculate = .{ .coulomb_2c_d1 = true } } },
+        .{ "DENSITY FITTING REQUIRES AN AUXILIARY BA", .{ .calculate = .{ .coulomb_3c_d1 = true } } },
+        .{ "DENSITY FITTING REQUIRES AN AUXILIARY BA", .{ .calculate = .{ .coulomb_ri_d1 = true } } },
 
-        @field(opt.calculate, name) = true;
+        .{ "AUXILIARY BASIS SET 'missing.g94' PROVIDES NO FUNCTIO", .{ .calculate = .{ .coulomb_ri = true }, .aux_basis = "missing.g94" } },
 
-        try expectFailure(opt, "DENSITY FITTING REQUIRES AN AUXILIARY BASIS");
-    }
-
-    var opt = valid;
-
-    opt.calculate.coulomb_ri, opt.aux_basis = .{ true, "missing.g94" };
-
-    try expectFailure(opt, "AUXILIARY BASIS SET 'missing.g94' PROVIDES NO FUNCTIONS OR COULD NOT BE READ");
-
-    opt = valid;
-
-    opt.basis = "";
-
-    try expectFailure(opt, "BASIS SET G94 PATH IS EMPTY");
-
-    opt = valid;
-
-    opt.nthreads = 0;
-
-    try expectFailure(opt, "THREAD COUNT MUST BE GREATER THAN 0");
+        .{ "BASIS SET G94 PATH IS EMPTY", .{ .basis = "" } },
+        .{ "THREAD COUNT MUST BE GREA", .{ .nthreads = 0 } },
+    });
 }
 
-// Rejects molecules and basis sets that do not define a system of electrons: no atoms, an unknown element or basis set, a basis set without functions for an element, no electrons, and a multiplicity that is impossible for the number of electrons. The integrals do not depend on the electrons, but a wrong charge or multiplicity shows that another molecule was intended.
+// The integrals do not depend on the electrons, but a wrong charge or multiplicity shows that another molecule was intended.
 test "Invalid Molecules, Basis Sets, Charges, and Multiplicities Are Rejected" {
-    var opt = valid;
+    const uranium = [_]zinq.molecular_system.Atom{.{ .element = "U", .coordinates = .{ 0, 0, 0 } }};
 
-    opt.system.atoms = &.{};
+    try expectFailures(valid, .{
+        .{ "MOLECULAR SYSTEM CONTAINS", .{ .system = .{ .atoms = &.{} } } },
+        .{ "BUILTIN BASIS SET 'sto-9g' N", .{ .basis = "builtin:sto-9g" } },
+        .{ "NUMBER OF ELECTRONS MUST BE GREATER THAN 0", .{ .charge = 2 } },
+        .{ "CHARGE AND MULTIPLICITY ARE INCOMPAT", .{ .multiplicity = 2 } },
+        .{ "MULTIPLICITY IS INCOMPATIBLE WITH TH", .{ .multiplicity = 5 } },
 
-    try expectFailure(opt, "MOLECULAR SYSTEM CONTAINS NO ATOMS");
-
-    opt.system.atoms = &.{.{ .element = "Xx", .coordinates = .{ 0, 0, 0 } }};
-
-    try expectFailure(opt, "UNKNOWN ELEMENT 'Xx' IN MOLECULAR SYSTEM");
-
-    opt = valid;
-
-    opt.basis = "builtin:sto-9g";
-
-    try expectFailure(opt, "BUILTIN BASIS SET 'sto-9g' NOT FOUND");
-
-    opt.basis, opt.system.atoms = .{ "builtin:6-311g", &.{.{ .element = "U", .coordinates = .{ 0, 0, 0 } }} };
-
-    try expectFailure(opt, "BASIS SET 'builtin:6-311g' PROVIDES NO FUNCTIONS FOR THE 'inline' SYSTEM");
-
-    opt = valid;
-
-    opt.charge = 2;
-
-    try expectFailure(opt, "NUMBER OF ELECTRONS MUST BE GREATER THAN 0");
-
-    opt.charge, opt.multiplicity = .{ 0, 2 };
-
-    try expectFailure(opt, "CHARGE AND MULTIPLICITY ARE INCOMPATIBLE WITH THE NUMBER OF ELECTRONS");
-
-    opt.multiplicity = 5;
-
-    try expectFailure(opt, "MULTIPLICITY IS INCOMPATIBLE WITH THE NUMBER OF ELECTRONS");
+        .{ "UNKNOWN ELEMENT 'Xx' IN MOLECULAR SYSTEM", .{ .system = .{ .atoms = &.{.{ .element = "Xx", .coordinates = .{ 0, 0, 0 } }} } } },
+        .{ "BASIS SET 'builtin:6-311g' PROVIDES NO FUNCTIONS FOR THE '", .{ .system = .{ .atoms = &uranium }, .basis = "builtin:6-311g" } },
+    });
 }

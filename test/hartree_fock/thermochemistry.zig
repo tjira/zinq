@@ -7,6 +7,7 @@ const MolecularSystem = zinq.molecular_system.MolecularSystem(f64);
 
 const gpa = std.testing.allocator;
 
+const Atom = @import("../molecules.zig").Atom;
 const h2 = @import("../molecules.zig").h2;
 const rotated = @import("../molecules.zig").rotated;
 const water = @import("../molecules.zig").symmetric_water;
@@ -23,7 +24,7 @@ const TOLERANCE = 1e-12;
 /// Uncertainty in J/(mol K) of the CODATA standard entropy of helium.
 const HELIUM_TOLERANCE = 2e-3;
 
-// Compares the entropy of helium with the standard value recommended by CODATA (https://www.codata.info/resources/databases/key1.html). Helium gas at this temperature and pressure behaves as an ideal gas of atoms, which have no rotation, vibration, or unpaired electrons, so its whole entropy is translational and is given by the Sackur-Tetrode equation. For the same reason all other contributions must be exactly zero and the thermal energy must be 3/2 kT.
+// The entropy of the ideal gas of atoms (https://www.codata.info/resources/databases/key1.html) is purely translational.
 test "Translational Entropy of Helium Matches the CODATA Standard Entropy at 298.15 K and 1 bar" {
     const th = try calculate(&.{.{ .element = "He", .coordinates = .{ 0, 0, 0 } }}, &.{}, .{ .pressure = 1e5 }, 1);
 
@@ -34,7 +35,7 @@ test "Translational Entropy of Helium Matches the CODATA Standard Entropy at 298
     try std.testing.expectApproxEqAbs(1.5 * BOLTZMANN * 298.15, th.E_thrm, TOLERANCE);
 }
 
-// Compares the results for H2 with the rigid rotor formulas evaluated in the test. The moment of inertia follows from the reduced mass and the bond length, the partition function is T divided by the rotational temperature and by the symmetry number 2 of two identical atoms, and the entropy is R (ln q + 1). A linear molecule has 3 translations and 2 rotations with kT/2 each, so its thermal energy without vibrations must be 5/2 kT.
+// The partition function is T over the rotational temperature and the symmetry number 2, and the entropy is R (ln q + 1).
 test "Rotational Entropy and Thermal Energy of H2 Match the Linear Rigid Rotor Formulas" {
     const th = try calculate(&h2, &.{}, .{}, 1);
 
@@ -45,7 +46,7 @@ test "Rotational Entropy and Thermal Energy of H2 Match the Linear Rigid Rotor F
     try std.testing.expectApproxEqAbs(2.5 * BOLTZMANN * 298.15, th.E_thrm, TOLERANCE);
 }
 
-// Compares the results for water with the formulas of a nonlinear rigid rotor evaluated in the test. The moments of inertia follow from the masses and the geometry by hand, the third one of a planar molecule is the sum of the other two, and the partition function contains the square root of their product and the symmetry number 2, which gives the entropy R (ln q + 3/2). Three translations and three rotations with kT/2 each give a thermal energy of 3 kT.
+// The partition function contains the square root of the product of the moments of inertia, and the entropy is R (ln q + 3/2).
 test "Rotational Entropy and Thermal Energy of Water Match the Nonlinear Rigid Rotor Formulas" {
     const th = try calculate(&water, &.{}, .{}, 1);
 
@@ -64,7 +65,7 @@ test "Rotational Entropy and Thermal Energy of Water Match the Nonlinear Rigid R
     try std.testing.expectApproxEqAbs(3 * BOLTZMANN * 298.15, th.E_thrm, TOLERANCE);
 }
 
-// Turns water into a general orientation and repeats the calculation. The entropy depends only on the principal moments of inertia and the symmetry number, which are properties of the shape of the molecule and not of its orientation. In the original orientation the inertia tensor is already diagonal, so only the rotated molecule tests its off-diagonal elements and its diagonalization.
+// Only the rotated molecule has an inertia tensor with off-diagonal elements.
 test "Rotational Entropy and Symmetry Number of Water Do Not Change When the Molecule Is Rotated" {
     const atoms = rotated(water);
 
@@ -75,7 +76,7 @@ test "Rotational Entropy and Symmetry Number of Water Do Not Change When the Mol
     try std.testing.expectApproxEqAbs(expected.S_rota, actual.S_rota, TOLERANCE);
 }
 
-// Adds a single vibration of a chosen wavenumber to H2 and compares its contributions with the formulas of the quantum harmonic oscillator. With x equal to the vibrational quantum divided by kT, the zero-point energy is half of the quantum, the thermal energy is the quantum divided by exp(x) - 1, and the entropy is R (x / (exp(x) - 1) - ln(1 - exp(-x))). The temperature is chosen high enough for the vibration to be noticeably excited, so all terms are tested.
+// With x = E/kT for the quantum E, the thermal energy is E / (exp(x) - 1) and the entropy R (x / (exp(x) - 1) - ln(1 - exp(-x))).
 test "Zero-Point Energy, Thermal Energy, and Entropy of One 500 cm^-1 Mode Match the Harmonic Oscillator" {
     const wavenumber, const temperature = .{ 500.0, 400.0 };
 
@@ -92,7 +93,7 @@ test "Zero-Point Energy, Thermal Energy, and Entropy of One 500 cm^-1 Mode Match
     try std.testing.expectApproxEqAbs(GAS_CONSTANT * (x / (@exp(x) - 1) - @log(1 - @exp(-x))), th.S_vibr, TOLERANCE);
 }
 
-// Adds an imaginary, a zero, and a nearly zero frequency to a list with one real vibration. An imaginary frequency belongs to a motion without a bound potential and the zero ones belong to translations and rotations, which have their own terms, so none of them is a vibration with a partition function. They must be skipped entirely, otherwise the entropy of a nearly zero frequency would diverge.
+// Such modes are no vibrations, and the entropy of a nearly zero frequency would diverge.
 test "Imaginary and Near-Zero Frequencies Do Not Contribute to the Thermochemistry of Water" {
     const expected = try calculate(&water, &.{1600}, .{}, 1);
 
@@ -103,7 +104,7 @@ test "Imaginary and Near-Zero Frequencies Do Not Contribute to the Thermochemist
     try std.testing.expectEqual(expected.G_corr, actual.G_corr);
 }
 
-// Checks the definitions of the enthalpy and of the Gibbs energy. For an ideal gas H = E + pV and pV = kT per molecule, so the enthalpy correction exceeds the thermal energy by kT, and G = H - TS with the sum of all entropy contributions. A temperature different from the default one also confirms that the option is used.
+// For an ideal gas pV = kT per molecule.
 test "Enthalpy Correction Equals E + kT and Gibbs Correction Equals H - TS for Water at 350 K" {
     const temperature = 350.0;
 
@@ -116,16 +117,18 @@ test "Enthalpy Correction Equals E + kT and Gibbs Correction Equals H - TS for W
     try std.testing.expectApproxEqAbs(th.H_corr - temperature * entropy, th.G_corr, TOLERANCE);
 }
 
-// Compares water at two pressures that differ by a factor of 10. The volume available to a molecule of an ideal gas is kT/p, and the translational entropy contains R times the logarithm of it, so it must decrease by exactly R ln 10. The energy of an ideal gas does not depend on its volume and pV is always kT, so the enthalpy must not change at all.
+// The volume of an ideal gas is kT/p, on which its energy does not depend.
 test "Tenfold Pressure Lowers the Translational Entropy of Water by R ln 10 and Keeps the Enthalpy" {
-    const low, const high = .{ try calculate(&water, &.{}, .{ .pressure = 1e5 }, 1), try calculate(&water, &.{}, .{ .pressure = 1e6 }, 1) };
+    const low = try calculate(&water, &.{}, .{ .pressure = 1e5 }, 1);
+
+    const high = try calculate(&water, &.{}, .{ .pressure = 1e6 }, 1);
 
     try std.testing.expectApproxEqAbs(GAS_CONSTANT * @log(10.0), low.S_tran - high.S_tran, TOLERANCE);
 
     try std.testing.expectEqual(low.H_corr, high.H_corr);
 }
 
-// Calculates water at a very low temperature. The vibrational quanta are then more than a hundred times larger than kT, so no vibration is excited, their entropy vanishes, and they contribute only their zero-point energy. The translations and rotations are treated classically and still contribute kT/2 for each of the 6 degrees of freedom, which gives 3 kT in total.
+// No vibration is excited, while the 6 classical translations and rotations contribute kT/2 each.
 test "Thermal Energy of Water at 10 K Reduces to the Zero-Point Energy Plus 3kT" {
     const th = try calculate(&water, &.{ 1600, 3700, 3800 }, .{ .temperature = 10 }, 1);
 
@@ -134,7 +137,7 @@ test "Thermal Energy of Water at 10 K Reduces to the Zero-Point Energy Plus 3kT"
     try std.testing.expectApproxEqAbs(0.5 * (1600.0 + 3700.0 + 3800.0) * zinq.constants.CM2AU + 3 * BOLTZMANN * 10, th.E_thrm, TOLERANCE);
 }
 
-// Calculates the electronic entropy for three multiplicities. A state with multiplicity 2S+1 consists of that many components of equal energy, which are all equally populated, so its partition function is 2S+1 and its entropy is R ln(2S+1), which is zero for a singlet.
+// All 2S+1 components are equally populated.
 test "Electronic Entropy Equals R ln(2S+1) for Singlet, Doublet, and Triplet" {
     for ([_]f64{ 0, @log(2.0), @log(3.0) }, 1..) |expected, multiplicity| {
         const th = try calculate(&water, &.{}, .{}, @intCast(multiplicity));
@@ -143,18 +146,18 @@ test "Electronic Entropy Equals R ln(2S+1) for Singlet, Doublet, and Triplet" {
     }
 }
 
-// Checks the symmetry numbers found from the geometry. The symmetry number counts the rotations that map the molecule onto itself (https://en.wikipedia.org/wiki/Rotational_partition_function), which are 2 for H2 and 1 for hydrogen fluoride, 2 for water with its twofold axis, 3 for pyramidal ammonia with its threefold axis, 6 for planar ammonia with 3 additional twofold axes, and 12 for the tetrahedral methane (water, pyramidal ammonia, and methane are listed in https://www.theochem.ru.nl/~hcuppen/Onderwijs/StatThermo/uitw_03.pdf). Reflections do not count, because a rigid molecule cannot perform them by turning.
+// The symmetry number counts the rotations that map the molecule onto itself (https://en.wikipedia.org/wiki/Rotational_partition_function).
 test "Detected Symmetry Numbers of H2, Hydrogen Fluoride, Water, Pyramidal and Planar Ammonia, and Methane Are Correct" {
     const a = 0.63;
 
-    const fluoride = [_]zinq.molecular_system.Atom{
+    const fluoride = [_]Atom{
         // zig fmt: off
         .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
         .{ .element = "F", .coordinates = .{ 0.00, 0.00, 0.92 } },
         // zig fmt: on
     };
 
-    const methane = [_]zinq.molecular_system.Atom{
+    const methane = [_]Atom{
         // zig fmt: off
         .{ .element = "C", .coordinates = .{  0,  0,  0 } },
         .{ .element = "H", .coordinates = .{  a,  a,  a } },
@@ -166,24 +169,26 @@ test "Detected Symmetry Numbers of H2, Hydrogen Fluoride, Water, Pyramidal and P
 
     const pyramidal, const planar = .{ ammonia(0.38), ammonia(0) };
 
-    const molecules = [_][]const zinq.molecular_system.Atom{ &h2, &fluoride, &water, &pyramidal, &planar, &methane };
+    const compounds = [_][]const Atom{ &h2, &fluoride, &water, &pyramidal, &planar, &methane };
 
-    for (molecules, [_]u32{ 2, 1, 2, 3, 6, 12 }) |atoms, expected| {
+    for (compounds, [_]u32{ 2, 1, 2, 3, 6, 12 }) |atoms, expected| {
         const th = try calculate(atoms, &.{}, .{}, 1);
 
         try std.testing.expectEqual(expected, th.N_symm);
     }
 }
 
-// Overrides the detected symmetry number 2 of water by 1. The rotational partition function is divided by the symmetry number, so the entropy contains the term -R ln(sigma) and must increase by exactly R ln 2 when the number changes from 2 to 1, which proves that the value of the user takes precedence.
+// The entropy contains the term -R ln(sigma) for the symmetry number sigma.
 test "Symmetry Number Given by the User Replaces the Detected One in the Rotational Entropy of Water" {
-    const detected, const given = .{ try calculate(&water, &.{}, .{}, 1), try calculate(&water, &.{}, .{ .symmetry_number = 1 }, 1) };
+    const detected = try calculate(&water, &.{}, .{}, 1);
+
+    const given = try calculate(&water, &.{}, .{ .symmetry_number = 1 }, 1);
 
     try std.testing.expectApproxEqAbs(GAS_CONSTANT * @log(2.0), given.S_rota - detected.S_rota, TOLERANCE);
 }
 
 /// Returns ammonia in angstrom with its nitrogen at the height above the plane of the hydrogens.
-fn ammonia(height: f64) [4]zinq.molecular_system.Atom {
+fn ammonia(height: f64) [4]Atom {
     const s = 0.94 * @sqrt(3.0) / 2.0;
 
     return .{
@@ -197,7 +202,7 @@ fn ammonia(height: f64) [4]zinq.molecular_system.Atom {
 }
 
 /// Calculates the state functions of a molecule in angstrom with the given vibrational modes in cm^-1.
-fn calculate(atoms: []const zinq.molecular_system.Atom, modes: []const f64, opt: zinq.frequency_analysis.Options, mult: u32) !zinq.frequency_analysis.Thermochemistry(f64) {
+fn calculate(atoms: []const Atom, modes: []const f64, opt: zinq.frequency_analysis.Options, mult: u32) !zinq.frequency_analysis.Thermochemistry(f64) {
     var sys = try MolecularSystem.init(std.testing.io, .{ .atoms = atoms }, "builtin:sto-3g", 0, 1, gpa);
     defer sys.deinit(gpa);
 

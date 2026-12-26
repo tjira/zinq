@@ -5,9 +5,10 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const Files = @import("../support.zig").Files;
+const changed = @import("../support.zig").changed;
 const expectClose = @import("../support.zig").expectClose;
 const solve = @import("../support.zig").solve;
-const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation in atomic units of quantities that are equal in exact arithmetic.
 const TOLERANCE = 5e-13;
@@ -28,11 +29,9 @@ const reference = zinq.classical_dynamics.Options{
     .trajectories = 1,
 };
 
-// Compares a trajectory in an anisotropic harmonic oscillator with the closed form of the velocity Verlet map. The map of a harmonic force is linear, and its iterates are sines and cosines of n theta with cos(theta) = 1 - w^2 dt^2 / 2, so the discrete trajectory is known exactly for any time step. The step is large, and a wrong half step, mass, or force constant would change the result far more than round-off.
+// The map of a harmonic force is linear, and its iterates are sines and cosines of n theta with cos(theta) = 1 - w^2 dt^2 / 2.
 test "Harmonic Trajectory Matches the Closed Form of the Velocity Verlet Map" {
-    var opt = reference;
-
-    opt.potential = .{ .harmonic = .{ .k = &.{ 1, 0.3 } } };
+    const opt = changed(reference, .{ .potential = .{ .harmonic = .{ .k = &.{ 1, 0.3 } } } });
 
     var res = try solve(opt);
     defer res.deinit(gpa);
@@ -49,11 +48,9 @@ test "Harmonic Trajectory Matches the Closed Form of the Velocity Verlet Map" {
     }
 }
 
-// Propagates a trajectory in the Henon-Heiles potential for the same time with three time steps, each half of the previous one. The energy of a trajectory is conserved up to the error of the integrator, which must fall by a factor of four when the step is halved, because the Verlet integrator is a second-order method. A force that is not the derivative of the potential would leave an error that does not vanish with the step.
+// The Verlet integrator is a second-order method. A wrong force would leave an error that does not vanish with the step.
 test "Energy Error of a Henon-Heiles Trajectory Falls with the Square of the Time Step" {
-    var opt = reference;
-
-    opt.iterations = 0;
+    var opt = changed(reference, .{ .iterations = 0 });
 
     const exact = try totalEnergy(opt);
 
@@ -71,7 +68,7 @@ test "Energy Error of a Henon-Heiles Trajectory Falls with the Square of the Tim
     try std.testing.expectApproxEqAbs(4, errors[1] / errors[2], ORDER_TOLERANCE);
 }
 
-// Propagates a trajectory, reverses its final momentum, and propagates it again for the same time. The equations of motion and the Verlet integrator are symmetric under a reversal of time, so the trajectory must return to its start with the opposite momentum. This holds to round-off for any time step and needs no reference value.
+// The equations of motion and the integrator are symmetric under a reversal of time.
 test "Henon-Heiles Trajectory Returns to Its Start After the Momentum Is Reversed" {
     var forward = try solve(reference);
     defer forward.deinit(gpa);
@@ -93,7 +90,7 @@ test "Henon-Heiles Trajectory Returns to Its Start After the Momentum Is Reverse
     }
 }
 
-// Propagates trajectories in built-in potentials, whose forces come from automatic differentiation, and in custom potentials with the same formula written as text, whose forces come from finite differences. Both states of the coupled models are used, and in the adiabatic representation the force is the derivative of an eigenvalue of the potential matrix, so this confirms the forces of the models and of the eigenvalues.
+// The forces of the models come from automatic differentiation and those of the custom formulas from finite differences.
 test "Trajectories in Model Potentials Equal Those in Custom Potentials with the Same Formulas" {
     const morse = zinq.potential.Options{ .morse = .{ .D = 3, .a = 0.6, .r0 = 0.5 } };
 
@@ -110,7 +107,7 @@ test "Trajectories in Model Potentials Equal Those in Custom Potentials with the
     try expectSameTrajectory(&.{ 0.9, -0.4 }, .{ .jahn_teller = .{} }, &jahn_teller);
 }
 
-// Runs a trajectory on the first state of two crossing states without a coupling. In the diabatic representation the trajectory stays on the crossing line of the first state, and in the adiabatic representation it stays on the lower state, whose energy has a cusp at the crossing. The energies after the crossing must therefore be the ones of the two lines, which confirms the meaning of both representations.
+// The lower adiabatic energy has a cusp at the crossing of the uncoupled lines.
 test "Diabatic Trajectory Crosses to the Higher Line and Adiabatic Trajectory Stays on the Lower One" {
     var opt = reference;
 
@@ -134,24 +131,21 @@ test "Diabatic Trajectory Crosses to the Higher Line and Adiabatic Trajectory St
     }
 }
 
-// Writes the time series of the observables to files and reads them back. The files hold the time in the first column and one row for every step including the initial one, so the first row must contain the input values and the last row the returned final values. The streamed file of the only trajectory must contain the same positions as the average.
+// The files have the time in the first column and one row for every step including the initial one.
 test "Written and Streamed Time Series Start with the Initial Conditions and End with the Returned Observables" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
+    var files = Files.init();
+    defer files.deinit();
 
     var opt, var paths: [4][]const u8, var series: [4]zinq.tensor.Matrix(f64) = .{ reference, undefined, undefined };
 
-    for (&paths, [_][]const u8{ "0", "1", "2", "3" }) |*path, name| path.* = try tmpPath(tmp, name, arena.allocator());
+    for (&paths, [_][]const u8{ "0", "1", "2", "3" }) |*path, name| path.* = try files.path(name);
 
     opt.write, opt.stream = .{ .{ .position = paths[0], .momentum = paths[1], .total_energy = paths[2] }, .{ .position = paths[3] } };
 
     var res = try solve(opt);
     defer res.deinit(gpa);
 
-    for (paths, &series) |path, *matrix| matrix.* = try zinq.read_write.readMatrix(f64, std.testing.io, path, arena.allocator());
+    for (paths, &series) |path, *matrix| matrix.* = try files.read(path);
 
     const last = opt.iterations;
 
@@ -178,9 +172,7 @@ fn expectSameTrajectory(position: []const f64, model: zinq.potential.Options, ma
         const custom = zinq.potential.Options{ .custom = .{ .matrix = matrix, .ndim = @intCast(position.len) } };
 
         for (&runs, [_]zinq.potential.Options{ model, custom }) |*res, potential| {
-            var opt = reference;
-
-            opt.potential, opt.mass = .{ potential, reference.mass.?[0..position.len] };
+            var opt = changed(reference, .{ .potential = potential, .mass = reference.mass.?[0..position.len] });
 
             opt.initial_conditions = .{
                 .position = position,

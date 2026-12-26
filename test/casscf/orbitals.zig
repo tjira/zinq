@@ -1,11 +1,13 @@
-//! Tests of the optimized CASSCF orbitals: orthonormality, stationarity of the averaged energy, spin, and the choice of the active orbitals.
+//! Tests of the optimized CASSCF orbitals: orthonormality, stationarity of the averaged energy, spin, and the choice of active orbitals.
 
 const std = @import("std");
 const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
 const expectClose = @import("../support.zig").expectClose;
+const rotateOrbitals = @import("../support.zig").rotateOrbitals;
 const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").minimum_water;
 
@@ -29,7 +31,7 @@ const reference = zinq.casscf.Options{
     .threshold = 1e-12,
 };
 
-// Transforms the overlap matrix to the optimized orbitals. The orbitals are changed only by orthogonal rotations, so they must remain orthonormal after any number of iterations, and the transformed matrix must be the identity.
+// The orbitals are changed only by orthogonal rotations.
 test "Optimized CASSCF Orbitals of Water Are Orthonormal, C^T S C = 1 (6-31G)" {
     var res = try solve(reference);
     defer res.deinit(gpa);
@@ -47,7 +49,7 @@ test "Optimized CASSCF Orbitals of Water Are Orthonormal, C^T S C = 1 (6-31G)" {
     };
 }
 
-// Solves the ordinary CI in the active space of the optimized orbitals. The CASSCF energies are by definition the CI energies in these orbitals, and the CI code transforms all orbitals to spin orbitals instead of only the occupied and active ones, so equal numbers confirm that the returned orbitals and energies belong together.
+// The CASSCF energies are by definition the CI energies in the optimized orbitals.
 test "CASCI in the Optimized Orbitals of Water Reproduces the CASSCF Energies (6-31G)" {
     var res = try solve(reference);
     defer res.deinit(gpa);
@@ -57,15 +59,11 @@ test "CASCI in the Optimized Orbitals of Water Reproduces the CASSCF Energies (6
     try expectClose(res.energy[0..2], &energies, TOLERANCE);
 }
 
-// Rotates every pair of orbitals by two small angles in both directions and solves the CI again. At a minimum the averaged energy has no slope with respect to any rotation, so the slope from four energies must vanish, and no rotation may lower the energy. The energies come from separate CI calculations that never use the orbital gradient, so this confirms the orbital gradient that decides about the convergence.
+// The slope of the averaged energy comes from CI calculations that never use the orbital gradient.
 test "Averaged Energy of Two Singlets of Water Is a Minimum with Respect to All Orbital Rotations (6-31G)" {
     const angle = 1e-3;
 
-    var opt = reference;
-
-    opt.active_electrons, opt.active_orbitals = .{ 2, 2 };
-
-    var res = try solve(opt);
+    var res = try solve(changed(reference, .{ .active_electrons = 2, .active_orbitals = 2 }));
     defer res.deinit(gpa);
 
     const minimum = 0.5 * (res.energy[0] + res.energy[1]);
@@ -87,14 +85,10 @@ test "Averaged Energy of Two Singlets of Water Is a Minimum with Respect to All 
     };
 }
 
-// Checks <S^2> of singlets and triplets and the orthonormality of the CI vectors. The spin penalty must leave only states with the requested total spin among the averaged ones, for which <S^2> = S(S+1) is 0 and 2.
+// The penalty leaves only states of the requested spin, for which <S^2> = S(S+1).
 test "Averaged CASSCF States of Water Are Orthonormal and Have the Requested Spin (6-31G)" {
     for ([_]u32{ 1, 3 }, [_]f64{ 0, 2 }) |multiplicity, spin| {
-        var opt = reference;
-
-        opt.multiplicity = multiplicity;
-
-        var res = try solve(opt);
+        var res = try solve(changed(reference, .{ .multiplicity = multiplicity }));
         defer res.deinit(gpa);
 
         for (0..2) |k| {
@@ -111,29 +105,23 @@ test "Averaged CASSCF States of Water Are Orthonormal and Have the Requested Spi
     }
 }
 
-// Selects the active orbitals of the start by their numbers. The numbers of the default space, two occupied and two empty orbitals around the gap, must give the default result in any order. Their order only relabels the active orbitals, to which the energy is invariant.
+// The order of the numbers only relabels the active orbitals.
 test "Selected Active Orbitals of Water Give the Default Result for the Default Numbers in Any Order (6-31G)" {
     var res = try solve(reference);
     defer res.deinit(gpa);
 
     for ([_][]const u32{ &.{ 4, 5, 6, 7 }, &.{ 7, 4, 6, 5 } }) |indices| {
-        var opt = reference;
-
-        opt.active_indices = indices;
-
-        var selected = try solve(opt);
+        var selected = try solve(changed(reference, .{ .active_indices = indices }));
         defer selected.deinit(gpa);
 
         try expectClose(res.energy[0..2], selected.energy[0..2], STATE_TOLERANCE);
     }
 }
 
-// Selects occupied orbitals other than the highest ones and fills all of them with electrons. Whichever occupied orbitals are active, the only determinant is that of Hartree-Fock as long as the remaining occupied orbitals become the core, so the energy must not change. An orbital that is lost or used twice when the orbitals are reordered would change it. The energy is already at its minimum here, while a selection with empty orbitals may start at a saddle point, from which rounding errors decide about the way.
+// The only determinant is that of Hartree-Fock unless an orbital is lost or used twice when they are reordered.
 test "Any Selection of Filled Active Orbitals of Water Gives the Hartree-Fock Energy (6-31G)" {
     for ([_][]const u32{ &.{1}, &.{3}, &.{ 1, 4 }, &.{ 5, 2 }, &.{ 3, 1, 4 } }) |indices| {
-        var opt = reference;
-
-        opt.active_orbitals, opt.active_indices, opt.nstate = .{ @intCast(indices.len), indices, 1 };
+        var opt = changed(reference, .{ .active_orbitals = @as(u32, @intCast(indices.len)), .active_indices = indices, .nstate = 1 });
 
         opt.active_electrons = 2 * opt.active_orbitals;
 
@@ -156,11 +144,7 @@ fn energiesIn(C: zinq.tensor.Matrix(f64), active: u32, pair: [2]usize, angle: f6
 
     hf.C_mo.copyFrom(C);
 
-    for (0..C.nrow()) |mu| {
-        const a, const b = .{ C.at(mu, pair[0]), C.at(mu, pair[1]) };
-
-        hf.C_mo.ptr(mu, pair[0]).*, hf.C_mo.ptr(mu, pair[1]).* = .{ @cos(angle) * a - @sin(angle) * b, @sin(angle) * a + @cos(angle) * b };
-    }
+    rotateOrbitals(&hf.C_mo, pair, angle);
 
     var res = try zinq.configuration_interaction.solve(f64, std.testing.io, opt, hf, null, false, gpa);
     defer res.deinit(gpa);

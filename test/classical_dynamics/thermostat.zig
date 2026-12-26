@@ -5,6 +5,7 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
 const expectClose = @import("../support.zig").expectClose;
 const solve = @import("../support.zig").solve;
 
@@ -27,11 +28,9 @@ const free = zinq.classical_dynamics.Options{
     .trajectories = 1,
 };
 
-// Compares the temperature of a free particle coupled to a Berendsen thermostat with the exact solution of the discrete relaxation. The thermostat is applied twice in every step and each time removes the fraction dt/2 tau of the difference from the bath temperature, so the difference is multiplied by (1 - dt/2 tau)^2 per step. The direction of the momentum must not change, because all components are scaled by the same factor.
+// The thermostat acts twice in every step and each time removes the fraction dt/2 tau of the difference from the bath temperature.
 test "Berendsen Thermostat Relaxes the Temperature of a Free Particle Exponentially" {
-    var opt = free;
-
-    opt.thermostat = .{ .berendsen = .{ .tau = 20, .temperature = TEMPERATURE } };
+    const opt = changed(free, .{ .thermostat = .{ .berendsen = .{ .tau = 20, .temperature = TEMPERATURE } } });
 
     var res = try solve(opt);
     defer res.deinit(gpa);
@@ -45,11 +44,9 @@ test "Berendsen Thermostat Relaxes the Temperature of a Free Particle Exponentia
     try std.testing.expectApproxEqAbs(2 * res.momentum.at(0, 0), res.momentum.at(0, 1), TOLERANCE);
 }
 
-// Compares the momentum of a free particle in a bath of zero temperature with the exact friction law p exp(-gamma t). At zero temperature the random kicks vanish, so the motion is deterministic. Without friction the thermostat must not change a trajectory in a potential at any temperature.
+// The random kicks vanish at zero temperature.
 test "Langevin Thermostat Reduces to Pure Friction at Zero Temperature and to Free Dynamics Without Friction" {
-    var opt = free;
-
-    opt.thermostat = .{ .langevin = .{ .gamma = 0.03, .temperature = 0 } };
+    var opt = changed(free, .{ .thermostat = .{ .langevin = .{ .gamma = 0.03, .temperature = 0 } } });
 
     var slowed = try solve(opt);
     defer slowed.deinit(gpa);
@@ -72,7 +69,7 @@ test "Langevin Thermostat Reduces to Pure Friction at Zero Temperature and to Fr
     try expectClose(isolated.position.data, frictionless.position.data, TOLERANCE);
 }
 
-// Lets many oscillators start at rest in their minimum and equilibrate in a Langevin bath. In the canonical distribution the variance of the momentum is m kT and the variance of the position is kT/k, for every mass and force constant. The positions are heated only through the motion, so they confirm the combination of the thermostat with the forces. The accepted deviations are three standard errors of the finite sample.
+// The variances are m kT for the momentum and kT/k for the position, which is heated only through the motion.
 test "Langevin Thermostat Equilibrates Harmonic Oscillators to the Canonical Distribution" {
     var opt = free;
 
@@ -100,7 +97,7 @@ test "Langevin Thermostat Equilibrates Harmonic Oscillators to the Canonical Dis
     }
 }
 
-// Samples momenta at the temperature of the heat bath and couples free particles to it with equal seeds. The ensemble is in equilibrium from the start, so its temperature must not change. This holds only if the random forces are independent of the sampled momenta, because forces along them would heat the particles in the first steps.
+// Random forces that are correlated with the sampled momenta would heat the particles in the first steps.
 test "Langevin Thermostat Keeps an Ensemble Sampled at Its Temperature in Equilibrium" {
     var opt = free;
 

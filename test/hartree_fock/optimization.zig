@@ -3,13 +3,17 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
-const expectClose = @import("../support.zig").expectClose;
+const changed = @import("../support.zig").changed;
+const energyOf = @import("../support.zig").energyOf;
 const expectError = @import("../support.zig").expectError;
+const expectFittedMinimum = @import("../support.zig").expectFittedMinimum;
 const expectSameMinimum = @import("../support.zig").expectSameMinimum;
+const expectSymmetricMinimum = @import("../support.zig").expectSymmetricMinimum;
 const hydrogen = @import("../molecules.zig").hydrogen;
 const optimize = @import("../support.zig").optimize;
 const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").distorted_water;
+const withSteepestDescent = @import("../support.zig").withSteepestDescent;
 
 /// Largest accepted deviation in atomic units of the bonds of the same minimum and of its vanishing gradient.
 const TOLERANCE = 5e-8;
@@ -20,13 +24,8 @@ const ENERGY_TOLERANCE = 1e-11;
 /// Largest accepted deviation in Bohr of the bonds optimized with density fitting.
 const FITTING_TOLERANCE = 5e-5;
 
-/// Stretched hydrogen molecule in angstrom.
-const stretched = [_]zinq.molecular_system.Atom{
-    // zig fmt: off
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.00 } },
-    .{ .element = "H", .coordinates = .{ 0.00, 0.00, 0.90 } },
-    // zig fmt: on
-};
+/// Stretched hydrogen molecule with a bond of 1.7 Bohr.
+const stretched = hydrogen(1.7);
 
 /// Optimization of water by the default BFGS algorithm.
 const reference = zinq.hartree_fock.Options{
@@ -37,103 +36,69 @@ const reference = zinq.hartree_fock.Options{
     .threshold = 1e-12,
 };
 
-// Optimizes a stretched H2 molecule by two different algorithms and then shortens and stretches the optimized bond. The algorithms differ only in the path they take, and the energy curve of H2 has a single minimum, so both must end at the same bond length. The energy must rise on both sides, which proves that the point is a minimum and not merely a point where the algorithm stopped.
+// The energy must rise on both sides of the optimized bond.
 test "BFGS and Steepest Descent Find the Same H2 Bond Length, Which Is an Energy Minimum (STO-3G)" {
-    var opt = reference;
+    const opt = changed(reference, .{ .system = .{ .atoms = &stretched } });
 
-    opt.system = .{ .atoms = &stretched };
+    try expectSameMinimum(opt, &.{withSteepestDescent(opt)}, ENERGY_TOLERANCE, TOLERANCE);
 
-    const bfgs = try optimize(opt);
-
-    opt.optimize = .{ .steepest_descent = .{ .convergence = reference.optimize.?.bfgs.convergence, .iterations = 500 } };
-
-    const descent = try optimize(opt);
-
-    try expectSameMinimum(bfgs, descent, ENERGY_TOLERANCE, TOLERANCE);
+    const minimum = try optimize(opt);
 
     for ([_]f64{ -0.05, 0.05 }) |stretch| {
-        const atoms = hydrogen(bfgs.bonds[0] + stretch);
+        const atoms = hydrogen(minimum.bonds[0] + stretch);
 
-        opt.system, opt.optimize = .{ .{ .atoms = &atoms }, null };
+        const displaced = changed(opt, .{ .system = .{ .atoms = &atoms }, .optimize = null });
 
-        const displaced = try optimize(opt);
-
-        try std.testing.expect(displaced.energy > bfgs.energy);
+        try std.testing.expect(try energyOf(displaced) > minimum.energy);
     }
 }
 
-// Checks the gradient and the bonds of water optimized from a distorted geometry with unequal bonds. A minimum is a stationary point, so all gradient components must vanish, and the equilibrium structure of water has two equivalent hydrogen atoms, so the optimization must restore the symmetry that the starting geometry lacks.
+// The starting geometry has unequal bonds.
 test "Optimized Water Has a Vanishing Gradient and Two Equal O-H Bonds (STO-3G)" {
-    const minimum = try optimize(reference);
-
-    try std.testing.expectApproxEqAbs(0, minimum.gradient, TOLERANCE);
-
-    try std.testing.expectApproxEqAbs(minimum.bonds[0], minimum.bonds[1], TOLERANCE);
+    _ = try expectSymmetricMinimum(reference, TOLERANCE);
 }
 
-// Optimizes water in Cartesian and in internal coordinates. The coordinates only describe the same geometries in another way and influence the efficiency of the steps, while the energy surface and its minimum stay the same, so an error in the transformation between them would show up as a different or missing minimum.
+// The coordinates influence only the efficiency of the steps.
 test "BFGS in Cartesian Coordinates Finds the Same Water Minimum as in Internal Coordinates (STO-3G)" {
-    var opt = reference;
+    const opt = changed(reference, .{ .optimize = .{ .bfgs = .{ .coordinates = .cartesian } } });
 
-    opt.optimize.?.bfgs.coordinates = .cartesian;
-
-    try expectSameMinimum(try optimize(reference), try optimize(opt), ENERGY_TOLERANCE, TOLERANCE);
+    try expectSameMinimum(reference, &.{opt}, ENERGY_TOLERANCE, TOLERANCE);
 }
 
-// Optimizes water from two different initial guesses of the Hessian. The initial Hessian only shapes the first steps and is then corrected by the calculated gradients, and convergence is decided by the true gradient, so the resulting minimum cannot depend on the guess.
+// The initial Hessian shapes only the first steps.
 test "BFGS from the Identity Hessian Finds the Same Water Minimum as from the Lindh Hessian (STO-3G)" {
-    var opt = reference;
+    const opt = changed(reference, .{ .optimize = .{ .bfgs = .{ .hessian = .identity } } });
 
-    opt.optimize.?.bfgs.hessian = .identity;
-
-    try expectSameMinimum(try optimize(reference), try optimize(opt), ENERGY_TOLERANCE, TOLERANCE);
+    try expectSameMinimum(reference, &.{opt}, ENERGY_TOLERANCE, TOLERANCE);
 }
 
-// Optimizes water by simple steps along the negative gradient and by the BFGS algorithm. Steepest descent uses no Hessian and needs many more steps, but both methods stop only where the gradient vanishes and start in the basin of the same minimum, so they must find the same energy and bonds.
+// Both methods stop only where the gradient vanishes.
 test "Steepest Descent Finds the Same Water Minimum as BFGS (STO-3G)" {
-    var opt = reference;
-
-    opt.optimize = .{ .steepest_descent = .{ .convergence = reference.optimize.?.bfgs.convergence, .iterations = 1000, .step = 0.5 } };
-
-    try expectSameMinimum(try optimize(reference), try optimize(opt), ENERGY_TOLERANCE, TOLERANCE);
+    try expectSameMinimum(reference, &.{withSteepestDescent(reference)}, ENERGY_TOLERANCE, TOLERANCE);
 }
 
-// Optimizes water with gradients from finite differences of the energy instead of analytic ones. Both are derivatives of the same energy and agree up to small numerical errors, so the point at which they vanish must be the same within the tolerance.
+// Both gradients are derivatives of the same energy.
 test "BFGS with Numeric Gradients Finds the Same Water Minimum as with Analytic Gradients (STO-3G)" {
-    var opt = reference;
+    const opt = changed(reference, .{ .optimize = .{ .bfgs = .{ .gradient = .{ .numeric = .{ .threshold = 1e-12 } } } } });
 
-    opt.optimize.?.bfgs.gradient = .{ .numeric = .{ .threshold = 1e-12 } };
-
-    try expectSameMinimum(try optimize(reference), try optimize(opt), ENERGY_TOLERANCE, TOLERANCE);
+    try expectSameMinimum(reference, &.{opt}, ENERGY_TOLERANCE, TOLERANCE);
 }
 
-// Optimizes water with the generalized and with the restricted method. Both have the same energy for a closed-shell molecule at every geometry visited, so they follow the same energy surface and must find the same minimum.
+// Both methods have the same energy at every geometry.
 test "BFGS with Generalized Hartree-Fock Finds the Same Water Minimum as with Restricted (STO-3G)" {
-    var opt = reference;
+    const opt = changed(reference, .{ .generalized = .{} });
 
-    opt.generalized = .{};
-
-    try expectSameMinimum(try optimize(reference), try optimize(opt), ENERGY_TOLERANCE, TOLERANCE);
+    try expectSameMinimum(reference, &.{opt}, ENERGY_TOLERANCE, TOLERANCE);
 }
 
-// Optimizes water with density fitting and with exact integrals. The fitted energy surface differs slightly, so its minimum is a little displaced, but the fitting error is small and varies smoothly with the geometry, so the bonds must stay close. The gradient of the fitted energy must still vanish at its own minimum, which confirms that it is the consistent derivative of the fitted energy.
+// The gradient must vanish at the minimum of the fitted energy itself, which lies close to the exact one.
 test "BFGS with Density Fitting Finds O-H Bonds of Water Close to the Exact Ones (STO-3G)" {
-    var opt = reference;
-
-    opt.aux_basis = "builtin:def2-universal-jkfit";
-
-    const exact, const fitted = .{ try optimize(reference), try optimize(opt) };
-
-    try std.testing.expectApproxEqAbs(0, fitted.gradient, TOLERANCE);
-
-    try expectClose(&exact.bonds, &fitted.bonds, FITTING_TOLERANCE);
+    try expectFittedMinimum(reference, TOLERANCE, FITTING_TOLERANCE);
 }
 
-// Allows a single step of an optimization from a distorted geometry, which cannot reach the minimum. The calculation must then return an error instead of a geometry that is not optimized, and the message must state the number of iterations that was exceeded.
+// A geometry that is not optimized must not be returned as a result.
 test "Optimization Stopped After 1 Iteration Returns the Convergence Error with Its Message" {
-    var opt = reference;
-
-    opt.optimize.?.bfgs.iterations = 1;
+    const opt = changed(reference, .{ .optimize = .{ .bfgs = .{ .iterations = 1 } } });
 
     const message = "GEOMETRY OPTIMIZATION DID NOT CONVERGE WITHIN 1 ITERATIONS";
 

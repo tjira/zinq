@@ -1,16 +1,12 @@
-//! Tests of the finite-difference CASSCF Hessians of several states: agreement of their variants, the energy curvature, and the vibration of H2.
+//! Tests of the finite-difference CASSCF Hessians of several states: their variants, the energy curvature, and the vibration of H2.
 
-const std = @import("std");
 const zinq = @import("zinq");
 
-const gpa = std.testing.allocator;
-
+const changed = @import("../support.zig").changed;
 const expectBondCurvature = @import("../support.zig").expectBondCurvature;
 const expectLoweredWavenumber = @import("../support.zig").expectLoweredWavenumber;
 const expectSameHessians = @import("../support.zig").expectSameHessians;
 const expectTranslationInvariance = @import("../support.zig").expectTranslationInvariance;
-const hydrogen = @import("../molecules.zig").hydrogen;
-const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").distorted_water;
 
 /// Largest accepted deviation in Eh of energies that are equal in exact arithmetic.
@@ -34,46 +30,34 @@ const reference = zinq.casscf.Options{
     .threshold = 1e-12,
 };
 
-// Compares second derivatives of two states obtained as central differences of analytic gradients with those obtained as second differences of energies. Both approximate the same second derivatives of the same energy surfaces, and the second way does not use the gradient code at all, so they must agree up to the finite-difference errors, which the tolerance covers.
-test "State-Averaged CASSCF Hessians of Two Singlets of Water from Analytic Gradients Match the Hessians from Energies (STO-3G)" {
-    var opt = reference;
+/// Options of the hydrogen molecule that differ from the reference calculation.
+const hydrogen_options = .{
+    .nstate = 1,
+    .hartree_fock = .{ .basis = "builtin:6-31g" },
+    .hessian = .{ .seminumeric = .{ .states = null } },
+};
 
-    opt.hessian = .{ .numeric = .{ .states = &.{ 0, 1 }, .step = 5e-4, .threshold = 1e-12 } };
+/// Calculation of the CASSCF(2,2) Hessian of the ground state of the hydrogen molecule.
+const hydrogen = changed(reference, hydrogen_options);
+
+// The differences of energies do not use the gradient code.
+test "State-Averaged CASSCF Hessians of Two Singlets of Water from Analytic Gradients Match the Hessians from Energies (STO-3G)" {
+    const opt = changed(reference, .{ .hessian = .{ .numeric = .{ .states = &.{ 0, 1 }, .step = 5e-4, .threshold = 1e-12 } } });
 
     try expectSameHessians(reference, opt, ENERGY_DIFFERENCE_TOLERANCE);
 }
 
-// Sums every row of the Hessians over the atoms for each Cartesian direction. The gradient does not change when all atoms move together, and this sum is the change of one gradient component under such a common translation, so it must be zero at any geometry and in every state without any reference value.
+// A common translation of all atoms does not change the gradient.
 test "Rows of the State-Averaged CASSCF Hessians of Two Singlets of Water Sum to Zero over Atoms for a Rigid Translation (STO-3G)" {
-    var res = try solve(reference);
-    defer res.deinit(gpa);
-
-    try std.testing.expectEqual(2, res.hess.len);
-
-    try expectTranslationInvariance(res.hess, water.len, DIFFERENCE_TOLERANCE);
+    try expectTranslationInvariance(reference, 2, DIFFERENCE_TOLERANCE);
 }
 
-// Compares the Hessian elements along the bond of H2 with the second derivative of the CASSCF energy as a function of the bond length, obtained from five energies by a formula of fourth order. Moving one atom along the axis changes the bond length by the same amount, so the diagonal element equals the curvature of the energy curve, and moving the other atom changes it in the opposite direction, so the off-diagonal element has the opposite sign. This also confirms the units of the Hessian.
+// Moving one atom along the axis changes the bond length by the same amount, which also confirms the units.
 test "CASSCF(2,2) Hessian of H2 Along the Bond Equals the Second Derivative of the Energy Curve (6-31G)" {
-    const opt = hydrogenInput(&hydrogen(1.4), .{ .seminumeric = .{ .step = 1e-4, .threshold = 1e-12 } });
-
-    try expectBondCurvature(opt, DIFFERENCE_TOLERANCE);
+    try expectBondCurvature(hydrogen, DIFFERENCE_TOLERANCE);
 }
 
-// Compares the vibration of H2 with an active space and with Hartree-Fock at the same bond length. The second active orbital lets the bond dissociate into neutral atoms instead of partly into ions, which softens it and lowers its wavenumber, the well-known correction of the vibrations that Hartree-Fock overestimates. The zero-point energy of the single vibration must be half of its quantum, which confirms the units of the wavenumbers.
+// The second active orbital lets the bond dissociate into neutral atoms, which softens it.
 test "CASSCF(2,2) Wavenumber of H2 Is Lower Than the Hartree-Fock One (6-31G)" {
-    const opt = hydrogenInput(&hydrogen(1.4), .{ .seminumeric = .{ .step = 1e-4, .threshold = 1e-12 } });
-
-    try expectLoweredWavenumber(opt, TOLERANCE);
-}
-
-/// Returns the CASSCF(2,2) input of the ground state of the hydrogen molecule with the given Hessian.
-fn hydrogenInput(atoms: []const zinq.molecular_system.Atom, hessian: @FieldType(zinq.casscf.Options, "hessian")) zinq.casscf.Options {
-    var opt = reference;
-
-    opt.hartree_fock.system, opt.hartree_fock.basis, opt.hessian = .{ .{ .atoms = atoms }, "builtin:6-31g", hessian };
-
-    opt.active_electrons, opt.active_orbitals, opt.nstate = .{ 2, 2, 1 };
-
-    return opt;
+    try expectLoweredWavenumber(hydrogen, TOLERANCE);
 }

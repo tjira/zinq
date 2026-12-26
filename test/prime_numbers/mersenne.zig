@@ -13,7 +13,7 @@ const solve = @import("../support.zig").solve;
 /// Exponents p below 1300 for which 2^p - 1 is prime.
 const exponents = [_]u32{ 2, 3, 5, 7, 13, 17, 19, 31, 61, 89, 107, 127, 521, 607, 1279 };
 
-// Tests 2^p - 1 for all exponents up to 1300 and compares the primes with the published list of Mersenne primes. All composite exponents give composite numbers, and most prime ones too, for example 11, whose number 2047 is 23 times 89. The exponents zero and one give the numbers zero and one, which are not primes.
+// Most prime exponents give composite numbers too, for example 11.
 test "Mersenne Numbers up to the Exponent 1300 Are Prime Only for the Known Exponents" {
     for (0..1300) |p| {
         const is_known = std.mem.indexOfScalar(u32, &exponents, @intCast(p)) != null;
@@ -22,7 +22,7 @@ test "Mersenne Numbers up to the Exponent 1300 Are Prime Only for the Known Expo
     }
 }
 
-// Compares the Lucas-Lehmer test with the Miller-Rabin test and with trial division, which know nothing about the special form of the number. Trial division is limited to small exponents by its cost. Above the exponent 78, the Miller-Rabin test can only call the primes probable, while the Lucas-Lehmer test is a proof for every exponent.
+// The other tests know nothing about the form of the number, and the Miller-Rabin test is a proof only up to the exponent 78.
 test "Lucas-Lehmer, Miller-Rabin, and Trial Division Agree for Mersenne Numbers" {
     for (0..200) |p| {
         const expected = try check(@intCast(p), .{ .lucas_lehmer = .{} });
@@ -35,7 +35,7 @@ test "Lucas-Lehmer, Miller-Rabin, and Trial Division Agree for Mersenne Numbers"
     }
 }
 
-// Compares the test that squares by a floating-point Fourier transform with the one in exact integer arithmetic for exponents above 3000, where the transform is used by default. The exponents include the primes 3217, 4253, and 4423 and composite numbers without small divisors, whose verdict needs the whole sequence. A single wrong digit in thousands of squares would turn every prime into a composite number.
+// A single wrong digit in thousands of squares would turn every prime into a composite number.
 test "Lucas-Lehmer Tests with the Fourier Transform and with Exact Squares Agree" {
     for ([_]u32{ 3217, 4219, 4253, 4259, 4421, 4423 }, [_]bool{ true, false, true, false, false, true }) |p, is_prime| {
         for ([_]bool{ true, false }) |fft| {
@@ -44,7 +44,7 @@ test "Lucas-Lehmer Tests with the Fourier Transform and with Exact Squares Agree
     }
 }
 
-// Tests the larger published exponents 9689, 9941, 11213, and 19937, for which the transform has more digits, and the two primes next to 19937, which do not give primes. The last prime number has 6002 decimal digits, so its verdict depends on almost twenty thousand exact squares.
+// The last prime number has 6002 decimal digits.
 test "Large Known Mersenne Primes Are Confirmed with the Fourier Transform" {
     for ([_]u32{ 9689, 9941, 11213, 19937 }) |p| try std.testing.expectEqual(.prime, try check(p, null));
 

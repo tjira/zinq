@@ -24,7 +24,7 @@ const h2 = [_]zinq.molecular_system.Atom{
     // zig fmt: on
 };
 
-// Counts the modes of water at its energy minimum. A nonlinear molecule with 3 atoms has 9 degrees of freedom, of which 3 translations and 3 rotations leave the energy unchanged and are projected out, so they must have zero frequency, while the remaining 3 vibrations must be real because the energy rises in every direction from a minimum. Their expected range covers the bending and stretching vibrations at this level of theory.
+// From 9 degrees of freedom 3 translations and 3 rotations are projected out.
 test "Water Has 6 Zero Rigid-Body Modes and 3 Real Vibrations at Its Minimum (STO-3G)" {
     var res = try solve(&water);
     defer res.deinit(gpa);
@@ -36,7 +36,7 @@ test "Water Has 6 Zero Rigid-Body Modes and 3 Real Vibrations at Its Minimum (ST
     for (freqs[6..]) |freq| try std.testing.expect(zinq.constants.AU2CM * freq > 2000 and zinq.constants.AU2CM * freq < 4500);
 }
 
-// Counts the modes of a linear molecule at its energy minimum. The rotation about the molecular axis does not move any atom, so only 2 rotations exist beside the 3 translations, and exactly one of the 6 modes remains as the bond vibration. Treating the molecule as nonlinear would remove a wrong number of modes. The expected range contains the stretching wavenumber of H2 at this level of theory.
+// The rotation about the molecular axis does not move any atom.
 test "Linear H2 Has 5 Zero Rigid-Body Modes and 1 Real Vibration at Its Minimum (STO-3G)" {
     var res = try solve(&h2);
     defer res.deinit(gpa);
@@ -48,7 +48,7 @@ test "Linear H2 Has 5 Zero Rigid-Body Modes and 1 Real Vibration at Its Minimum 
     try std.testing.expect(zinq.constants.AU2CM * freqs[5] > 5000 and zinq.constants.AU2CM * freqs[5] < 6000);
 }
 
-// Compares the sum of the squared frequencies with the sum of the diagonal Hessian elements divided by the atomic masses. The squared frequencies are the eigenvalues of the mass-weighted Hessian, whose sum equals its trace, and the projection of rigid motion does not change the trace at a minimum because translations and rotations have zero eigenvalues there. The identity therefore checks the mass weighting, the projection, and the diagonalization without any reference value.
+// The squared frequencies are the eigenvalues of the mass-weighted Hessian, whose trace the projection does not change at a minimum.
 test "Squared Wavenumbers of Water Sum to the Trace of the Mass-Weighted Hessian at Its Minimum (STO-3G)" {
     var res = try solve(&water);
     defer res.deinit(gpa);
@@ -62,7 +62,7 @@ test "Squared Wavenumbers of Water Sum to the Trace of the Mass-Weighted Hessian
     try std.testing.expectApproxEqAbs(zinq.constants.AU2CM * @sqrt(trace), zinq.constants.AU2CM * @sqrt(sum), DIFFERENCE_TOLERANCE);
 }
 
-// Gives the analysis an artificial Hessian of two atoms connected by a spring instead of a calculated one. The vibration of two masses on a spring has the exact frequency sqrt(k/m) with the reduced mass m = m1 m2 / (m1 + m2), so the result checks the masses and the conversion to wavenumbers independently of quantum chemistry, for equal as well as different masses.
+// Two masses on a spring have the reduced mass m1 m2 / (m1 + m2), which checks the masses and units without quantum chemistry.
 test "Model Force Constant Gives the Frequency sqrt(k/m) with the Reduced Mass of H2 and Hydrogen Fluoride" {
     const fluoride = [_]zinq.molecular_system.Atom{
         // zig fmt: off
@@ -84,7 +84,7 @@ test "Model Force Constant Gives the Frequency sqrt(k/m) with the Reduced Mass o
     }
 }
 
-// Uses the same spring model with a negative force constant. The energy then decreases along the bond, the eigenvalue of the mass-weighted Hessian is negative, and its square root is imaginary. By convention such a frequency is printed as a negative number of the same magnitude, and because the values are sorted in ascending order it must come first.
+// An imaginary frequency is printed as a negative number and comes first.
 test "Negative Model Force Constant of H2 Is Reported as an Imaginary (Negative) Frequency" {
     var freqs: [6]f64 = undefined;
 
@@ -95,7 +95,7 @@ test "Negative Model Force Constant of H2 Is Reported as an Imaginary (Negative)
     try std.testing.expectApproxEqAbs(-zinq.constants.AU2CM * @sqrt(0.4 / mass), freqs[0], TOLERANCE);
 }
 
-// Analyses planar ammonia with the bond length at which all forces vanish. This geometry is the transition state between the two mirror images of pyramidal ammonia, so the energy decreases along the out-of-plane motion and increases along all others. The 12 degrees of freedom must therefore split into exactly one imaginary frequency, 6 zero modes of rigid motion, and 5 real vibrations.
+// Planar ammonia is the transition state between the two mirror images of pyramidal ammonia.
 test "Planar Ammonia Has Exactly One Imaginary Frequency, 6 Zero Modes, and 5 Real Vibrations at Its Saddle Point (STO-3G)" {
     const length = 1.00547936992513;
 

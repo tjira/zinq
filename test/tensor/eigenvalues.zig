@@ -7,9 +7,9 @@ const Matrix = zinq.tensor.Matrix(f64);
 
 const gpa = std.testing.allocator;
 
-const expectClose = @import("../support.zig").expectClose;
+const Files = @import("../support.zig").Files;
+
 const solveTensor = @import("../support.zig").solveTensor;
-const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-14;
@@ -20,7 +20,7 @@ const SINGLE_TOLERANCE = 7e-6;
 /// Dimension of the diagonalized matrices.
 const N = 50;
 
-// Diagonalizes the matrix of a chain, which has ones next to the diagonal and zeros elsewhere. Its eigenvalues are 2 cos(k pi / (N + 1)) and its eigenvectors are the standing waves sqrt(2 / (N + 1)) sin(i k pi / (N + 1)), so all eigenvalues in ascending order and every column of eigenvectors up to its arbitrary sign are known exactly.
+// The eigenvalues are 2 cos(k pi / (N + 1)) and the eigenvectors the standing waves sqrt(2 / (N + 1)) sin(i k pi / (N + 1)).
 test "Eigenvalues and Eigenvectors of a Chain Match the Analytic Standing Waves" {
     var chain = try Matrix.initZero(N, N, gpa);
     defer chain.deinit(gpa);
@@ -47,7 +47,7 @@ test "Eigenvalues and Eigenvectors of a Chain Match the Analytic Standing Waves"
     }
 }
 
-// Diagonalizes the matrix with all elements equal to one. One eigenvalue is N and all the others are zero, so N - 1 eigenvectors belong to the same eigenvalue and are not unique. They must still be orthonormal and reproduce the matrix, which is where an algorithm that treats every eigenvector on its own fails.
+// One eigenvalue is N and all the others are zero, so their eigenvectors are not unique.
 test "Degenerate Eigenvectors Are Orthonormal and Reproduce the Matrix" {
     var ones = try Matrix.init(N, N, gpa);
     defer ones.deinit(gpa);
@@ -62,7 +62,7 @@ test "Degenerate Eigenvectors Are Orthonormal and Reproduce the Matrix" {
     try expectDecomposition(ones, res);
 }
 
-// Diagonalizes a random symmetric matrix and puts it together again as the sum of the products of eigenvalues and eigenvectors. Together with the orthonormality of the eigenvectors and the ascending order of the eigenvalues this defines the decomposition completely, so no reference values are needed. The number of threads must not matter.
+// Orthonormal eigenvectors that reproduce the matrix define the decomposition completely.
 test "Eigenvalues and Eigenvectors of a Random Symmetric Matrix Reproduce It with One and Several Threads" {
     const source = zinq.tensor.RandomOptions{ .shape = .{ N, N }, .seed = 1, .symmetric = true };
 
@@ -79,17 +79,14 @@ test "Eigenvalues and Eigenvectors of a Random Symmetric Matrix Reproduce It wit
     }
 }
 
-// Writes the eigenvalues and eigenvectors to files, reads the matrix from another file, and repeats the calculation in single precision. The files must hold the returned numbers with 14 decimals, the eigenvalues as a single column, and the single-precision eigenvalues must agree up to their rounding errors.
+// The files hold 14 decimals and the eigenvalues as a single column.
 test "Written Files Hold the Returned Decomposition and Single Precision Gives the Same Eigenvalues" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
+    var files = Files.init();
+    defer files.deinit();
 
     var paths: [3][]const u8 = undefined;
 
-    for (&paths, [_][]const u8{ "0", "1", "2" }) |*path, name| path.* = try tmpPath(tmp, name, arena.allocator());
+    for (&paths, [_][]const u8{ "0", "1", "2" }) |*path, name| path.* = try files.path(name);
 
     const source = zinq.tensor.RandomOptions{ .shape = .{ N, N }, .seed = 1, .symmetric = true, .write = .{ .matrix = paths[0] } };
 
@@ -104,13 +101,7 @@ test "Written Files Hold the Returned Decomposition and Single Precision Gives t
     var double = try solveTensor(f64, .{ .eig = opt });
     defer double.deinit(gpa);
 
-    for (double.tensors, paths[1..]) |expected, path| {
-        const written = try zinq.read_write.readMatrix(f64, std.testing.io, path, arena.allocator());
-
-        try std.testing.expectEqual(expected.shape, written.shape);
-
-        try expectClose(expected.data, written.data, TOLERANCE);
-    }
+    for (double.tensors, paths[1..]) |expected, path| try files.expectTensor(expected, path, TOLERANCE);
 
     var single = try solveTensor(f32, .{ .eig = .{ .matrix = .{ .file = paths[0] } } });
     defer single.deinit(gpa);
@@ -120,11 +111,10 @@ test "Written Files Hold the Returned Decomposition and Single Precision Gives t
 
 /// Diagonalizes a matrix given by its elements, which are integers here, so their file is exact.
 fn diagonalize(A: Matrix) !zinq.tensor.Result(f64) {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var files = Files.init();
+    defer files.deinit();
 
-    const path = try tmpPath(tmp, "A.mat", gpa);
-    defer gpa.free(path);
+    const path = try files.path("A.mat");
 
     try zinq.read_write.writeMatrix(f64, std.testing.io, path, A);
 

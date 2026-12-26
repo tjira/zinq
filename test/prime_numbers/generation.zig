@@ -7,10 +7,10 @@ const GenerateOptions = zinq.prime_numbers.GenerateOptions;
 
 const gpa = std.testing.allocator;
 
+const Files = @import("../support.zig").Files;
 const solve = @import("../support.zig").solve;
-const tmpPath = @import("../support.zig").tmpPath;
 
-// Generates the first 10000 primes with both algorithms and the first 100000 with the faster one. The last ones are known to be 104729 and 1299709, and because a single missing or additional prime would shift the sequence, they confirm all the primes before them.
+// A single missing or additional prime would shift the sequence.
 test "Ten-Thousandth and Hundred-Thousandth Primes Match the Known Ones" {
     try expectLast("104729", null, .{ .count = 10000 });
 
@@ -19,7 +19,7 @@ test "Ten-Thousandth and Hundred-Thousandth Primes Match the Known Ones" {
     try expectLast("1299709", null, .{ .count = 100000 });
 }
 
-// Generates the first prime of sequences with different starts. The start itself belongs to the sequence when it is prime, and otherwise the next larger prime must be found, also from zero, one, and even numbers.
+// The start itself belongs to the sequence when it is prime.
 test "Sequence Begins with the Smallest Prime Not Below the Start" {
     const starts = [_][]const u8{ "0", "1", "2", "3", "4", "24", "25", "29", "30", "7920" };
 
@@ -28,7 +28,7 @@ test "Sequence Begins with the Smallest Prime Not Below the Start" {
     }
 }
 
-// Generates primes across the largest 64-bit integer, where the arithmetic changes to arbitrary precision. The largest prime below 2^64 is 2^64 - 59 and the next ones are 2^64 + 13 and 2^64 + 37, which a separate Python program confirmed. No prime may be lost at the change.
+// The arithmetic changes to arbitrary precision at the limit. A separate program confirmed the primes.
 test "Sequence Continues Across the Limit of 64-Bit Integers" {
     const primes = [_][]const u8{ "18446744073709551557", "18446744073709551629", "18446744073709551653" };
 
@@ -37,7 +37,7 @@ test "Sequence Continues Across the Limit of 64-Bit Integers" {
     }
 }
 
-// Generates primes across the limit up to which the fixed bases of the Miller-Rabin test are a proof. The first prime is below the limit and proven, and the next ones are above it, so the result must report that the primes from the second one on are only probable.
+// Up to the limit the fixed bases of the Miller-Rabin test are a proof.
 test "First Probable Prime Is Reported Above the Limit of the Fixed Bases" {
     var opt = GenerateOptions{ .count = 1, .sequence = .{ .all = .{ .start = "318665857834031151167441" } } };
 
@@ -48,7 +48,7 @@ test "First Probable Prime Is Reported Above the Limit of the Fixed Bases" {
     try expectLast("318665857834031151167497", 2, opt);
 }
 
-// Generates the exponents of the first Mersenne primes with the Lucas-Lehmer test and with the Miller-Rabin test. The 15th exponent is 1279, and a search started above 607 must find it first. The Miller-Rabin test cannot prove that the tenth number 2^89 - 1 and the larger ones are prime.
+// The Miller-Rabin test cannot prove that the tenth number 2^89 - 1 and the larger ones are prime.
 test "Exponents of Mersenne Primes Match the Known Ones" {
     try expectLast("1279", null, .{ .count = 15, .sequence = .{ .mersenne = .{} } });
 
@@ -57,35 +57,30 @@ test "Exponents of Mersenne Primes Match the Known Ones" {
     try expectLast("127", 10, .{ .count = 12, .sequence = .{ .mersenne = .{} }, .algorithm = .{ .miller_rabin = .{} } });
 }
 
-// Writes ten primes to a single file and divided into files of four primes. The names of the divided files contain the positions of their first and last prime, the last file holds only the remaining two, and the files together must contain the same primes as the single one.
+// The names of the divided files contain the positions of their first and last prime.
 test "Written Primes Are Complete in One File and Divided into Intervals" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var files = Files.init();
+    defer files.deinit();
 
-    const path = try tmpPath(tmp, "primes.mat", gpa);
-    defer gpa.free(path);
+    const path = try files.path("primes.mat");
 
     const primes = [_]f64{ 2, 3, 5, 7, 11, 13, 17, 19, 23, 29 };
 
     try expectLast("29", null, .{ .count = 10, .write = .{ .primes = path } });
 
-    try expectFile(tmp, "primes.mat", &primes);
+    try expectFile(&files, "primes.mat", &primes);
 
     try expectLast("29", null, .{ .count = 10, .write = .{ .primes = path, .interval = 4 } });
 
-    try expectFile(tmp, "primes_1-4.mat", primes[0..4]);
-    try expectFile(tmp, "primes_5-8.mat", primes[4..8]);
+    try expectFile(&files, "primes_1-4.mat", primes[0..4]);
+    try expectFile(&files, "primes_5-8.mat", primes[4..8]);
 
-    try expectFile(tmp, "primes_9-10.mat", primes[8..]);
+    try expectFile(&files, "primes_9-10.mat", primes[8..]);
 }
 
 /// Expects a file in the temporary directory to contain the primes in one column.
-fn expectFile(tmp: std.testing.TmpDir, name: []const u8, primes: []const f64) !void {
-    const path = try tmpPath(tmp, name, gpa);
-    defer gpa.free(path);
-
-    var written = try zinq.read_write.readMatrix(f64, std.testing.io, path, gpa);
-    defer written.deinit(gpa);
+fn expectFile(files: *Files, name: []const u8, primes: []const f64) !void {
+    const written = try files.read(try files.path(name));
 
     try std.testing.expectEqual([2]usize{ primes.len, 1 }, written.shape);
 

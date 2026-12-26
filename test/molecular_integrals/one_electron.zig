@@ -5,13 +5,14 @@ const zinq = @import("zinq");
 
 const Matrix = zinq.tensor.Matrix(f64);
 const Options = zinq.molecular_integrals.Options;
-const Result = zinq.molecular_integrals.Result(f64);
 
 const gpa = std.testing.allocator;
 
+const Atom = @import("../molecules.zig").Atom;
+const changed = @import("../support.zig").changed;
 const expectClose = @import("../support.zig").expectClose;
 const moved = @import("../molecules.zig").moved;
-const run = @import("../support.zig").solve;
+const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").centered_water;
 
 /// Largest accepted deviation in atomic units of integrals that are equal in exact arithmetic.
@@ -30,7 +31,7 @@ const exponents = [_]f64{ 3.42525091400000, 0.62391372980000, 0.16885540400000 }
 const coefficients = [_]f64{ 0.15432896730000, 0.53532814230000, 0.44463454220000 };
 
 /// Three hydrogen atoms in a general triangle in angstrom.
-const h3 = [_]zinq.molecular_system.Atom{
+const h3 = [_]Atom{
     // zig fmt: off
     .{ .element = "H", .coordinates = .{ 0.00, 0.10,  0.00 } },
     .{ .element = "H", .coordinates = .{ 0.70, 0.00,  0.30 } },
@@ -39,11 +40,15 @@ const h3 = [_]zinq.molecular_system.Atom{
 };
 
 /// One-electron integrals of water in a basis with d functions.
-const reference = Options{ .system = .{ .atoms = &water }, .basis = "builtin:cc-pvdz", .calculate = .{ .coulomb = false } };
+const reference = Options{
+    .system = .{ .atoms = &water },
+    .basis = "builtin:cc-pvdz",
+    .calculate = .{ .coulomb = false },
+};
 
-// Compares the integrals of three hydrogen atoms with the closed formulas for contracted s functions, which are evaluated here from the exponents and coefficients of the basis set. The product of two Gaussians is a Gaussian at a point between them, so the overlap and kinetic integrals are elementary, and the attraction to a nucleus needs only the Boys function. The atoms form a general triangle, so every integral with two and three different centers is tested.
+// The atoms form a general triangle, so integrals with two and three different centers are tested.
 test "Integrals of Three Hydrogen Atoms Match the Closed Formulas for s Functions (STO-3G)" {
-    var res = try run(Options{ .system = .{ .atoms = &h3 }, .basis = "builtin:sto-3g", .calculate = .{ .coulomb = false }, .charge = 1 });
+    var res = try solve(changed(reference, .{ .system = .{ .atoms = &h3 }, .basis = "builtin:sto-3g", .charge = 1 }));
     defer res.deinit(gpa);
 
     for (0..3) |i| for (0..3) |j| {
@@ -55,11 +60,11 @@ test "Integrals of Three Hydrogen Atoms Match the Closed Formulas for s Function
     };
 }
 
-// Compares the kinetic integrals between functions on two atoms with -1/2 times the second derivative of their overlap with respect to the position of one atom, which are equal because a function changes with the position of its atom oppositely to the position of the electron. The second derivatives are finite differences of the analytic first derivatives. This connects both operators for s, p, and d functions without any formula for the integrals.
+// A function changes with the position of its atom oppositely to the position of the electron, so K = -1/2 d^2 S.
 test "Kinetic Integrals Equal the Second Derivative of the Overlap for Functions up to d (cc-pVDZ)" {
     const step = 1e-4;
 
-    var res = try run(reference);
+    var res = try solve(reference);
     defer res.deinit(gpa);
 
     var laplacian = try Matrix.initZero(res.sys.nbf, res.sys.nbf, gpa);
@@ -72,7 +77,7 @@ test "Kinetic Integrals Equal the Second Derivative of the Overlap for Functions
 
         const calculate = zinq.molecular_integrals.Calculate{ .overlap_d1 = true, .coulomb = false };
 
-        var displaced = try run(Options{ .system = .{ .atoms = &atoms }, .basis = reference.basis, .calculate = calculate });
+        var displaced = try solve(Options{ .system = .{ .atoms = &atoms }, .basis = reference.basis, .calculate = calculate });
         defer displaced.deinit(gpa);
 
         for (laplacian.data, displaced.dS.?.slice(c).data) |*x, derivative| x.* += sign * derivative / (2 * step);
@@ -83,9 +88,9 @@ test "Kinetic Integrals Equal the Second Derivative of the Overlap for Functions
     };
 }
 
-// Checks the properties of all one-electron matrices in a basis with d functions. Every function is normalized, the matrices are symmetric, the overlap and the kinetic energy are positive for every function, the attraction to the nuclei is negative, and the core Hamiltonian is the sum of the kinetic and nuclear integrals.
+// These relations hold for any molecule and basis.
 test "One-Electron Matrices Are Symmetric with a Normalized Diagonal and Add up to the Core Hamiltonian (cc-pVDZ)" {
-    var res = try run(reference);
+    var res = try solve(reference);
     defer res.deinit(gpa);
 
     try std.testing.expectEqual(24, res.sys.nbf);
@@ -105,18 +110,18 @@ test "One-Electron Matrices Are Symmetric with a Normalized Diagonal and Add up 
     }
 }
 
-// Moves and rotates the whole molecule and compares the eigenvalues of the matrices. A rotation mixes the p functions and the d functions of an atom among themselves, which changes the individual integrals but not the space of the functions, so the eigenvalues must stay the same. This holds only if all five d functions are correct and equally normalized.
+// A rotation mixes the functions within a shell but keeps their space if all of them are correct and equally normalized.
 test "Eigenvalues of the Integral Matrices Do Not Change When the Molecule Is Moved and Rotated (cc-pVDZ)" {
     const atoms = moved(water);
 
     var opt = reference;
 
-    var original = try run(opt);
+    var original = try solve(opt);
     defer original.deinit(gpa);
 
     opt.system.atoms = &atoms;
 
-    var rotated = try run(opt);
+    var rotated = try solve(opt);
     defer rotated.deinit(gpa);
 
     inline for (.{ "S", "K", "V", "H" }) |name| {
@@ -130,16 +135,12 @@ test "Eigenvalues of the Integral Matrices Do Not Change When the Molecule Is Mo
     }
 }
 
-// Calculates the matrices for spin orbitals and with several threads. The operators do not act on the spin, so the first half of the spin orbitals with spin alpha and the second half with spin beta must have the spatial matrices and all elements between them must vanish. The number of threads must not matter.
+// The operators do not act on the spin.
 test "Spin-Orbital Matrices Consist of Two Spatial Blocks and Do Not Depend on the Number of Threads (cc-pVDZ)" {
-    var spatial = try run(reference);
+    var spatial = try solve(reference);
     defer spatial.deinit(gpa);
 
-    var opt = reference;
-
-    opt.generalized, opt.nthreads = .{ true, 4 };
-
-    var spin = try run(opt);
+    var spin = try solve(changed(reference, .{ .generalized = true, .nthreads = 4 }));
     defer spin.deinit(gpa);
 
     inline for (.{ "S", "K", "V", "H" }) |name| {
@@ -213,7 +214,7 @@ fn eigenvalues(A: Matrix) !zinq.tensor.Vector(f64) {
 }
 
 /// Returns the coordinates of an atom in Bohr.
-fn position(atom: zinq.molecular_system.Atom) [3]f64 {
+fn position(atom: Atom) [3]f64 {
     var r = atom.coordinates;
 
     for (&r) |*x| x.* *= zinq.constants.A2BOHR;

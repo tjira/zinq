@@ -4,12 +4,12 @@ const std = @import("std");
 const zinq = @import("zinq");
 
 const Options = zinq.molecular_integrals.Options;
-const Result = zinq.molecular_integrals.Result(f64);
 
 const gpa = std.testing.allocator;
 
-const run = @import("../support.zig").solve;
-const tmpPath = @import("../support.zig").tmpPath;
+const Files = @import("../support.zig").Files;
+const changed = @import("../support.zig").changed;
+const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").centered_water;
 
 /// Largest accepted deviation in Eh of integrals that are equal in exact arithmetic.
@@ -49,17 +49,12 @@ const compact =
     \\
 ;
 
-// Compares repulsion integrals with nuclear integrals in a basis where every atom has an s function so compact that its density is practically a point charge. The repulsion between this charge and the product of two other functions must be the attraction of the product to a nucleus with the charge one and the opposite sign, so the sum over all atoms with their charges gives the nuclear integral. This tests the repulsion of s, p, and d functions against another operator without any reference value.
+// An extremely compact s function is practically a point charge, so its repulsion is the attraction to a nucleus with the opposite sign.
 test "Repulsion by Point-Like Densities at the Nuclei Equals the Nuclear Attraction for Functions up to d" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var files = Files.init();
+    defer files.deinit();
 
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "compact.g94", .data = compact });
-
-    const path = try tmpPath(tmp, "compact.g94", gpa);
-    defer gpa.free(path);
-
-    var res = try run(Options{ .system = .{ .atoms = &water }, .basis = path });
+    var res = try solve(changed(reference, .{ .basis = try files.create("compact.g94", compact) }));
     defer res.deinit(gpa);
 
     const points = [_]usize{ 0, 10, 12 };
@@ -77,9 +72,9 @@ test "Repulsion by Point-Like Densities at the Nuclei Equals the Nuclear Attract
     };
 }
 
-// Compares the integrals <pq|rs> of real functions with their seven permutations. The first and the third index belong to one electron and the second and the fourth to the other one. The functions of one electron and the electrons themselves can be exchanged without a change, so eight integrals are equal. The repulsion of a density with itself must be positive.
+// In <pq|rs> the first and the third index belong to one electron and the other two to the second one.
 test "Repulsion Integrals Have the Eightfold Permutation Symmetry (STO-3G)" {
-    var res = try run(reference);
+    var res = try solve(reference);
     defer res.deinit(gpa);
 
     const g, const n = .{ res.g.?, res.sys.nbf };
@@ -98,16 +93,12 @@ test "Repulsion Integrals Have the Eightfold Permutation Symmetry (STO-3G)" {
     };
 }
 
-// Calculates the integrals for spin orbitals and with several threads. The repulsion does not act on the spin, so an integral <pq|rs> must be the spatial one if p and r have the same spin and q and s have the same spin, and must vanish otherwise.
+// The repulsion does not act on the spin.
 test "Spin-Orbital Repulsion Integrals Vanish Unless Both Electrons Keep Their Spin (STO-3G)" {
-    var spatial = try run(reference);
+    var spatial = try solve(reference);
     defer spatial.deinit(gpa);
 
-    var opt = reference;
-
-    opt.generalized, opt.nthreads = .{ true, 4 };
-
-    var spin = try run(opt);
+    var spin = try solve(changed(reference, .{ .generalized = true, .nthreads = 4 }));
     defer spin.deinit(gpa);
 
     const n = spatial.sys.nbf;
@@ -121,32 +112,19 @@ test "Spin-Orbital Repulsion Integrals Vanish Unless Both Electrons Keep Their S
     };
 }
 
-// Compares the repulsion integral of helium with one s function of the exponent a = 0.8 with the closed formula sqrt(4a/pi) and with its value from density fitting. The product of the function with itself is a Gaussian with the exponent 2a. The auxiliary basis contains exactly this function, so the fit is not an approximation here, and the fitted integral must be exact.
+// The product of two s functions with the exponent a is a Gaussian with the exponent 2a, and its self-repulsion is sqrt(4a/pi).
 test "Fitting Is Exact When the Auxiliary Basis Contains the Product of the Orbitals" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var files = Files.init();
+    defer files.deinit();
 
-    var paths: [2][]const u8 = undefined;
-
-    for (&paths, [_][]const u8{ "0.8", "1.6" }) |*path, exponent| {
-        var buffer: [64]u8 = undefined;
-
-        const text = try std.fmt.bufPrint(&buffer, "****\nHe 0\nS 1 1.00\n  {s} 1.0\n****\n", .{exponent});
-
-        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = exponent, .data = text });
-
-        path.* = try tmpPath(tmp, exponent, gpa);
-    }
-
-    defer for (paths) |path| gpa.free(path);
-
-    var res = try run(Options{
+    const opt = Options{
         .system = .{ .atoms = &.{.{ .element = "He", .coordinates = .{ 0, 0, 0 } }} },
-        .basis = paths[0],
-        .aux_basis = paths[1],
+        .basis = try files.create("orbital.g94", "****\nHe 0\nS 1 1.00\n  0.8 1.0\n****\n"),
+        .aux_basis = try files.create("auxiliary.g94", "****\nHe 0\nS 1 1.00\n  1.6 1.0\n****\n"),
         .calculate = .{ .coulomb_ri = true },
-    });
+    };
 
+    var res = try solve(opt);
     defer res.deinit(gpa);
 
     const expected = @sqrt(3.2 / std.math.pi);
@@ -156,18 +134,16 @@ test "Fitting Is Exact When the Auxiliary Basis Contains the Product of the Orbi
     try std.testing.expectApproxEqAbs(expected, res.B.?.at(.{ 0, 0, 0 }) * res.B.?.at(.{ 0, 0, 0 }), TOLERANCE);
 }
 
-// Builds the repulsion integrals of water from the fitted ones, (pq|rs) as the sum of the products B(pq,P) B(rs,P) over the auxiliary functions P. The fit leaves out a part of every density, so the fitted repulsion of a density with itself must never exceed the exact one, whatever the auxiliary basis is. The largest auxiliary basis describes the products of the orbitals almost completely, so all its fitted integrals must be close to the exact ones.
+// The fit leaves out a part of every density.
 test "Fitted Self-Repulsion Never Exceeds the Exact One and Large Auxiliary Bases Reproduce All Integrals (cc-pVDZ)" {
     for ([_][]const u8{ "builtin:cc-pvdz-rifit", "builtin:cc-pv5z-rifit" }) |aux_basis| {
-        const calculate = zinq.molecular_integrals.Calculate{ .coulomb_ri = true };
-
-        var res = try run(Options{
-            .system = reference.system,
+        const change = .{
             .basis = "builtin:cc-pvdz",
             .aux_basis = aux_basis,
-            .calculate = calculate,
-        });
+            .calculate = .{ .coulomb_ri = true },
+        };
 
+        var res = try solve(changed(reference, change));
         defer res.deinit(gpa);
 
         const B, const n = .{ res.B.?, res.sys.nbf };
@@ -184,15 +160,11 @@ test "Fitted Self-Repulsion Never Exceeds the Exact One and Large Auxiliary Base
     }
 }
 
-// Multiplies the fitted integrals B = I J^-1/2 of every product of two orbitals with the metric J from both sides. The two factors J^-1/2 cancel the metric, so the result must be the sum of the squares of the three-center integrals I. This tests the inverse square root of the metric without any error of the fit.
+// The two factors J^-1/2 in the fitted integrals cancel the metric J, so this tests them without the error of the fit.
 test "Fitted Integrals Multiplied with the Metric Give Back the Three-Center Integrals (STO-3G)" {
-    var res = try run(Options{
-        .system = reference.system,
-        .basis = reference.basis,
-        .aux_basis = "builtin:def2-universal-jkfit",
-        .calculate = .{ .coulomb_2c = true, .coulomb_3c = true, .coulomb_ri = true },
-    });
+    const calculate = zinq.molecular_integrals.Calculate{ .coulomb_2c = true, .coulomb_3c = true, .coulomb_ri = true };
 
+    var res = try solve(changed(reference, .{ .aux_basis = "builtin:def2-universal-jkfit", .calculate = calculate }));
     defer res.deinit(gpa);
 
     for (0..res.sys.nbf) |p| for (0..res.sys.nbf) |q| {

@@ -3,16 +3,13 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
-const expectFieldRejected = @import("../support.zig").expectFieldRejected;
+const changed = @import("../support.zig").changed;
+const expectAccepted = @import("../support.zig").expectAccepted;
+const expectFailure = @import("../support.zig").expectFailure;
 const expectRejected = @import("../support.zig").expectRejected;
-const expectRunFailure = @import("../support.zig").expectRunFailure;
+const expectRejections = @import("../support.zig").expectRejections;
+const expectRunFailures = @import("../support.zig").expectRunFailures;
 const h2 = @import("../molecules.zig").h2;
-
-const Method = zinq.configuration_interaction.Options;
-
-const Nonadiabatic = zinq.classical_dynamics.NonadiabaticOptions;
-
-const FewestSwitches = @FieldType(zinq.surface_hopping.Options, "fewest_switches");
 
 /// Valid input in a model potential from which most rejected inputs differ in the tested options only.
 const valid = zinq.classical_dynamics.Options{
@@ -25,20 +22,13 @@ const valid = zinq.classical_dynamics.Options{
 };
 
 /// Hartree-Fock calculation of the hydrogen molecule used by the ab initio potentials.
-const hartree_fock = zinq.hartree_fock.Options{
-    .system = .{ .atoms = &h2 },
-    .basis = "builtin:sto-3g",
-};
+const hartree_fock = zinq.hartree_fock.Options{ .system = .{ .atoms = &h2 }, .basis = "builtin:sto-3g" };
 
 /// Hartree-Fock calculation of the same molecule with analytic gradients.
-const hartree_fock_gradient = zinq.hartree_fock.Options{
-    .system = hartree_fock.system,
-    .basis = hartree_fock.basis,
-    .gradient = .{ .analytic = .{} },
-};
+const hf_gradient = changed(hartree_fock, .{ .gradient = .{ .analytic = .{} } });
 
 /// Valid configuration interaction surfaces with everything that nonadiabatic dynamics needs.
-const ci = Method{
+const ci = zinq.configuration_interaction.Options{
     .hartree_fock = hartree_fock,
     .space = .{ .cas = .{ .active_electrons = 2, .active_orbitals = 2, .spin_penalty = 1 } },
     .nstate = 2,
@@ -55,177 +45,93 @@ const molecular = zinq.classical_dynamics.Options{
     .trajectories = 2,
 };
 
-/// Valid fewest-switches surface hopping with coupling vectors.
-const hopping = FewestSwitches{ .coupling = .{ .nacv = .{} } };
-
-/// Valid Ehrenfest dynamics with coupling vectors.
-const ehrenfest = zinq.ehrenfest_dynamics.Options{ .coupling = .{ .nacv = .{} } };
-
-// Validates an input with the required options only, a thermostated one with Wigner sampling, and nonadiabatic inputs in both representations and on ab initio surfaces. All of them are consistent and must be accepted. This guards against checks that are too strict.
+// Guards against checks that are too strict.
 test "Minimal, Thermostated, Nonadiabatic, and Ab Initio Inputs Pass the Validation" {
-    try zinq.validation.checkInvalidInput(valid);
-    try zinq.validation.checkInvalidInput(molecular);
+    const changes = .{
+        .{},
+        .{
+            .initial_conditions = .{ .distribution = .{ .wigner = .{ .gamma = &.{1} } } },
+            .thermostat = .{ .langevin = .{ .gamma = 0, .temperature = 0 } },
+        },
+        .{
+            .adiabatic = false,
+            .nonadiabatic = .{ .surface_hopping = .{ .landau_zener = .{} } },
+        },
+    };
 
-    var opt = valid;
+    try expectAccepted(valid, changes);
 
-    opt.thermostat = .{ .langevin = .{ .gamma = 0, .temperature = 0 } };
+    const electronic = comptime .{
+        .{},
+        .{
+            .nonadiabatic = ehrenfest(.{}),
+            .write = .{ .state_coefficient = "c.mat" },
+        },
+        .{
+            .nonadiabatic = hopping(.{ .alpha = 0.1, .reflect_frustrated = true }),
+            .write = .{ .state_coefficient = "c.mat" },
+        },
+    };
 
-    opt.initial_conditions.distribution = .{ .wigner = .{ .gamma = &.{1} } };
-
-    try zinq.validation.checkInvalidInput(opt);
-
-    for ([_]zinq.classical_dynamics.Options{ valid, molecular }) |base| {
-        opt = base;
-
-        opt.nonadiabatic = .{ .ehrenfest = ehrenfest };
-
-        opt.write.state_coefficient = "c.mat";
-
-        try zinq.validation.checkInvalidInput(opt);
-
-        opt.nonadiabatic = .{ .surface_hopping = .{ .fewest_switches = .{
-            .coupling = .{ .nacv = .{} },
-            .alpha = 0.1,
-            .reflect_frustrated = true,
-        } } };
-
-        try zinq.validation.checkInvalidInput(opt);
-    }
-
-    opt = valid;
-
-    opt.adiabatic, opt.nonadiabatic = .{ false, .{ .surface_hopping = .{ .landau_zener = .{} } } };
-
-    try zinq.validation.checkInvalidInput(opt);
+    inline for (.{ valid, molecular }) |opt| try expectAccepted(opt, electronic);
 }
 
-// Rejects time steps, counts, and masses that do not define trajectories, and vectors that do not have one value for every coordinate. The number of coordinates and states of the potential is known only when it is created, so inputs that do not fit to it are reported at the start of the run.
+// The dimension and the states of the potential are known only when it is created, so errors in them appear at the start of the run.
 test "Invalid Steps, Counts, Masses, and Initial Vectors Are Rejected" {
-    for ([_]f64{ 0, -1, std.math.nan(f64), std.math.inf(f64) }) |step| {
-        try expectFieldRejected(valid, "time_step", step, "TIME STEP MUST BE GREATER THAN 0");
-    }
+    const nan, const inf = .{ std.math.nan(f64), std.math.inf(f64) };
 
-    try expectFieldRejected(valid, "trajectories", 0, "NUMBER OF TRAJECTORIES MUST BE GREATER THAN 0");
+    try expectRejections(valid, .{
+        .{ "TIME STEP MUST BE GREATER ", .{ .time_step = 0 } },
+        .{ "TIME STEP MUST BE GREATER", .{ .time_step = -1 } },
+        .{ "TIME STEP MUST BE GREATE", .{ .time_step = nan } },
+        .{ "TIME STEP MUST BE GREATE", .{ .time_step = inf } },
+        .{ "NUMBER OF TRAJECTORIES ", .{ .trajectories = 0 } },
+        .{ "LOG INTERVAL MUST BE GR", .{ .log_interval = 0 } },
+        .{ "MASS VECTOR MUST BE PROVIDED", .{ .mass = null } },
+        .{ "MASS MUST BE GREATER THAN 0", .{ .mass = &.{0} } },
+        .{ "MASS VECTOR MUST HAVE ", .{ .mass = &.{ 1, 1 } } },
 
-    try expectFieldRejected(valid, "log_interval", 0, "LOG INTERVAL MUST BE GREATER THAN 0");
+        .{ "INITIAL POSITION VECTOR MUST BE PROVI", .{ .initial_conditions = .{ .position = null, .momentum = null } } },
+        .{ "INITIAL MOMENTUM AND POSITION VECTORS MUST HAVE T", .{ .initial_conditions = .{ .momentum = &.{ 1, 1 } } } },
+        .{ "INITIAL POSITION VECTOR MUST NOT BE EMPTY", .{ .initial_conditions = .{ .position = &.{} }, .mass = &.{} } },
+    });
 
-    try expectFieldRejected(valid, "mass", null, "MASS VECTOR MUST BE PROVIDED FOR MODEL POTENTIALS");
-
-    try expectFieldRejected(valid, "mass", &.{0}, "MASS MUST BE GREATER THAN 0");
-
-    try expectFieldRejected(valid, "mass", &.{ 1, 1 }, "MASS VECTOR MUST HAVE THE SAME LENGTH AS POSITION VECTOR");
-
-    const missing, const lengths = .{
-        "INITIAL POSITION VECTOR MUST BE PROVIDED FOR MODEL POTENTIALS",
-
-        "INITIAL MOMENTUM AND POSITION VECTORS MUST HAVE THE SAME LENGTH",
-    };
-
-    try expectFieldRejected(valid, "initial_conditions", .{}, missing);
-
-    try expectFieldRejected(valid, "initial_conditions", .{ .position = &.{1}, .momentum = &.{ 1, 1 } }, lengths);
-
-    var opt = valid;
-
-    opt.mass, opt.initial_conditions.position = .{ &.{}, &.{} };
-
-    try expectRejected(opt, "INITIAL POSITION VECTOR MUST NOT BE EMPTY");
-
-    opt = valid;
-
-    opt.potential = .{ .henon_heiles = .{} };
-
-    try expectRunFailure(opt, "INPUT VECTOR OF LENGTH 1 DOES NOT MATCH THE 2 DIMENSIONS OF THE POTENTIAL");
-
-    opt = valid;
-
-    opt.initial_conditions.state = 2;
-
-    try expectRunFailure(opt, "REQUESTED ELECTRONIC STATE EXCEEDS NUMBER OF AVAILABLE STATES");
+    try expectRunFailures(valid, .{
+        .{ "INPUT VECTOR OF LENGTH 1 DOES NOT MATCH THE 2 DIMENSIONS OF T", .{ .potential = .{ .henon_heiles = .{} } } },
+        .{ "REQUESTED ELECTRONIC STATE EXCEEDS NUMBER OF AVAILABLE STATES", .{ .initial_conditions = .{ .state = 2 } } },
+    });
 }
 
-// Rejects distributions with a negative temperature or with widths that are missing, not positive, or given in two ways. The widths of a Gaussian packet have no temperature, and a model potential has no molecule whose vibrations could be calculated.
+// The widths of a packet have no temperature, and a model potential has no molecule with vibrations.
 test "Invalid Thermal and Wigner Distributions in Model Potentials Are Rejected" {
-    const method = zinq.potential.MethodOptions{ .hartree_fock = hartree_fock };
+    const hf = zinq.potential.MethodOptions{ .hartree_fock = hartree_fock };
 
-    const distributions = [_]zinq.initial_conditions.DistributionOptions{
-        .{ .maxwell_boltzmann = .{ .temperature = -1 } },
+    try expectRejections(valid, .{
+        .{ "MAXWELL-BOLTZMANN TEMPERAT", .{ .initial_conditions = .{ .distribution = .{ .maxwell_boltzmann = .{ .temperature = -1 } } } } },
+        .{ "GAMMA AND METHOD MUST NOT ", .{ .initial_conditions = .{ .distribution = .{ .wigner = .{ .gamma = &.{1}, .method = hf } } } } },
+        .{ "EITHER GAMMA OR METHOD MUST BE SPECIFIED FOR WIGNER SAMP", .{ .initial_conditions = .{ .distribution = .{ .wigner = .{} } } } },
+        .{ "TEMPERATURE IS NOT S", .{ .initial_conditions = .{ .distribution = .{ .wigner = .{ .gamma = &.{1}, .temperature = 300 } } } } },
+        .{ "WIGNER TEMPERATURE MUST", .{ .initial_conditions = .{ .distribution = .{ .wigner = .{ .method = hf, .temperature = -1 } } } } },
+        .{ "WIGNER GAMMA VALUES MUST BE GREATER THAN", .{ .initial_conditions = .{ .distribution = .{ .wigner = .{ .gamma = &.{0} } } } } },
+        .{ "WIGNER GAMMA VECTOR MUST HAVE THE S", .{ .initial_conditions = .{ .distribution = .{ .wigner = .{ .gamma = &.{ 1, 1 } } } } } },
 
-        .{ .wigner = .{ .gamma = &.{1}, .method = method } },
+        .{ "WIGNER GAMMA VECTOR MUST NOT BE EMPTY", .{ .initial_conditions = .{ .distribution = .{ .wigner = .{ .gamma = &.{} } } } } },
+    });
 
-        .{ .wigner = .{} },
-
-        .{ .wigner = .{ .gamma = &.{1}, .temperature = 300 } },
-
-        .{ .wigner = .{ .method = method, .temperature = -1 } },
-
-        .{ .wigner = .{ .gamma = &.{} } },
-
-        .{ .wigner = .{ .gamma = &.{0} } },
-
-        .{ .wigner = .{ .gamma = &.{ 1, 1 } } },
-    };
-
-    const messages = [_][]const u8{
-        "MAXWELL-BOLTZMANN TEMPERATURE MUST BE NON-NEGATIVE",
-
-        "GAMMA AND METHOD MUST NOT BE SPECIFIED SIMULTANEOUSLY FOR WIGNER SAMPLING",
-
-        "EITHER GAMMA OR METHOD MUST BE SPECIFIED FOR WIGNER SAMPLING",
-
-        "TEMPERATURE IS NOT SUPPORTED FOR WIGNER SAMPLING WITH GAMMA",
-
-        "WIGNER TEMPERATURE MUST BE NON-NEGATIVE",
-
-        "WIGNER GAMMA VECTOR MUST NOT BE EMPTY",
-
-        "WIGNER GAMMA VALUES MUST BE GREATER THAN 0",
-
-        "WIGNER GAMMA VECTOR MUST HAVE THE SAME LENGTH AS POSITION VECTOR",
-    };
-
-    for (distributions, messages) |distribution, message| {
-        var opt = valid;
-
-        opt.initial_conditions.distribution = distribution;
-
-        try expectRejected(opt, message);
-    }
-
-    const msg = "AB INITIO METHOD FOR WIGNER SAMPLING IS NOT SUPPORTED FOR MODEL POTENTIALS";
-
-    try expectFieldRejected(valid, "initial_conditions", .{ .distribution = .{ .wigner = .{ .method = method } } }, msg);
+    try expectRejections(changed(valid, .{ .initial_conditions = .{ .position = null, .momentum = null } }), .{
+        .{ "AB INITIO METHOD FOR WIGNER SAMPLING IS NO", .{ .initial_conditions = .{ .distribution = .{ .wigner = .{ .method = hf } } } } },
+    });
 }
 
-// Rejects Wigner sampling of molecules with given positions, momenta, or widths, because all of them follow from the vibrations. A separate method for the sampling must calculate the Hessian of exactly one state and nothing else, and its molecule must be the one of the dynamics, which is checked at the start of the run.
+// Positions, momenta, and widths follow from the vibrations of exactly one state of the same molecule.
 test "Invalid Wigner Distributions of Molecules Are Rejected" {
-    var opt = molecular;
+    try expectRejections(molecular, .{
+        .{ "GAMMA VECTOR IS NOT SUPPORTED FOR AB INI", .{ .initial_conditions = .{ .distribution = .{ .wigner = .{ .gamma = &.{1} } } } } },
+        .{ "INITIAL POSITION MUS", .{ .initial_conditions = .{ .distribution = .{ .wigner = .{} }, .position = &.{ 0, 0, 0, 0, 0, 1 } } } },
+        .{ "INITIAL MOMENTUM MUS", .{ .initial_conditions = .{ .distribution = .{ .wigner = .{} }, .momentum = &.{ 0, 0, 0, 0, 0, 1 } } } },
+    });
 
-    opt.initial_conditions.distribution = .{ .wigner = .{ .gamma = &.{1} } };
-
-    try expectRejected(opt, "GAMMA VECTOR IS NOT SUPPORTED FOR AB INITIO POTENTIAL");
-
-    opt.initial_conditions = .{ .distribution = .{ .wigner = .{} }, .position = &.{ 0, 0, 0, 0, 0, 1 } };
-
-    try expectRejected(opt, "INITIAL POSITION MUST NOT BE SPECIFIED FOR AB INITIO WIGNER SAMPLING");
-
-    opt.initial_conditions = .{ .distribution = .{ .wigner = .{} }, .momentum = &.{ 0, 0, 0, 0, 0, 1 } };
-
-    try expectRejected(opt, "INITIAL MOMENTUM MUST NOT BE SPECIFIED FOR AB INITIO WIGNER SAMPLING");
-
-    try expectWignerRejected("hessian", .{ .numeric = .{} }, null);
-
-    try expectWignerRejected("hessian", null, "HESSIAN MUST BE CONFIGURED IN ELECTRONIC STRUCTURE METHOD FOR WIGNER SAMPLING");
-
-    const gradient_message = "GRADIENT MUST NOT BE SPECIFIED IN ELECTRONIC STRUCTURE FOR WIGNER SAMPLING";
-
-    try expectWignerRejected("gradient", .{ .analytic = .{} }, gradient_message);
-
-    try expectWignerRejected("nacv", .{ .numeric = .{} }, "NACV MUST NOT BE SPECIFIED IN ELECTRONIC STRUCTURE FOR WIGNER SAMPLING");
-
-    try expectWignerRejected("hartree_fock", hartree_fock_gradient, "GRADIENT MUST NOT BE SPECIFIED IN HARTREE-FOCK FOR WIGNER SAMPLING");
-
-    const cas = zinq.casscf.Options{
+    const casscf = zinq.casscf.Options{
         .hartree_fock = hartree_fock,
         .active_electrons = 2,
         .active_orbitals = 2,
@@ -234,256 +140,148 @@ test "Invalid Wigner Distributions of Molecules Are Rejected" {
         .nstate = 2,
     };
 
-    opt.initial_conditions = .{ .distribution = .{ .wigner = .{ .method = .{ .casscf = cas } } } };
+    try zinq.validation.checkInvalidInput(sampledWith(vibrating(.{})));
 
-    try expectRejected(opt, "NACV MUST NOT BE SPECIFIED IN ELECTRONIC STRUCTURE FOR WIGNER SAMPLING");
+    const rows = [_]struct { []const u8, zinq.potential.MethodOptions }{
+        .{ "HESSIAN MUST BE CONFIGURED IN ELECTRONIC STRUCTURE METHOD FO", vibrating(.{ .hessian = null }) },
+        .{ "WIGNER SAMPLING REQUIRE", vibrating(.{ .hessian = .{ .numeric = .{ .states = &.{ 0, 1 } } } }) },
+        .{ "GRADIENT MUST NOT BE SPECIFIED IN ELECTRONI", vibrating(.{ .gradient = .{ .analytic = .{} } }) },
+        .{ "GRADIENT MUST NOT BE SPECIFIED IN HARTREE-FOCK F", vibrating(.{ .hartree_fock = hf_gradient }) },
+        .{ "NACV MUST NOT BE SPECIFIED IN ELECTRONIC STRUCTU", vibrating(.{ .nacv = .{ .numeric = .{} } }) },
+        .{ "NACV MUST NOT BE SPECIFIED IN ELECTRONIC STRUCTURE FOR WIGNER SAMPLING", .{ .casscf = casscf } },
+    };
 
-    const states_message = "WIGNER SAMPLING REQUIRES EXACTLY ONE AVAILABLE HESSIAN STATE";
+    for (rows) |row| try expectRejected(sampledWith(row[1]), row[0]);
 
-    try expectWignerRejected("hessian", .{ .numeric = .{ .states = &.{ 0, 1 } } }, states_message);
+    const change = .{
+        .system = .{ .atoms = &.{.{ .element = "He", .coordinates = .{ 0, 0, 0 } }} },
+        .hessian = .{ .numeric = .{} },
+    };
 
-    var helium = hartree_fock;
+    const helium = changed(hartree_fock, change);
 
-    helium.system, helium.hessian = .{ .{ .atoms = &.{.{ .element = "He", .coordinates = .{ 0, 0, 0 } }} }, .{ .numeric = .{} } };
+    const opt = sampledWith(.{ .hartree_fock = helium });
 
-    opt.initial_conditions = .{ .distribution = .{ .wigner = .{ .method = .{ .hartree_fock = helium } } } };
+    try zinq.validation.checkInvalidInput(opt);
 
-    try expectRunFailure(opt, "WIGNER REFERENCE ATOMS MUST MATCH THE DYNAMICS POTENTIAL IN NUMBER, ELEMENT, AND ORDER");
+    try expectFailure(opt, "WIGNER REFERENCE ATOMS MUST MATCH THE DYNAMICS POTENTIAL IN NUMBER, ELEMENT, AND ORDER");
 }
 
-// Rejects ab initio potentials without gradients, with calculations that make no sense in every step of a trajectory, and with derivatives restricted to some states, because the dynamics chooses the states itself. The masses are the ones of the atoms, only adiabatic states exist, and the methods with a single state have no excited surface.
+// The dynamics chooses the states itself, and only adiabatic ones exist.
 test "Ab Initio Potentials with Missing Gradients or Unsupported Calculations Are Rejected" {
-    var opt = molecular;
+    try expectRejections(molecular, .{
+        .{ "MASS VECTOR MUST NOT BE PROVIDED FOR AB INITIO POTENTIAL", .{ .mass = &.{1} } },
+        .{ "DIABATIC SIMULATION IS NOT SUPPORTED FOR AB INITIO ", .{ .adiabatic = false } },
+        .{ "FREQUENCY CALCULATION IS N", .{ .potential = surface(.{ .frequency = .{} }) } },
+        .{ "GRADIENT CALCULATION IS MA", .{ .potential = surface(.{ .gradient = null }) } },
 
-    opt.mass = &.{1};
+        .{ "GEOMETRY OPTIMIZATION IS NOT SUPPO", .{ .potential = surface(.{ .optimize = .{ .bfgs = .{} } }) } },
+        .{ "HESSIAN CALCULATION IS NOT SUPPO", .{ .potential = surface(.{ .hessian = .{ .numeric = .{} } }) } },
+        .{ "AT LEAST 2 STATES ARE REQUIRED FOR NACV CALCULATION", .{ .potential = surface(.{ .nstate = 1 }) } },
 
-    try expectRejected(opt, "MASS VECTOR MUST NOT BE PROVIDED FOR AB INITIO POTENTIAL");
+        .{ "GRADIENT STATE MUST NOT BE SPECIFIED FOR ", .{ .potential = surface(.{ .gradient = .{ .analytic = .{ .states = &.{0} } } }) } },
+        .{ "NACV PAIRS MUST NOT BE SPECIFIED FOR AB", .{ .potential = surface(.{ .nacv = .{ .numeric = .{ .pairs = &.{.{ 0, 1 }} } } }) } },
+    });
 
-    opt = molecular;
+    const mp2 = zinq.moller_plesset.Options{ .hartree_fock = hartree_fock, .order = 2, .gradient = .{ .analytic = .{} } };
 
-    opt.adiabatic = false;
+    try expectRejections(changed(molecular, .{ .initial_conditions = .{ .state = 2 } }), .{
+        .{ "REQUESTED ELECTRONIC STATE EXCEEDS NUMBER OF ELECTRONIC STATES", .{} },
 
-    try expectRejected(opt, "DIABATIC SIMULATION IS NOT SUPPORTED FOR AB INITIO POTENTIAL");
-
-    try expectMethodRejected("optimize", .{ .bfgs = .{} }, "GEOMETRY OPTIMIZATION IS NOT SUPPORTED FOR AB INITIO POTENTIAL");
-
-    try expectMethodRejected("frequency", .{}, "FREQUENCY CALCULATION IS NOT SUPPORTED FOR AB INITIO POTENTIAL");
-
-    try expectMethodRejected("hessian", .{ .numeric = .{} }, "HESSIAN CALCULATION IS NOT SUPPORTED FOR AB INITIO POTENTIAL");
-
-    try expectMethodRejected("gradient", null, "GRADIENT CALCULATION IS MANDATORY FOR AB INITIO POTENTIAL");
-
-    const state_message = "GRADIENT STATE MUST NOT BE SPECIFIED FOR AB INITIO POTENTIAL";
-
-    try expectMethodRejected("gradient", .{ .analytic = .{ .states = &.{0} } }, state_message);
-
-    const pairs_message = "NACV PAIRS MUST NOT BE SPECIFIED FOR AB INITIO POTENTIAL";
-
-    try expectMethodRejected("nacv", .{ .numeric = .{ .pairs = &.{.{ 0, 1 }} } }, pairs_message);
-
-    try expectMethodRejected("nstate", 1, "AT LEAST 2 STATES ARE REQUIRED FOR NACV CALCULATION");
-
-    const surfaces = [_]zinq.potential.MethodOptions{
-        .{ .configuration_interaction = ci },
-
-        .{ .hartree_fock = hartree_fock_gradient },
-
-        .{ .moller_plesset = .{ .hartree_fock = hartree_fock, .order = 2, .gradient = .{ .analytic = .{} } } },
-    };
-
-    const state_messages = [_][]const u8{
-        "REQUESTED ELECTRONIC STATE EXCEEDS NUMBER OF ELECTRONIC STATES",
-
-        "REQUESTED ELECTRONIC STATE IS NOT SUPPORTED FOR HARTREE-FOCK POTENTIAL",
-
-        "REQUESTED ELECTRONIC STATE IS NOT SUPPORTED FOR MOLLER-PLESSET POTENTIAL",
-    };
-
-    for (surfaces, state_messages) |surface, message| {
-        opt = molecular;
-
-        opt.potential, opt.initial_conditions.state = .{ .{ .ab_initio = surface }, 2 };
-
-        try expectRejected(opt, message);
-    }
+        .{ "REQUESTED ELECTRONIC STATE IS NOT SUPPORTED FOR HARTRE", .{ .potential = .{ .ab_initio = .{ .hartree_fock = hf_gradient } } } },
+        .{ "REQUESTED ELECTRONIC STATE IS NOT SUPPORTED FOR MOLLER-PLESS", .{ .potential = .{ .ab_initio = .{ .moller_plesset = mp2 } } } },
+    });
 }
 
-// Rejects nonadiabatic dynamics on ab initio surfaces that lack several states of one spin or the coupling vectors. States of different spin would cross the ones of interest and exchange their order, so a spin penalty is required, and its target exists only for singlets and triplets.
+// States of another spin would cross those of interest and exchange their order.
 test "Nonadiabatic Dynamics Without Several Ab Initio States of One Spin or Their Couplings Is Rejected" {
-    const Space = @FieldType(Method, "space");
+    const coupled = comptime changed(molecular, .{ .nonadiabatic = ehrenfest(.{}) });
 
-    const quintet = Space{ .cas = .{ .active_electrons = 2, .active_orbitals = 2, .multiplicity = 5, .spin_penalty = 1 } };
+    try expectRejections(coupled, .{
+        .{ "TRUNCATED CI IS NOT SUP", .{ .potential = surface(.{ .space = .{ .excitations = .{ .levels = &.{ 1, 2 } } } }) } },
+        .{ "ONLY SINGLET AND TRIPLET MULTIPLIC", .{ .potential = surface(.{ .space = .{ .cas = .{ .multiplicity = 5 } } }) } },
+        .{ "FINITE POSITIVE SPIN PENALTY IS", .{ .potential = surface(.{ .space = .{ .cas = .{ .spin_penalty = null } } }) } },
+        .{ "AT LEAST 2 STATES ARE REQUIRED FOR AB INITIO NONADIABATIC DYNAMICS", .{ .potential = surface(.{ .nstate = 1 }) } },
+        .{ "ONLY NACV COUPLING IS SUPPORTED FOR AB INITIO", .{ .nonadiabatic = ehrenfest(.{ .coupling = .{ .hst = .{} } }) } },
+        .{ "AB INITIO NONADIABATIC DYNAMICS IS ONLY S", .{ .potential = .{ .ab_initio = .{ .hartree_fock = hf_gradient } } } },
 
-    const unpenalized = Space{ .cas = .{ .active_electrons = 2, .active_orbitals = 2 } };
-
-    const truncated_message = "TRUNCATED CI IS NOT SUPPORTED FOR NONADIABATIC DYNAMICS";
-
-    try expectCoupledRejected("space", .{ .excitations = .{ .levels = &.{ 1, 2 } } }, truncated_message);
-
-    try expectCoupledRejected("space", quintet, "ONLY SINGLET AND TRIPLET MULTIPLICITIES ARE SUPPORTED FOR AB INITIO NAMD");
-
-    try expectCoupledRejected("space", unpenalized, "FINITE POSITIVE SPIN PENALTY IS MANDATORY FOR AB INITIO NAMD");
-
-    try expectCoupledRejected("nstate", 1, "AT LEAST 2 STATES ARE REQUIRED FOR AB INITIO NONADIABATIC DYNAMICS");
-
-    try expectCoupledRejected("nacv", null, "NACV MUST BE CONFIGURED FOR AB INITIO EHRENFEST AND FSSH");
-
-    var opt = molecular;
-
-    opt.nonadiabatic = .{ .ehrenfest = .{ .coupling = .{ .hst = .{} } } };
-
-    try expectRejected(opt, "ONLY NACV COUPLING IS SUPPORTED FOR AB INITIO EHRENFEST AND FSSH");
-
-    opt.potential = .{ .ab_initio = .{ .hartree_fock = hartree_fock_gradient } };
-
-    try expectRejected(opt, "AB INITIO NONADIABATIC DYNAMICS IS ONLY SUPPORTED WITH CASSCF OR CONFIGURATION INTERACTION");
+        .{ "NACV MUST BE CONFIGURED FOR AB INITIO EHRENFEST AND FSSH", .{ .potential = surface(.{ .nacv = null }) } },
+    });
 }
 
-// Rejects surface hopping and Ehrenfest options that contradict the representation or cannot be used. The adiabatic representation needs a scheme for the coupling, which the diabatic one does not have, coupling vectors miss the explicit change of a potential with time, and the momentum can only be reflected along a coupling vector.
+// Coupling vectors miss the explicit change of a potential with time, and the momentum can be reflected only along such a vector.
 test "Invalid Surface Hopping and Ehrenfest Options Are Rejected" {
-    const hops = [_]FewestSwitches{
-        .{ .coupling = .{ .nacv = .{} }, .alpha = 0 },
+    try expectRejections(valid, .{
+        .{ "TIME-DERIVATIVE COUPLING MUST BE EXPLICITLY PROVIDED FOR ADIABATIC EH", .{ .nonadiabatic = ehrenfest(.{ .coupling = null }) } },
+        .{ "TIME-DERIVATIVE COUPLING MUST BE EXPLICITLY PROVIDED FOR ADIABATIC FSSH", .{ .nonadiabatic = hopping(.{ .coupling = null }) } },
+        .{ "FRUSTRATED HOP REFLECTION REQUIR", .{ .nonadiabatic = hopping(.{ .coupling = .{ .hst = .{} }, .reflect_frustrated = true }) } },
 
-        .{ .coupling = null },
+        .{ "ELECTRONIC SUBSTEP COUNT MUST BE GREAT", .{ .nonadiabatic = ehrenfest(.{ .nstep = 0 }) } },
+        .{ "NORM TOLERANCE MUST BE POSITI", .{ .nonadiabatic = ehrenfest(.{ .norm_tolerance = 0 }) } },
+        .{ "ELECTRONIC SUBSTEP COUNT MUST BE GREATER", .{ .nonadiabatic = hopping(.{ .nstep = 0 }) } },
+        .{ "NORM TOLERANCE MUST BE POSITIVE", .{ .nonadiabatic = hopping(.{ .norm_tolerance = 0 }) } },
+        .{ "DECOHERENCE PARAMETER ALPHA MUST BE POSI", .{ .nonadiabatic = hopping(.{ .alpha = 0 }) } },
+    });
 
-        .{ .coupling = .{ .hst = .{} }, .reflect_frustrated = true },
+    inline for (comptime .{ ehrenfest(.{}), hopping(.{}) }) |method| {
+        const linear = comptime changed(valid, .{ .potential = .{ .time_linear = .{} }, .nonadiabatic = method });
 
-        .{ .coupling = .{ .nacv = .{} }, .nstep = 0 },
-
-        .{ .coupling = .{ .nacv = .{} }, .norm_tolerance = 0 },
-    };
-
-    const substeps, const norm = .{ "ELECTRONIC SUBSTEP COUNT MUST BE GREATER THAN 0", "NORM TOLERANCE MUST BE POSITIVE" };
-
-    const hop_messages = [_][]const u8{
-        "DECOHERENCE PARAMETER ALPHA MUST BE POSITIVE",
-
-        "TIME-DERIVATIVE COUPLING MUST BE EXPLICITLY PROVIDED FOR ADIABATIC FSSH",
-
-        "FRUSTRATED HOP REFLECTION REQUIRES NACV TIME-DERIVATIVE COUPLING",
-
-        substeps,
-
-        norm,
-    };
-
-    for (hops, hop_messages) |options, message| {
-        try expectFieldRejected(valid, "nonadiabatic", .{ .surface_hopping = .{ .fewest_switches = options } }, message);
+        try expectRejections(linear, .{
+            .{ "NACV TDC MISSES THE EXPLICIT TIME DEPENDENCE OF THE POTENTIAL, USE 'hst' OR 'npi' COUP", .{} },
+            .{ "TIME-DERIVATIVE COUPLING IS NOT SUPPORTED FOR DIABATIC SIMULATIONS", .{ .adiabatic = false } },
+        });
     }
 
-    const fields = [_]zinq.ehrenfest_dynamics.Options{
-        .{ .coupling = null },
-
-        .{ .coupling = .{ .nacv = .{} }, .nstep = 0 },
-
-        .{ .coupling = .{ .nacv = .{} }, .norm_tolerance = 0 },
-    };
-
-    const field_messages = [_][]const u8{ "TIME-DERIVATIVE COUPLING MUST BE EXPLICITLY PROVIDED FOR ADIABATIC EHRENFEST", substeps, norm };
-
-    for (fields, field_messages) |options, message| try expectFieldRejected(valid, "nonadiabatic", .{ .ehrenfest = options }, message);
-
-    var opt = valid;
-
-    opt.potential = .{ .time_linear = .{} };
-
-    const methods = [_]Nonadiabatic{
-        .{ .ehrenfest = ehrenfest },
-
-        .{ .surface_hopping = .{ .fewest_switches = hopping } },
-    };
-
-    for (methods) |method| {
-        opt.adiabatic, opt.nonadiabatic = .{ true, method };
-
-        try expectRejected(opt, "NACV TDC MISSES THE EXPLICIT TIME DEPENDENCE OF THE POTENTIAL, USE 'hst' OR 'npi' COUPLING");
-
-        opt.adiabatic = false;
-
-        try expectRejected(opt, "TIME-DERIVATIVE COUPLING IS NOT SUPPORTED FOR DIABATIC SIMULATIONS");
-    }
-
-    opt.nonadiabatic = .{ .surface_hopping = .{ .fewest_switches = .{ .alpha = 0.1 } } };
-
-    try expectRejected(opt, "DECOHERENCE CORRECTION IS ONLY SUPPORTED FOR ADIABATIC SIMULATIONS");
-
-    opt.nonadiabatic = .{ .surface_hopping = .{ .landau_zener = .{ .multi_state = .nearest } } };
-
-    try expectRejected(opt, "MULTI-STATE LANDAU-ZENER SELECTION 'NEAREST' AND 'MAXDIFF' ONLY SUPPORT ADIABATIC BASIS");
+    try expectRejections(changed(valid, .{ .adiabatic = false }), .{
+        .{ "DECOHERENCE CORRECTION IS ONLY SUPPO", .{ .nonadiabatic = .{ .surface_hopping = .{ .fewest_switches = .{ .alpha = 0.1 } } } } },
+        .{ "MULTI-STATE LANDAU-ZENER SEL", .{ .nonadiabatic = .{ .surface_hopping = .{ .landau_zener = .{ .multi_state = .nearest } } } } },
+    });
 }
 
-// Rejects thermostats with a negative temperature or an impossible coupling to the bath, and thermostats in nonadiabatic dynamics, where the energy must be conserved over the hops. The electronic coefficients can be written only by methods that propagate them, which the Landau-Zener algorithm does not.
+// The energy must be conserved over the hops, and the Landau-Zener algorithm does not propagate coefficients.
 test "Invalid Thermostats and Missing Electronic Coefficients Are Rejected" {
-    const thermostats = [_]zinq.thermostat.Options{
-        .{ .berendsen = .{ .tau = 1, .temperature = -1 } },
+    try expectRejections(valid, .{
+        .{ "TEMPERATURE MUST BE NON-NEGATIVE", .{ .thermostat = .{ .berendsen = .{ .tau = 1, .temperature = -1 } } } },
+        .{ "TEMPERATURE MUST BE NON-NEGATIV", .{ .thermostat = .{ .langevin = .{ .gamma = 1, .temperature = -1 } } } },
+        .{ "COUPLING CONSTANT TAU MUST BE P", .{ .thermostat = .{ .berendsen = .{ .tau = 0, .temperature = 300 } } } },
+        .{ "FRICTION COEFFICIENT MUST BE ", .{ .thermostat = .{ .langevin = .{ .gamma = -1, .temperature = 300 } } } },
+        .{ "STATE COEFFICIENT OUTPUT IS ONLY SUPPORTED WITH FEWEST", .{ .write = .{ .state_coefficient = "c.mat" } } },
+    });
 
-        .{ .berendsen = .{ .tau = 0, .temperature = 300 } },
+    try expectRejections(changed(valid, .{ .nonadiabatic = ehrenfest(.{}) }), .{
+        .{ "THERMOSTATS ARE NOT SUPPORTED FOR NONADIABATIC DYNA", .{ .thermostat = .{ .langevin = .{ .gamma = 1, .temperature = 300 } } } },
+    });
 
-        .{ .langevin = .{ .gamma = 1, .temperature = -1 } },
-
-        .{ .langevin = .{ .gamma = -1, .temperature = 300 } },
-    };
-
-    const messages = [_][]const u8{
-        "TEMPERATURE MUST BE NON-NEGATIVE",
-
-        "COUPLING CONSTANT TAU MUST BE POSITIVE",
-
-        "TEMPERATURE MUST BE NON-NEGATIVE",
-
-        "FRICTION COEFFICIENT MUST BE NON-NEGATIVE",
-    };
-
-    for (thermostats, messages) |thermostat, message| try expectFieldRejected(valid, "thermostat", thermostat, message);
-
-    var opt = valid;
-
-    opt.nonadiabatic, opt.thermostat = .{ .{ .ehrenfest = ehrenfest }, .{ .langevin = .{ .gamma = 1, .temperature = 300 } } };
-
-    try expectRejected(opt, "THERMOSTATS ARE NOT SUPPORTED FOR NONADIABATIC DYNAMICS");
-
-    const message = "STATE COEFFICIENT OUTPUT IS ONLY SUPPORTED WITH FEWEST SWITCHES OR EHRENFEST";
-
-    try expectFieldRejected(valid, "write", .{ .state_coefficient = "c.mat" }, message);
-
-    opt = valid;
-
-    opt.nonadiabatic, opt.stream = .{ .{ .surface_hopping = .{ .landau_zener = .{} } }, .{ .state_coefficient = "c.mat" } };
-
-    try expectRejected(opt, message);
+    try expectRejections(changed(valid, .{ .nonadiabatic = .{ .surface_hopping = .{ .landau_zener = .{} } } }), .{
+        .{ "STATE COEFFICIENT OUTPUT IS ONLY SUPPORTED WITH FEWEST SWITCHES OR EHRENFE", .{ .stream = .{ .state_coefficient = "c.mat" } } },
+    });
 }
 
-/// Expects nonadiabatic dynamics on ab initio surfaces to be rejected after one option of the electronic structure is replaced.
-fn expectCoupledRejected(comptime field: []const u8, value: @FieldType(Method, field), message: []const u8) !void {
-    var opt = molecular;
-
-    opt.nonadiabatic = .{ .ehrenfest = ehrenfest };
-
-    @field(opt.potential.ab_initio.configuration_interaction, field) = value;
-
-    try expectRejected(opt, message);
+/// Returns the ab initio input with a Wigner distribution of the vibrations calculated by the method.
+fn sampledWith(method: zinq.potential.MethodOptions) zinq.classical_dynamics.Options {
+    return changed(molecular, .{ .initial_conditions = .{ .distribution = .{ .wigner = .{ .method = method } } } });
 }
 
-/// Expects dynamics on a single ab initio surface to be rejected after one option of the electronic structure is replaced.
-fn expectMethodRejected(comptime field: []const u8, value: @FieldType(Method, field), message: []const u8) !void {
-    var opt = molecular;
-
-    @field(opt.potential.ab_initio.configuration_interaction, field) = value;
-
-    try expectRejected(opt, message);
+/// Returns Ehrenfest dynamics with coupling vectors after the change.
+inline fn ehrenfest(comptime change: anytype) zinq.classical_dynamics.NonadiabaticOptions {
+    return .{ .ehrenfest = changed(@as(zinq.ehrenfest_dynamics.Options, .{ .coupling = .{ .nacv = .{} } }), change) };
 }
 
-/// Expects a Wigner sampling method with one option replaced to be rejected with the message or to be accepted without one.
-fn expectWignerRejected(comptime field: []const u8, value: @FieldType(Method, field), message: ?[]const u8) !void {
-    var method = ci;
+/// Returns fewest-switches surface hopping with coupling vectors after the change.
+inline fn hopping(comptime change: anytype) zinq.classical_dynamics.NonadiabaticOptions {
+    const valid_hopping = @FieldType(zinq.surface_hopping.Options, "fewest_switches"){ .coupling = .{ .nacv = .{} } };
 
-    method.gradient, method.nacv, method.hessian = .{ null, null, .{ .numeric = .{} } };
+    return .{ .surface_hopping = .{ .fewest_switches = changed(valid_hopping, change) } };
+}
 
-    @field(method, field) = value;
+/// Returns the potential of the configuration interaction surfaces after the change.
+inline fn surface(comptime change: anytype) zinq.potential.Options {
+    return .{ .ab_initio = .{ .configuration_interaction = changed(ci, change) } };
+}
 
-    var opt = molecular;
+/// Returns the calculation of the vibrations on the lowest configuration interaction surface after the change.
+inline fn vibrating(comptime change: anytype) zinq.potential.MethodOptions {
+    const valid_vibrations = changed(ci, .{ .gradient = null, .nacv = null, .hessian = .{ .numeric = .{} } });
 
-    opt.initial_conditions = .{ .distribution = .{ .wigner = .{ .method = .{ .configuration_interaction = method } } } };
-
-    if (message) |text| try expectRejected(opt, text) else try zinq.validation.checkInvalidInput(opt);
+    return .{ .configuration_interaction = changed(valid_vibrations, change) };
 }

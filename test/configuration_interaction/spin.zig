@@ -5,6 +5,7 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
 const expectClose = @import("../support.zig").expectClose;
 const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").minimum_water;
@@ -18,7 +19,7 @@ const reference = zinq.configuration_interaction.Options{
     .nstate = 12,
 };
 
-// Calculates <S^2> of the lowest states of water. The Hamiltonian does not depend on the spin, so each state has a definite total spin S and <S^2> = S(S+1), which is 0 for singlets and 2 for triplets. Every triplet must appear three times with the same energy, once for each projection of its spin, and every singlet once.
+// Each state has <S^2> = S(S+1), and every triplet appears once for each projection of its spin.
 test "CISD States of Water Are Pure Singlets and Threefold Degenerate Triplets (STO-3G)" {
     var res = try solve(reference);
     defer res.deinit(gpa);
@@ -44,15 +45,13 @@ test "CISD States of Water Are Pure Singlets and Threefold Degenerate Triplets (
     try std.testing.expect(counts[0] >= 2 and counts[1] >= 2);
 }
 
-// Selects singlets and then triplets with the spin penalty and compares them with the states of the same spin found without it. The penalty shifts only states of another spin, and the reported energies do not contain it, so the selected states must keep their energies and no state may be skipped. The triplets are described by the component with two more alpha than beta electrons, whose energy equals that of the other components.
+// The penalty shifts only states of another spin and is not contained in the reported energies.
 test "Spin Penalty Selects the Singlets and Triplets of Water Without Changing Their Energies (STO-3G)" {
     var res = try solve(reference);
     defer res.deinit(gpa);
 
     for ([_]u32{ 1, 3 }, [_]f64{ 0, 2 }, [_]usize{ 1, 3 }) |multiplicity, spin, degeneracy| {
-        var opt = reference;
-
-        opt.nstate = 2;
+        var opt = changed(reference, .{ .nstate = 2 });
 
         opt.space.excitations.multiplicity, opt.space.excitations.spin_penalty = .{ multiplicity, 2 };
 
@@ -75,11 +74,9 @@ test "Spin Penalty Selects the Singlets and Triplets of Water Without Changing T
     }
 }
 
-// Changes the strength of the spin penalty and compares the dense with the Davidson solver. The energy of a pure singlet contains no penalty, so its size only moves the unwanted states and must not appear in the results, whichever solver removes it from the energies.
+// The energy of a pure singlet contains no penalty.
 test "Singlet Energies of Water Do Not Depend on the Size of the Spin Penalty or on the Solver (STO-3G)" {
-    var opt = reference;
-
-    opt.nstate, opt.space.excitations.spin_penalty = .{ 3, 2 };
+    var opt = changed(reference, .{ .nstate = 3, .space = .{ .excitations = .{ .spin_penalty = 2 } } });
 
     var res = try solve(opt);
     defer res.deinit(gpa);
@@ -94,22 +91,15 @@ test "Singlet Energies of Water Do Not Depend on the Size of the Spin Penalty or
     };
 }
 
-// Solves the active space with two unpaired alpha electrons and with four. The determinants of a triplet space have the projection Ms = 1, so it contains a quintet as well, whose component with Ms = 2 is the only determinant of the quintet space. Both must have the same energy and <S^2> = 6, although the first is a mixture of determinants and the second a single one.
+// The triplet space also contains a quintet, whose component with Ms = 2 is the only determinant of the quintet space.
 test "Quintet of Water Has the Same Energy in the Active Spaces of Triplet and Quintet Determinants (STO-3G)" {
-    var triplet, var quintet = .{ reference, reference };
+    const triplet = changed(reference, .{ .space = .{ .cas = .{ .active_electrons = 4, .active_orbitals = 4, .multiplicity = 3 } } });
 
-    triplet.space = .{ .cas = .{ .active_electrons = 4, .active_orbitals = 4, .multiplicity = 3 } };
-    quintet.space = .{ .cas = .{ .active_electrons = 4, .active_orbitals = 4, .multiplicity = 5 } };
+    var res_triplet = try solve(triplet);
+    defer res_triplet.deinit(gpa);
 
-    quintet.nstate = 1;
-
-    var res_triplet, var res_quintet = .{ try solve(triplet), try solve(quintet) };
-
-    defer {
-        res_triplet.deinit(gpa);
-
-        res_quintet.deinit(gpa);
-    }
+    var res_quintet = try solve(changed(triplet, .{ .nstate = 1, .space = .{ .cas = .{ .multiplicity = 5 } } }));
+    defer res_quintet.deinit(gpa);
 
     try std.testing.expectEqual(1, res_quintet.dets.items.len);
 

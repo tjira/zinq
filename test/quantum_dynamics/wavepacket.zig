@@ -7,8 +7,9 @@ const Complex = std.math.Complex;
 
 const gpa = std.testing.allocator;
 
+const Files = @import("../support.zig").Files;
+const changed = @import("../support.zig").changed;
 const solve = @import("../support.zig").solve;
-const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation in atomic units of quantities that are equal in exact arithmetic.
 const TOLERANCE = 1e-13;
@@ -36,11 +37,9 @@ const morse = zinq.quantum_dynamics.Options{
     .time_step = 0.04,
 };
 
-// Compares the expectation values of the initial Gaussian packet with their analytic formulas. The mean position and momentum are the input values, the norm is one, and the finite widths of the packet add gamma/4m to the kinetic and k/4 gamma to the potential energy of a classical particle in every dimension. This confirms the meaning of the width parameter and the units of the momentum grid.
+// The finite widths add gamma/4m to the kinetic and k/4 gamma to the potential energy of a classical particle.
 test "Expectation Values of a Gaussian Packet in a Two-Dimensional Oscillator Match the Analytic Formulas" {
-    var opt = oscillator;
-
-    opt.iterations = 0;
+    const opt = changed(oscillator, .{ .iterations = 0 });
 
     var res = try solve(opt);
     defer res.deinit(gpa);
@@ -64,7 +63,7 @@ test "Expectation Values of a Gaussian Packet in a Two-Dimensional Oscillator Ma
     try std.testing.expectApproxEqAbs(1, obs.norm.?, TOLERANCE);
 }
 
-// Compares every amplitude of a packet without any potential with the analytic solution of the Schrödinger equation. The packet moves with the constant velocity p/m, spreads, and gains a position-dependent phase. The kinetic propagator is exact without a potential for a step of any length, so the complex wavefunction must match after a few long steps up to round-off.
+// The kinetic propagator is exact without a potential for a step of any length.
 test "Free Gaussian Packet Matches the Analytic Moving and Spreading Wavefunction" {
     const opt = zinq.quantum_dynamics.Options{
         .potential = .{ .harmonic = .{ .k = &.{0} } },
@@ -86,20 +85,24 @@ test "Free Gaussian Packet Matches the Analytic Moving and Spreading Wavefunctio
     }
 }
 
-// Compares the mean position and momentum of a packet in an anisotropic oscillator with a classical trajectory started from the same values. By the Ehrenfest theorem the center of a packet in a harmonic potential moves exactly like a classical particle, for any width of the packet. The potential half steps and the kinetic step of the quantum propagator act on the center like the half kicks and the drift of the velocity Verlet integrator, so both must agree to round-off even for a finite time step.
+// The potential half steps and the kinetic step act on the center of the packet like the kicks and the drift of the Verlet integrator.
 test "Center of a Packet in a Two-Dimensional Oscillator Follows the Classical Verlet Trajectory" {
     var quantum = try solve(oscillator);
     defer quantum.deinit(gpa);
 
-    var classical = try solve(zinq.classical_dynamics.Options{
+    const trajectory = zinq.classical_dynamics.Options{
         .potential = oscillator.potential,
-        .initial_conditions = .{ .position = &.{ 1.2, -0.7 }, .momentum = &.{ -0.5, 0.9 } },
+        .initial_conditions = .{
+            .position = oscillator.initial_conditions.position,
+            .momentum = oscillator.initial_conditions.momentum,
+        },
         .mass = oscillator.mass,
         .iterations = oscillator.iterations,
         .time_step = oscillator.time_step,
         .trajectories = 1,
-    });
+    };
 
+    var classical = try solve(trajectory);
     defer classical.deinit(gpa);
 
     for (0..2) |i| {
@@ -108,11 +111,9 @@ test "Center of a Packet in a Two-Dimensional Oscillator Follows the Classical V
     }
 }
 
-// Propagates a packet in an anharmonic Morse potential for the same time with three time steps, each half of the previous one. Every step is unitary, so the norm must stay one to round-off. The energy is conserved only up to the error of the splitting, which must fall by a factor of four when the step is halved, because the symmetric splitting is a second-order method. An asymmetric splitting would give a factor of two.
+// Every step is unitary, and the symmetric splitting is a second-order method.
 test "Norm Is Conserved and the Energy Error of a Morse Packet Falls with the Square of the Time Step" {
-    var opt = morse;
-
-    opt.iterations = 0;
+    var opt = changed(morse, .{ .iterations = 0 });
 
     const exact = try totalEnergy(opt);
 
@@ -130,7 +131,7 @@ test "Norm Is Conserved and the Energy Error of a Morse Packet Falls with the Sq
     try std.testing.expectApproxEqAbs(4, errors[1] / errors[2], ORDER_TOLERANCE);
 }
 
-// Propagates a packet in a two-dimensional potential that is a sum of a Morse and a quartic oscillator, each acting on one coordinate, and both one-dimensional packets on their own. Without a coupling the wavefunction stays a product, so the two-dimensional result must equal the product of the one-dimensional ones at every grid point. The dimensions have different masses, widths, and grids, so a mixed-up axis would be noticed.
+// Without a coupling the wavefunction stays a product.
 test "Packet in a Separable Two-Dimensional Potential Equals the Product of One-Dimensional Packets" {
     const forms = [_][]const u8{ "10*(1-exp(-0.3*r1))^2", "0.1*r1^4" };
 
@@ -138,9 +139,7 @@ test "Packet in a Separable Two-Dimensional Potential Equals the Product of One-
 
     const position, const momentum, const gamma = .{ [_]f64{ 1, -0.8 }, [_]f64{ 0.5, 0.7 }, [_]f64{ 1.3, 0.9 } };
 
-    var opt = morse;
-
-    opt.grid, opt.mass = .{ .{ .bounds = &bounds, .npoint = 64 }, &mass };
+    var opt = changed(morse, .{ .grid = .{ .bounds = &bounds, .npoint = 64 }, .mass = &mass });
 
     opt.initial_conditions = .{ .position = &position, .momentum = &momentum, .gamma = &gamma };
 
@@ -171,7 +170,7 @@ test "Packet in a Separable Two-Dimensional Potential Equals the Product of One-
     }
 }
 
-// Repeats a propagation with the grid, the potential, and the propagator recalculated at every point instead of stored in memory, one at a time and all together. These options only trade memory for time, so the wavefunctions must be equal up to a common sign, which is arbitrary for an adiabatic state. Two coupled states, an initial packet on an adiabatic state, a potential with an explicit time dependence, and an absorbing boundary are included, because each has its own code in both variants.
+// The options only trade memory for time. The common sign of an adiabatic state is arbitrary.
 test "Propagation without Stored Grids, Potentials, and Propagators Gives the Same Wavefunction" {
     var opt = morse;
 
@@ -205,28 +204,21 @@ test "Propagation without Stored Grids, Potentials, and Propagators Gives the Sa
     }
 }
 
-// Writes the time series of a propagation to files and reads them back. The files hold the time in the first column and one row for every step including the initial one, so the first row must contain the input values and the last row the returned final values. The total energy must be the sum of the kinetic and potential energies in every row.
+// The files have the time in the first column and one row for every step including the initial one.
 test "Written Time Series Start with the Initial Conditions and End with the Returned Observables" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
+    var files = Files.init();
+    defer files.deinit();
 
     var opt, var series: [5]zinq.tensor.Matrix(f64) = .{ oscillator, undefined };
 
     const names = .{ "position", "momentum", "kinetic_energy", "potential_energy", "total_energy" };
 
-    inline for (names) |name| {
-        @field(opt.write, name) = try tmpPath(tmp, name, arena.allocator());
-    }
+    inline for (names) |name| @field(opt.write, name) = try files.path(name);
 
     var res = try solve(opt);
     defer res.deinit(gpa);
 
-    inline for (names, &series) |name, *matrix| {
-        matrix.* = try zinq.read_write.readMatrix(f64, std.testing.io, @field(opt.write, name).?, arena.allocator());
-    }
+    inline for (names, &series) |name, *matrix| matrix.* = try files.read(@field(opt.write, name).?);
 
     const obs, const last = .{ res.observables.items[0], opt.iterations };
 

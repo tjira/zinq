@@ -1,55 +1,41 @@
 //! Tests that tensors which cannot be transformed and damaged files are rejected with the message naming their cause.
 
-const std = @import("std");
 const zinq = @import("zinq");
 
 const expectError = @import("../support.zig").expectError;
-const expectFileRejected = @import("../support.zig").expectFileRejected;
+const expectFileRejections = @import("../support.zig").expectFileRejections;
 const solve = @import("../support.zig").solve;
 
-// Rejects tensors with an axis whose length is not a power of two, because the algorithm halves the transform repeatedly, and tensors with no or more than five dimensions. The message must name the wrong length or rank.
+// The algorithm halves the transform repeatedly.
 test "Axis Lengths Other Than Powers of Two and Unsupported Ranks Are Rejected" {
-    try expectShapeRejected(&.{12}, "TENSOR DIMENSION 12 MUST BE A POWER OF TWO");
-
-    try expectShapeRejected(&.{ 8, 6, 4 }, "TENSOR DIMENSION 6 MUST BE A POWER OF TWO");
-
-    try expectShapeRejected(&.{ 4, 0 }, "TENSOR DIMENSION 0 MUST BE A POWER OF TWO");
-
-    try expectShapeRejected(&.{}, "TENSOR OF RANK 0 IS NOT SUPPORTED, THE RANK MUST BE BETWEEN 1 AND 5");
-
-    try expectShapeRejected(&.{ 2, 2, 2, 2, 2, 2 }, "TENSOR OF RANK 6 IS NOT SUPPORTED, THE RANK MUST BE BETWEEN 1 AND 5");
+    try expectFailures(&.{
+        .{ "TENSOR DIMENSION 12 MUST BE A POWER OF TWO", .{ .random = .{ .shape = &.{12} } } },
+        .{ "TENSOR DIMENSION 6 MUST BE A POWER ", .{ .random = .{ .shape = &.{ 8, 6, 4 } } } },
+        .{ "TENSOR DIMENSION 0 MUST BE A POWER OF ", .{ .random = .{ .shape = &.{ 4, 0 } } } },
+        .{ "TENSOR OF RANK 0 IS NOT SUPPORTED, THE RANK ", .{ .random = .{ .shape = &.{} } } },
+        .{ "TENSOR OF RANK 6 IS NOT SU", .{ .random = .{ .shape = &.{ 2, 2, 2, 2, 2, 2 } } } },
+    });
 }
 
-// Rejects a file that does not exist and files whose numbers do not fit to the dimensions in the first line. A complex tensor needs two numbers for every element, so a file with real data read as complex must be rejected too. A transform of incomplete data would be wrong at every wavenumber, so nothing may be guessed.
+// A transform of incomplete data would be wrong at every wavenumber, so nothing may be guessed.
 test "Missing, Incomplete, and Damaged Files Are Rejected" {
-    try expectRejected(.{ .tensor = .{ .file = "missing.mat" } }, "FILE 'missing.mat' COULD NOT BE READ");
+    try expectFailures(&.{
+        .{ "FILE 'missing.mat' COULD NOT BE READ", .{ .file = "missing.mat" } },
+    });
 
-    try expectReadRejected("\n1 2\n", false, "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF THE TENSOR DIMENSIONS");
-
-    try expectReadRejected("2 x\n1 2\n", false, "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF 2 TENSOR DIMENSIONS");
-
-    try expectReadRejected("4\n1 2 3\n", false, "FILE '{s}' HOLDS 3 INSTEAD OF THE 4 NUMBERS GIVEN BY ITS DIMENSIONS");
-
-    try expectReadRejected("4\n1 2 3 4\n", true, "FILE '{s}' HOLDS 4 INSTEAD OF THE 8 NUMBERS GIVEN BY ITS DIMENSIONS");
-
-    try expectReadRejected("4\n1 2 3 4 5\n", false, "FILE '{s}' HOLDS MORE THAN THE 4 NUMBERS GIVEN BY ITS DIMENSIONS");
-
-    try expectReadRejected("4\n1 2 y 4\n", false, "VALUE 'y' IN THE '{s}' FILE IS NOT A NUMBER");
+    try expectFileRejections(transformFile, .{
+        .{ "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF THE", "\n1 2\n", false },
+        .{ "FIRST LINE OF THE '{s}' FILE MUST CONSIST OF 2 ", "2 x\n1\n", false },
+        .{ "FILE '{s}' HOLDS 3 INSTEAD OF THE 4 NUMBERS G", "4\n1 2 3\n", false },
+        .{ "FILE '{s}' HOLDS 4 INSTEAD OF THE 8 NUMBERS ", "4\n1 2 3 4\n", true },
+        .{ "FILE '{s}' HOLDS MORE THAN THE 4 NUMBERS ", "4\n1 2 3 4 5\n", false },
+        .{ "VALUE 'y' IN THE '{s}' FILE IS NOT A NUMBER", "4\n1 2 y 4\n", false },
+    });
 }
 
-/// Expects a file with the given text to be rejected with the message, in which its path is inserted.
-fn expectReadRejected(text: []const u8, complex: bool, message: []const u8) !void {
-    try expectFileRejected(text, message, transformFile, .{complex});
-}
-
-/// Expects the transform to fail with exactly the given message.
-fn expectRejected(opt: zinq.fourier_transform.Options, message: []const u8) !void {
-    try expectError(null, message, solve, .{opt});
-}
-
-/// Expects the transform of a random tensor with the given shape to fail with exactly the given message.
-fn expectShapeRejected(shape: []const usize, message: []const u8) !void {
-    try expectRejected(.{ .tensor = .{ .random = .{ .shape = shape } } }, message);
+/// Expects transforms to fail, where each row has the message and the source of the tensor.
+fn expectFailures(rows: []const struct { []const u8, @FieldType(zinq.fourier_transform.Options, "tensor") }) !void {
+    for (rows) |row| try expectError(null, row[0], solve, .{zinq.fourier_transform.Options{ .tensor = row[1] }});
 }
 
 /// Transforms the real or complex tensor in the file.

@@ -8,7 +8,7 @@ const Result = zinq.molecular_integrals.Result(f64);
 
 const gpa = std.testing.allocator;
 
-const run = @import("../support.zig").solve;
+const solve = @import("../support.zig").solve;
 
 /// Largest accepted deviation in atomic units of derivatives that are equal in exact arithmetic.
 const TOLERANCE = 1e-14;
@@ -50,9 +50,9 @@ const reference = Options{
 /// Names of the integrals in the result, whose derivatives have the same names with the prefix d.
 const fields = [_][]const u8{ "S", "K", "V", "H", "g", "J", "I", "B" };
 
-// Compares the analytic derivatives of all eight kinds of integrals with central differences of the integrals for a displacement of every atom in every direction. The nuclear integrals change also through the moving nuclei, and the fitted integrals through the inverse square root of the metric, whose derivative needs its eigenvectors, so every contribution to the derivatives is tested.
+// The nuclear integrals change also through the moving nuclei, and the fitted ones through the inverse square root of the metric.
 test "Analytic Derivatives of All Integrals Match Finite Differences (6-31G)" {
-    var res = try run(reference);
+    var res = try solve(reference);
     defer res.deinit(gpa);
 
     var opt = reference;
@@ -69,7 +69,7 @@ test "Analytic Derivatives of All Integrals Match Finite Differences (6-31G)" {
 
             opt.system.atoms = &atoms;
 
-            result.* = try run(opt);
+            result.* = try solve(opt);
         }
 
         defer for (&displaced) |*result| result.deinit(gpa);
@@ -84,9 +84,9 @@ test "Analytic Derivatives of All Integrals Match Finite Differences (6-31G)" {
     }
 }
 
-// Adds the derivatives with respect to the positions of all atoms in every direction. Their sum is the change of an integral when the whole molecule is moved, which does not change any distance, so it must vanish for every integral. This holds to round-off and is therefore a much more accurate test than finite differences.
+// Moving the whole molecule changes no distance.
 test "Derivatives of All Integrals with Respect to All Atoms Add up to Zero (6-31G)" {
-    var res = try run(reference);
+    var res = try solve(reference);
     defer res.deinit(gpa);
 
     inline for (fields) |name| for (0..3) |c| {
@@ -96,18 +96,18 @@ test "Derivatives of All Integrals with Respect to All Atoms Add up to Zero (6-3
     };
 }
 
-// Calculates the derivatives for spin orbitals and with several threads. They must have the same blocks as the integrals: one-electron derivatives between functions of different spin vanish, and the repulsion derivatives <pq|rs> vanish unless p and r have the same spin and q and s have the same spin.
+// The derivatives do not act on the spin.
 test "Spin-Orbital Derivatives Have the Spin Blocks of the Integrals (6-31G)" {
     var opt = reference;
 
     opt.calculate = .{ .overlap_d1 = true, .hamiltonian_d1 = true, .coulomb_d1 = true };
 
-    var spatial = try run(opt);
+    var spatial = try solve(opt);
     defer spatial.deinit(gpa);
 
     opt.generalized, opt.nthreads = .{ true, 4 };
 
-    var spin = try run(opt);
+    var spin = try solve(opt);
     defer spin.deinit(gpa);
 
     const n = spatial.sys.nbf;

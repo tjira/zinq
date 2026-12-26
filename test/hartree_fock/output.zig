@@ -5,10 +5,9 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
-const expectClose = @import("../support.zig").expectClose;
+const Files = @import("../support.zig").Files;
 const h2 = @import("../molecules.zig").h2;
 const solve = @import("../support.zig").solve;
-const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation of numbers read from a file, which holds 14 decimals.
 const TOLERANCE = 1e-13;
@@ -16,39 +15,27 @@ const TOLERANCE = 1e-13;
 /// Largest accepted deviation of the number of electrons, given by the spacing of the grid.
 const ELECTRON_TOLERANCE = 1e-4;
 
-// Writes the orbitals, the density matrix, the Fock matrix, and the electron density of H2. The matrices read from the files must be the returned ones. The density on the grid summed over all points and multiplied by the volume of one of them must give the two electrons, which holds only if the density, the grid, and the order of the file are complete.
+// The density summed over the grid and multiplied by the volume of a point gives the number of electrons.
 test "Written Matrices Match the Result and the Written Density of H2 Contains Two Electrons (6-31G)" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var files = Files.init();
+    defer files.deinit();
 
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
+    const cube = zinq.cube.CubeWrite{ .density = try files.path("density.cube") };
 
-    var paths: [4][]const u8 = undefined;
+    const paths = .{ try files.path("C.mat"), try files.path("P.mat"), try files.path("F.mat") };
 
-    for (&paths, [_][]const u8{ "C.mat", "P.mat", "F.mat", "density.cube" }) |*path, name| {
-        path.* = try tmpPath(tmp, name, arena.allocator());
-    }
-
-    const cube = zinq.cube.CubeWrite{ .density = paths[3] };
-
-    var res = try solve(zinq.hartree_fock.Options{
+    const opt = zinq.hartree_fock.Options{
         .system = .{ .atoms = &h2 },
         .basis = "builtin:6-31g",
         .write = .{ .coefficients = paths[0], .density = paths[1], .fock = paths[2], .cube = cube },
-    });
+    };
 
+    var res = try solve(opt);
     defer res.deinit(gpa);
 
-    for ([_]zinq.tensor.Matrix(f64){ res.C_mo, res.P_ao, res.F_ao }, paths[0..3]) |expected, path| {
-        const written = try zinq.read_write.readMatrix(f64, std.testing.io, path, arena.allocator());
+    inline for (.{ res.C_mo, res.P_ao, res.F_ao }, paths) |expected, path| try files.expectTensor(expected, path, TOLERANCE);
 
-        try std.testing.expectEqual(expected.shape, written.shape);
-
-        try expectClose(expected.data, written.data, TOLERANCE);
-    }
-
-    const text = try tmp.dir.readFileAlloc(std.testing.io, "density.cube", arena.allocator(), .unlimited);
+    const text = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, cube.density.?, files.arena.allocator(), .unlimited);
 
     var lines = std.mem.splitScalar(u8, text, '\n');
 

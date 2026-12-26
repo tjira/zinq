@@ -16,7 +16,7 @@ const SIEVE_LENGTH = 100000;
 /// Both primality tests that are applicable to all integers.
 const algorithms = [_]Algorithm{ .{ .miller_rabin = .{ .seed = 1 } }, .{ .trial_division = .{} } };
 
-// Compares the verdicts for all integers below 100000 with the sieve of Eratosthenes, which crosses out the multiples of every prime and needs no division. Zero and one are not primes, two is the only even one, and there are 9592 primes in total. Every such integer is decided by a proof, so none may be called a probable prime.
+// The sieve needs no division, and every such small integer is decided by a proof.
 test "Verdicts for All Integers below 100000 Match the Sieve of Eratosthenes" {
     var is_prime: [SIEVE_LENGTH]bool = @splat(true);
 
@@ -39,7 +39,7 @@ test "Verdicts for All Integers below 100000 Match the Sieve of Eratosthenes" {
     };
 }
 
-// Tests composite integers that look like primes. The Carmichael numbers 561 and 1729 satisfy the theorem of Fermat for every base without a common factor. The next numbers are the smallest composites that pass the Miller-Rabin test with the first four, nine, and twelve primes as bases, so they are recognized only if enough bases are used, and the last one only by the additional random bases. Trial division confirms all of them except the last, whose divisors are too large.
+// The last three numbers pass the test with the first four, nine, and twelve primes as bases, and only random bases recognize the last one.
 test "Carmichael Numbers and Strong Pseudoprimes Are Recognized as Composite" {
     const composites = [_][]const u8{ "561", "1729", "3215031751", "3825123056546413051", "318665857834031151167461" };
 
@@ -50,7 +50,7 @@ test "Carmichael Numbers and Strong Pseudoprimes Are Recognized as Composite" {
     for (composites[0..4]) |digits| try expectVerdict(.composite, digits, .{ .trial_division = .{} });
 }
 
-// Tests primes on both sides of the limit up to which the fixed bases are a proof, 318665857834031151167461. The largest prime below the limit must be reported as a proven prime and the smallest one above it as a probable prime, because the program must not claim more than it has shown. The largest prime below 2^64 and the smallest one above it are tested with different kinds of integer arithmetic and are both proven. The last number is the Mersenne prime 2^127 - 1.
+// The program must not claim more than it has shown.
 test "Primes Are Proven Below the Limit of the Fixed Bases and Only Probable Above It" {
     const primes = [_][]const u8{
         "18446744073709551557",
@@ -67,7 +67,7 @@ test "Primes Are Proven Below the Limit of the Fixed Bases and Only Probable Abo
     }
 }
 
-// Tests a composite number with 100 digits without small divisors and its two prime factors with 50 digits. It is the first number of the RSA factoring challenge, whose factorization was a difficult problem, but the primality test must find quickly that it is composite without knowing the factors.
+// This is the first number of the RSA factoring challenge, whose factorization was a difficult problem.
 test "Hundred-Digit Product of Two Primes Is Composite and Its Factors Are Probable Primes" {
     const factors = [_][]const u8{
         "37975227936943673922808872755445627854565536638199",
@@ -81,7 +81,7 @@ test "Hundred-Digit Product of Two Primes Is Composite and Its Factors Are Proba
     try expectVerdict(.composite, product, algorithms[0]);
 }
 
-// Tests a number just above 2^64 by trial division, where the divisors are found in arbitrary precision. It is the product of three and of a large integer, so it must be recognized at once, while a prime of this size would need billions of divisions. The prime 2^31 - 1 needs all divisors up to its square root.
+// The first number is a multiple of three, while a prime of this size would need billions of divisions.
 test "Trial Division Finds a Small Divisor of a Large Integer and Proves a Ten-Digit Prime" {
     try expectVerdict(.composite, "18446744073709551621", .{ .trial_division = .{} });
 

@@ -5,6 +5,7 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
 const solve = @import("../support.zig").solve;
 
 /// Largest accepted deviation of quantities that are equal in exact arithmetic.
@@ -71,7 +72,7 @@ const radial = zinq.quantum_dynamics.Options{
     .time_step = 0.05,
 };
 
-// Calculates the probability that a free particle passes a surface in front of it. Nothing can reflect it, so the probability is one at every energy contained in the packet. The packet holds very different amounts of the individual energies, so the result is right only if the flux is divided by the correct energy distribution of the initial packet.
+// The packet holds different amounts of the energies, so the flux must be divided by the energy distribution of the initial packet.
 test "Free Particle Is Transmitted with Unit Probability at Every Energy" {
     var res = try solve(free);
     defer res.deinit(gpa);
@@ -79,11 +80,9 @@ test "Free Particle Is Transmitted with Unit Probability at Every Energy" {
     for (res.cross_section.?.data) |probability| try std.testing.expectApproxEqAbs(1, probability, FREE_TOLERANCE);
 }
 
-// Compares the probability of passing the Eckart barrier V / cosh^2(x) with its analytic formula at energies from two thirds to four thirds of the height of the barrier. The left surface lies behind the absorbing boundary, where the reflected part has already vanished, so only the transmitted part is counted. Classical mechanics would give zero below and one above the barrier, so the comparison confirms tunneling and the reflection above the barrier. When the left surface is moved between the packet and its boundary, the reflected part is counted too, and the sum must be one.
+// A surface behind the absorbing boundary counts only the transmitted part, and one in front of it also the reflected one.
 test "Transmission Through an Eckart Barrier Matches the Analytic Tunneling Probability" {
-    var opt = free;
-
-    opt.potential = .{ .custom = .{ .matrix = &.{&.{"4.5/cosh(r1)^2"}}, .ndim = 1 } };
+    var opt = changed(free, .{ .potential = .{ .custom = .{ .matrix = &.{&.{"4.5/cosh(r1)^2"}}, .ndim = 1 } } });
 
     var res = try solve(opt);
     defer res.deinit(gpa);
@@ -104,7 +103,7 @@ test "Transmission Through an Eckart Barrier Matches the Analytic Tunneling Prob
     for (both.cross_section.?.data) |probability| try std.testing.expectApproxEqAbs(1, probability, TOTAL_TOLERANCE);
 }
 
-// Compares the probabilities of leaving the crossing of the first Tully model on each adiabatic state with numbers from a separate Python program, which solves the stationary Schrödinger equation at every energy by integrating the coupled equations through the crossing. The energy is the kinetic energy of the incoming particle, whose lower state lies 0.01 Eh below zero. The two methods have nothing in common, neither time nor a packet. The reflected part is negligible at these energies, so the two probabilities must also add up to one.
+// The separate program integrates the stationary Schrödinger equation through the crossing at every energy, without time or a packet.
 test "State-Resolved Transmission of the First Tully Model Matches Stationary Scattering Theory" {
     var res = try solve(tully);
     defer res.deinit(gpa);
@@ -122,7 +121,7 @@ test "State-Resolved Transmission of the First Tully Model Matches Stationary Sc
     }
 }
 
-// Compares the norm of a very heavy packet inside an absorbing boundary with the integral of its density times exp(-2 W t) for the strength W = exp(0.5 d) - 1 at the distance d behind the start of the boundary. The packet does not move, so its density at every point decays on its own and the result is known for any time.
+// The heavy packet does not move, so its density decays as exp(-2 W t) with W = exp(0.5 d) - 1 at the distance d behind the start.
 test "Absorbing Boundary Removes a Resting Packet with the Rate Given by Its Strength" {
     var opt = free;
 
@@ -148,11 +147,9 @@ test "Absorbing Boundary Removes a Resting Packet with the Rate Given by Its Str
     try std.testing.expectApproxEqAbs(expected, res.observables.items[0].norm.?, DECAY_TOLERANCE);
 }
 
-// Compares the populations of the first Tully model on a grid with absorbing boundaries with those on a grid so large that the packet never reaches its end. The packet is almost completely absorbed, but the absorbed parts are added to the populations of their states, so the populations must agree with the large grid and their sum must stay one exactly.
+// The absorbed parts are added to the populations of their states.
 test "Absorbed Populations of the First Tully Model Equal the Populations on a Large Grid" {
-    var opt = tully;
-
-    opt.flux_analysis, opt.initial_conditions.gamma = .{ null, &.{2} };
+    var opt = changed(tully, .{ .flux_analysis = null, .initial_conditions = .{ .gamma = &.{2} } });
 
     var absorbed = try solve(opt);
     defer absorbed.deinit(gpa);
@@ -171,11 +168,9 @@ test "Absorbed Populations of the First Tully Model Equal the Populations on a L
     for (0..2) |i| try std.testing.expectApproxEqAbs(expected.pop.?.at(i), actual.pop.?.at(i), ABSORPTION_TOLERANCE);
 }
 
-// Stops a propagation when the absorbing boundaries have removed 99 percent of the packet. The autocorrelation function has one value for every step, so it must be shorter than for the complete propagation and equal to its beginning, and the remaining norm must be just below the limit.
+// The autocorrelation function has one value for every step.
 test "Propagation Stops When the Norm Falls Below the Limit" {
-    var opt = free;
-
-    opt.flux_analysis, opt.spectrum = .{ null, .{} };
+    var opt = changed(free, .{ .flux_analysis = null, .spectrum = .{} });
 
     var complete = try solve(opt);
     defer complete.deinit(gpa);
@@ -197,11 +192,9 @@ test "Propagation Stops When the Norm Falls Below the Limit" {
     }
 }
 
-// Calculates the cross section of free particles with a Gaussian profile perpendicular to the motion. All particles pass, so the cross section is the inverse of the density in the center of the profile, sqrt(pi/gamma) for one perpendicular coordinate and pi/gamma for the radial coordinate of a cylindrical one. The narrow energy distribution of the slow perpendicular motion is the only approximation.
+// The cross section is the inverse density in the center of the profile, sqrt(pi/gamma) for a perpendicular and pi/gamma for a radial one.
 test "Cross Section of Free Particles Is the Inverse Transverse Density in Planar and Cylindrical Coordinates" {
-    var opt = free;
-
-    opt.potential, opt.mass = .{ .{ .harmonic = .{ .k = &.{ 0, 0 } } }, &.{ 1, 50 } };
+    var opt = changed(free, .{ .potential = .{ .harmonic = .{ .k = &.{ 0, 0 } } }, .mass = &.{ 1, 50 } });
 
     opt.initial_conditions = .{ .position = &.{ -12, 0 }, .momentum = &.{ 3, 0 }, .gamma = &.{ 0.3, 0.5 } };
 
@@ -221,7 +214,7 @@ test "Cross Section of Free Particles Is the Inverse Transverse Density in Plana
     }
 }
 
-// Compares the cross section summed over partial waves with the formula pi/k^2 sum (2J+1) P_J evaluated here from separate calculations for every angular momentum. Every particle returns from the repulsive center in one of the two states, so the probabilities of every separate calculation must also add up to one, except at the lowest energy, where the slow particles have not all returned yet. With a step of two, only every second partial wave is calculated and the sum is replaced by the trapezoidal rule, whose weights 1.5, 2, and 1.5 for the five partial waves are applied here too. Several threads are used, so no partial wave may be lost or counted twice.
+// The sum is pi/k^2 sum (2J+1) P_J, and a step of two uses the trapezoidal rule. The slowest particles have not all returned.
 test "Partial-Wave Cross Section Equals the Weighted Sum of Separate Angular Momenta" {
     const waves = [_][]const u32{ &.{ 0, 1, 2, 3, 4 }, &.{ 0, 2, 4 } };
 
@@ -258,11 +251,9 @@ test "Partial-Wave Cross Section Equals the Weighted Sum of Separate Angular Mom
     }
 }
 
-// Compares the cross section of the transition with the largest angular momentum found automatically with the one calculated with the fixed limit of 60, far above the automatic one of 42. The coupling acts only at small distances, which particles with a large angular momentum cannot reach, so the sum over partial waves converges and the automatic number must be sufficient.
+// The coupling acts only at small distances, which particles with a large angular momentum cannot reach.
 test "Automatic Number of Partial Waves Converges the Cross Section of a Short-Range Transition" {
-    var opt = radial;
-
-    opt.partial_waves = .{ .max = 60, .threads = 2 };
+    var opt = changed(radial, .{ .partial_waves = .{ .max = 60, .threads = 2 } });
 
     var complete = try solve(opt);
     defer complete.deinit(gpa);

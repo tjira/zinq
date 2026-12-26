@@ -13,7 +13,7 @@ const STANDARD_ERRORS = 3;
 /// Number of rows and columns of the sampled matrices.
 const N = 1000;
 
-// Compares the mean, variance, and fourth central moment of a million normally distributed numbers with the requested mean m and standard deviation s, whose moments are m, s^2, and 3 s^4. The fourth moment would be 9/5 s^4 for a uniform distribution, so it confirms the shape. The accepted deviations are three standard errors, for which the variances of the second and fourth power are 2 s^4 and 96 s^8.
+// The moments are m, s^2, and 3 s^4. The fourth confirms the shape, and the deviations of a sample are s, sqrt(2) s^2, and sqrt(96) s^4.
 test "Normal Matrix Has the Requested Mean and Variance and the Kurtosis of a Normal Distribution" {
     const distribution = zinq.tensor.RandomDistribution{ .normal = .{ .mean = -2, .std = 1.5 } };
 
@@ -27,7 +27,7 @@ test "Normal Matrix Has the Requested Mean and Variance and the Kurtosis of a No
     try expectMoments(res.tensors[0], .{ -2, variance, 3 * variance * variance }, deviations);
 }
 
-// Compares the same moments of uniformly distributed numbers with those of the interval from a to b of the width w, (a + b)/2, w^2/12, and w^4/80. No number may lie outside the interval, and a million numbers must come close to both of its ends.
+// The moments of an interval of the width w are its center, w^2/12, and w^4/80.
 test "Uniform Matrix Fills the Requested Interval with Constant Density" {
     const distribution = zinq.tensor.RandomDistribution{ .uniform = .{ .min = -3, .max = 5 } };
 
@@ -47,7 +47,7 @@ test "Uniform Matrix Fills the Requested Interval with Constant Density" {
     try expectMoments(res.tensors[0], .{ 1, w * w / 12.0, w * w * w * w / 80.0 }, deviations);
 }
 
-// Compares a symmetric random matrix with the ordinary one from the same seed. The symmetric matrix must be the average of the ordinary matrix and its transpose, which keeps the diagonal and makes opposite elements exactly equal.
+// The average keeps the diagonal and makes opposite elements exactly equal.
 test "Symmetric Random Matrix Is the Average of the Ordinary Matrix and Its Transpose" {
     var ordinary = try solveTensor(f64, .{ .random = .{ .shape = .{ 20, 20 }, .seed = 1 } });
     defer ordinary.deinit(gpa);
@@ -64,7 +64,7 @@ test "Symmetric Random Matrix Is the Average of the Ordinary Matrix and Its Tran
     };
 }
 
-// Repeats the sampling with the same seed and with another one in both precisions. The same seed must give exactly the same matrix, so that a calculation can be repeated, and a different seed must give a different one. A seed of zero stands for the current time, so two such matrices must differ too.
+// A seed of zero stands for a random seed.
 test "Equal Seeds Repeat a Random Matrix and Different or Zero Seeds Change It" {
     inline for (.{ f32, f64 }) |T| {
         for ([_]u64{ 1, 1, 0 }, [_]u64{ 1, 2, 0 }, [_]bool{ true, false, false }) |first, second, equal| {

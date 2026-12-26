@@ -5,6 +5,7 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
 const solve = @import("../support.zig").solve;
 
 /// Largest accepted deviation of quantities that are equal in exact arithmetic.
@@ -31,7 +32,7 @@ const tully = zinq.classical_dynamics.Options{
     .trajectories = 1,
 };
 
-// Compares the populations of two harmonic states with a constant coupling and a constant energy difference with the Rabi formula. The states have the same shape, so the coupled electrons do not influence the nuclear motion, and the electronic equation has an analytic solution. The populations must add up to one, and the default integrator with ten substeps must solve the equation almost exactly.
+// The states have the same shape, so the electrons do not influence the nuclei and their equation has an analytic solution.
 test "Ehrenfest Populations of Two Parallel States with a Constant Coupling Follow the Rabi Formula" {
     var opt = tully;
 
@@ -49,24 +50,22 @@ test "Ehrenfest Populations of Two Parallel States with a Constant Coupling Foll
     try std.testing.expectApproxEqAbs(1 - transferred, res.observables.pop.?.at(0), TOLERANCE);
 }
 
-// Compares the final position, momentum, and populations of the first Tully model with numbers from a separate Python program, which solves the same equations by an adaptive integrator of a high order. The diabatic representation and the adiabatic one with each of its three coupling schemes describe the same motion, so all four must agree with the numbers up to the error of the time step. The adiabatic states are exchanged by the crossing, so their populations have the opposite order.
+// The separate program uses an adaptive integrator of a high order. The crossing exchanges the adiabatic states and their populations.
 test "Ehrenfest Dynamics of the First Tully Model Matches an Independent Solution in Every Representation" {
     try expectFinalState(tully, .{ 5.65551280478656, 18.97504119254646, 0.49938143843353, 0.50061856156647 });
 
     for ([_]zinq.electronic_propagation.CouplingOptions{ .{ .hst = .{} }, .{ .nacv = .{} }, .{ .npi = .{} } }) |coupling| {
-        var opt = tully;
-
-        opt.adiabatic, opt.nonadiabatic = .{ true, .{ .ehrenfest = .{ .coupling = coupling } } };
+        const opt = changed(tully, .{ .adiabatic = true, .nonadiabatic = .{ .ehrenfest = .{ .coupling = coupling } } });
 
         try expectFinalState(opt, .{ 5.65551280478656, 18.97504119254646, 0.50061856156647, 0.49938143843353 });
     }
 }
 
-// Compares the populations of the linear crossing that depends only on time with those of a wavepacket. The nuclei do not influence the electrons in this model, so the classical and the quantum description solve the same electronic equation and must agree up to the errors of their time steps.
+// The nuclei do not influence the electrons in this model, so both descriptions solve the same electronic equation.
 test "Ehrenfest Populations of the Time-Dependent Linear Crossing Equal the Quantum Ones" {
     const potential = zinq.potential.Options{ .time_linear = .{ .a = 4, .g = 1 } };
 
-    var quantum = try solve(zinq.quantum_dynamics.Options{
+    const packet = zinq.quantum_dynamics.Options{
         .potential = potential,
         .grid = .{ .bounds = &.{.{ -8, 8 }}, .npoint = 16 },
         .initial_conditions = .{ .position = &.{0}, .momentum = &.{0}, .gamma = &.{1}, .adiabatic = true },
@@ -74,8 +73,9 @@ test "Ehrenfest Populations of the Time-Dependent Linear Crossing Equal the Quan
         .adiabatic = true,
         .iterations = 16000,
         .time_step = 0.0005,
-    });
+    };
 
+    var quantum = try solve(packet);
     defer quantum.deinit(gpa);
 
     for ([_]zinq.electronic_propagation.CouplingOptions{ .{ .hst = .{} }, .{ .npi = .{} } }) |coupling| {
@@ -94,14 +94,12 @@ test "Ehrenfest Populations of the Time-Dependent Linear Crossing Equal the Quan
     }
 }
 
-// Follows the total energy, the sum of the kinetic energy and the average electronic energy, of a trajectory at the conical intersection of the Jahn-Teller model. The mean-field force contains a part from the coupling of the states, without which the energy would change during every transfer of population. The error must fall at least five times when the time step is ten times shorter, and it is much smaller for the couplings that come from the overlap of the states at two steps. The trajectory passes around the intersection, where the signs of the calculated eigenvectors can change, so the energy is conserved only if the signs are kept continuous.
+// The force contains a part from the coupling of the states. Near the intersection the signs of the eigenvectors must be kept continuous.
 test "Ehrenfest Dynamics Conserves the Energy at a Conical Intersection in Both Representations" {
     const couplings = [_]?zinq.electronic_propagation.CouplingOptions{ null, .{ .nacv = .{} }, .{ .hst = .{} }, .{ .npi = .{} } };
 
     for (couplings, CONSERVATION_TOLERANCES) |coupling, tolerance| {
-        var opt = tully;
-
-        opt.potential, opt.mass, opt.adiabatic = .{ .{ .jahn_teller = .{} }, &.{ 1, 1 }, coupling != null };
+        var opt = changed(tully, .{ .potential = .{ .jahn_teller = .{} }, .mass = &.{ 1, 1 }, .adiabatic = coupling != null });
 
         opt.initial_conditions = .{ .position = &.{ 1, 0.3 }, .momentum = &.{ -1, 0 }, .state = 1 };
 

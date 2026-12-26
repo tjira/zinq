@@ -7,8 +7,8 @@ const Matrix = zinq.tensor.Matrix(f64);
 
 const gpa = std.testing.allocator;
 
+const Files = @import("../support.zig").Files;
 const solveTensor = @import("../support.zig").solveTensor;
-const tmpPath = @import("../support.zig").tmpPath;
 
 /// Largest accepted deviation of quantities that are equal in exact arithmetic.
 const TOLERANCE = 7e-15;
@@ -19,7 +19,7 @@ const LARGE_TOLERANCE = 8e-14;
 /// Largest accepted deviation in single precision from a product in double precision.
 const SINGLE_TOLERANCE = 1.1e-6;
 
-// Compares the product of random matrices with the direct sum over the inner index for all four combinations of transposed factors and with a scalar factor. The product has 7 rows, 13 columns, and 11 terms in every sum, and every shape is different, so a missing transposition would fail or give another matrix.
+// Every shape is different, so a missing transposition would fail or give another matrix.
 test "Products of Rectangular Matrices Equal the Direct Summation for All Transpositions" {
     for ([_]bool{ false, true }) |trans_a| for ([_]bool{ false, true }) |trans_b| {
         const a = zinq.tensor.RandomOptions{ .shape = if (trans_a) .{ 11, 7 } else .{ 7, 11 }, .seed = 1 };
@@ -32,7 +32,7 @@ test "Products of Rectangular Matrices Equal the Direct Summation for All Transp
         var B = try solveTensor(f64, .{ .random = b });
         defer B.deinit(gpa);
 
-        var C = try solveTensor(f64, .{ .matmul = .{
+        const operation = zinq.tensor.Operation{ .matmul = .{
             .a = .{ .random = a },
             .b = .{ .random = b },
 
@@ -40,7 +40,9 @@ test "Products of Rectangular Matrices Equal the Direct Summation for All Transp
 
             .trans_a = trans_a,
             .trans_b = trans_b,
-        } });
+        } };
+
+        var C = try solveTensor(f64, operation);
 
         defer C.deinit(gpa);
 
@@ -56,7 +58,7 @@ test "Products of Rectangular Matrices Equal the Direct Summation for All Transp
     };
 }
 
-// Multiplies a random matrix by its transpose. The product must be symmetric, its trace must be the sum of the squares of all elements, and it must not depend on the number of threads. The matrix is large enough to be divided into blocks and between the threads.
+// The trace is the sum of the squares of all elements. The matrix is large enough to be divided into blocks and between the threads.
 test "Product of a Matrix with Its Transpose Is Symmetric and Independent of the Number of Threads" {
     const source = zinq.tensor.MatrixSource{ .random = .{ .shape = .{ 200, 300 }, .seed = 1 } };
 
@@ -84,17 +86,14 @@ test "Product of a Matrix with Its Transpose Is Symmetric and Independent of the
     try std.testing.expectApproxEqAbs(1, products[0].tensors[0].trace() / squares, TOLERANCE);
 }
 
-// Writes the factors and the product to files and multiplies the factors read from the files in both precisions. The written product must be the returned one with 14 decimals, and the single-precision product must agree up to its rounding errors.
+// The files hold 14 decimals.
 test "Product of Matrices from Files Is Written Correctly and Agrees in Single Precision" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
+    var files = Files.init();
+    defer files.deinit();
 
     var paths: [3][]const u8 = undefined;
 
-    for (&paths, [_][]const u8{ "0", "1", "2" }) |*path, name| path.* = try tmpPath(tmp, name, arena.allocator());
+    for (&paths, [_][]const u8{ "0", "1", "2" }) |*path, name| path.* = try files.path(name);
 
     for (paths[0..2], [_][2]usize{ .{ 9, 20 }, .{ 20, 5 } }, 1..) |path, shape, seed| {
         var factor = try solveTensor(f64, .{ .random = .{ .shape = shape, .seed = seed, .write = .{ .matrix = path } } });
@@ -106,19 +105,14 @@ test "Product of Matrices from Files Is Written Correctly and Agrees in Single P
     var double = try solveTensor(f64, .{ .matmul = opt });
     defer double.deinit(gpa);
 
-    const written = try zinq.read_write.readMatrix(f64, std.testing.io, paths[2], arena.allocator());
-
-    try std.testing.expectEqual(double.tensors[0].shape, written.shape);
+    try files.expectTensor(double.tensors[0], paths[2], TOLERANCE);
 
     opt.write = .{};
 
     var single = try solveTensor(f32, .{ .matmul = opt });
     defer single.deinit(gpa);
 
-    for (double.tensors[0].data, written.data, single.tensors[0].data) |expected, a, b| {
-        try std.testing.expectApproxEqAbs(expected, a, TOLERANCE);
-        try std.testing.expectApproxEqAbs(expected, b, SINGLE_TOLERANCE);
-    }
+    for (double.tensors[0].data, single.tensors[0].data) |a, b| try std.testing.expectApproxEqAbs(a, b, SINGLE_TOLERANCE);
 }
 
 /// Returns an element of a matrix or of its transpose.

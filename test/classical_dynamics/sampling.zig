@@ -5,6 +5,7 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
 const expectNoRigidMotion = @import("../support.zig").expectNoRigidMotion;
 const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").minimum_water;
@@ -43,11 +44,9 @@ const molecular = zinq.classical_dynamics.Options{
     .trajectories = 1,
 };
 
-// Compares the mean values and variances of positions and momenta drawn from the Wigner distribution of a Gaussian packet with 1/2 gamma and gamma/2. These are the quantum widths of the packet with the same parameter gamma in the quantum dynamics, and their product is the smallest one allowed by the uncertainty principle. The accepted deviations are three standard errors of the finite sample.
+// The variances 1/2 gamma and gamma/2 are those of the packet with the same gamma in the quantum dynamics.
 test "Wigner Samples of a Gaussian Packet Have the Mean Values and Widths of the Packet" {
-    var opt = model;
-
-    opt.initial_conditions.distribution = .{ .wigner = .{ .gamma = &.{ 2, 7 } } };
+    const opt = changed(model, .{ .initial_conditions = .{ .distribution = .{ .wigner = .{ .gamma = &.{ 2, 7 } } } } });
 
     var res = try solve(opt);
     defer res.deinit(gpa);
@@ -59,11 +58,9 @@ test "Wigner Samples of a Gaussian Packet Have the Mean Values and Widths of the
     }
 }
 
-// Compares the momenta drawn from the Maxwell-Boltzmann distribution with the variance m kT for two different masses and their mean with the given momentum. The positions are not thermal and must all be equal to the input.
+// Two different masses are used, and the positions are not thermal.
 test "Maxwell-Boltzmann Samples Have the Momentum Variance m kT and a Fixed Position" {
-    var opt = model;
-
-    opt.initial_conditions.distribution = .{ .maxwell_boltzmann = .{ .temperature = 500 } };
+    const opt = changed(model, .{ .initial_conditions = .{ .distribution = .{ .maxwell_boltzmann = .{ .temperature = 500 } } } });
 
     var res = try solve(opt);
     defer res.deinit(gpa);
@@ -75,7 +72,7 @@ test "Maxwell-Boltzmann Samples Have the Momentum Variance m kT and a Fixed Posi
     }
 }
 
-// Draws thermal momenta for water molecules and for hydrogen molecules. The motion and rotation of the whole molecule are removed, so the momentum and angular momentum of every molecule must vanish. The remaining three vibrations of water and the single one of the linear hydrogen molecule must have exactly the average energy kT/2 each, because the momenta are scaled to the requested temperature.
+// The momenta are scaled to the requested temperature, so each vibration has exactly the average energy kT/2.
 test "Thermal Molecules Have No Rigid Motion and Exactly the Requested Average Temperature (STO-3G)" {
     const h2 = [_]zinq.molecular_system.Atom{
         .{ .element = "H", .coordinates = .{ 0, 0.0, 0.00 } },
@@ -83,9 +80,7 @@ test "Thermal Molecules Have No Rigid Motion and Exactly the Requested Average T
     };
 
     for ([_][]const zinq.molecular_system.Atom{ &water, &h2 }, [_]f64{ 3, 1 }) |atoms, vibrations| {
-        var opt = molecular;
-
-        opt.potential.ab_initio.hartree_fock.system = .{ .atoms = atoms };
+        var opt = changed(molecular, .{ .potential = .{ .ab_initio = .{ .hartree_fock = .{ .system = .{ .atoms = atoms } } } } });
 
         opt.initial_conditions.distribution, opt.trajectories = .{ .{ .maxwell_boltzmann = .{ .temperature = 400 } }, 5 };
 
@@ -98,11 +93,9 @@ test "Thermal Molecules Have No Rigid Motion and Exactly the Requested Average T
     }
 }
 
-// Compares water molecules sampled from the Wigner distribution of their vibrations at zero and at a high temperature with the exact averages, for which the frequencies w are calculated separately. The average kinetic energy of one vibration is (w/4) coth(w/2kT) and its average squared displacement in mass-weighted coordinates is coth(w/2kT)/2w, and at zero temperature the hyperbolic cotangent is one. Both are squares of normally distributed numbers, so the variance of each is twice the square of its average, from which the standard error follows. A molecule must again have no rigid motion of its momentum.
+// A vibration w has the kinetic energy (w/4) coth(w/2kT) and squared displacement coth(w/2kT)/2w. The variances are twice their squares.
 test "Wigner Samples of Water Have the Quantum Kinetic Energy and Displacement of Its Vibrations (STO-3G)" {
-    var hf = hartree_fock;
-
-    hf.gradient, hf.hessian, hf.frequency = .{ null, .{ .seminumeric = .{} }, .{} };
+    const hf = changed(hartree_fock, .{ .gradient = null, .hessian = .{ .seminumeric = .{} }, .frequency = .{} });
 
     var reference = try solve(hf);
     defer reference.deinit(gpa);
@@ -141,7 +134,7 @@ test "Wigner Samples of Water Have the Quantum Kinetic Energy and Displacement o
     }
 }
 
-// Repeats the sampling with the same seed and with another one. The same seed must give exactly the same trajectories, so that a calculation can be repeated, and a different seed must give different ones. A seed of zero stands for the current time, so two such calculations must differ too.
+// A seed of zero stands for a random seed.
 test "Equal Seeds Repeat the Samples and Different or Zero Seeds Change Them" {
     var opt = model;
 

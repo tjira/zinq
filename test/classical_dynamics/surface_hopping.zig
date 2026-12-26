@@ -5,6 +5,7 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
 const solve = @import("../support.zig").solve;
 
 /// Largest accepted deviation in atomic units of quantities that are equal in exact arithmetic.
@@ -54,22 +55,19 @@ const crossing = zinq.classical_dynamics.Options{
     .trajectories = 1000,
 };
 
-// Compares the energy of every trajectory after the crossing with the initial one. A trajectory that has changed its state must have exchanged the energy difference of the states with its kinetic energy, so all trajectories have the same energy although they are on different states with different momenta. Far from the crossing the energies of the states are the constants -A and A of the model, so the test does not use the energies calculated by the program. In the diabatic representation the first state has the energy A after the crossing, because the crossing exchanges the states.
+// Far from the crossing the energies are the constants -A and A of the model. In the diabatic basis the crossing exchanges the states.
 test "Every Trajectory of the First Tully Model Conserves Its Energy Across Hops" {
     const methods = [_]zinq.surface_hopping.Options{
         .{ .fewest_switches = .{ .coupling = .{ .nacv = .{} } } },
 
         .{ .landau_zener = .{} },
+        .{ .landau_zener = .{} },
 
         .{ .fewest_switches = .{} },
-
-        .{ .landau_zener = .{} },
     };
 
-    for (methods, [_]bool{ true, true, false, false }) |method, adiabatic| {
-        var opt = tully;
-
-        opt.nonadiabatic, opt.adiabatic = .{ .{ .surface_hopping = method }, adiabatic };
+    for (methods, [_]bool{ true, false, true, false }) |method, adiabatic| {
+        const opt = changed(tully, .{ .nonadiabatic = .{ .surface_hopping = method }, .adiabatic = adiabatic });
 
         var res = try solve(opt);
         defer res.deinit(gpa);
@@ -90,7 +88,7 @@ test "Every Trajectory of the First Tully Model Conserves Its Energy Across Hops
     }
 }
 
-// Compares the fraction of trajectories on the upper state after the crossing of the first Tully model with the population of an exact wavepacket. Surface hopping is an approximation, but this model with a single crossing passed at a high energy is known to be described well, so both algorithms must reproduce the quantum population within a few percent. The quantum population comes from a separate Python program, which diagonalizes the Hamiltonian on a grid.
+// Surface hopping describes a single crossing at a high energy well. The quantum population comes from a separate program.
 test "Surface Hopping Reproduces the Quantum Population of the First Tully Model within a Few Percent" {
     const methods = [_]zinq.surface_hopping.Options{ .{ .fewest_switches = .{ .coupling = .{ .hst = .{} } } }, .{ .landau_zener = .{} } };
 
@@ -108,7 +106,7 @@ test "Surface Hopping Reproduces the Quantum Population of the First Tully Model
     }
 }
 
-// Compares the fraction of trajectories in each state with the average electronic population along the same trajectories. Fewest-switches surface hopping is constructed so that both are equal as long as no hop is forbidden by the energy, which is the case at this energy and in a potential that depends only on time. The adiabatic representation with every coupling scheme and the diabatic one are tested. The accepted deviation is three standard errors of the finite number of trajectories.
+// Fewest-switches hopping is constructed so that both are equal as long as no hop is forbidden by the energy.
 test "Fraction of Trajectories in Each State Equals the Average Electronic Population" {
     const couplings = [_]?zinq.electronic_propagation.CouplingOptions{ .{ .nacv = .{} }, .{ .hst = .{} }, .{ .npi = .{} }, null };
 
@@ -129,20 +127,16 @@ test "Fraction of Trajectories in Each State Equals the Average Electronic Popul
     }
 }
 
-// Compares the fraction of trajectories that change their state in a linear crossing with the exact Landau-Zener formula exp(-2 pi c^2 / a) for the coupling c and the rate a of the energy difference. The adiabatic algorithm sees only the smallest gap and its curvature and hops to the other adiabatic state with this probability, while the diabatic one sees the coupling and hops to the other diabatic state with the opposite probability. The gap passes its minimum only once, so there is one chance for a hop.
+// The probability of keeping the diabatic state is exp(-2 pi c^2 / a) for the coupling c and the rate a of the energy difference.
 test "Landau-Zener Hopping Follows the Analytic Formula in Both Representations" {
     const p = @exp(-2 * std.math.pi * 0.3 * 0.3);
 
     for ([_]bool{ true, false }, [_]f64{ p, 1 - p }) |adiabatic, probability| {
-        var opt = crossing;
-
-        opt.adiabatic = adiabatic;
-
-        try expectFractions(opt, &.{ 1 - probability, probability });
+        try expectFractions(changed(crossing, .{ .adiabatic = adiabatic }), &.{ 1 - probability, probability });
     }
 }
 
-// Lets the gaps from the lowest state to two higher states pass through their minima at the same time. The energies are parabolas without a coupling, for which the gap minima and curvatures are known exactly and are reproduced even with a large time step that misses the minimum. Both hops are possible with their own Landau-Zener probabilities by default, while the other two options allow only the hop to the state with the smaller gap or to the state with the larger curvature, which are different states here.
+// The energies are uncoupled parabolas, whose gaps are known exactly. The nearest state is not the one with the largest curvature.
 test "Multi-State Landau-Zener Options Select Both States, the Nearest One, or the One with the Largest Curvature" {
     var opt = crossing;
 
@@ -165,7 +159,7 @@ test "Multi-State Landau-Zener Options Select Both States, the Nearest One, or t
     }
 }
 
-// Sends trajectories through an avoided crossing that depends only on the first of two coordinates. The coupling vector then has no component along the second one, and a hop exchanges energy only along the coupling, so the second momentum must keep its initial value exactly in every trajectory. A rescaling of the whole momentum would conserve the energy as well and is found only by this test.
+// The potential depends only on the first coordinate, so the coupling vector has no component along the second one.
 test "Hops Change the Momentum Only Along the Coupling Vector" {
     var opt = tully;
 
@@ -186,14 +180,10 @@ test "Hops Change the Momentum Only Along the Coupling Vector" {
     for (0..opt.trajectories) |k| try std.testing.expectApproxEqAbs(5, res.momentum.at(k, 1), TOLERANCE);
 }
 
-// Sends trajectories through the crossing with a total energy below the minimum of the upper state. Hops are attempted near the crossing, but none of them is possible, so all trajectories must stay on the lower state. A rejected hop leaves the momentum unchanged by default, so all trajectories must pass, and with the reflection option it reverses the momentum, so some of them must return. The energy must be the same in all cases.
+// The total energy lies below the minimum of the upper state.
 test "Hops Without Enough Energy Are Rejected and Reverse the Momentum Only on Request" {
     for ([_]bool{ false, true }) |reflect| {
-        var opt = tully;
-
-        opt.initial_conditions.momentum, opt.iterations = .{ &.{7.6}, 2500 };
-
-        opt.trajectories = 200;
+        var opt = changed(tully, .{ .initial_conditions = .{ .momentum = &.{7.6} }, .iterations = 2500, .trajectories = 200 });
 
         opt.nonadiabatic = .{ .surface_hopping = .{ .fewest_switches = .{ .coupling = .{ .nacv = .{} }, .reflect_frustrated = reflect } } };
 
@@ -214,12 +204,10 @@ test "Hops Without Enough Energy Are Rejected and Reverse the Momentum Only on R
     }
 }
 
-// Follows single trajectories after the crossing with and without the correction for decoherence. The electronic wavefunction is a mixture of both states after the crossing, and without the correction it stays so, although the trajectory is on one state. With the correction the other state decays with the time (1 + alpha/E) / D for the kinetic energy E and the gap D, which is much shorter than the remaining time, so the population of the current state must become one.
+// The other state decays with the time (1 + alpha/E) / D for the kinetic energy E and the gap D, much shorter than the remaining time.
 test "Decoherence Correction Collapses the Electronic Wavefunction onto the Current State" {
     for ([_]?f64{ null, 0.1 }) |alpha| for ([_]u64{ 1, 2, 3, 4 }) |seed| {
-        var opt = tully;
-
-        opt.trajectories, opt.iterations = .{ 1, 2500 };
+        var opt = changed(tully, .{ .trajectories = 1, .iterations = 2500 });
 
         opt.nonadiabatic = .{ .surface_hopping = .{ .fewest_switches = .{ .coupling = .{ .nacv = .{} }, .alpha = alpha, .seed = seed } } };
 
@@ -234,12 +222,10 @@ test "Decoherence Correction Collapses the Electronic Wavefunction onto the Curr
     };
 }
 
-// Compares the decay of the population of the other state between two times after the crossing with exp(-t/T) for the decoherence time T = (1 + alpha/E) / D. The coupling has vanished there, and the kinetic energy E and the gap D = 0.02 of the model are constant, so nothing else changes the populations. Two values of alpha are used, and damping the amplitudes instead of the populations with the time T would double the rate.
+// The kinetic energy and the gap are constant after the crossing. Damping the amplitudes instead of the populations would double the rate.
 test "Population of the Other State Decays with the Granucci-Persico Decoherence Time" {
     for ([_]f64{ 0.1, 0.3 }) |alpha| {
-        var opt = tully;
-
-        opt.trajectories = 1;
+        var opt = changed(tully, .{ .trajectories = 1 });
 
         opt.nonadiabatic = .{ .surface_hopping = .{ .fewest_switches = .{ .coupling = .{ .nacv = .{} }, .alpha = alpha } } };
 
@@ -262,11 +248,9 @@ test "Population of the Other State Decays with the Granucci-Persico Decoherence
     }
 }
 
-// Runs surface hopping in the first Tully model without a coupling, where no hop is possible in the diabatic representation. The trajectory must then be the one of the ordinary dynamics on the same state. With a coupling, the same seed must repeat all hops exactly, and a different seed must change them.
+// Without a coupling no hop is possible in the diabatic representation.
 test "Uncoupled States Give the Ordinary Trajectory and Equal Seeds Repeat the Hops" {
-    var opt = tully;
-
-    opt.potential, opt.adiabatic, opt.trajectories = .{ .{ .tully_1 = .{ .C = 0 } }, false, 1 };
+    var opt = changed(tully, .{ .potential = .{ .tully_1 = .{ .C = 0 } }, .adiabatic = false, .trajectories = 1 });
 
     opt.nonadiabatic = .{ .surface_hopping = .{ .fewest_switches = .{} } };
 

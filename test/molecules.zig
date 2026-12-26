@@ -2,7 +2,8 @@
 
 const zinq = @import("zinq");
 
-const Atom = zinq.molecular_system.Atom;
+/// Element and position in angstrom of an atom.
+pub const Atom = zinq.molecular_system.Atom;
 
 /// Hydrogen molecule close to its equilibrium geometry.
 pub const h2 = [_]Atom{
@@ -52,6 +53,9 @@ pub const minimum_water = [_]Atom{
     .{ .element = "H", .coordinates = .{  0.38535181973857,  0.87626423940553, -0.06024164995913 } },
     // zig fmt: on
 };
+
+/// The same water with another order of its atoms.
+pub const reordered_water = [_]Atom{ minimum_water[2], minimum_water[0], minimum_water[1] };
 
 /// Water with unequal bonds in a general orientation, on which no gradient component vanishes and no spatial orbitals are degenerate.
 pub const distorted_water = [_]Atom{

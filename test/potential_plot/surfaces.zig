@@ -4,11 +4,12 @@ const std = @import("std");
 const zinq = @import("zinq");
 
 const Options = zinq.potential_plot.Options;
-const Result = zinq.potential_plot.Result(f64);
 
 const gpa = std.testing.allocator;
 
-const tmpPath = @import("../support.zig").tmpPath;
+const Files = @import("../support.zig").Files;
+const changed = @import("../support.zig").changed;
+const solve = @import("../support.zig").solve;
 
 /// Largest accepted deviation in atomic units of energies that are equal in exact arithmetic.
 const TOLERANCE = 2e-14;
@@ -16,13 +17,14 @@ const TOLERANCE = 2e-14;
 /// First Tully model on a line through its avoided crossing.
 const tully = Options{ .potential = .{ .tully_1 = .{} }, .grid = .{ .bounds = &.{.{ -5, 5 }}, .npoint = 100 } };
 
-// Compares the points of a two-dimensional grid with their positions and the energies with the formula of an anisotropic oscillator. Every axis is divided into as many intervals as there are points, so the first point is the lower bound and the upper bound itself is not included. The last coordinate changes fastest, and both axes have different bounds and force constants, so an exchange would be noticed.
+// Every axis has as many intervals as points, so the upper bound is not included.
 test "Points of a Two-Dimensional Grid Start at the Lower Bounds and the Last Coordinate Changes Fastest" {
-    var res = try run(.{
+    const opt = Options{
         .potential = .{ .harmonic = .{ .k = &.{ 1, 3 } } },
         .grid = .{ .bounds = &.{ .{ -2, 2 }, .{ 0, 5 } }, .npoint = 8 },
-    });
+    };
 
+    var res = try solve(opt);
     defer res.deinit(gpa);
 
     try std.testing.expectEqual([2]usize{ 64, 2 }, res.r.shape);
@@ -38,14 +40,14 @@ test "Points of a Two-Dimensional Grid Start at the Lower Bounds and the Last Co
     }
 }
 
-// Compares the diabatic matrices of the three Tully models with the published formulas and default parameters at every point. The four columns hold the matrix row by row, so the coupling appears in the second and the third one. The diabatic energies of the first model cross at zero, those of the second one twice, and those of the third one are constant.
+// The four columns hold the matrix row by row.
 test "Diabatic Surfaces of the Three Tully Models Match the Published Formulas" {
     var opt = tully;
 
     for ([_]zinq.potential.Options{ .{ .tully_1 = .{} }, .{ .tully_2 = .{} }, .{ .tully_3 = .{} } }, 0..) |model, k| {
         opt.potential = model;
 
-        var res = try run(opt);
+        var res = try solve(opt);
         defer res.deinit(gpa);
 
         for (0..opt.grid.npoint) |i| {
@@ -68,19 +70,17 @@ test "Diabatic Surfaces of the Three Tully Models Match the Published Formulas" 
     }
 }
 
-// Compares the adiabatic surfaces with the eigenvalues of the diabatic matrix, which are the mean of its diagonal elements minus and plus the square root of the squared half difference and the squared coupling. The lower state comes first, the elements outside the diagonal vanish, and the smallest gap of the first Tully model is twice the coupling at the crossing, 0.01.
+// The eigenvalues are the mean of the diagonal minus and plus the root of the squared half difference and coupling.
 test "Adiabatic Surfaces Are the Eigenvalues of the Diabatic Matrix in Ascending Order" {
     for ([_]zinq.potential.Options{ .{ .tully_1 = .{} }, .{ .tully_2 = .{} }, .{ .tully_3 = .{} } }) |model| {
-        var opt = tully;
+        var opt = changed(tully, .{ .potential = model });
 
-        opt.potential = model;
-
-        var diabatic = try run(opt);
+        var diabatic = try solve(opt);
         defer diabatic.deinit(gpa);
 
         opt.adiabatic = true;
 
-        var adiabatic = try run(opt);
+        var adiabatic = try solve(opt);
         defer adiabatic.deinit(gpa);
 
         var gap = std.math.inf(f64);
@@ -101,17 +101,18 @@ test "Adiabatic Surfaces Are the Eigenvalues of the Diabatic Matrix in Ascending
     }
 }
 
-// Calculates three coupled states with equal diagonal elements r^2/2 and the coupling r between neighbors. The matrix is that of a chain, so its eigenvalues are r^2/2 minus, plus zero, and plus sqrt(2) r. For more than two states the energies come from a numerical diagonalization, whose order must be ascending at every point although the states cross at zero.
+// The eigenvalues of the chain are r^2/2 and r^2/2 plus and minus sqrt(2) r. More than two states are diagonalized numerically.
 test "Adiabatic Surfaces of Three Coupled States Match the Analytic Eigenvalues of a Chain" {
-    var res = try run(.{
+    const opt = Options{
         .potential = .{ .custom = .{
             .matrix = &.{ &.{ "0.5*r1^2", "r1", "0" }, &.{ "r1", "0.5*r1^2", "r1" }, &.{ "0", "r1", "0.5*r1^2" } },
             .ndim = 1,
         } },
         .grid = .{ .bounds = &.{.{ -2, 2 }}, .npoint = 40 },
         .adiabatic = true,
-    });
+    };
 
+    var res = try solve(opt);
     defer res.deinit(gpa);
 
     try std.testing.expectEqual([2]usize{ 40, 9 }, res.U.shape);
@@ -125,7 +126,7 @@ test "Adiabatic Surfaces of Three Coupled States Match the Analytic Eigenvalues 
     }
 }
 
-// Evaluates the linear crossing that depends only on time before, at, and after the time of the crossing. The diabatic energies a(t - a) and -a(t - a) change with the requested time and are equal at every point, and the coupling is constant. Without a requested time the potential at zero must be returned.
+// The diabatic energies are a(t - a) and -a(t - a) at every point, and the default time is zero.
 test "Time-Dependent Potential Is Evaluated at the Requested Time" {
     for ([_]?f64{ null, 1, 2, 3.5 }) |time| {
         var opt = Options{
@@ -135,7 +136,7 @@ test "Time-Dependent Potential Is Evaluated at the Requested Time" {
 
         if (time) |t| opt.time = t;
 
-        var res = try run(opt);
+        var res = try solve(opt);
         defer res.deinit(gpa);
 
         const energy = 2 * ((time orelse 0) - 2);
@@ -146,13 +147,12 @@ test "Time-Dependent Potential Is Evaluated at the Requested Time" {
     }
 }
 
-// Writes the surfaces to a file, reads it back, and uses it as a potential on the same grid. The file holds the coordinates in the first columns and the matrix in the following ones, which is the format of a tabulated potential, so the potential read from it must give the same surfaces at the same points.
+// The file has the format of a tabulated potential.
 test "Written Surfaces Can Be Read as a Tabulated Potential" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+    var files = Files.init();
+    defer files.deinit();
 
-    const path = try tmpPath(tmp, "V.mat", gpa);
-    defer gpa.free(path);
+    const path = try files.path("V.mat");
 
     var opt = Options{
         .potential = .{ .jahn_teller = .{} },
@@ -160,17 +160,16 @@ test "Written Surfaces Can Be Read as a Tabulated Potential" {
         .write = .{ .potential = path },
     };
 
-    var model = try run(opt);
+    var model = try solve(opt);
     defer model.deinit(gpa);
 
-    var written = try zinq.read_write.readMatrix(f64, std.testing.io, path, gpa);
-    defer written.deinit(gpa);
+    const written = try files.read(path);
 
     try std.testing.expectEqual([2]usize{ 256, 6 }, written.shape);
 
     opt.potential, opt.write.potential = .{ .{ .file = .{ .ndim = 2, .path = path } }, null };
 
-    var table = try run(opt);
+    var table = try solve(opt);
     defer table.deinit(gpa);
 
     for (0..256) |i| {
@@ -181,9 +180,4 @@ test "Written Surfaces Can Be Read as a Tabulated Potential" {
             try std.testing.expectApproxEqAbs(expected, b, TOLERANCE);
         }
     }
-}
-
-/// Evaluates the potential on the grid of the input.
-fn run(opt: Options) !Result {
-    return try zinq.potential_plot.run(f64, std.testing.io, opt, false, gpa);
 }

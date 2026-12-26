@@ -5,6 +5,7 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
 const solve = @import("../support.zig").solve;
 
 /// Largest accepted deviation of populations that are equal in exact arithmetic.
@@ -42,7 +43,7 @@ const rabi = zinq.quantum_dynamics.Options{
     .time_step = 0.1,
 };
 
-// Compares the populations of two states with the same shape, a constant coupling c, and a constant energy difference d with the Rabi formula, c^2/w^2 sin^2(wt) with w^2 = c^2 + d^2/4 for the population of the second state. The vibration separates from the electrons, and the electronic part of the propagator is an exact exponential of the potential matrix, so the formula must hold to round-off for any time step.
+// The population of the second state is c^2/w^2 sin^2(wt) with w^2 = c^2 + d^2/4, and the electronic propagator is exact for any time step.
 test "Populations of Two Parallel States with a Constant Coupling Follow the Rabi Formula" {
     const w, const t = .{ @sqrt(0.3 * 0.3 + 0.4 * 0.4), 3.7 };
 
@@ -51,11 +52,9 @@ test "Populations of Two Parallel States with a Constant Coupling Follow the Rab
     try expectPopulations(rabi, .{ 1 - transferred, transferred }, TOLERANCE);
 }
 
-// Repeats the Rabi oscillation of two equal states with the coupling treated as a rotational one, which is multiplied by sqrt(J(J+1)) for the angular momentum J. The centrifugal potential is the same in both states and cannot change the populations, so they follow the Rabi formula with the scaled coupling. For J = 0 the states must stay uncoupled.
+// The centrifugal potential is the same in both states and cannot change the populations.
 test "Rotational Coupling Transfers Population with the Strength sqrt(J(J+1))" {
-    var opt = rabi;
-
-    opt.potential = .{ .custom = .{ .matrix = &.{ &.{ "0", "0.3" }, &.{ "0.3", "0" } }, .ndim = 1 } };
+    var opt = changed(rabi, .{ .potential = .{ .custom = .{ .matrix = &.{ &.{ "0", "0.3" }, &.{ "0.3", "0" } }, .ndim = 1 } } });
 
     opt.grid.bounds, opt.initial_conditions.position, opt.rotational_coupling = .{ &.{.{ 5, 21 }}, &.{13}, true };
 
@@ -68,7 +67,7 @@ test "Rotational Coupling Transfers Population with the Strength sqrt(J(J+1))" {
     }
 }
 
-// Compares the populations after a crossing of two states whose energies change linearly in time with an accurate numerical solution of the two coupled equations by a separate Python program. The potential does not depend on the position, so the electrons and the packet separate. This checks the time at which the propagator takes a potential that depends on time.
+// The separate program solves the two coupled equations. This checks the time at which the propagator takes the potential.
 test "Populations of the Time-Dependent Linear Crossing Match an Independent Solution" {
     var opt = rabi;
 
@@ -81,7 +80,7 @@ test "Populations of the Time-Dependent Linear Crossing Match an Independent Sol
     try expectPopulations(opt, .{ 0.57085141767778, 0.42914858232222 }, TIME_STEP_TOLERANCE);
 }
 
-// Compares the probability of staying in the same diabatic state after a slow passage through a linear crossing with the exact Landau-Zener formula exp(-2 pi c^2 / a) for the coupling c and the rate a of the energy difference. The formula holds for an infinite time, so a long passage is used, and the adiabatic populations, which settle much faster than the diabatic ones, are compared. A larger coupling must follow the formula too.
+// The formula exp(-2 pi c^2 / a) holds for an infinite time, and the adiabatic populations settle much faster than the diabatic ones.
 test "Adiabatic Populations after a Long Linear Crossing Follow the Landau-Zener Formula" {
     var opt = rabi;
 
@@ -102,7 +101,7 @@ test "Adiabatic Populations after a Long Linear Crossing Follow the Landau-Zener
     }
 }
 
-// Compares the diabatic populations after the passage of a packet through the coupling regions of the three Tully models with numbers from a separate Python program, which diagonalizes the full Hamiltonian of both states on the grid and therefore has no error of the time step. The three models are the standard test of nonadiabatic dynamics, with a single crossing, two interfering crossings, and an extended coupling.
+// The separate program diagonalizes the full Hamiltonian on the grid and has no error of the time step.
 test "Final Populations of the Three Tully Models Match an Exact Diagonalization of the Hamiltonian" {
     try expectPopulations(tully, .{ 0.49234649725705, 0.50765350274295 }, TIME_STEP_TOLERANCE);
 
@@ -117,25 +116,21 @@ test "Final Populations of the Three Tully Models Match an Exact Diagonalization
     try expectPopulations(opt, .{ 0.50020232238947, 0.49979767761053 }, TIME_STEP_TOLERANCE);
 }
 
-// Starts and analyses the packet in the adiabatic instead of the diabatic states. Far from the crossing of the first Tully model the coupling vanishes and both kinds of states are the same, but the diabatic energies cross, so the first diabatic state is the lower adiabatic one before the crossing and the upper one after it. The same dynamics must therefore end with exchanged populations.
+// The diabatic energies cross, so the first diabatic state is the lower adiabatic one before the crossing and the upper one after it.
 test "Adiabatic and Diabatic Populations Are Exchanged by the Crossing of the First Tully Model" {
     var diabatic = try solve(tully);
     defer diabatic.deinit(gpa);
 
-    var opt = tully;
-
-    opt.adiabatic, opt.initial_conditions.adiabatic = .{ true, true };
+    const opt = changed(tully, .{ .adiabatic = true, .initial_conditions = .{ .adiabatic = true } });
 
     const pop = diabatic.observables.items[0].pop.?;
 
     try expectPopulations(opt, .{ pop.at(1), pop.at(0) }, EXCHANGE_TOLERANCE);
 }
 
-// Changes the sign of the coupling, and in a second calculation exchanges the two states. The sign depends only on the arbitrary phases of the electronic states and their order is a label, so the populations must stay the same or be exchanged. A packet starting in the upper adiabatic state is used, whose transformation to the diabatic states depends on the signs of the eigenvectors.
+// The sign depends only on the phases of the electronic states, and their order is a label.
 test "Populations Do Not Depend on the Sign of the Coupling or the Order of the States" {
-    var opt = tully;
-
-    opt.initial_conditions.adiabatic, opt.initial_conditions.state, opt.iterations = .{ true, 1, 800 };
+    var opt = changed(tully, .{ .initial_conditions = .{ .adiabatic = true, .state = 1 }, .iterations = 800 });
 
     opt.initial_conditions.position = &.{-1};
 
@@ -153,11 +148,9 @@ test "Populations Do Not Depend on the Sign of the Coupling or the Order of the 
     try expectPopulations(opt, .{ pop.at(1), pop.at(0) }, TOLERANCE);
 }
 
-// Follows a packet at the conical intersection of the Jahn-Teller model for the same time with three time steps, each half of the previous one. The populations and the norm must be conserved in sum, and the energy error must fall with the square of the step, which confirms that the potential propagator treats the coupling symmetrically where the adiabatic states change most.
+// The adiabatic states change most at the intersection, where the propagator must treat the coupling symmetrically.
 test "Energy Error at the Conical Intersection of the Jahn-Teller Model Falls with the Square of the Time Step" {
-    var opt = rabi;
-
-    opt.potential, opt.mass = .{ .{ .jahn_teller = .{} }, &.{ 1, 1 } };
+    var opt = changed(rabi, .{ .potential = .{ .jahn_teller = .{} }, .mass = &.{ 1, 1 } });
 
     opt.grid = .{ .bounds = &.{ .{ -8, 8 }, .{ -8, 8 } }, .npoint = 64 };
 
@@ -189,7 +182,5 @@ fn expectPopulations(opt: zinq.quantum_dynamics.Options, expected: [2]f64, toler
     var res = try solve(opt);
     defer res.deinit(gpa);
 
-    for (expected, 0..) |population, i| {
-        try std.testing.expectApproxEqAbs(population, res.observables.items[0].pop.?.at(i), tolerance);
-    }
+    for (expected, 0..) |population, i| try std.testing.expectApproxEqAbs(population, res.observables.items[0].pop.?.at(i), tolerance);
 }

@@ -38,7 +38,7 @@ const reference = zinq.quantum_dynamics.Options{
     .time_step = 0.005,
 };
 
-// Compares the autocorrelation function of a displaced ground state of the harmonic oscillator with its analytic form exp(-it/2 - s(1 - exp(-it))) with s = (x^2 + p^2)/2 at every time. The function starts at one and returns to the same absolute value after every period, and its phase contains the zero-point energy. The complex values are compared and the initial packet has a momentum, so an overlap without the complex conjugation would be noticed.
+// The function is exp(-it/2 - s(1 - exp(-it))) with s = (x^2 + p^2)/2. The initial momentum reveals a missing complex conjugation.
 test "Autocorrelation Function of a Coherent State Matches the Analytic Formula" {
     var res = try solve(reference);
     defer res.deinit(gpa);
@@ -57,7 +57,7 @@ test "Autocorrelation Function of a Coherent State Matches the Analytic Formula"
     }
 }
 
-// Integrates every line of the spectrum of the same coherent state. The lines lie at the energies n + 1/2 of the oscillator, and the integral of a line is the population of its eigenstate in the packet. In a coherent state the populations follow the Poisson distribution with the mean (x^2 + p^2)/2. The integral of the whole spectrum must be one, the norm of the packet, and the center of gravity of every line is compared with the exact energy, which confirms the energy axis.
+// The integral of a line is the population of its eigenstate, whose mean number of quanta is (x^2 + p^2)/2.
 test "Spectrum of a Coherent State Has Lines at n + 1/2 with Poisson-Distributed Intensities" {
     var res = try solve(reference);
     defer res.deinit(gpa);

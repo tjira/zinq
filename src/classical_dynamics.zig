@@ -557,7 +557,7 @@ fn checkDimensions(opt: Options, ndim: usize) !void {
     };
 }
 
-/// Replaces every zero pseudorandom seed (sampling, Langevin thermostat, surface hopping) with a seed taken from the wall clock.
+/// Replaces every zero pseudorandom seed (sampling, Langevin thermostat, surface hopping) with a seed from the system entropy.
 fn resolveSeeds(io: std.Io, opt: Options) Options {
     var resolved = opt;
 

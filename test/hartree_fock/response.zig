@@ -3,10 +3,15 @@
 const std = @import("std");
 const zinq = @import("zinq");
 
+const Matrix = zinq.tensor.Matrix(f64);
+
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
+const references = @import("../support.zig").references;
 const solve = @import("../support.zig").solve;
 const water = @import("../molecules.zig").distorted_water;
+const withFitting = @import("../support.zig").withFitting;
 
 /// Displacement in Bohr of the central differences.
 const STEP = 5e-5;
@@ -28,55 +33,37 @@ const reference = zinq.hartree_fock.Options{
     .threshold = 1e-12,
 };
 
-// Compares the derivatives of all orbital energies from the coupled-perturbed equations with central differences of orbital energies at displaced geometries. The orbital energies of nondegenerate orbitals are smooth functions of the geometry, so both approaches must give the same derivatives. An orbital energy is not stationary with respect to the orbitals, so unlike the gradient of the total energy its derivative depends on the full orbital response and is a sensitive test of it.
+// The orbital energies are not stationary, so their derivatives depend on the full orbital response.
 test "CPHF Orbital Energy Derivatives of Water Match Finite Differences for RHF (STO-3G)" {
     try expectNumericOrbitalEnergies(reference, DIFFERENCE_TOLERANCE);
 }
 
-// Repeats the comparison with finite differences for spin orbitals. Every orbital energy of closed-shell water then appears twice, once for each spin, and the solver must treat these degenerate pairs without dividing by their zero energy differences. Both members of a pair keep the same energy at every geometry, so their finite differences stay well defined and must match.
+// Every orbital energy appears twice, and the degenerate pairs must not divide by their zero differences.
 test "CPHF Orbital Energy Derivatives of Water Match Finite Differences for GHF (STO-3G)" {
-    var opt = reference;
-
-    opt.generalized = .{};
-
-    try expectNumericOrbitalEnergies(opt, DIFFERENCE_TOLERANCE);
+    try expectNumericOrbitalEnergies(changed(reference, .{ .generalized = .{} }), DIFFERENCE_TOLERANCE);
 }
 
-// Repeats the comparison for a high-spin state with different alpha and beta orbitals, in which an occupied orbital lies above an empty one of the other spin. The response equations contain the differences of these energies, which may be negative as long as they are not zero, so the derivatives must match the finite differences also when the lowest orbitals are not all occupied.
+// The energy differences between occupied and empty orbitals may be negative as long as they are not zero.
 test "CPHF Orbital Energy Derivatives of Quintet Water Match Finite Differences (6-31G)" {
-    var opt = reference;
-
-    opt.basis, opt.generalized, opt.multiplicity = .{ "builtin:6-31g", .{}, 5 };
+    const opt = changed(reference, .{ .basis = "builtin:6-31g", .generalized = .{}, .multiplicity = 5 });
 
     try expectNumericOrbitalEnergies(opt, LOOSE_DIFFERENCE_TOLERANCE);
 }
 
-// Repeats the comparison with density fitting. The response then contains the derivatives of the three-center integrals and of the inverse square root of the auxiliary metric, and the finite differences use the same fitted method, so both must describe the exact derivatives of the same approximate orbital energies.
+// The response contains the derivatives of the three-center integrals and of the inverse square root of the auxiliary metric.
 test "CPHF Orbital Energy Derivatives of Water Match Finite Differences with Density Fitting (STO-3G)" {
-    var opt = reference;
-
-    opt.aux_basis = "builtin:def2-universal-jkfit";
-
-    try expectNumericOrbitalEnergies(opt, LOOSE_DIFFERENCE_TOLERANCE);
+    try expectNumericOrbitalEnergies(withFitting(reference), LOOSE_DIFFERENCE_TOLERANCE);
 }
 
-// Repeats the comparison with numerically integrated exchange. The grid moves with the atoms, so the response must contain the derivatives of the grid points and weights, and if it does, it describes the exact derivatives of the orbital energies on the given grid, no matter how coarse the grid is.
+// The response contains the derivatives of the grid points and weights.
 test "CPHF Orbital Energy Derivatives of Water Match Finite Differences with COSX Exchange (STO-3G)" {
-    var opt = reference;
-
-    opt.cosx = .{ .grid = .{ .radial = 20, .angular = 50 } };
-
-    try expectNumericOrbitalEnergies(opt, DIFFERENCE_TOLERANCE);
+    try expectNumericOrbitalEnergies(changed(reference, .{ .cosx = .{ .grid = .{ .radial = 20, .angular = 50 } } }), DIFFERENCE_TOLERANCE);
 }
 
-// Checks the derivative of the condition C^T S C = 1 for every displacement of an atom. The orbitals are orthonormal at every geometry, so the derivative of this product must vanish, which means that the changes of the two orbitals and of the overlap matrix cancel. This checks the derivatives of the orbital coefficients themselves and not only those of the orbital energies.
+// The changes of the two orbitals and of the overlap matrix must cancel.
 test "CPHF Orbital Derivatives of Water Keep C^T S C = 1 to First Order for RHF and GHF (STO-3G)" {
-    for ([_]bool{ false, true }) |generalized| {
-        var opt = reference;
-
-        opt.generalized = if (generalized) .{} else null;
-
-        var res = try solve(opt);
+    for (references) |generalized| {
+        var res = try solve(changed(reference, .{ .generalized = generalized }));
         defer res.deinit(gpa);
 
         for (0..3 * water.len) |c| {
@@ -93,7 +80,7 @@ test "CPHF Orbital Derivatives of Water Keep C^T S C = 1 to First Order for RHF 
     }
 }
 
-// Sums the derivatives of each orbital energy over all atoms for every Cartesian direction. This sum is the change of the orbital energy when the whole molecule is translated, which has no physical effect, so it must vanish exactly for every orbital without any reference value.
+// A translation of the whole molecule does not change any orbital energy.
 test "CPHF Orbital Energy Derivatives of Water Sum to Zero over Atoms for a Rigid Translation (STO-3G)" {
     var res = try solve(reference);
     defer res.deinit(gpa);
@@ -108,13 +95,13 @@ test "CPHF Orbital Energy Derivatives of Water Sum to Zero over Atoms for a Rigi
 }
 
 /// Returns the matrix product A^T M B.
-fn contract(A: zinq.tensor.Matrix(f64), M: zinq.tensor.Matrix(f64), B: zinq.tensor.Matrix(f64)) !zinq.tensor.Matrix(f64) {
-    var MB = try zinq.tensor.Matrix(f64).init(M.nrow(), B.ncol(), gpa);
+fn contract(A: Matrix, M: Matrix, B: Matrix) !Matrix {
+    var MB = try Matrix.init(M.nrow(), B.ncol(), gpa);
     defer MB.deinit(gpa);
 
     zinq.linear_algebra.gemm(f64, &MB, M, B, 1, 0, false, false);
 
-    var C = try zinq.tensor.Matrix(f64).init(A.ncol(), B.ncol(), gpa);
+    var C = try Matrix.init(A.ncol(), B.ncol(), gpa);
 
     zinq.linear_algebra.gemm(f64, &C, A, MB, 1, 0, true, false);
 
@@ -145,9 +132,5 @@ fn solveDisplaced(opt: zinq.hartree_fock.Options, coordinate: usize, step: f64) 
 
     atoms[coordinate / 3].coordinates[coordinate % 3] += step / zinq.constants.A2BOHR;
 
-    var displaced = opt;
-
-    displaced.system, displaced.response = .{ .{ .atoms = &atoms }, null };
-
-    return try solve(displaced);
+    return try solve(changed(opt, .{ .system = .{ .atoms = &atoms }, .response = null }));
 }

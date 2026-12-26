@@ -5,6 +5,7 @@ const zinq = @import("zinq");
 
 const gpa = std.testing.allocator;
 
+const changed = @import("../support.zig").changed;
 const solve = @import("../support.zig").solve;
 
 /// Largest accepted deviation in Eh from analytic eigenvalues, given by the splitting error of the time step.
@@ -36,7 +37,7 @@ const reference = zinq.quantum_dynamics.Options{
     .time_step = 0.02,
 };
 
-// Compares the three lowest energies of the harmonic oscillator with n + 1/2. The virial theorem of the oscillator divides every energy equally between the kinetic and potential part, and the mean position and momentum of an eigenstate vanish, which confirms the wavefunctions and not only their energies.
+// The equal parts follow from the virial theorem of the oscillator.
 test "Harmonic Oscillator States Have the Energies n + 1/2 with Equal Kinetic and Potential Parts" {
     var res = try solve(reference);
     defer res.deinit(gpa);
@@ -54,7 +55,7 @@ test "Harmonic Oscillator States Have the Energies n + 1/2 with Equal Kinetic an
     }
 }
 
-// Compares the four lowest levels of a Morse oscillator with the analytic formula w (n + 1/2) - w^2 (n + 1/2)^2 / 4D with the frequency w = a sqrt(2D/m). The distances between the levels decrease with the energy, which a harmonic approximation of the potential would miss.
+// The levels are w (n + 1/2) - w^2 (n + 1/2)^2 / 4D with w = a sqrt(2D/m).
 test "Morse Oscillator Levels Match the Analytic Formula" {
     var opt = reference;
 
@@ -74,11 +75,9 @@ test "Morse Oscillator Levels Match the Analytic Formula" {
     }
 }
 
-// Calculates the six lowest states of an isotropic two-dimensional oscillator, whose levels 1, 2, and 3 are one, two, and three times degenerate. All members of a level must be found although they have the same energy, which requires that every new state is kept orthogonal to all the previous ones, so the overlaps of all pairs of states must vanish too.
+// Every new state must be kept orthogonal to all the previous ones of the same energy.
 test "Degenerate States of a Two-Dimensional Oscillator Are All Found and Orthonormal" {
-    var opt = reference;
-
-    opt.potential, opt.mass = .{ .{ .harmonic = .{ .k = &.{ 1, 1 } } }, &.{ 1, 1 } };
+    var opt = changed(reference, .{ .potential = .{ .harmonic = .{ .k = &.{ 1, 1 } } }, .mass = &.{ 1, 1 } });
 
     opt.grid.bounds = &.{ .{ -8, 8 }, .{ -8, 8 } };
 
@@ -96,7 +95,7 @@ test "Degenerate States of a Two-Dimensional Oscillator Are All Found and Orthon
     try expectOrthonormal(res, 0.5 * 0.5);
 }
 
-// Calculates vibrational states on two coupled electronic states. The potentials are equal and the coupling is constant, so the electronic part separates, and every level n + 1/2 of the oscillator is split into two levels lower and higher by the coupling. The population must be divided equally between the two electronic states, although the search starts in the first one only.
+// The electronic part separates, and the search starts in the first electronic state only.
 test "Constant Coupling of Two Equal Oscillators Splits Every Vibrational Level by Twice the Coupling" {
     var opt = reference;
 
@@ -116,11 +115,9 @@ test "Constant Coupling of Two Equal Oscillators Splits Every Vibrational Level 
     try expectOrthonormal(res, 0.5);
 }
 
-// Calculates the lowest radial state of a three-dimensional isotropic oscillator for several angular momenta. The motion of the angles is replaced by the centrifugal potential J(J+1)/2mr^2, and the exact energy of the lowest state is J + 3/2. The wavefunction vanishes like r^(J+1) in the center, which the Fourier grid describes accurately only when J is not too small, so J starts at two.
+// The centrifugal potential J(J+1)/2mr^2 replaces the angles. The grid is accurate near the center only for J of at least two.
 test "Lowest Radial States of a Three-Dimensional Oscillator with Angular Momentum J Have the Energies J + 3/2" {
-    var opt = reference;
-
-    opt.grid, opt.imaginary = .{ .{ .bounds = &.{.{ 0, 8 }}, .npoint = 128 }, .{ .tolerance = 0.1 } };
+    var opt = changed(reference, .{ .grid = .{ .bounds = &.{.{ 0, 8 }}, .npoint = 128 }, .imaginary = .{ .nstate = 1, .tolerance = 0.1 } });
 
     opt.initial_conditions = .{ .position = &.{1.5}, .momentum = &.{0}, .gamma = &.{2} };
 
@@ -138,14 +135,12 @@ test "Lowest Radial States of a Three-Dimensional Oscillator with Angular Moment
     }
 }
 
-// Calculates the two lowest states of a three-dimensional isotropic oscillator in cylindrical coordinates, where the angle about the axis is removed and only the states symmetric about the axis remain. The effective radial potential -1/8mr^2 is singular on the axis, but it is matched to the grid, so the error of the energies decreases with the square of the grid spacing. The energies are compared with those of a separate Python program, which diagonalizes the radial Hamiltonian on the same grid in the space of odd functions, and their extrapolation from two grids to zero spacing with the exact 3/2 and 5/2.
+// The singular radial potential is matched to the grid, so the error is of second order. The separate program uses the same grid.
 test "Cylindrical Coordinates Give the Energies of an Independent Diagonalization and the Exact Ones in the Limit of a Fine Grid" {
     var energies: [2][2]f64 = undefined;
 
     for (&energies, [_]u32{ 32, 64 }, [_]f64{ 1.54055243169775, 1.50991013720592 }) |*pair, npoint, expected| {
-        var opt = reference;
-
-        opt.potential, opt.mass = .{ .{ .harmonic = .{ .k = &.{ 1, 1 } } }, &.{ 1, 1 } };
+        var opt = changed(reference, .{ .potential = .{ .harmonic = .{ .k = &.{ 1, 1 } } }, .mass = &.{ 1, 1 } });
 
         opt.grid = .{ .bounds = &.{ .{ -8, 8 }, .{ -8, 8 } }, .npoint = npoint, .cylindrical = true };
 
