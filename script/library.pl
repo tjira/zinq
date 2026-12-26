@@ -668,6 +668,13 @@ sub compile_imgui {
     # CLONE IMGUIFILEDIALOG
     clone_library($ifd_url, $ifd_commit, "imguifiledialog");
 
+    # DEFINE THE URL AND COMMIT FOR IMPLOT
+    my $implot_url    =    "https://github.com/epezent/implot.git";
+    my $implot_commit = "819f200639455a58b6b3d4156b70e4271aeb2d00";
+
+    # CLONE IMPLOT
+    clone_library($implot_url, $implot_commit, "implot");
+
     # CREATE TARGET DIRECTORIES IF THEY DO NOT EXIST
     make_path("lib/imgui/dirent", "$prefix/include/imgui", "$prefix/lib");
 
@@ -679,6 +686,13 @@ sub compile_imgui {
 
     # COPY IMGUIFILEDIALOG SOURCES TO IMGUI BUILD DIRECTORY
     copy("lib/imguifiledialog/$_", "lib/imgui/$_") or die "FAILED TO COPY '$_' SOURCE: $!" for qw(ImGuiFileDialog.h ImGuiFileDialogConfig.h ImGuiFileDialog.cpp);
+
+    # COPY IMPLOT HEADERS TO TARGET PREFIX AND ALL IMPLOT FILES TO IMGUI BUILD DIRECTORY
+    for my $path (glob("lib/implot/implot*.h lib/implot/implot*.cpp")) {
+        copy($path, "$prefix/include/imgui/") or die "FAILED TO COPY '$path' HEADER: $!" if $path =~ /\.h$/;
+
+        copy($path, "lib/imgui/") or die "FAILED TO COPY '$path' SOURCE: $!";
+    }
 
     # CHANGE DIRECTORY TO THE CLONED LIBRARY
     chdir "lib/imgui" or die "CANNOT CHDIR TO 'lib/imgui' DIRECTORY: $!";
@@ -704,6 +718,9 @@ sub compile_imgui {
 
     # ADD IMGUIFILEDIALOG SOURCE FILE
     push @srcs, qw( ImGuiFileDialog.cpp );
+
+    # ADD IMPLOT SOURCE FILES WITHOUT THE DEMO
+    push @srcs, grep {$_ ne "implot_demo.cpp"} glob("implot*.cpp");
 
     # DEFINE TARGET OBJECT FILES
     my @objs = map { s/\.cpp$/.o/r } @srcs;
