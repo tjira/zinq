@@ -145,4 +145,4 @@ jobs:
 
       - name: Create New Release
         if: steps.check.outputs.changed == 'true'
-        run: gh release create library external-*.zip --target "$GITHUB_SHA" --title "External Libraries" --notes "Build key $KEY" --prerelease --latest=false
+        run: 'gh release create library external-*.zip --target "$GITHUB_SHA" --title "External Libraries" --notes "Precompiled external libraries that the Zinq makefile downloads automatically. This is not a release of Zinq. Build key: $KEY" --prerelease --latest=false'
