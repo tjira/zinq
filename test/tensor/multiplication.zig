@@ -13,8 +13,8 @@ const solveTensor = @import("../support.zig").solveTensor;
 /// Largest accepted deviation of quantities that are equal in exact arithmetic.
 const TOLERANCE = 7e-15;
 
-/// Largest accepted deviation of the elements of a large product, which reach several hundreds.
-const LARGE_TOLERANCE = 8e-14;
+/// Largest accepted deviation of the elements of a large product, which reach several hundreds and are rounded by the BLAS kernel.
+const LARGE_TOLERANCE = 1e-12;
 
 /// Largest accepted deviation in single precision from a product in double precision.
 const SINGLE_TOLERANCE = 1.1e-6;
