@@ -34,7 +34,7 @@ fn getLibraryVersions(b: *std.Build, ext: []const u8) LibraryVersions {
 
 /// Queries git tags to determine the build version string, falling back to UNKNOWN.
 fn getVersion(b: *std.Build) []const u8 {
-    const command = .{ "git", "describe", "--tags" };
+    const command = .{ "git", "describe", "--tags", "--match", "v*" };
 
     const result = std.process.run(b.allocator, b.graph.io, .{ .argv = &command }) catch return "UNKNOWN";
 

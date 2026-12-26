@@ -53,7 +53,7 @@ jobs:
         with:
           name: external-${{steps.libraries.outputs.name}}
           path: external-${{steps.libraries.outputs.name}}
-          retention-days: ${{github.ref == 'refs/heads/master' && 90 || 1}}
+          retention-days: 1
 
   test:
     name: ${{matrix.variant.target}}-${{matrix.variant.abi}} (${{matrix.variant.cpu}}) / Test
@@ -100,3 +100,49 @@ jobs:
       - name: Run Tests in ReleaseSmall Mode
         if: ${{!cancelled() && steps.libraries.outcome == 'success'}}
         run: make test ABI=${{matrix.variant.abi}} CPU=${{matrix.variant.cpu}} RELEASE=small
+
+  publish:
+    name: Publish Libraries
+    runs-on: ubuntu-24.04
+    needs: test
+    if: github.ref == 'refs/heads/master'
+
+    permissions:
+      contents: write
+
+    env:
+      GH_TOKEN: ${{github.token}}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Zig
+        id: zig
+        uses: ./.github/actions/zig
+
+      - name: Derive Build Key
+        run: echo "KEY=zig${{steps.zig.outputs.version}}-${{hashFiles('script/library.pl', '.github/actions/libraries/action.yml')}}" >> "$GITHUB_ENV"
+
+      - name: Compare with Published Libraries
+        id: check
+        run: gh release view library --json body --jq .body | grep -F "$KEY" || echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Download Libraries
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: external-*
+
+      - name: Pack Libraries
+        if: steps.check.outputs.changed == 'true'
+        run: for D in external-*; do (cd "$D" && zip -qr "../$D.zip" .); done
+
+      - name: Delete Old Release
+        if: steps.check.outputs.changed == 'true'
+        run: gh release delete library --cleanup-tag --yes || true
+
+      - name: Create New Release
+        if: steps.check.outputs.changed == 'true'
+        run: gh release create library external-*.zip --target "$GITHUB_SHA" --title "External Libraries" --notes "Build key $KEY" --prerelease --latest=false
