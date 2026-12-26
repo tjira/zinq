@@ -63,10 +63,10 @@ test: $(ZIG_DEP) $(EXT)
 
 ifeq ($(HOST_OS),windows)
 $(EXT):
-	@curl.exe -fL# -o external.zip https://nightly.link/tjira/zinq/workflows/test/master/$(EXT).zip ; mkdir $@ -Force | Out-Null ; tar -xf external.zip -C $@ ; rm external.zip
+	@curl.exe -fL# -o external.zip https://github.com/tjira/zinq/releases/download/library/$(EXT).zip ; mkdir $@ -Force | Out-Null ; tar -xf external.zip -C $@ ; rm external.zip
 else
 $(EXT):
-	@curl -fL# -o external.zip https://nightly.link/tjira/zinq/workflows/test/master/$(EXT).zip && unzip -q external.zip -d $@ && rm external.zip
+	@curl -fL# -o external.zip https://github.com/tjira/zinq/releases/download/library/$(EXT).zip && unzip -q external.zip -d $@ && rm external.zip
 endif
 
 # ENVIRONMENT SCRIPTS ==========================================================================================================================================

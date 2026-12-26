@@ -122,7 +122,7 @@ fn createConfig(b: *std.Build, ext: []const u8, has_graphics: bool) !*std.Build.
 
 /// Returns the version described by git tags with the number of later commits and their hash, or UNKNOWN without git.
 fn getVersion(b: *std.Build) []const u8 {
-    const output = switch (b.runFallible(&.{ "git", "describe", "--tags" }, .{ .stderr_behavior = .ignore })) {
+    const output = switch (b.runFallible(&.{ "git", "describe", "--tags", "--match", "v*" }, .{ .stderr_behavior = .ignore })) {
         .success => |stdout| std.mem.trim(u8, stdout, " \r\n"),
         else => return "UNKNOWN",
     };
