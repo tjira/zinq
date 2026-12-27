@@ -17,7 +17,7 @@ The first column of a file is the $x$ axis, and the comma-separated numbers afte
 | `--xlabel` | Label of the $x$ axis |
 | `--ylabel` | Label of the $y$ axis |
 | `--xlim` | Limits of the $x$ axis, e.g. `--xlim 0.8,3.5`, fitted to the data by default |
-| `--ylim` | Limits of the $y$ axis, e.g. `--ylim -1,2`, fitted to the data by default |
+| `--ylim` | Limits of the $y$ axis, e.g. `--ylim -1,2`, fitted to the data with a margin of 5 % at the top and bottom by default |
 | `--xlog` | Logarithmic $x$ axis |
 | `--ylog` | Logarithmic $y$ axis |
 

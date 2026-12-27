@@ -7,7 +7,9 @@
 
 #include <imgui.h>
 #include <implot.h>
+#include <implot_internal.h>
 
+#include <cmath>
 #include <exception>
 #include <iostream>
 #include <string>
@@ -17,6 +19,9 @@ static constexpr ImU32 kLineColors[] = {
     IM_COL32( 51, 140, 237, 255), IM_COL32(231, 102,  36, 255), IM_COL32(  0, 168, 136, 255), IM_COL32(210, 142,   5, 255),
     IM_COL32(226,  77, 139, 255), IM_COL32( 10, 172,  35, 255), IM_COL32(152, 135, 239, 255), IM_COL32(235,  98,  99, 255),
 };
+
+/// Fraction of the data range left free below and above the lines when the vertical axis is fitted.
+static constexpr double kFitMargin = 0.05;
 
 /// Owns the ImPlot context, which must be destroyed before the ImGui context it draws with.
 struct PlotContext {
@@ -40,6 +45,25 @@ static void setupAxis(ImAxis axis, const char* label, const double* limits, cons
     if (logarithmic) ImPlot::SetupAxisScale(axis, ImPlotScale_Log10);
 
     if (limits) ImPlot::SetupAxisLimits(axis, limits[0], limits[1]);
+}
+
+/// Widens the data range fitted by the vertical axis by a margin, which is relative to the decades on a logarithmic axis.
+static void addFitMargin() {
+    ImPlotAxis& axis = ImPlot::GetCurrentPlot()->Axes[ImAxis_Y1]; ImPlotRange& range = axis.FitExtents;
+
+    if (!axis.FitThisFrame || !(range.Min < range.Max)) return;
+
+    if (axis.Scale == ImPlotScale_Log10) {
+        const double factor = std::pow(range.Max / range.Min, kFitMargin);
+
+        range.Min /= factor; range.Max *= factor;
+    }
+
+    else {
+        const double margin = kFitMargin * range.Size();
+
+        range.Min -= margin; range.Max += margin;
+    }
 }
 
 /// Draws one line in the next color of the colormap, using the point index as the abscissa when it is missing.
@@ -77,7 +101,7 @@ static void drawPlot(const ViewerPlot& plot) {
 
         for (size_t i = 0; i < plot.nline; ++i) drawLine(plot.lines[i], 2.0f * ImGui::GetStyle().FontScaleDpi);
 
-        ImPlot::EndPlot();
+        addFitMargin(); ImPlot::EndPlot();
     }
 
     ImGui::End();
