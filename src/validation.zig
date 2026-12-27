@@ -729,8 +729,37 @@ fn checkNumericDerivatives(opt: anytype) !void {
     };
 }
 
-/// Validates the files, columns, animation, line options, written image, and axes of a line plot.
+/// Validates the plots, their grid, frame rate, and written image of a line plot.
 fn checkLinePlot(opt: line_plot.Options) !void {
+    if (opt.plots.len == 0) return fail("LINE PLOT REQUIRES AT LEAST ONE PLOT");
+
+    for (opt.plots) |plot| try checkPlotLines(plot);
+
+    if (opt.layout) |layout| {
+        for (layout) |count| if (count == 0 or count > opt.plots.len) {
+            return failFmt("LINE PLOT LAYOUT MUST HAVE BETWEEN 1 AND {d} ROWS AND COLUMNS", .{opt.plots.len});
+        };
+
+        if (layout[0] * layout[1] < opt.plots.len) {
+            return failFmt("LINE PLOT LAYOUT OF {d} x {d} HAS NO SPACE FOR {d} PLOTS", .{ layout[0], layout[1], opt.plots.len });
+        }
+    }
+
+    if (opt.fps == 0) return fail("LINE PLOT FRAMES PER SECOND MUST BE GREATER THAN 0");
+
+    if (opt.write.image) |path| if (!std.ascii.endsWithIgnoreCase(path, ".png")) {
+        return failFmt("LINE PLOT IMAGE '{s}' MUST HAVE THE '.png' EXTENSION", .{path});
+    };
+
+    if (opt.write.size) |size| for (size) |length| if (!(length >= 2 and length <= line_plot.MAX_IMAGE_SIZE)) {
+        return failFmt("LINE PLOT IMAGE SIZE MUST BE BETWEEN 2 AND {d} CENTIMETERS", .{line_plot.MAX_IMAGE_SIZE});
+    };
+
+    if (!(opt.write.dpi >= 72 and opt.write.dpi <= 2400)) return fail("LINE PLOT IMAGE RESOLUTION MUST BE BETWEEN 72 AND 2400 DPI");
+}
+
+/// Validates the files, columns, animation, line options, and axes of one plot.
+fn checkPlotLines(opt: line_plot.PlotOptions) !void {
     if (opt.files.len == 0) return fail("LINE PLOT REQUIRES AT LEAST ONE FILE");
 
     if (opt.columns) |columns| {
@@ -739,11 +768,7 @@ fn checkLinePlot(opt: line_plot.Options) !void {
         for (columns) |selected| if (selected != null and selected.?.len == 0) return fail("LINE PLOT COLUMNS OF A FILE MUST NOT BE EMPTY");
     }
 
-    if (opt.animation) |animation| {
-        if (animation.columns.len > opt.files.len) return fail("LINE PLOT ANIMATION MUST NOT HAVE MORE ENTRIES THAN FILES");
-
-        if (animation.fps == 0) return fail("LINE PLOT FRAMES PER SECOND MUST BE GREATER THAN 0");
-    }
+    if (opt.animate) |steps| if (steps.len > opt.files.len) return fail("LINE PLOT ANIMATION MUST NOT HAVE MORE ENTRIES THAN FILES");
 
     for (opt.alphas orelse &.{}) |alpha| if (!((alpha orelse 1) >= 0 and (alpha orelse 1) <= 1)) {
         return fail("LINE PLOT ALPHAS MUST BE BETWEEN 0 AND 1");
@@ -758,18 +783,6 @@ fn checkLinePlot(opt: line_plot.Options) !void {
     for (opt.offsets orelse &.{}) |offset| if (!std.math.isFinite(offset orelse 0)) return fail("LINE PLOT OFFSETS MUST BE FINITE");
 
     for (opt.scales orelse &.{}) |scale| if (!std.math.isFinite(scale orelse 1)) return fail("LINE PLOT SCALES MUST BE FINITE");
-
-    const write = opt.write;
-
-    if (write.image) |path| if (!std.ascii.endsWithIgnoreCase(path, ".png")) {
-        return failFmt("LINE PLOT IMAGE '{s}' MUST HAVE THE '.png' EXTENSION", .{path});
-    };
-
-    if (!(write.size[0] >= 2 and write.size[0] <= 100 and write.size[1] >= 2 and write.size[1] <= 100)) {
-        return fail("LINE PLOT IMAGE SIZE MUST BE BETWEEN 2 AND 100 CENTIMETERS");
-    }
-
-    if (!(write.dpi >= 72 and write.dpi <= 2400)) return fail("LINE PLOT IMAGE RESOLUTION MUST BE BETWEEN 72 AND 2400 DPI");
 
     for ([_]line_plot.AxisOptions{ opt.x, opt.y }) |axis| if (axis.limits) |limits| {
         if (!std.math.isFinite(limits[0]) or !std.math.isFinite(limits[1]) or !(limits[0] < limits[1])) {

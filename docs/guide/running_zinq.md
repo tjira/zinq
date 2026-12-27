@@ -35,7 +35,7 @@ An input file is a JSON object with a single key `zinq` holding a list of target
 | `classical_dynamics` | Classical, Ehrenfest, and surface hopping trajectories |
 | `quantum_dynamics` | Split-operator wavepacket propagation on a grid |
 | `potential_plot` | Diabatic or adiabatic potential energy surfaces on a grid |
-| `line_plot` | [Window with a line plot](../cli/plot.md#json-input) of matrix columns |
+| `line_plot` | [Window or image with line plots](../cli/plot.md#json-input) of matrix columns |
 | `tensor` | Random matrices, eigendecomposition, multiplication, and formatting |
 | `fourier_transform` | Multidimensional fast Fourier transform |
 | `prime_numbers` | Primality tests, prime factorization, and generation of primes |

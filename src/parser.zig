@@ -259,7 +259,7 @@ pub const Parser = struct {
     /// Help message for the line plot subcommand, detailing usage, options, and arguments.
     pub const help_plot =
         \\
-        \\USAGE: zinq plot [ARGUMENTS] [OPTIONS]
+        \\USAGE: zinq plot [ARGUMENTS] [OPTIONS] [+ [ARGUMENTS] [OPTIONS]]...
         \\
         \\OPTIONS:
         \\  -a, --animate         COLUMNS PER FRAME OF EVERY FILE (DEFAULT: 0 FOR STILL LINES)
@@ -270,11 +270,12 @@ pub const Parser = struct {
         \\  --colors              COLORS OF LINES AS NAMES OR HEXADECIMAL DIGITS 'RRGGBB' (DEFAULT: 8 COLORS IN TURN)
         \\  --dpi                 RESOLUTION OF SAVED PLOT IN DOTS PER INCH (DEFAULT: 600)
         \\  --fps                 FRAMES PER SECOND OF ANIMATION (DEFAULT: 60)
+        \\  --layout              NUMBERS OF ROWS AND COLUMNS OF PLOTS 'ROWS,COLUMNS' (DEFAULT: ONE ROW)
         \\  --markers             MARKERS OF POINTS AS 'circle', 'square', 'diamond', 'up', 'down', 'left', 'right', 'cross',
         \\                        'plus', 'asterisk', OR 'none' (DEFAULT: none)
         \\  --offsets             NUMBERS ADDED TO LINES AFTER SCALING (DEFAULT: 0)
         \\  --scales              FACTORS MULTIPLYING LINES (DEFAULT: 1)
-        \\  --size                SIZE OF SAVED PLOT IN CENTIMETERS 'WIDTH,HEIGHT' (DEFAULT: 8.5,6.4)
+        \\  --size                SIZE OF SAVED IMAGE IN CENTIMETERS 'WIDTH,HEIGHT' (DEFAULT: 8.5,6.4 PER PLOT)
         \\  --theme               BACKGROUND OF SAVED PLOT, 'light' OR 'dark' (DEFAULT: light)
         \\  --widths              WIDTHS OF LINES IN PIXELS (DEFAULT: 2)
         \\  --xlabel              X AXIS LABEL
@@ -287,8 +288,10 @@ pub const Parser = struct {
         \\
         \\ARGUMENTS:
         \\  file[:columns]...     MATRIX FILES WITH X IN FIRST COLUMN AND LIST OF OTHER COLUMNS COUNTED FROM 0 (DEFAULT: ALL)
+        \\  +                     START NEXT PLOT WITH ITS OWN FILES AND OPTIONS
         \\
         \\ELEMENTS OF LISTS EXCEPT LEGENDS ARE SEPARATED BY COMMAS OR SPACES
+        \\OPTIONS --dpi, --fps, --layout, --output, --size, AND --theme HOLD FOR ALL PLOTS AND ARE GIVEN ONLY ONCE
         \\
     ;
 
@@ -828,7 +831,7 @@ pub const Parser = struct {
         defer result.deinit(gpa);
     }
 
-    /// Runs the plot subcommand, showing selected columns of matrix files as lines in a window.
+    /// Runs the plot subcommand, showing selected columns of matrix files as lines in one or more plots of a window.
     pub fn runPlot(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
         const allowed_options = &.{
             "-a",
@@ -838,6 +841,7 @@ pub const Parser = struct {
             "--dpi",
             "--fps",
             "-l",
+            "--layout",
             "--legends",
             "--markers",
             "-o",
@@ -860,54 +864,41 @@ pub const Parser = struct {
             "--ylog",
         };
 
-        const parsed = try parseArgs(try joinLists(sub.args, arena), arena, allowed_options, allowed_flags);
+        var common: ParsedArgs = .{ .positional = &.{}, .options = .init(arena) };
 
-        if (try runHelpIfRequested(io, parsed, help_plot)) return;
+        var plots: ArrayList(line_plot.PlotOptions) = .empty;
 
-        try requirePositional(parsed, std.math.maxInt(usize), "MATRIX FILES", "plot");
+        for (try splitPlots(sub.args, arena)) |args| {
+            const parsed = try parseArgs(try joinLists(args, arena), arena, allowed_options, allowed_flags);
 
-        const steps = try optionNumbers(parsed, usize, Flag.animate, arena);
+            if (try runHelpIfRequested(io, parsed, help_plot)) return;
 
-        if (steps == null and parsed.options.contains(Flag.fps.long)) {
+            try copyCommonOptions(&common, parsed);
+
+            try plots.append(arena, try parsePlot(parsed, arena));
+        }
+
+        const is_animated = for (plots.items) |plot| {
+            if (plot.animate != null) break true;
+        } else false;
+
+        if (!is_animated and common.options.contains(Flag.fps.long)) {
             std.log.err("FPS OPTION REQUIRES THE ANIMATE OPTION", .{});
 
             return error.InvalidOptionValue;
         }
 
-        const files, const columns = try parseColumns(parsed.positional, arena);
-
         const write: line_plot.Write = .{};
 
         const opt = line_plot.Options{
-            .files = files,
-            .columns = columns,
-            .animation = if (steps) |columns_per_frame| .{
-                .columns = columns_per_frame,
-                .fps = try optionInt(parsed, u32, Flag.fps, 60, 1),
-            } else null,
-            .alphas = try optionNumbers(parsed, ?f64, Flag.alphas, arena),
-            .colors = try optionWords(parsed, Flag.colors, arena),
-            .legends = try optionWords(parsed, Flag.legends, arena),
-            .markers = try optionMarkers(parsed, arena),
-            .offsets = try optionNumbers(parsed, ?f64, Flag.offsets, arena),
-            .scales = try optionNumbers(parsed, ?f64, Flag.scales, arena),
-            .widths = try optionNumbers(parsed, ?f64, Flag.widths, arena),
-            .title = try optionValue(parsed, Flag.title),
+            .plots = plots.items,
+            .layout = try optionPair(common, usize, Flag.layout, "ROWS,COLUMNS", arena),
+            .fps = try optionInt(common, u32, Flag.fps, 60, 1),
             .write = .{
-                .image = try optionValue(parsed, Flag.output),
-                .size = try optionPair(parsed, Flag.size, "WIDTH,HEIGHT", arena) orelse write.size,
-                .dpi = @floatFromInt(try optionInt(parsed, u32, Flag.dpi, @trunc(write.dpi), 1)),
-                .theme = try optionTheme(parsed),
-            },
-            .x = .{
-                .label = try optionValue(parsed, Flag.xlabel),
-                .limits = try optionPair(parsed, Flag.xlim, "MIN,MAX", arena),
-                .logarithmic = parsed.options.contains("--xlog"),
-            },
-            .y = .{
-                .label = try optionValue(parsed, Flag.ylabel),
-                .limits = try optionPair(parsed, Flag.ylim, "MIN,MAX", arena),
-                .logarithmic = parsed.options.contains("--ylog"),
+                .image = try optionValue(common, Flag.output),
+                .size = try optionPair(common, f64, Flag.size, "WIDTH,HEIGHT", arena),
+                .dpi = @floatFromInt(try optionInt(common, u32, Flag.dpi, @trunc(write.dpi), 1)),
+                .theme = try optionTheme(common),
             },
         };
 
@@ -1261,6 +1252,67 @@ pub const Parser = struct {
         return error.InvalidOptionValue;
     }
 
+    /// Splits arguments into those of the individual plots, which are separated by '+'.
+    fn splitPlots(args: []const []const u8, arena: Allocator) ![]const []const []const u8 {
+        var plots, var start = .{ ArrayList([]const []const u8).empty, @as(usize, 0) };
+
+        for (args, 0..) |arg, i| if (std.mem.eql(u8, arg, "+")) {
+            try plots.append(arena, args[start..i]);
+
+            start = i + 1;
+        };
+
+        try plots.append(arena, args[start..]);
+
+        return try plots.toOwnedSlice(arena);
+    }
+
+    /// Copies the options holding for all plots from the arguments of one plot, rejecting those already given for another plot.
+    fn copyCommonOptions(common: *ParsedArgs, parsed: ParsedArgs) !void {
+        inline for (.{ Flag.dpi, Flag.fps, Flag.layout, Flag.output, Flag.size, Flag.theme }) |flag| {
+            const value = try optionValue(parsed, flag);
+
+            if (value != null and common.options.contains(flag.long)) {
+                std.log.err(flag.label ++ " OPTION HOLDS FOR ALL PLOTS AND MUST BE GIVEN ONLY ONCE", .{});
+
+                return error.InvalidOptionValue;
+            }
+
+            if (value) |text| try common.options.put(flag.long, text);
+        }
+    }
+
+    /// Parses the files, columns, animation, line options, and axes of one plot.
+    fn parsePlot(parsed: ParsedArgs, arena: Allocator) !line_plot.PlotOptions {
+        try requirePositional(parsed, std.math.maxInt(usize), "MATRIX FILES", "plot");
+
+        const files, const columns = try parseColumns(parsed.positional, arena);
+
+        return .{
+            .files = files,
+            .columns = columns,
+            .animate = try optionNumbers(parsed, usize, Flag.animate, arena),
+            .alphas = try optionNumbers(parsed, ?f64, Flag.alphas, arena),
+            .colors = try optionWords(parsed, Flag.colors, arena),
+            .legends = try optionWords(parsed, Flag.legends, arena),
+            .markers = try optionMarkers(parsed, arena),
+            .offsets = try optionNumbers(parsed, ?f64, Flag.offsets, arena),
+            .scales = try optionNumbers(parsed, ?f64, Flag.scales, arena),
+            .widths = try optionNumbers(parsed, ?f64, Flag.widths, arena),
+            .title = try optionValue(parsed, Flag.title),
+            .x = .{
+                .label = try optionValue(parsed, Flag.xlabel),
+                .limits = try optionPair(parsed, f64, Flag.xlim, "MIN,MAX", arena),
+                .logarithmic = parsed.options.contains("--xlog"),
+            },
+            .y = .{
+                .label = try optionValue(parsed, Flag.ylabel),
+                .limits = try optionPair(parsed, f64, Flag.ylim, "MIN,MAX", arena),
+                .logarithmic = parsed.options.contains("--ylog"),
+            },
+        };
+    }
+
     /// Splits FILE:COLUMNS arguments into paths and columns, which are null for a path without columns.
     fn parseColumns(args: []const []const u8, arena: Allocator) !struct { []const []const u8, []const ?[]const usize } {
         const files, const columns = .{ try arena.dupe([]const u8, args), try arena.alloc(?[]const usize, args.len) };
@@ -1354,8 +1406,8 @@ pub const Parser = struct {
     }
 
     /// Parses an option holding the two numbers described by their names, returning null when absent.
-    fn optionPair(parsed: ParsedArgs, comptime flag: Flag, comptime names: []const u8, arena: Allocator) !?[2]f64 {
-        const numbers = try optionNumbers(parsed, f64, flag, arena) orelse return null;
+    fn optionPair(parsed: ParsedArgs, comptime T: type, comptime flag: Flag, comptime names: []const u8, arena: Allocator) !?[2]T {
+        const numbers = try optionNumbers(parsed, T, flag, arena) orelse return null;
 
         if (numbers.len != 2) {
             std.log.err("INVALID VALUE FOR " ++ flag.label ++ " OPTION, TWO NUMBERS '" ++ names ++ "' ARE REQUIRED", .{});
@@ -1490,6 +1542,7 @@ const LIST_OPTIONS = std.StaticStringMap(ListKind).initComptime(.{
     .{ "--alphas", .numbers },
     .{ "--animate", .numbers },
     .{ "--colors", .colors },
+    .{ "--layout", .numbers },
     .{ "--markers", .markers },
     .{ "--offsets", .numbers },
     .{ "--scales", .numbers },
@@ -1576,6 +1629,7 @@ const Flag = struct {
     const eigenvectors: Flag = .{ .short = "-v", .long = "--eigenvectors", .label = "EIGENVECTORS" };
     const fps: Flag = .{ .long = "--fps", .label = "FPS" };
     const interval: Flag = .{ .short = "-i", .long = "--interval", .label = "INTERVAL" };
+    const layout: Flag = .{ .long = "--layout", .label = "LAYOUT" };
     const legends: Flag = .{ .short = "-l", .long = "--legends", .label = "LEGENDS" };
     const log_interval: Flag = .{ .short = "-l", .long = "--log-interval", .label = "LOG INTERVAL" };
     const markers: Flag = .{ .long = "--markers", .label = "MARKERS" };

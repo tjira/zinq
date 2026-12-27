@@ -39,11 +39,26 @@ const COLORS = [_]struct { []const u8, Color }{
 /// Number of leading colors given to the lines in turn, where neighboring ones are distinguishable with color vision deficiency.
 const NCYCLE = 8;
 
-/// Matrix files, their plotted columns, and axes, where null columns select all columns of all files or of one file.
+/// Width and height of an image in centimeters for every column and row of plots, which fits a column of a typical journal.
+const PLOT_SIZE = [2]f64{ 8.5, 6.4 };
+
+/// Largest width and height of an image in centimeters.
+pub const MAX_IMAGE_SIZE = 100;
+
+/// Plots filling a grid by rows, its numbers of rows and columns, which is a single row by default, and the common frame rate and image.
 pub const Options = struct {
+    plots: []const PlotOptions,
+    layout: ?[2]usize = null,
+    fps: u32 = 60,
+    write: Write = .{},
+};
+
+/// Matrix files, their plotted columns, and axes, where null columns select all columns of all files or of one file.
+/// The number of columns that every file advances by per frame animates it, where files without a positive number stay still.
+pub const PlotOptions = struct {
     files: []const []const u8,
     columns: ?[]const ?[]const usize = null,
-    animation: ?AnimationOptions = null,
+    animate: ?[]const usize = null,
     alphas: ?[]const ?f64 = null,
     colors: ?[]const ?[]const u8 = null,
     legends: ?[]const ?[]const u8 = null,
@@ -52,7 +67,6 @@ pub const Options = struct {
     scales: ?[]const ?f64 = null,
     widths: ?[]const ?f64 = null,
     title: ?[]const u8 = null,
-    write: Write = .{},
     x: AxisOptions = .{},
     y: AxisOptions = .{},
 };
@@ -60,16 +74,11 @@ pub const Options = struct {
 /// Shape drawn at the points of a line, listed in the order of ImPlot after none.
 pub const Marker = enum { none, circle, square, diamond, up, down, left, right, cross, plus, asterisk };
 
-/// Number of columns that every file advances by per frame, where files without a positive number stay still, and the frame rate.
-pub const AnimationOptions = struct {
-    columns: []const usize,
-    fps: u32 = 60,
-};
-
 /// Path of a PNG image, which is saved instead of showing the window, its size in centimeters, resolution, and theme.
+/// The size is a multiple of the size of a single plot by default.
 pub const Write = struct {
     image: ?[]const u8 = null,
-    size: [2]f64 = .{ 8.5, 6.4 },
+    size: ?[2]f64 = null,
     dpi: f64 = 600,
     theme: Theme = .light,
 };
@@ -103,7 +112,7 @@ pub fn parseColor(text: []const u8) ?Color {
     return .{ .dark = value, .light = value };
 }
 
-/// Reads the files and saves the selected columns as lines in an image or shows them in a window until it is closed.
+/// Reads the files and saves the plots of the selected columns in an image or shows them in a window until it is closed.
 pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
     try checkInvalidInput(opt);
 
@@ -112,38 +121,27 @@ pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
 
     const arena = arena_state.allocator();
 
-    var matrices: ArrayList(Matrix(f64)) = try .initCapacity(arena, opt.files.len);
+    var matrices: ArrayList(Matrix(f64)) = .empty;
     defer for (matrices.items) |*A| A.deinit(gpa);
 
-    var lines: ArrayList(viewer.ViewerLine) = .empty;
+    const plots = try arena.alloc(viewer.ViewerPlot, opt.plots.len);
 
-    for (opt.files, 0..) |path, i| {
-        matrices.appendAssumeCapacity(try readMatrix(f64, io, path, gpa));
+    for (opt.plots, plots) |*options, *plot| plot.* = try createPlot(io, options, &matrices, arena, gpa);
 
-        const columns = if (opt.columns) |columns| columns[i] else null;
+    const nrow, const ncol = opt.layout orelse .{ 1, plots.len };
 
-        const step = if (opt.animation) |animation| (if (i < animation.columns.len) animation.columns[i] else 0) else 0;
-
-        try appendLines(&lines, path, columns, step, matrices.items[i], arena);
-    }
-
-    try applyLineOptions(lines.items, opt, arena);
+    const size = opt.write.size orelse .{ PLOT_SIZE[0] * @as(f64, @floatFromInt(ncol)), PLOT_SIZE[1] * @as(f64, @floatFromInt(nrow)) };
 
     const opened = openPlot(.{
-        .title = try optionalZ(arena, opt.title),
-        .xlabel = try optionalZ(arena, opt.x.label),
-        .ylabel = try optionalZ(arena, opt.y.label),
-        .xlim = if (opt.x.limits) |*limits| limits else null,
-        .ylim = if (opt.y.limits) |*limits| limits else null,
-        .xlog = opt.x.logarithmic,
-        .ylog = opt.y.logarithmic,
-        .lines = lines.items.ptr,
-        .nline = lines.items.len,
-        .fps = if (opt.animation) |animation| @floatFromInt(animation.fps) else 0,
+        .plots = plots.ptr,
+        .nplot = plots.len,
+        .nrow = @intCast(nrow),
+        .ncol = @intCast(ncol),
+        .fps = @floatFromInt(opt.fps),
         .image = .{
             .path = try optionalZ(arena, opt.write.image),
-            .width = opt.write.size[0],
-            .height = opt.write.size[1],
+            .width = @min(size[0], MAX_IMAGE_SIZE),
+            .height = @min(size[1], MAX_IMAGE_SIZE),
             .dpi = opt.write.dpi,
             .dark = opt.write.theme == .dark,
         },
@@ -160,6 +158,37 @@ pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
 
         return error.ViewerNotOpened;
     }
+}
+
+/// Reads the files of one plot into the list of matrices, which own the plotted numbers, and views their selected columns as lines.
+fn createPlot(io: std.Io, opt: *const PlotOptions, matrices: *ArrayList(Matrix(f64)), arena: Allocator, gpa: Allocator) !viewer.ViewerPlot {
+    var lines: ArrayList(viewer.ViewerLine) = .empty;
+
+    for (opt.files, 0..) |path, i| {
+        try matrices.ensureUnusedCapacity(arena, 1);
+
+        matrices.appendAssumeCapacity(try readMatrix(f64, io, path, gpa));
+
+        const columns = if (opt.columns) |columns| columns[i] else null;
+
+        const step = if (opt.animate) |steps| (if (i < steps.len) steps[i] else 0) else 0;
+
+        try appendLines(&lines, path, columns, step, matrices.items[matrices.items.len - 1], arena);
+    }
+
+    try applyLineOptions(lines.items, opt.*, arena);
+
+    return .{
+        .title = try optionalZ(arena, opt.title),
+        .xlabel = try optionalZ(arena, opt.x.label),
+        .ylabel = try optionalZ(arena, opt.y.label),
+        .xlim = if (opt.x.limits) |*limits| limits else null,
+        .ylim = if (opt.y.limits) |*limits| limits else null,
+        .xlog = opt.x.logarithmic,
+        .ylog = opt.y.logarithmic,
+        .lines = lines.items.ptr,
+        .nline = lines.items.len,
+    };
 }
 
 /// Appends the selected columns of a matrix as lines, or all of the first frame with only the first few visible.
@@ -200,7 +229,7 @@ fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: 
 }
 
 /// Sets the label, position, and style of every line, keeping the defaults for the lines without a value.
-fn applyLineOptions(lines: []viewer.ViewerLine, opt: Options, arena: Allocator) !void {
+fn applyLineOptions(lines: []viewer.ViewerLine, opt: PlotOptions, arena: Allocator) !void {
     inline for (.{ "alphas", "colors", "legends", "markers", "offsets", "scales", "widths" }) |field| {
         const count = if (@field(opt, field)) |values| values.len else 0;
 

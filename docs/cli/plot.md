@@ -16,14 +16,15 @@ The first column of a file is the $x$ axis, and the comma-separated numbers afte
 | `--alphas` | Opacities of the lines between 0 and 1, 1 by default |
 | `--colors` | Colors of the lines, the first 8 named ones in turn by default |
 | `--dpi` | Resolution of the saved plot in dots per inch, 600 by default |
-| `--fps` | Frames per second of the animation, 60 by default, allowed only with `-a` |
+| `--fps` | Frames per second of the animation, 60 by default, allowed only if a plot has the option `-a` |
+| `--layout` | Numbers of rows and columns of [several plots](#several-plots), e.g. `--layout 2,2`, one row by default |
 | `-l`, `--legends` | Comma-separated labels of the lines in the order of their selection, the file name and the column by default |
 | `-o`, `--output` | Path of a `.png` file to which the plot is saved instead of showing the window |
 | `-t`, `--title` | Title of the plot |
 | `--markers` | Markers at the points of the lines, `none` by default |
 | `--offsets` | Comma-separated numbers added to the lines after scaling, 0 by default |
 | `--scales` | Comma-separated factors multiplying the lines, 1 by default |
-| `--size` | Width and height of the saved plot in centimeters, `8.5,6.4` by default |
+| `--size` | Width and height of the saved image in centimeters, `8.5,6.4` for every plot by default |
 | `--theme` | Background of the saved plot, `light` for print by default or `dark` as in the window |
 | `--widths` | Widths of the lines in pixels, 2 by default |
 | `--xlabel` | Label of the $x$ axis |
@@ -50,6 +51,19 @@ zinq plot WFN.mat:0,1 U.mat:0 -a 4 --scales 1,1,10 --fps 120
 
 where the first command shows all four columns and the second one the first state over a potential, which stays still because it has no number of columns per frame. The animation starts at once and repeats. The `Pause` button or the space bar stops it, the slider selects a frame, and the arrow keys step by one frame. The $y$ axis is fitted to all frames, so it does not move during the animation.
 
+## Several Plots
+
+An argument `+` starts another plot in the same window, which has its own files and options, for example
+
+```bash
+zinq plot WFN.mat:0,1 -a 4 + POP.mat --xlabel "Time (a.u.)" --ylabel "Population"
+zinq plot A.mat + B.mat + C.mat + D.mat --layout 2,2 -o figure.png
+```
+
+where the first command shows an animated wavefunction next to the populations and the second one saves four plots in two rows and two columns. The plots fill the grid by rows, and all of them are in one row without the option `--layout`. The options `--dpi`, `--fps`, `--layout`, `-o`, `--size`, and `--theme` hold for all plots, so each of them is given only once, after any plot. All other options belong only to the plot between two `+` arguments.
+
+All animations are played together and controlled by the same slider, and those with fewer frames stay at their last one. The edges between the plots are moved by dragging them with the left mouse button.
+
 ## Saving Images
 
 The option `-o` saves the plot to a PNG image without showing the window, for example
@@ -59,9 +73,9 @@ zinq plot POP.mat -o population.png --xlabel "Time (a.u.)" --ylabel "Population"
 zinq plot POP.mat -o population.png --size 17,8 --dpi 300
 ```
 
-The image is drawn for print, with black axes on a white background. The default size of 8.5 × 6.4 cm fits a column of a typical journal, and the resolution is stored in the file, so that other programs insert the image in this size. The text is 8 points high, and a line width of 1 pixel in the window corresponds to 0.53 points on paper, independently of the size and the resolution. An animation is saved at its first frame.
+The image is drawn for print, with black axes on a white background. The default size of 8.5 × 6.4 cm fits a column of a typical journal, several plots enlarge it by this size for every row and column, and the resolution is stored in the file, so that other programs insert the image in this size. The text is 8 points high, and a line width of 1 pixel in the window corresponds to 0.53 points on paper, independently of the size and the resolution. An animation is saved at its first frame.
 
-In the window, the `Ctrl+S` shortcut or the `Save PNG...` item of the menu opened by a right click saves the plot as it is shown, with the same limits, visible lines, and frame of the animation, and with the settings changed in the menu, such as the position of the legend. The options `--size`, `--dpi`, and `--theme` also apply to images saved from the window. An existing file is overwritten without a question by `-o` and after a confirmation in the window. Saving needs a graphical session even without the window, so it does not work on a computer without a display.
+In the window, the `Ctrl+S` shortcut or the `Save PNG...` item of the menu opened by a right click saves the plot as it is shown, with the same limits, visible lines, sizes of the plots, and frame of the animation, and with the settings changed in the menu, such as the position of the legend. The options `--size`, `--dpi`, and `--theme` also apply to images saved from the window. An existing file is overwritten without a question by `-o` and after a confirmation in the window. Saving needs a graphical session even without the window, so it does not work on a computer without a display.
 
 ## Labels and Navigation
 
@@ -71,28 +85,39 @@ Dragging with the left mouse button moves the plot, the wheel zooms at the curso
 
 ## JSON Input
 
-The `line_plot` target shows the same plot from an [input file](../guide/running_zinq.md), e.g. after a calculation that writes the plotted files.
+The `line_plot` target shows the same plots from an [input file](../guide/running_zinq.md), e.g. after a calculation that writes the plotted files.
 
 ```json
 {
     "zinq" : [
         {
             "line_plot" : {
-                "files" : ["POP.mat", "CROSS.mat"],
-                "columns" : [[0, 1], [2]],
-                "legends" : ["State 1", "State 2", "Cross Section"],
-                "offsets" : [0, 0, 0.5],
-                "scales" : [1, 1, 0.1],
-                "title" : "Results",
-                "x" : {"label" : "Time (a.u.)", "limits" : [0, 3000]},
-                "y" : {"label" : "Population", "logarithmic" : false}
+                "plots" : [
+                    {
+                        "files" : ["WFN.mat"],
+                        "columns" : [[0, 1]],
+                        "animate" : [4]
+                    },
+                    {
+                        "files" : ["POP.mat", "CROSS.mat"],
+                        "columns" : [[0, 1], [2]],
+                        "legends" : ["State 1", "State 2", "Cross Section"],
+                        "offsets" : [0, 0, 0.5],
+                        "scales" : [1, 1, 0.1],
+                        "title" : "Results",
+                        "x" : {"label" : "Time (a.u.)", "limits" : [0, 3000]},
+                        "y" : {"label" : "Population", "logarithmic" : false}
+                    }
+                ],
+                "layout" : [1, 2],
+                "fps" : 60
             }
         }
     ]
 }
 ```
 
-Only `files` is required. The key `columns` holds one array of column numbers per file, where `null` in place of an array selects all columns of that file. The keys `alphas`, `colors`, `markers`, and `widths` are arrays like `scales`, and the value `null` in any of these arrays keeps the default of that line, e.g. `"scales" : [null, 0.1]`. An animation is requested by the key `animation`, e.g. `"animation" : {"columns" : [4], "fps" : 60}`, where `columns` holds the number of columns per frame of every file. The key `write` describes the saved image, e.g. `"write" : {"image" : "plot.png", "size" : [8.5, 6.4], "dpi" : 600, "theme" : "light"}`, and the window is shown when the `image` is missing. The targets that follow in the input wait until the window is closed.
+Only `plots` with the `files` of every plot are required, and a single plot is also given in the array. The key `columns` holds one array of column numbers per file, where `null` in place of an array selects all columns of that file. The keys `alphas`, `colors`, `markers`, and `widths` are arrays like `scales`, and the value `null` in any of these arrays keeps the default of that line, e.g. `"scales" : [null, 0.1]`. The key `animate` holds the number of columns per frame of every file, and the keys `layout`, `fps`, and `write` hold for all plots. The key `write` describes the saved image, e.g. `"write" : {"image" : "plot.png", "size" : [8.5, 6.4], "dpi" : 600, "theme" : "light"}`, and the window is shown when the `image` is missing. The targets that follow in the input wait until the window is closed.
 
 ## Availability
 

@@ -82,7 +82,7 @@ typedef struct ViewerLine {
     bool hidden;
 } ViewerLine;
 
-/// Path, size in centimeters, and resolution of an image of a plot, whose path is null when it is selected in the window.
+/// Path, size in centimeters, and resolution of an image of the plots, whose path is null when it is selected in the window.
 typedef struct ViewerImage {
     const char *path;
 
@@ -109,14 +109,24 @@ typedef struct ViewerPlot {
     const ViewerLine *lines;
 
     size_t nline;
+} ViewerPlot;
+
+/// Plots filling a grid by rows, with a common frame rate of their animations and a common image.
+typedef struct ViewerFigure {
+    const ViewerPlot *plots;
+
+    size_t nplot;
+
+    int nrow;
+    int ncol;
 
     double fps;
 
     ViewerImage image;
-} ViewerPlot;
+} ViewerFigure;
 
-/// Saves a line plot when its image has a path, otherwise shows it in an interactive window until it is closed.
-bool viewer_open_plot(const ViewerPlot *plot);
+/// Saves line plots when their image has a path, otherwise shows them in an interactive window until it is closed.
+bool viewer_open_plot(const ViewerFigure *figure);
 
 /// Opens an interactive OpenGL viewport rendering the molecular system or trajectory at the given file path.
 bool viewer_open_window(const char *filename, const ViewerHost *host);

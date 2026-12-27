@@ -83,9 +83,9 @@ const Host = struct {
     }
 };
 
-/// Saves a line plot or displays it in a window until closed, returning false on a failure or without graphics.
-pub fn openPlot(plot: viewer.ViewerPlot) bool {
-    return if (config.has_graphics) viewer.viewer_open_plot(&plot) else false;
+/// Saves line plots or displays them in a window until closed, returning false on a failure or without graphics.
+pub fn openPlot(figure: viewer.ViewerFigure) bool {
+    return if (config.has_graphics) viewer.viewer_open_plot(&figure) else false;
 }
 
 /// Initializes GLFW, binds the OpenGL context, and displays the molecular viewport window until closed.

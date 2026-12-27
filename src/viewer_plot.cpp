@@ -1,4 +1,4 @@
-/// Renders an interactive line plot filling its own window or an image for print.
+/// Renders interactive line plots filling their own window or an image for print.
 #include <glad/gl.h>
 
 #include "viewer.h"
@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -27,6 +28,12 @@ static constexpr double kPrintPixel = 8.0 / 15.0;
 
 /// Smallest line width in pixels for which the gaps at the corners of a line are filled.
 static constexpr float kRoundedWidth = 3.0f;
+
+/// Width and height of the window for a single plot in screen coordinates.
+static constexpr int kWindowWidth = 960, kWindowHeight = 720;
+
+/// Largest fraction of the width and height of the screen covered by a window with more plots.
+static constexpr double kScreenFraction = 0.9;
 
 /// Number of redraws after an event, which let ImGui process all queued inputs and settle its layout.
 static constexpr int kRedraws = 4;
@@ -151,13 +158,46 @@ struct PlotView {
     }
 };
 
+/// Grid of the plots, whose relative row heights and column widths are changed by dragging the edges in the window.
+struct PlotGrid {
+    std::vector<float> heights, widths;
+
+    /// Starts with rows and columns of equal sizes.
+    explicit PlotGrid(const ViewerFigure& figure) : heights(figure.nrow, 1.0f), widths(figure.ncol, 1.0f) {}
+
+    /// Calls a function drawing the plot with the given index and size for all plots, where a single one fills the whole size.
+    void draw(size_t nplot, const ImVec2& size, ImPlotSubplotFlags flags, const std::function<void(size_t, const ImVec2&)>& draw_plot) {
+        if (nplot == 1) {
+            draw_plot(0, size); return;
+        }
+
+        const int nrow = static_cast<int>(heights.size()), ncol = static_cast<int>(widths.size());
+
+        if (!ImPlot::BeginSubplots("##Plots", nrow, ncol, size, flags, heights.data(), widths.data())) return;
+
+        for (size_t i = 0; i < nplot; ++i) draw_plot(i, size);
+
+        ImPlot::EndSubplots();
+    }
+};
+
+/// State of all plots in the window that their image repeats.
+struct FigureView {
+    PlotGrid grid; std::vector<PlotView> plots;
+
+    /// Starts with equally large plots.
+    explicit FigureView(const ViewerFigure& figure) : grid(figure), plots(figure.nplot) {}
+};
+
 /// Playback of the animation, which advances with the elapsed time and starts over after the last frame.
 struct Playback {
     double position = 0.0; int nframe = 1; bool playing = true;
 
     /// Counts the frames of the longest line.
-    explicit Playback(const ViewerPlot& plot) {
-        for (size_t i = 0; i < plot.nline; ++i) nframe = std::max(nframe, plot.lines[i].nframe);
+    explicit Playback(const ViewerFigure& figure) {
+        for (size_t i = 0; i < figure.nplot; ++i) for (size_t j = 0; j < figure.plots[i].nline; ++j) {
+            nframe = std::max(nframe, figure.plots[i].lines[j].nframe);
+        }
     }
 
     /// Returns the index of the shown frame.
@@ -329,27 +369,36 @@ static bool beginPlot(const ViewerPlot& plot, const ImVec2& size, ImPlotFlags fl
     return true;
 }
 
-/// Draws the plot and the playback of an animation over the whole window and copies the state of the plot for an image.
-static void drawWindow(const ViewerPlot& plot, Playback& playback, ViewerGui& gui, PlotView& view) {
+/// Draws one plot of the window and copies its state for an image, returning whether its menu requests to save an image.
+static bool drawWindowPlot(const ViewerPlot& plot, const ImVec2& size, int frame, PlotView& view) {
+    if (!beginPlot(plot, size, plot.nline == 1 ? ImPlotFlags_NoLegend : ImPlotFlags_None, nullptr)) return false;
+
+    for (size_t i = 0; i < plot.nline; ++i) drawLine(plot.lines[i], frame);
+
+    fitFrames(plot); addFitMargin(); view.capture(plot); bool save = false;
+
+    const ImGuiID id = ImPlot::GetCurrentPlot()->ID; ImPlot::EndPlot(); ImGui::PushOverrideID(id);
+
+    if (ImGui::BeginPopup("##PlotContext")) {
+        ImGui::Separator(); save = ImGui::MenuItem("Save PNG...", "Ctrl+S"); ImGui::EndPopup();
+    }
+
+    ImGui::PopID();
+
+    return save;
+}
+
+/// Draws the plots and the playback of an animation over the whole window and copies the state of the plots for an image.
+static void drawWindow(const ViewerFigure& figure, Playback& playback, ViewerGui& gui, FigureView& view) {
     bool save = ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S);
 
     beginBackground(); ImVec2 size = ImGui::GetContentRegionAvail();
 
     if (playback.nframe > 1) size.y -= ImGui::GetFrameHeightWithSpacing() + 10.0f * ImGui::GetStyle().FontScaleDpi;
 
-    if (beginPlot(plot, size, plot.nline == 1 ? ImPlotFlags_NoLegend : ImPlotFlags_None, nullptr)) {
-        for (size_t i = 0; i < plot.nline; ++i) drawLine(plot.lines[i], playback.frame());
-
-        fitFrames(plot); addFitMargin(); view.capture(plot);
-
-        const ImGuiID id = ImPlot::GetCurrentPlot()->ID; ImPlot::EndPlot(); ImGui::PushOverrideID(id);
-
-        if (ImGui::BeginPopup("##PlotContext")) {
-            ImGui::Separator(); save |= ImGui::MenuItem("Save PNG...", "Ctrl+S"); ImGui::EndPopup();
-        }
-
-        ImGui::PopID();
-    }
+    view.grid.draw(figure.nplot, size, ImPlotSubplotFlags_None, [&](size_t i, const ImVec2& plot_size) {
+        save |= drawWindowPlot(figure.plots[i], plot_size, playback.frame(), view.plots[i]);
+    });
 
     if (playback.nframe > 1) drawPlayback(playback, !gui.isAnyDialogOpen());
 
@@ -434,34 +483,54 @@ static void drawBorder() {
     list.AddRectFilled(ImVec2(max.x - width, min.y + width), ImVec2(max.x, max.y - width), color);
 }
 
-/// Copies the visible lines of a plot with the colors of an image and a space between the color and the text in the legend.
-static std::vector<ViewerLine> imageLines(const ViewerPlot& plot, const PlotView* view, std::vector<std::string>& labels) {
-    std::vector<ViewerLine> lines; labels.reserve(plot.nline);
+/// Plot of an image with copies of its visible lines and their labels.
+struct ImagePlot {
+    ViewerPlot plot; const PlotView* view; ImPlotFlags flags; std::vector<std::string> labels; std::vector<ViewerLine> lines;
 
-    for (size_t i = 0; i < plot.nline; ++i) if (view ? view->shown[i] : !plot.lines[i].hidden) {
-        labels.push_back(std::string(" ") + plot.lines[i].label); lines.push_back(plot.lines[i]);
+    /// Copies the visible lines with the colors of the image and a space between the color and the text in the legend.
+    ImagePlot(const ViewerPlot& source, const PlotView* plot_view, bool dark) : plot(source), view(plot_view) {
+        flags = ImPlotFlags_NoInputs | ImPlotFlags_NoMouseText | (source.nline == 1 ? ImPlotFlags_NoLegend : ImPlotFlags_None);
 
-        lines.back().label = labels.back().c_str(); lines.back().hidden = false;
+        labels.reserve(source.nline);
 
-        if (!plot.image.dark) lines.back().color = lines.back().print_color;
+        for (size_t i = 0; i < source.nline; ++i) if (view ? view->shown[i] : !source.lines[i].hidden) {
+            labels.push_back(std::string(" ") + source.lines[i].label); lines.push_back(source.lines[i]);
+
+            lines.back().label = labels.back().c_str(); lines.back().hidden = false;
+
+            if (!dark) lines.back().color = lines.back().print_color;
+        }
+
+        plot.lines = lines.data(); plot.nline = lines.size();
     }
 
-    return lines;
-}
+    /// Forbids copies, since the lines point to the owned labels.
+    ImagePlot(const ImagePlot&) = delete;
 
-/// Draws all lines of the plot over the whole image.
-static void drawImage(const ViewerPlot& plot, int frame, ImPlotFlags flags, const PlotView* view) {
-    beginBackground();
+    /// Moves the lines and labels, whose storage stays in place.
+    ImagePlot(ImagePlot&&) = default;
 
-    if (beginPlot(plot, ImGui::GetContentRegionAvail(), flags | ImPlotFlags_NoInputs | ImPlotFlags_NoMouseText, view)) {
+    /// Draws the plot with the given size at a frame of the animation.
+    void draw(const ImVec2& size, int frame) const {
+        if (!beginPlot(plot, size, flags, view)) return;
+
         const AxisStrokes x(ImAxis_X1, view ? view->x.flags : 0), y(ImAxis_Y1, view ? view->y.flags : 0);
 
         setupTicks(); ImPlot::SetupFinish(); x.drawGrid(); y.drawGrid();
 
-        for (size_t i = 0; i < plot.nline; ++i) drawLine(plot.lines[i], frame);
+        for (const ViewerLine& line : lines) drawLine(line, frame);
 
         x.drawTicks(); y.drawTicks(); drawBorder(); fitFrames(plot); addFitMargin(); ImPlot::EndPlot();
     }
+};
+
+/// Draws all plots over the whole image.
+static void drawImage(const std::vector<ImagePlot>& plots, PlotGrid& grid, int frame) {
+    beginBackground();
+
+    const ImPlotSubplotFlags flags = ImPlotSubplotFlags_NoResize | ImPlotSubplotFlags_NoMenus;
+
+    grid.draw(plots.size(), ImGui::GetContentRegionAvail(), flags, [&](size_t i, const ImVec2& size) { plots[i].draw(size, frame); });
 
     ImGui::End();
 }
@@ -476,23 +545,21 @@ static std::string imageSize(const ViewerImage& image) {
     return std::to_string(imagePixels(image.width, image.dpi)) + " x " + std::to_string(imagePixels(image.height, image.dpi));
 }
 
-/// Draws a frame of the plot offscreen and saves it, repeating the state of the window if given.
-static ImageStatus saveImage(const ViewerPlot& plot, const std::string& path, int frame, const PlotView* view) {
-    const ViewerImage& image = plot.image; ImageTarget target; ImageStatus status = ImageStatus::TooLarge;
-
-    const ImPlotFlags flags = plot.nline == 1 ? ImPlotFlags_NoLegend : ImPlotFlags_None;
+/// Draws a frame of the plots offscreen and saves it, repeating the state of the window if given.
+static ImageStatus saveImage(const ViewerFigure& figure, const std::string& path, int frame, const FigureView* view) {
+    const ViewerImage& image = figure.image; ImageTarget target; ImageStatus status = ImageStatus::TooLarge;
 
     const int width = imagePixels(image.width, image.dpi), height = imagePixels(image.height, image.dpi);
 
-    std::vector<std::string> labels; const std::vector<ViewerLine> lines = imageLines(plot, view, labels);
+    PlotGrid grid = view ? view->grid : PlotGrid(figure); std::vector<ImagePlot> plots; plots.reserve(figure.nplot);
 
-    ViewerPlot visible = plot; visible.lines = lines.data(); visible.nline = lines.size();
+    for (size_t i = 0; i < figure.nplot; ++i) plots.emplace_back(figure.plots[i], view ? &view->plots[i] : nullptr, image.dark);
 
     if (target.init(width, height)) {
         const ImageContext context(image, width, height); const ImVec4 background = ImPlot::GetStyleColorVec4(ImPlotCol_FrameBg);
 
         for (int i = 0; i < kRedraws; ++i) {
-            ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame(); drawImage(visible, frame, flags, view); ImGui::Render();
+            ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame(); drawImage(plots, grid, frame); ImGui::Render();
 
             glBindFramebuffer(GL_FRAMEBUFFER, target.fbo); glViewport(0, 0, width, height);
 
@@ -524,11 +591,11 @@ static int pollEvents(int redraws, bool playing, bool timed) {
     return kRedraws;
 }
 
-/// Redraws the plot window until it is closed, sleeping while nothing changes.
-static void runWindow(const ViewerPlot& plot, const WindowContext& ctx, ViewerGui& gui) {
+/// Redraws the window with the plots until it is closed, sleeping while nothing changes.
+static void runWindow(const ViewerFigure& figure, const WindowContext& ctx, ViewerGui& gui) {
     const PlotContext plot_context; const ImVec4 background = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
 
-    Playback playback(plot); PlotView view; int redraws = kRedraws; glfwSwapInterval(1);
+    Playback playback(figure); FigureView view(figure); int redraws = kRedraws; glfwSwapInterval(1);
 
     while (!glfwWindowShouldClose(ctx.window)) {
         int width = 0, height = 0; const bool playing = playback.playing && playback.nframe > 1;
@@ -539,33 +606,56 @@ static void runWindow(const ViewerPlot& plot, const WindowContext& ctx, ViewerGu
 
         glClearColor(background.x, background.y, background.z, 1.0f); glClear(GL_COLOR_BUFFER_BIT);
 
-        gui.newFrame(); playback.advance(ImGui::GetIO().DeltaTime, plot.fps); drawWindow(plot, playback, gui, view);
+        gui.newFrame(); playback.advance(ImGui::GetIO().DeltaTime, figure.fps); drawWindow(figure, playback, gui, view);
 
         const std::string path = gui.renderPlotOverlays(); gui.draw(); glfwSwapBuffers(ctx.window);
 
         if (path.empty()) continue;
 
-        const ImageStatus status = saveImage(plot, path, playback.frame(), &view);
+        const ImageStatus status = saveImage(figure, path, playback.frame(), &view);
 
         if (status == ImageStatus::Saved) gui.notify("The plot '" + path + "' was saved.");
 
         else if (status == ImageStatus::NotWritten) gui.notify("The plot '" + path + "' could not be written to disk.", 6.0);
 
-        else gui.notify("The image of " + imageSize(plot.image) + " px is too large, so a smaller '--size' or '--dpi' is needed.", 6.0);
+        else gui.notify("The image of " + imageSize(figure.image) + " px is too large, so a smaller '--size' or '--dpi' is needed.", 6.0);
     }
 }
 
-/// Saves the plot or shows it in a window until it is closed, returning false on any failure.
-static bool runPlot(const ViewerPlot& plot) {
-    WindowContext ctx; ViewerGui gui;
+/// Enlarges a hidden window for all rows and columns of plots as far as the screen allows, centers it, and shows it.
+static void fitWindow(GLFWwindow* window, const ViewerFigure& figure) {
+    int x = 0, y = 0, screen_w = 0, screen_h = 0; GLFWmonitor* monitor = glfwGetPrimaryMonitor();
 
-    if (!ctx.open(960, 720, "Zinq Plotter", !plot.image.path)) return false;
+    if (monitor) glfwGetMonitorWorkarea(monitor, &x, &y, &screen_w, &screen_h);
 
-    if (plot.image.path) {
-        const ImageStatus status = saveImage(plot, plot.image.path, 0, nullptr);
+    if (screen_w > 0 && screen_h > 0) {
+        const double full_w = kWindowWidth * figure.ncol, full_h = kWindowHeight * figure.nrow;
+
+        const double scale = std::min({ 1.0, kScreenFraction * screen_w / full_w, kScreenFraction * screen_h / full_h });
+
+        const int width = static_cast<int>(scale * full_w), height = static_cast<int>(scale * full_h);
+
+        glfwSetWindowSize(window, width, height); glfwSetWindowPos(window, x + (screen_w - width) / 2, y + (screen_h - height) / 2);
+    }
+
+    glfwShowWindow(window);
+}
+
+/// Saves the plots or shows them in a window until it is closed, returning false on any failure.
+static bool runPlot(const ViewerFigure& figure) {
+    WindowContext ctx; ViewerGui gui; const bool has_window = !figure.image.path;
+
+    if (!ctx.open(kWindowWidth, kWindowHeight, "Zinq Plotter", has_window && figure.nplot == 1)) return false;
+
+    if (has_window && figure.nplot > 1) fitWindow(ctx.window, figure);
+
+    if (!has_window) {
+        const ImageStatus status = saveImage(figure, figure.image.path, 0, nullptr);
 
         if (status == ImageStatus::TooLarge) {
-            std::cerr << "\nPLOT IMAGE OF " << imageSize(plot.image) << " PIXELS IS TOO LARGE, REDUCE ITS SIZE OR RESOLUTION" << std::endl;
+            const std::string size = imageSize(figure.image);
+
+            std::cerr << "\nPLOT IMAGE OF " << size << " PIXELS IS TOO LARGE, REDUCE ITS SIZE OR RESOLUTION" << std::endl;
         }
 
         return status == ImageStatus::Saved;
@@ -577,16 +667,16 @@ static bool runPlot(const ViewerPlot& plot) {
         return false;
     }
 
-    runWindow(plot, ctx, gui);
+    runWindow(figure, ctx, gui);
 
     return true;
 }
 
 extern "C" {
-    /// Saves a line plot when its image has a path, otherwise shows it in an interactive window until it is closed.
-    bool viewer_open_plot(const ViewerPlot *plot) {
+    /// Saves line plots when their image has a path, otherwise shows them in an interactive window until it is closed.
+    bool viewer_open_plot(const ViewerFigure *figure) {
         try {
-            return runPlot(*plot);
+            return runPlot(*figure);
         }
 
         catch (const std::exception& err) {
