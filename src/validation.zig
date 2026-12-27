@@ -6,6 +6,7 @@ const casscf = @import("casscf.zig");
 const classical_dynamics = @import("classical_dynamics.zig");
 const configuration_interaction = @import("configuration_interaction.zig");
 const hartree_fock = @import("hartree_fock.zig");
+const line_plot = @import("line_plot.zig");
 const molecular_integrals = @import("molecular_integrals.zig");
 const moller_plesset = @import("moller_plesset.zig");
 const potential_plot = @import("potential_plot.zig");
@@ -25,6 +26,7 @@ pub fn checkInvalidInput(opt: anytype) !void {
         classical_dynamics.Options => checkClassicalDynamics(opt),
         configuration_interaction.Options => checkConfigurationInteraction(opt),
         hartree_fock.Options => checkHartreeFock(opt),
+        line_plot.Options => checkLinePlot(opt),
         molecular_integrals.Options => checkMolecularIntegrals(opt),
         moller_plesset.Options => checkMollerPlesset(opt),
         potential_plot.Options => checkPotentialPlot(opt),
@@ -724,6 +726,25 @@ fn checkNumericDerivatives(opt: anytype) !void {
 
     if (comptime @hasField(@TypeOf(opt), "hessian")) if (opt.hessian) |hessopt| {
         if (hessopt == .seminumeric) try checkFiniteDifference(hessopt.seminumeric);
+    };
+}
+
+/// Validates the files, columns, and axes of a line plot.
+fn checkLinePlot(opt: line_plot.Options) !void {
+    if (opt.files.len == 0) return fail("LINE PLOT REQUIRES AT LEAST ONE FILE");
+
+    if (opt.columns) |columns| {
+        if (columns.len != opt.files.len) return fail("LINE PLOT COLUMNS MUST HAVE ONE ENTRY PER FILE");
+
+        for (columns) |selected| if (selected != null and selected.?.len == 0) return fail("LINE PLOT COLUMNS OF A FILE MUST NOT BE EMPTY");
+    }
+
+    for ([_]line_plot.AxisOptions{ opt.x, opt.y }) |axis| if (axis.limits) |limits| {
+        if (!std.math.isFinite(limits[0]) or !std.math.isFinite(limits[1]) or !(limits[0] < limits[1])) {
+            return fail("LINE PLOT AXIS LIMITS MUST BE FINITE AND INCREASING");
+        }
+
+        if (axis.logarithmic and !(limits[0] > 0)) return fail("LIMITS OF A LOGARITHMIC LINE PLOT AXIS MUST BE POSITIVE");
     };
 }
 

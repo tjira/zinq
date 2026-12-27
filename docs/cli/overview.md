@@ -19,8 +19,9 @@ zinq <subcommand> [arguments] [options]
 | `isprime` | Primality test of an integer or a Mersenne number | [Prime Number Tools](prime_numbers.md) |
 | `factor` | Prime factorization of an integer | [Prime Number Tools](prime_numbers.md) |
 | `primes` | Generation of consecutive primes or Mersenne exponents | [Prime Number Tools](prime_numbers.md) |
+| `plot` | Interactive line plot of matrix columns | [Line Plots](plot.md) |
 | `view` | Interactive molecular viewer | [Viewer](viewer.md) |
 
-`zinq --help` lists the subcommands, and `zinq <subcommand> --help` prints the arguments and options of a subcommand. Options with a value accept both the short and the long form, e.g. `-b def2-svp` or `--basis def2-svp`, and an unknown option stops the program with an error.
+`zinq --help` lists the subcommands, and `zinq <subcommand> --help` prints the arguments and options of a subcommand. Most options with a value accept both a short and a long form, e.g. `-b def2-svp` or `--basis def2-svp`, and an unknown option stops the program with an error.
 
 Basis set options accept the same names as the input files. A bare name such as `def2-svp` refers to the built-in library, so the `builtin:` prefix is optional, while a value that contains a path separator or ends with `.g94` is read as a file.

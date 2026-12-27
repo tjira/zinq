@@ -9,6 +9,7 @@ const StringHashMap = std.StringHashMap;
 const electronic_structure = @import("electronic_structure.zig");
 const fourier_transform = @import("fourier_transform.zig");
 const hartree_fock = @import("hartree_fock.zig");
+const line_plot = @import("line_plot.zig");
 const main = @import("main.zig");
 const molecular_integrals = @import("molecular_integrals.zig");
 const moller_plesset = @import("moller_plesset.zig");
@@ -61,6 +62,7 @@ pub const Parser = struct {
         \\  mm            PERFORM MATRIX MULTIPLICATION ON INPUT MATRIX FILES
         \\  molint        CALCULATE MOLECULAR INTEGRALS DIRECTLY ON MOLECULAR COORDINATES
         \\  mp            RUN MOLLER-PLESSET PERTURBATION THEORY ON MOLECULAR COORDINATES
+        \\  plot          PLOT COLUMNS OF MATRIX FILES AS LINES IN A WINDOW
         \\  primes        GENERATE CONSECUTIVE PRIME NUMBERS OR MERSENNE EXPONENTS
         \\  randn         GENERATE PSEUDORANDOM GAUSSIAN MATRICES
         \\  view          OPEN GRAPHICAL MOLECULAR AND TENSOR VIEWER
@@ -251,6 +253,27 @@ pub const Parser = struct {
         \\
         \\ARGUMENTS:
         \\  file                  XYZ FILE DESCRIBING MOLECULE
+        \\
+    ;
+
+    /// Help message for the line plot subcommand, detailing usage, options, and arguments.
+    pub const help_plot =
+        \\
+        \\USAGE: zinq plot [ARGUMENTS] [OPTIONS]
+        \\
+        \\OPTIONS:
+        \\  -l, --legends         COMMA-SEPARATED LINE LABELS (DEFAULT: FILE NAMES AND COLUMNS)
+        \\  -t, --title           PLOT TITLE
+        \\  --xlabel              X AXIS LABEL
+        \\  --ylabel              Y AXIS LABEL
+        \\  --xlim                X AXIS LIMITS 'MIN,MAX' (DEFAULT: FITTED TO DATA)
+        \\  --ylim                Y AXIS LIMITS 'MIN,MAX' (DEFAULT: FITTED TO DATA)
+        \\  --xlog                USE LOGARITHMIC X AXIS
+        \\  --ylog                USE LOGARITHMIC Y AXIS
+        \\  -h, --help            PRINT THIS HELP MESSAGE AND EXIT
+        \\
+        \\ARGUMENTS:
+        \\  file[:columns]...     MATRIX FILES WITH X IN FIRST COLUMN AND COMMA-SEPARATED OTHER COLUMNS COUNTED FROM 0 (DEFAULT: ALL)
         \\
     ;
 
@@ -790,6 +813,52 @@ pub const Parser = struct {
         defer result.deinit(gpa);
     }
 
+    /// Runs the plot subcommand, showing selected columns of matrix files as lines in a window.
+    pub fn runPlot(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
+        const allowed_options = &.{
+            "-l",
+            "--legends",
+            "-t",
+            "--title",
+            "--xlabel",
+            "--xlim",
+            "--ylabel",
+            "--ylim",
+        };
+
+        const allowed_flags = &.{
+            "--xlog",
+            "--ylog",
+        };
+
+        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
+
+        if (try runHelpIfRequested(io, parsed, help_plot)) return;
+
+        try requirePositional(parsed, std.math.maxInt(usize), "MATRIX FILES", "plot");
+
+        const files, const columns = try parseColumns(parsed.positional, arena);
+
+        const opt = line_plot.Options{
+            .files = files,
+            .columns = columns,
+            .legends = if (try optionValue(parsed, Flag.legends)) |list| try splitList(list, arena) else null,
+            .title = try optionValue(parsed, Flag.title),
+            .x = .{
+                .label = try optionValue(parsed, Flag.xlabel),
+                .limits = try optionLimits(parsed, Flag.xlim),
+                .logarithmic = parsed.options.contains("--xlog"),
+            },
+            .y = .{
+                .label = try optionValue(parsed, Flag.ylabel),
+                .limits = try optionLimits(parsed, Flag.ylim),
+                .logarithmic = parsed.options.contains("--ylog"),
+            },
+        };
+
+        try line_plot.run(io, opt, gpa);
+    }
+
     /// Runs the primes subcommand, generating consecutive primes or the exponents of Mersenne primes.
     pub fn runPrimes(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
         const allowed_options = &.{
@@ -934,6 +1003,7 @@ pub const Parser = struct {
             .mm => try runMatmul(io, gpa, arena, sub),
             .molint => try runMolint(io, gpa, arena, sub),
             .mp => try runMollerPlesset(io, gpa, arena, sub),
+            .plot => try runPlot(io, gpa, arena, sub),
             .primes => try runPrimes(io, gpa, arena, sub),
             .randn => try runRandn(io, gpa, arena, sub),
             .view => try runView(io, gpa, arena, sub),
@@ -1104,6 +1174,44 @@ pub const Parser = struct {
         return error.InvalidOptionValue;
     }
 
+    /// Splits FILE:COLUMNS arguments into paths and columns, where a colon not followed by digits and commas belongs to the path.
+    fn parseColumns(args: []const []const u8, arena: Allocator) !struct { []const []const u8, []const ?[]const usize } {
+        const files, const columns = .{ try arena.dupe([]const u8, args), try arena.alloc(?[]const usize, args.len) };
+
+        for (args, files, columns) |arg, *file, *selected| {
+            selected.* = null;
+
+            const colon = std.mem.lastIndexOfScalar(u8, arg, ':') orelse continue;
+
+            const list = arg[colon + 1 ..];
+
+            if (list.len == 0 or std.mem.indexOfNone(u8, list, "0123456789,") != null) continue;
+
+            const words = try splitList(list, arena);
+
+            const numbers = try arena.alloc(usize, words.len);
+
+            for (words, numbers) |word, *number| number.* = std.fmt.parseInt(usize, word, 10) catch {
+                std.log.err("INVALID COLUMN '{s}' IN THE '{s}' ARGUMENT", .{ word, arg });
+
+                return error.InvalidOptionValue;
+            };
+
+            file.*, selected.* = .{ arg[0..colon], numbers };
+        }
+
+        return .{ files, columns };
+    }
+
+    /// Splits a comma-separated list into its elements.
+    fn splitList(list: []const u8, arena: Allocator) ![]const []const u8 {
+        var words, var elements = .{ std.mem.splitScalar(u8, list, ','), ArrayList([]const u8).empty };
+
+        while (words.next()) |word| try elements.append(arena, word);
+
+        return try elements.toOwnedSlice(arena);
+    }
+
     /// Parses the positional integer of a prime number subcommand as decimal digits or, with --mersenne, as the exponent of 2^p-1.
     fn parseNumber(parsed: ParsedArgs, comptime cmd: []const u8) !prime_numbers.Number {
         try requirePositional(parsed, 1, "NUMBERS", cmd);
@@ -1123,7 +1231,9 @@ pub const Parser = struct {
 
     /// Returns the value of an option given by its short or long flag, or null when absent, rejecting a flag passed without a value.
     fn optionValue(parsed: ParsedArgs, comptime flag: Flag) !?[]const u8 {
-        const val = parsed.options.get(flag.short) orelse parsed.options.get(flag.long) orelse return null;
+        const short = if (flag.short) |name| parsed.options.get(name) else null;
+
+        const val = short orelse parsed.options.get(flag.long) orelse return null;
 
         if (val.len == 0) {
             std.log.err("MISSING VALUE FOR " ++ flag.label ++ " OPTION", .{});
@@ -1151,6 +1261,25 @@ pub const Parser = struct {
         }
 
         return val;
+    }
+
+    /// Parses an option holding the lower and upper limit of an axis separated by a comma, returning null when absent.
+    fn optionLimits(parsed: ParsedArgs, comptime flag: Flag) !?[2]f64 {
+        const str = try optionValue(parsed, flag) orelse return null;
+
+        const comma = std.mem.indexOfScalar(u8, str, ',') orelse str.len;
+
+        var limits: [2]f64 = undefined;
+
+        for (&limits, [_][]const u8{ str[0..comma], str[@min(comma + 1, str.len)..] }) |*limit, number| {
+            limit.* = std.fmt.parseFloat(f64, number) catch {
+                std.log.err("INVALID VALUE '{s}' FOR " ++ flag.label ++ " OPTION, TWO NUMBERS 'MIN,MAX' ARE REQUIRED", .{str});
+
+                return error.InvalidOptionValue;
+            };
+        }
+
+        return limits;
     }
 
     /// Parses the floating-point precision option, returning f64 when absent and rejecting names that are not a precision.
@@ -1237,6 +1366,7 @@ pub const Subcommand = enum {
     mm,
     molint,
     mp,
+    plot,
     primes,
     randn,
     view,
@@ -1259,9 +1389,9 @@ const SystemArgs = struct {
     system: System,
 };
 
-/// Command-line option identified by its short and long spelling, with the label used in its error messages.
+/// Command-line option identified by its long and optional short spelling, with the label used in its error messages.
 const Flag = struct {
-    short: []const u8,
+    short: ?[]const u8 = null,
     long: []const u8,
     label: []const u8,
 
@@ -1273,6 +1403,7 @@ const Flag = struct {
     const eigenvalues: Flag = .{ .short = "-e", .long = "--eigenvalues", .label = "EIGENVALUES" };
     const eigenvectors: Flag = .{ .short = "-v", .long = "--eigenvectors", .label = "EIGENVECTORS" };
     const interval: Flag = .{ .short = "-i", .long = "--interval", .label = "INTERVAL" };
+    const legends: Flag = .{ .short = "-l", .long = "--legends", .label = "LEGENDS" };
     const log_interval: Flag = .{ .short = "-l", .long = "--log-interval", .label = "LOG INTERVAL" };
     const multiplicity: Flag = .{ .short = "-s", .long = "--multiplicity", .label = "MULTIPLICITY" };
     const nthreads: Flag = .{ .short = "-n", .long = "--nthreads", .label = "NTHREADS" };
@@ -1281,4 +1412,9 @@ const Flag = struct {
     const precision: Flag = .{ .short = "-p", .long = "--precision", .label = "PRECISION" };
     const seed: Flag = .{ .short = "-s", .long = "--seed", .label = "SEED" };
     const start: Flag = .{ .short = "-s", .long = "--start", .label = "START" };
+    const title: Flag = .{ .short = "-t", .long = "--title", .label = "TITLE" };
+    const xlabel: Flag = .{ .long = "--xlabel", .label = "XLABEL" };
+    const xlim: Flag = .{ .long = "--xlim", .label = "XLIM" };
+    const ylabel: Flag = .{ .long = "--ylabel", .label = "YLABEL" };
+    const ylim: Flag = .{ .long = "--ylim", .label = "YLIM" };
 };

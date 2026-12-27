@@ -22,6 +22,7 @@ pub const Options = struct {};
 /// Execution context handed to the C++ viewer so that it can validate inputs and launch calculations of this executable.
 const Host = struct {
     gpa: Allocator,
+
     io: std.Io,
 
     /// Spawns this executable on an input inside a working directory and streams its output, returning the exit code.
@@ -81,6 +82,11 @@ const Host = struct {
         try multi.checkAnyError();
     }
 };
+
+/// Displays a window with a line plot until closed, returning false when the graphics are not available.
+pub fn openPlot(plot: viewer.ViewerPlot) bool {
+    return if (config.has_graphics) viewer.viewer_open_plot(&plot) else false;
+}
 
 /// Initializes GLFW, binds the OpenGL context, and displays the molecular viewport window until closed.
 pub fn openWindow(io: std.Io, filename: ?[]const u8, gpa: Allocator) !bool {

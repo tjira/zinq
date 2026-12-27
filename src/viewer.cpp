@@ -4,6 +4,7 @@
 #include "viewer_shortcuts.hpp"
 #include "viewer_state.hpp"
 #include "viewer_trajectory.hpp"
+#include "viewer_window.hpp"
 
 #include <glad/gl.h>
 
@@ -18,31 +19,10 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <cstdlib>
 #include <ctime>
 #include <exception>
 #include <iostream>
 #include <string>
-
-/// Manages GLFW window and context lifecycle with automated resource reclamation.
-struct WindowContext {
-    GLFWwindow* window = nullptr;
-    bool glfw_ready    =   false;
-
-    /// Releases GLFW window resources and shuts down the GLFW subsystem.
-    ~WindowContext() { reset(); }
-
-    /// Destroys any active GLFW window and terminates the GLFW subsystem.
-    void reset() {
-        if (window) {
-            glfwSetWindowUserPointer(window, nullptr); glfwDestroyWindow(window); window = nullptr;
-        }
-
-        if (glfw_ready) {
-            glfwTerminate(); glfw_ready = false;
-        }
-    }
-};
 
 /// Checks whether the cursor travelled beyond the ImGui drag threshold between two screen positions.
 static bool exceedsDragThreshold(float dx, float dy) {
@@ -407,80 +387,6 @@ static std::string captureScaledScreenshot(Renderer& renderer, const ViewerState
     return saved ? "" : "The screenshot '" + state.pending_screenshot_path + "' could not be written to disk.";
 }
 
-/// Variable for GLFW error string.
-static std::string g_glfw_error;
-
-/// Captures GLFW backend errors so context initialization failures can be diagnosed clearly.
-static void glfwErrorCallback(int, const char* description) {
-    if (description) g_glfw_error = description;
-}
-
-/// Attempts to create a GLFW window with an OpenGL 3.3 core context and load OpenGL function pointers.
-static bool tryOpenContext(WindowContext& ctx, const ViewerState& state, int api, bool exact_bits) {
-    const int bits = exact_bits ? 8 : GLFW_DONT_CARE;
-
-    glfwDefaultWindowHints();
-
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-
-    glfwWindowHint(GLFW_CONTEXT_CREATION_API, api);
-
-    glfwWindowHint(GLFW_SAMPLES, 0);
-
-    glfwWindowHint(GLFW_ALPHA_BITS, bits);
-
-    glfwWindowHint(GLFW_STENCIL_BITS, bits);
-
-#ifdef __APPLE__
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
-#endif
-
-    ctx.window = glfwCreateWindow(state.width, state.height, "Zinq Viewer", nullptr, nullptr);
-
-    if (!ctx.window) return false;
-
-    glfwMakeContextCurrent(ctx.window);
-
-    if (gladLoadGL(reinterpret_cast<GLADloadfunc>(glfwGetProcAddress))) return true;
-
-    glfwDestroyWindow(ctx.window); ctx.window = nullptr;
-
-    return false;
-}
-
-/// Opens an OpenGL 3.3 core window, falling back across relaxed alpha and stencil bits, EGL, and software X11 configurations.
-static bool openContextWithFallbacks(WindowContext& ctx, const ViewerState& state) {
-    if (tryOpenContext(ctx, state, GLFW_NATIVE_CONTEXT_API, true))  return true;
-    if (tryOpenContext(ctx, state, GLFW_NATIVE_CONTEXT_API, false)) return true;
-
-#if !defined(_WIN32) && !defined(__APPLE__)
-    if (tryOpenContext(ctx, state, GLFW_EGL_CONTEXT_API, false)) return true;
-
-    const char* display = std::getenv("DISPLAY");
-
-    if (!display || display[0] == '\0') return false;
-
-    ctx.reset();
-
-    unsetenv("LIBGL_ALWAYS_INDIRECT");
-
-    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1); setenv("LIBGL_DRI3_DISABLE", "1", 1); setenv("__GLX_VENDOR_LIBRARY_NAME", "mesa", 1);
-
-    if (!glfwInit()) return false;
-
-    ctx.glfw_ready = true;
-
-    return tryOpenContext(ctx, state, GLFW_NATIVE_CONTEXT_API, false) || tryOpenContext(ctx, state, GLFW_EGL_CONTEXT_API, false);
-#endif
-
-#if defined(_WIN32) || defined(__APPLE__)
-    return false;
-#endif
-}
-
 /// Opens the GLFW window, runs the render loop, and returns false on any initialization failure.
 static bool runViewer(const char *filename, const ViewerHost *host) {
     WindowContext ctx;
@@ -494,21 +400,7 @@ static bool runViewer(const char *filename, const ViewerHost *host) {
         return false;
     }
 
-    g_glfw_error.clear(); glfwSetErrorCallback(glfwErrorCallback);
-
-    if (!glfwInit()) {
-        std::cerr << "\nGLFW INITIALIZATION FAILED WITH '" << g_glfw_error << "' ERROR" << std::endl;
-
-        return false;
-    }
-
-    ctx.glfw_ready = true;
-
-    if (!openContextWithFallbacks(ctx, state)) {
-        std::cerr << "\nOPENGL CONTEXT CREATION FAILED WITH '" << g_glfw_error << "' ERROR" << std::endl;
-
-        return false;
-    }
+    if (!ctx.open(state.width, state.height, "Zinq Viewer")) return false;
 
     state.window = ctx.window;
 

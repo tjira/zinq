@@ -54,6 +54,42 @@ typedef struct ViewerHost {
     const char *version;
 } ViewerHost;
 
+/// Line of a plot whose coordinates are read from strided memory, where missing abscissas are replaced by the point index.
+typedef struct ViewerLine {
+    const char *label;
+
+    const double *x;
+    const double *y;
+
+    int count;
+
+    /// Distance between consecutive points in bytes.
+    int stride;
+
+    /// Hides the line until it is enabled by a click in the legend.
+    bool hidden;
+} ViewerLine;
+
+/// Lines and axes of a plot, where null labels are omitted and null limits are fitted to the data.
+typedef struct ViewerPlot {
+    const char *title;
+    const char *xlabel;
+    const char *ylabel;
+
+    const double *xlim;
+    const double *ylim;
+
+    bool xlog;
+    bool ylog;
+
+    const ViewerLine *lines;
+
+    size_t nline;
+} ViewerPlot;
+
+/// Opens a window showing only an interactive line plot, blocking until it is closed.
+bool viewer_open_plot(const ViewerPlot *plot);
+
 /// Opens an interactive OpenGL viewport rendering the molecular system or trajectory at the given file path.
 bool viewer_open_window(const char *filename, const ViewerHost *host);
 

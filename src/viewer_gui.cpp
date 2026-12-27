@@ -182,11 +182,13 @@ static std::string cubeFieldLabel(const ViewerState& state, int k) {
     return field.label + " (" + tag + ")";
 }
 
-/// Moves every visible top-level window back inside the viewport with a small margin, shrinking resizable windows that do not fit.
+/// Moves visible top-level windows except backgrounds inside the viewport with a small margin, shrinking resizable ones that do not fit.
 static void keepWindowsInViewport() {
     const ImVec2 disp = ImGui::GetIO().DisplaySize; const float margin = px(8.0f);
 
-    const ImGuiWindowFlags skipped = ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_Popup;
+    ImGuiWindowFlags skipped = ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_Popup;
+
+    skipped |= ImGuiWindowFlags_NoBringToFrontOnFocus;
 
     for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows) {
         if (!window->Active || window->Hidden || (window->Flags & skipped)) continue;

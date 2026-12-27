@@ -29,6 +29,7 @@ nav:
       - Electronic Structure Tools: cli/electronic_structure.md
       - Matrix Tools: cli/matrix_tools.md
       - Prime Number Tools: cli/prime_numbers.md
+      - Line Plots: cli/plot.md
       - Viewer: cli/viewer.md
   - Examples:
       - Tutorials:

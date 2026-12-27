@@ -38,6 +38,7 @@ pub const integral_transform = @import("integral_transform.zig");
 pub const integrator = @import("integrator.zig");
 pub const internal_coordinates = @import("internal_coordinates.zig");
 pub const lebedev_quadrature = @import("lebedev_quadrature.zig");
+pub const line_plot = @import("line_plot.zig");
 pub const linear_algebra = @import("linear_algebra.zig");
 pub const matrix_logarithm = @import("matrix_logarithm.zig");
 pub const model_hessian = @import("model_hessian.zig");
@@ -90,6 +91,7 @@ pub const Options = struct {
         configuration_interaction: configuration_interaction.Options,
         fourier_transform: fourier_transform.Options,
         hartree_fock: hartree_fock.Options,
+        line_plot: line_plot.Options,
         molecular_integrals: molecular_integrals.Options,
         molint: molecular_integrals.Options,
         moller_plesset: moller_plesset.Options,
@@ -189,6 +191,7 @@ pub fn run(comptime T: type, io: std.Io, fname: []const u8, gpa: Allocator, aren
             inline .fourier_transform, .tensor => |field, tag| {
                 try runPrecision(@field(@This(), @tagName(tag)).run, io, field, field.precision, gpa);
             },
+            .line_plot => |field| try line_plot.run(io, field, gpa),
             .molint => |field| {
                 var result = try molecular_integrals.run(T, io, field, true, gpa);
                 defer result.deinit(gpa);
