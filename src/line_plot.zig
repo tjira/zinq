@@ -107,13 +107,11 @@ const Color = struct {
     light: u32,
 };
 
-/// Options of the figure shown in the window and the arena with the matrices of all opened files, to which the lines point.
+/// Reader and writer of the files of the window, whose lines point to the matrices of all opened files in the arena.
 const Session = struct {
     io: std.Io,
 
     arena: Allocator,
-
-    opt: Options,
 
     /// Reads the files of the options into a figure, whose default colors continue after the given number of lines.
     fn load(self: *Session, opt: Options, nline: usize) !viewer.ViewerFigure {
@@ -134,13 +132,7 @@ const Session = struct {
     fn open(self: *Session, path: []const u8, is_input: bool, nline: usize) !viewer.ViewerFigure {
         if (!is_input) return self.load(.{ .plots = &.{.{ .files = &.{path} }} }, nline);
 
-        const opt = try readInput(self.io, path, self.arena);
-
-        const figure = try self.load(opt, 0);
-
-        self.opt = opt;
-
-        return figure;
+        return self.load(try readInput(self.io, path, self.arena), 0);
     }
 
     /// Opens a file and returns whether it succeeded, writing the name of an error that was not explained by a message.
@@ -160,8 +152,18 @@ const Session = struct {
 
         for (plots, figure.plots[0..plots.len]) |*plot, shown| plot.* = try describePlot(shown, self.arena);
 
-        var opt = self.opt;
-        opt.plots, opt.layout = .{ plots, .{ @intCast(figure.nrow), @intCast(figure.ncol) } };
+        const image = figure.image;
+
+        const opt: Options = .{
+            .plots = plots,
+            .layout = .{ @intCast(figure.nrow), @intCast(figure.ncol) },
+            .fps = @trunc(figure.fps),
+            .write = .{
+                .size = if (image.fixed_size) .{ image.width, image.height } else null,
+                .dpi = image.dpi,
+                .theme = if (image.dark) .dark else .light,
+            },
+        };
 
         const input = .{ .zinq = .{.{ .line_plot = opt }} };
 
@@ -212,7 +214,7 @@ pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
 
-    var session: Session = .{ .io = io, .arena = arena_state.allocator(), .opt = opt };
+    var session: Session = .{ .io = io, .arena = arena_state.allocator() };
 
     const figure = try session.load(opt, 0);
 

@@ -21,6 +21,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -1086,6 +1087,39 @@ struct ShownFigure {
     ShownFigure(const ShownFigure&) = delete;
 };
 
+/// State of the figure to which a change is undone, and a text that differs whenever a menu has changed anything in it.
+struct FigureState {
+    ViewerFigure figure; std::vector<ViewerPlot> plots; std::vector<PlotLabels> labels; FigureView view; std::string content;
+
+    /// Copies the state without the plotted numbers.
+    FigureState(const EditableFigure& editable, const FigureView& shown) : figure(editable.figure), plots(editable.plots), labels(editable.labels), view(shown), content(describe(editable, shown)) {}
+
+    /// Lists all properties that are changed by the menus.
+    static std::string describe(const EditableFigure& editable, const FigureView& view) {
+        std::ostringstream text; text.precision(17);
+
+        for (size_t i = 0; i < editable.plots.size(); ++i) {
+            const PlotLabels& labels = editable.labels[i]; const PlotView& shown = view.plots[i]; const ViewerPlot& plot = editable.plots[i];
+
+            text << labels.title << '\n' << labels.xlabel << '\n' << labels.ylabel << '\n' << plot.xlog << ' ' << plot.ylog << ' ';
+
+            for (const AxisView& axis : { shown.x, shown.y }) text << axis.flags << ' ' << axis.range.Min << ' ' << axis.range.Max << ' ';
+
+            text << shown.flags << ' ' << shown.location << ' ' << shown.legend_flags << '\n';
+
+            for (size_t j = 0; j < labels.lines.size(); ++j) {
+                const ViewerLine& line = labels.lines[j];
+
+                text << labels.names[j].name() << '\n' << line.style << ' ' << line.marker << ' ' << line.width << ' ' << line.alpha;
+
+                text << ' ' << line.color << '\n';
+            }
+        }
+
+        return text.str();
+    }
+};
+
 /// Returns the index of the plot under the cursor, or the first one if there is none.
 static size_t plotUnderCursor(GLFWwindow* window, const FigureView& view) {
     double x = 0.0, y = 0.0; glfwGetCursorPos(window, &x, &y);
@@ -1117,6 +1151,8 @@ struct PlotWindow {
     GLFWwindow* window; ViewerGui& gui; std::optional<EditableFigure> editable; FigureView view; Playback playback;
 
     std::vector<std::string> dropped; size_t target = 0; int redraws = kRedraws;
+
+    std::vector<FigureState> history; std::optional<FigureState> before_menu;
 
     /// Starts with the figure given by the options, accepts dropped files, and redraws the plots while the window is resized.
     PlotWindow(const ViewerFigure& figure, GLFWwindow* handle, ViewerGui& interface_gui) : window(handle), gui(interface_gui), view(figure), playback(figure) {
@@ -1169,7 +1205,7 @@ private:
 
         gui.newFrame(); playback.advance(ImGui::GetIO().DeltaTime, editable->figure.fps);
 
-        drawWindow(*editable, playback, gui, view); applyEdit();
+        drawWindow(*editable, playback, gui, view); trackChanges();
 
         if (!gui.isAnyDialogOpen()) target = plotUnderCursor(window, view);
 
@@ -1187,11 +1223,45 @@ private:
         return std::all_of(editable->plots.begin(), editable->plots.end(), [](const ViewerPlot& plot) { return plot.nline == 0; });
     }
 
-    /// Makes the change selected in a menu, keeping the state of the other plots.
-    void applyEdit() {
+    /// Makes the change selected in a menu, remembers the state before every menu that changed anything, and undoes it by 'Ctrl+Z'.
+    void trackChanges() {
         const FigureEdit edit = std::exchange(editable->edit, {});
 
-        if (edit.kind == FigureEdit::Kind::None) return;
+        if (edit.kind != FigureEdit::Kind::None) {
+            applyEdit(edit); return;
+        }
+
+        if (gui.isAnyDialogOpen()) return;
+
+        if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) {
+            if (!before_menu) before_menu.emplace(*editable, view);
+
+            return;
+        }
+
+        if (before_menu && before_menu->content != FigureState::describe(*editable, view)) history.push_back(std::move(*before_menu));
+
+        before_menu.reset();
+
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) undo();
+    }
+
+    /// Returns to the state before the last change.
+    void undo() {
+        if (history.empty()) {
+            gui.notify("There is no change to undo."); return;
+        }
+
+        FigureState& state = history.back(); editable->figure = state.figure; editable->plots = std::move(state.plots);
+
+        editable->labels = std::move(state.labels); view = std::move(state.view); history.pop_back();
+
+        keepState(); update(); target = 0;
+    }
+
+    /// Makes a change of the lines or plots, keeping the state of the other plots.
+    void applyEdit(const FigureEdit& edit) {
+        history.push_back(before_menu ? std::move(*before_menu) : FigureState(*editable, view)); before_menu.reset();
 
         keepState(); editable->change(edit);
 
@@ -1266,6 +1336,8 @@ private:
         if (!figure.open_file(figure.ctx, path.c_str(), is_input, nline, &opened, error, sizeof(error))) {
             gui.notify("The '" + std::string(error) + "' error prevents opening the file.", 6.0); return;
         }
+
+        history.emplace_back(*editable, view); before_menu.reset();
 
         if (is_input) {
             ImPlot::BustPlotCache(); editable.emplace(opened); view = FigureView(opened); playback = Playback(opened); target = 0;

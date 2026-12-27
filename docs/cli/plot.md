@@ -90,6 +90,8 @@ A file dropped on the window or selected by the `Ctrl+O` shortcut is opened with
 
 The menu of a plot, opened by a right click, adds an empty plot to the window or removes the plot. The submenu of a line in the `Legend` submenu removes the line or moves it to another plot or a new one, and the plots are numbered by rows. The grid is extended or reduced to fit the number of plots, and the size of the saved image follows it unless it was given by the option `--size`. The files on the disk are never changed.
 
+The `Ctrl+Z` shortcut undoes all changes made since a menu was opened, or the last opened file, and further presses undo the earlier ones. The limits of the axes and the visibility of the lines also return to their state before the undone change, but zooming and clicks in the legend are not undone separately.
+
 ## Labels and Navigation
 
 Labels are plain Unicode text and are not typeset by LaTeX. Large and small numbers at the ticks are written with powers of ten. A logarithmic axis without limits needs at least one positive value, otherwise the plot is rejected.
