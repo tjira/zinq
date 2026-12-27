@@ -729,7 +729,7 @@ fn checkNumericDerivatives(opt: anytype) !void {
     };
 }
 
-/// Validates the files, columns, animation, offsets, scales, and axes of a line plot.
+/// Validates the files, columns, animation, line options, and axes of a line plot.
 fn checkLinePlot(opt: line_plot.Options) !void {
     if (opt.files.len == 0) return fail("LINE PLOT REQUIRES AT LEAST ONE FILE");
 
@@ -745,9 +745,19 @@ fn checkLinePlot(opt: line_plot.Options) !void {
         if (animation.fps == 0) return fail("LINE PLOT FRAMES PER SECOND MUST BE GREATER THAN 0");
     }
 
-    for (opt.offsets orelse &.{}) |offset| if (!std.math.isFinite(offset)) return fail("LINE PLOT OFFSETS MUST BE FINITE");
+    for (opt.alphas orelse &.{}) |alpha| if (!((alpha orelse 1) >= 0 and (alpha orelse 1) <= 1)) {
+        return fail("LINE PLOT ALPHAS MUST BE BETWEEN 0 AND 1");
+    };
 
-    for (opt.scales orelse &.{}) |scale| if (!std.math.isFinite(scale)) return fail("LINE PLOT SCALES MUST BE FINITE");
+    for (opt.colors orelse &.{}) |color| if (color) |text| if (line_plot.parseColor(text) == null) {
+        return failFmt("LINE PLOT COLOR '{s}' IS NEITHER A KNOWN NAME NOR 6 HEXADECIMAL DIGITS", .{text});
+    };
+
+    for (opt.widths orelse &.{}) |width| if (!isPositive(width orelse 1)) return fail("LINE PLOT WIDTHS MUST BE FINITE AND GREATER THAN 0");
+
+    for (opt.offsets orelse &.{}) |offset| if (!std.math.isFinite(offset orelse 0)) return fail("LINE PLOT OFFSETS MUST BE FINITE");
+
+    for (opt.scales orelse &.{}) |scale| if (!std.math.isFinite(scale orelse 1)) return fail("LINE PLOT SCALES MUST BE FINITE");
 
     for ([_]line_plot.AxisOptions{ opt.x, opt.y }) |axis| if (axis.limits) |limits| {
         if (!std.math.isFinite(limits[0]) or !std.math.isFinite(limits[1]) or !(limits[0] < limits[1])) {

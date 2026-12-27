@@ -15,22 +15,14 @@
 #include <iostream>
 #include <string>
 
-/// Line colors in a fixed order that keeps neighboring lines distinguishable with color vision deficiency on the dark background.
-static constexpr ImU32 kLineColors[] = {
-    IM_COL32( 51, 140, 237, 255), IM_COL32(231, 102,  36, 255), IM_COL32(  0, 168, 136, 255), IM_COL32(210, 142,   5, 255),
-    IM_COL32(226,  77, 139, 255), IM_COL32( 10, 172,  35, 255), IM_COL32(152, 135, 239, 255), IM_COL32(235,  98,  99, 255),
-};
-
 /// Fraction of the data range left free below and above the lines when the vertical axis is fitted.
 static constexpr double kFitMargin = 0.05;
 
 /// Owns the ImPlot context, which must be destroyed before the ImGui context it draws with.
 struct PlotContext {
-    /// Creates the ImPlot context, selects the line colors, and leaves space for the half of a tick label beyond the end of the axis.
+    /// Creates the ImPlot context and leaves space for the half of a tick label beyond the end of the axis.
     PlotContext() {
         ImPlot::CreateContext(); ImPlotStyle& style = ImPlot::GetStyle(); const float scale = ImGui::GetStyle().FontScaleDpi;
-
-        style.Colormap = ImPlot::AddColormap("Zinq", kLineColors, IM_ARRAYSIZE(kLineColors));
 
         style.PlotPadding = ImVec2(24.0f * scale, 10.0f * scale);
     }
@@ -127,15 +119,27 @@ static void addFitMargin() {
     }
 }
 
-/// Draws one line at a frame in the next color of the colormap, where a line with fewer frames stays at its last one.
-static void drawLine(const ViewerLine& line, int frame, float weight) {
-    LineFrame data{line, std::min(frame, line.nframe - 1)};
+/// Draws one line with its markers at a frame, where a line with fewer frames stays at its last one.
+static void drawLine(const ViewerLine& line, int frame) {
+    LineFrame data{line, std::min(frame, line.nframe - 1)}; const float scale = ImGui::GetStyle().FontScaleDpi;
 
     const auto getter = [](int index, void* user) { return static_cast<const LineFrame*>(user)->point(index); };
 
+    const auto channel = [&line](int shift) { return static_cast<float>(line.color >> shift & 0xFF) / 255.0f; };
+
+    ImPlotSpec spec;
+
+    spec.LineColor = ImVec4(channel(16), channel(8), channel(0), static_cast<float>(line.alpha));
+
+    spec.LineWeight = static_cast<float>(line.width) * scale;
+
+    spec.Marker = line.marker > 0 ? ImPlotMarker_Circle + line.marker - 1 : ImPlotMarker_None;
+
+    spec.MarkerSize = 4.0f * scale;
+
     if (line.hidden) ImPlot::HideNextItem();
 
-    ImPlot::PlotLineG(line.label, getter, &data, line.count, ImPlotSpec(ImPlotProp_LineWeight, weight));
+    ImPlot::PlotLineG(line.label, getter, &data, line.count, spec);
 }
 
 /// Draws the play button and the frame slider in a row, where 'Space' plays or pauses and the arrow keys step by one frame.
@@ -192,9 +196,7 @@ static void drawPlot(const ViewerPlot& plot, Playback& playback) {
 
         ImPlot::SetupLegend(ImPlotLocation_NorthEast);
 
-        for (size_t i = 0; i < plot.nline; ++i) {
-            drawLine(plot.lines[i], playback.frame(), 2.0f * ImGui::GetStyle().FontScaleDpi);
-        }
+        for (size_t i = 0; i < plot.nline; ++i) drawLine(plot.lines[i], playback.frame());
 
         fitFrames(plot); addFitMargin(); ImPlot::EndPlot();
     }

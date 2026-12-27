@@ -13,22 +13,43 @@ const checkInvalidInput = @import("validation.zig").checkInvalidInput;
 const openPlot = @import("viewer.zig").openPlot;
 const readMatrix = @import("read_write.zig").readMatrix;
 
-/// Number of lines shown at first when a file is plotted without selected columns, the number of distinct line colors.
-const MAX_VISIBLE = 8;
+/// Names and 0xRRGGBB values of the line colors, where neighboring ones are distinguishable with color vision deficiency.
+const COLORS = [_]struct { []const u8, u32 }{
+    .{ "blue", 0x338CED },
+    .{ "orange", 0xE76624 },
+    .{ "teal", 0x00A888 },
+    .{ "yellow", 0xD28E05 },
+    .{ "pink", 0xE24D8B },
+    .{ "green", 0x0AAC23 },
+    .{ "violet", 0x9887EF },
+    .{ "red", 0xEB6263 },
+    .{ "white", 0xFFFFFF },
+    .{ "gray", 0x999999 },
+};
+
+/// Number of leading colors given to the lines in turn, which is also the number of lines visible at first without selected columns.
+const NCYCLE = 8;
 
 /// Matrix files, their plotted columns, and axes, where null columns select all columns of all files or of one file.
-/// The legends, offsets, and scales belong to the lines in the order of the files and columns and may omit the last lines.
+/// The options from alphas to widths belong to the lines in the order of the files and columns, null or omitted ones keep the defaults.
 pub const Options = struct {
     files: []const []const u8,
     columns: ?[]const ?[]const usize = null,
     animation: ?AnimationOptions = null,
-    legends: ?[]const []const u8 = null,
-    offsets: ?[]const f64 = null,
-    scales: ?[]const f64 = null,
+    alphas: ?[]const ?f64 = null,
+    colors: ?[]const ?[]const u8 = null,
+    legends: ?[]const ?[]const u8 = null,
+    markers: ?[]const ?Marker = null,
+    offsets: ?[]const ?f64 = null,
+    scales: ?[]const ?f64 = null,
+    widths: ?[]const ?f64 = null,
     title: ?[]const u8 = null,
     x: AxisOptions = .{},
     y: AxisOptions = .{},
 };
+
+/// Shape drawn at the points of a line, listed in the order of ImPlot after none.
+pub const Marker = enum { none, circle, square, diamond, up, down, left, right, cross, plus, asterisk };
 
 /// Number of columns that every file advances by per frame, where files without a positive number stay still, and the frame rate.
 pub const AnimationOptions = struct {
@@ -42,6 +63,17 @@ pub const AxisOptions = struct {
     limits: ?[2]f64 = null,
     logarithmic: bool = false,
 };
+
+/// Returns the 0xRRGGBB value of a color given by its name or by six hexadecimal digits, or null when it is neither.
+pub fn parseColor(text: []const u8) ?u32 {
+    for (COLORS) |color| if (std.mem.eql(u8, text, color[0])) return color[1];
+
+    const digits = if (std.mem.startsWith(u8, text, "#")) text[1..] else text;
+
+    if (digits.len != 6 or std.mem.indexOfNone(u8, digits, "0123456789abcdefABCDEF") != null) return null;
+
+    return std.fmt.parseInt(u32, digits, 16) catch null;
+}
 
 /// Reads the files and shows the selected columns as lines in a window until it is closed.
 pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
@@ -120,29 +152,44 @@ fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: 
 
         line.label = try createLabel(arena, "{s}:{d}", .{ std.fs.path.basename(path), j }, index);
 
-        line.hidden = columns == null and index >= MAX_VISIBLE;
+        line.hidden = columns == null and index >= NCYCLE;
 
         try lines.append(arena, line);
     }
 }
 
-/// Sets the labels, offsets, and scales of the first lines, leaving the defaults to the lines without a value.
+/// Sets the label, position, and style of every line, keeping the defaults for the lines without a value.
 fn applyLineOptions(lines: []viewer.ViewerLine, opt: Options, arena: Allocator) !void {
-    inline for (.{ "legends", "offsets", "scales" }, .{ "LEGENDS", "OFFSETS", "SCALES" }) |field, name| {
+    inline for (.{ "alphas", "colors", "legends", "markers", "offsets", "scales", "widths" }) |field| {
         const count = if (@field(opt, field)) |values| values.len else 0;
 
         if (count > lines.len) {
-            std.log.err("NUMBER OF " ++ name ++ " {d} EXCEEDS THE {d} PLOTTED LINES", .{ count, lines.len });
+            var name: [field.len]u8 = undefined;
+
+            std.log.err("NUMBER OF {s} {d} EXCEEDS THE {d} PLOTTED LINES", .{ std.ascii.upperString(&name, field), count, lines.len });
 
             return error.InvalidInput;
         }
     }
 
-    for (opt.legends orelse &.{}, 0..) |legend, i| lines[i].label = try createLabel(arena, "{s}", .{legend}, i);
+    for (lines, 0..) |*line, i| {
+        if (lineValue(opt.legends, i)) |legend| line.label = try createLabel(arena, "{s}", .{legend}, i);
 
-    for (opt.offsets orelse &.{}, 0..) |offset, i| lines[i].offset = offset;
+        line.scale, line.offset = .{ lineValue(opt.scales, i) orelse 1, lineValue(opt.offsets, i) orelse 0 };
 
-    for (opt.scales orelse &.{}, 0..) |scale, i| lines[i].scale = scale;
+        line.width, line.alpha = .{ lineValue(opt.widths, i) orelse 2, lineValue(opt.alphas, i) orelse 1 };
+
+        line.marker = @backingInt(lineValue(opt.markers, i) orelse .none);
+
+        line.color = if (lineValue(opt.colors, i)) |color| parseColor(color).? else COLORS[i % NCYCLE][1];
+    }
+}
+
+/// Returns the value of a line in an optional list, or null when the list or the value is missing.
+fn lineValue(values: anytype, index: usize) std.meta.Child(std.meta.Child(@TypeOf(values))) {
+    const list = values orelse return null;
+
+    return if (index < list.len) list[index] else null;
 }
 
 /// Formats a line label with its index hidden behind '##', so that lines with equal labels stay separate.
@@ -150,7 +197,7 @@ fn createLabel(arena: Allocator, comptime fmt: []const u8, args: anytype, index:
     return (try std.fmt.allocPrintSentinel(arena, fmt ++ "##{d}", args ++ .{index}, 0)).ptr;
 }
 
-/// Views a column counted after the abscissa as an unlabeled line, or the only column of a matrix over its row index.
+/// Views a column counted after the abscissa as an unlabeled and unstyled line, or the only column of a matrix over its row index.
 fn createLine(A: Matrix(f64), column: usize) viewer.ViewerLine {
     const has_x = A.ncol() > 1;
 
@@ -160,7 +207,6 @@ fn createLine(A: Matrix(f64), column: usize) viewer.ViewerLine {
         .count = @intCast(A.nrow()),
         .stride = @intCast(A.ncol() * @sizeOf(f64)),
         .nframe = 1,
-        .scale = 1,
     };
 }
 

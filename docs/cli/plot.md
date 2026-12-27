@@ -13,11 +13,15 @@ The first column of a file is the $x$ axis, and the comma-separated numbers afte
 | Option | Meaning |
 | --- | --- |
 | `-a`, `--animate` | Comma-separated numbers of columns per animation frame, one for every file, 0 for still lines by default |
+| `--alphas` | Opacities of the lines between 0 and 1, 1 by default |
+| `--colors` | Colors of the lines, 8 different ones in turn by default |
 | `--fps` | Frames per second of the animation, 60 by default, allowed only with `-a` |
 | `-l`, `--legends` | Comma-separated labels of the lines in the order of their selection, the file name and the column by default |
 | `-t`, `--title` | Title of the plot |
+| `--markers` | Markers at the points of the lines, `none` by default |
 | `--offsets` | Comma-separated numbers added to the lines after scaling, 0 by default |
 | `--scales` | Comma-separated factors multiplying the lines, 1 by default |
+| `--widths` | Widths of the lines in pixels, 2 by default |
 | `--xlabel` | Label of the $x$ axis |
 | `--ylabel` | Label of the $y$ axis |
 | `--xlim` | Limits of the $x$ axis, e.g. `--xlim 0.8,3.5`, fitted to the data by default |
@@ -25,9 +29,11 @@ The first column of a file is the $x$ axis, and the comma-separated numbers afte
 | `--xlog` | Logarithmic $x$ axis |
 | `--ylog` | Logarithmic $y$ axis |
 
-Numbers in lists are separated by commas or spaces, so `--offsets -1,1` and `--offsets -1 1` are equivalent. For this reason, a file whose name is only a number must be given with a path, e.g. `./1`. The legends are separated only by commas and must be quoted in PowerShell, e.g. `-l "A,B"`.
+A color is one of `blue`, `orange`, `teal`, `yellow`, `pink`, `green`, `violet`, `red`, `white`, and `gray` or six hexadecimal digits such as `ff8800`. A marker is one of `circle`, `square`, `diamond`, `up`, `down`, `left`, `right`, `cross`, `plus`, `asterisk`, and `none`, where the directions are triangles. Markers suit lines with few points, since they merge into a thick line otherwise.
 
-The legends, offsets, and scales belong to the lines in the order of their selection, and lines without a value keep the default. For example, `zinq plot U.mat:0 WFN.mat:0 --scales 1,0.1 --offsets 0,2` draws a wavefunction reduced to a tenth and raised by 2 over its potential.
+The elements of lists are separated by commas or spaces, so `--offsets -1,1` and `--offsets -1 1` are equivalent. For this reason, a file whose name is only a number, a color, or a marker must be given with a path after a list, e.g. `./1`. The legends are separated only by commas and must be quoted in PowerShell, e.g. `-l "A,B"`.
+
+The legends, offsets, scales, and styles belong to the lines in the order of their selection, and lines without a value keep the default. An empty legend also keeps the default, so `-l ",B"` names only the second line, and the same holds for colors and markers, while a skipped number is given as its default, e.g. a scale of 1. For example, `zinq plot U.mat:0 WFN.mat:0 --scales 1,0.1 --offsets 0,2` draws a wavefunction reduced to a tenth and raised by 2 over its potential.
 
 ## Animation
 
@@ -69,7 +75,7 @@ The `line_plot` target shows the same plot from an [input file](../guide/running
 }
 ```
 
-Only `files` is required. The key `columns` holds one array of column numbers per file, where `null` in place of an array selects all columns of that file. An animation is requested by the key `animation`, e.g. `"animation" : {"columns" : [4], "fps" : 60}`, where `columns` holds the number of columns per frame of every file. The targets that follow in the input wait until the window is closed.
+Only `files` is required. The key `columns` holds one array of column numbers per file, where `null` in place of an array selects all columns of that file. The keys `alphas`, `colors`, `markers`, and `widths` are arrays like `scales`, and the value `null` in any of these arrays keeps the default of that line, e.g. `"scales" : [null, 0.1]`. An animation is requested by the key `animation`, e.g. `"animation" : {"columns" : [4], "fps" : 60}`, where `columns` holds the number of columns per frame of every file. The targets that follow in the input wait until the window is closed.
 
 ## Availability
 

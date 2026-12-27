@@ -263,11 +263,16 @@ pub const Parser = struct {
         \\
         \\OPTIONS:
         \\  -a, --animate         COLUMNS PER FRAME OF EVERY FILE (DEFAULT: 0 FOR STILL LINES)
-        \\  -l, --legends         COMMA-SEPARATED LINE LABELS (DEFAULT: FILE NAMES AND COLUMNS)
+        \\  -l, --legends         COMMA-SEPARATED LINE LABELS, EMPTY ONES KEEP DEFAULT (DEFAULT: FILE NAMES AND COLUMNS)
         \\  -t, --title           PLOT TITLE
+        \\  --alphas              OPACITIES OF LINES BETWEEN 0 AND 1 (DEFAULT: 1)
+        \\  --colors              COLORS OF LINES AS NAMES OR HEXADECIMAL DIGITS 'RRGGBB' (DEFAULT: 8 COLORS IN TURN)
         \\  --fps                 FRAMES PER SECOND OF ANIMATION (DEFAULT: 60)
+        \\  --markers             MARKERS OF POINTS AS 'circle', 'square', 'diamond', 'up', 'down', 'left', 'right', 'cross',
+        \\                        'plus', 'asterisk', OR 'none' (DEFAULT: none)
         \\  --offsets             NUMBERS ADDED TO LINES AFTER SCALING (DEFAULT: 0)
         \\  --scales              FACTORS MULTIPLYING LINES (DEFAULT: 1)
+        \\  --widths              WIDTHS OF LINES IN PIXELS (DEFAULT: 2)
         \\  --xlabel              X AXIS LABEL
         \\  --ylabel              Y AXIS LABEL
         \\  --xlim                X AXIS LIMITS 'MIN,MAX' (DEFAULT: FITTED TO DATA)
@@ -279,7 +284,7 @@ pub const Parser = struct {
         \\ARGUMENTS:
         \\  file[:columns]...     MATRIX FILES WITH X IN FIRST COLUMN AND LIST OF OTHER COLUMNS COUNTED FROM 0 (DEFAULT: ALL)
         \\
-        \\NUMBERS IN LISTS ARE SEPARATED BY COMMAS OR SPACES
+        \\ELEMENTS OF LISTS EXCEPT LEGENDS ARE SEPARATED BY COMMAS OR SPACES
         \\
     ;
 
@@ -823,14 +828,18 @@ pub const Parser = struct {
     pub fn runPlot(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
         const allowed_options = &.{
             "-a",
+            "--alphas",
             "--animate",
+            "--colors",
             "--fps",
             "-l",
             "--legends",
+            "--markers",
             "--offsets",
             "--scales",
             "-t",
             "--title",
+            "--widths",
             "--xlabel",
             "--xlim",
             "--ylabel",
@@ -842,9 +851,7 @@ pub const Parser = struct {
             "--ylog",
         };
 
-        const list_options = &.{ "-a", "--animate", "--offsets", "--scales", "--xlim", "--ylim" };
-
-        const parsed = try parseArgs(try joinLists(sub.args, list_options, arena), arena, allowed_options, allowed_flags);
+        const parsed = try parseArgs(try joinLists(sub.args, arena), arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_plot)) return;
 
@@ -867,9 +874,13 @@ pub const Parser = struct {
                 .columns = columns_per_frame,
                 .fps = try optionInt(parsed, u32, Flag.fps, 60, 1),
             } else null,
-            .legends = if (try optionValue(parsed, Flag.legends)) |list| try splitList(list, arena) else null,
-            .offsets = try optionNumbers(parsed, f64, Flag.offsets, arena),
-            .scales = try optionNumbers(parsed, f64, Flag.scales, arena),
+            .alphas = try optionNumbers(parsed, ?f64, Flag.alphas, arena),
+            .colors = try optionWords(parsed, Flag.colors, arena),
+            .legends = try optionWords(parsed, Flag.legends, arena),
+            .markers = try optionMarkers(parsed, arena),
+            .offsets = try optionNumbers(parsed, ?f64, Flag.offsets, arena),
+            .scales = try optionNumbers(parsed, ?f64, Flag.scales, arena),
+            .widths = try optionNumbers(parsed, ?f64, Flag.widths, arena),
             .title = try optionValue(parsed, Flag.title),
             .x = .{
                 .label = try optionValue(parsed, Flag.xlabel),
@@ -1166,36 +1177,29 @@ pub const Parser = struct {
     fn findColumns(arg: []const u8) ?usize {
         const colon = std.mem.lastIndexOfScalar(u8, arg, ':') orelse return null;
 
-        return if (isNumberList(arg[colon + 1 ..], "")) colon else null;
+        return if (ListKind.columns.accepts(arg[colon + 1 ..])) colon else null;
     }
 
-    /// Returns true if an argument consists of digits, commas, and the given other characters with at least one digit.
-    fn isNumberList(arg: []const u8, comptime others: []const u8) bool {
-        return std.mem.indexOfNone(u8, arg, "0123456789," ++ others) == null and std.mem.indexOfAny(u8, arg, "0123456789") != null;
-    }
-
-    /// Joins numbers separated by spaces after a list option or the columns of a file by commas, since PowerShell also splits lists.
-    fn joinLists(args: []const []const u8, options: []const []const u8, arena: Allocator) ![]const []const u8 {
-        var joined, var list: enum { none, option, numbers, columns } = .{ ArrayList([]const u8).empty, .none };
+    /// Joins list elements separated by spaces after a list option or the columns of a file by commas, since PowerShell also splits lists.
+    fn joinLists(args: []const []const u8, arena: Allocator) ![]const []const u8 {
+        var joined, var list: ?ListKind, var is_started = .{ ArrayList([]const u8).empty, null, false };
 
         for (args) |arg| {
-            const is_number = if (list == .columns) isNumberList(arg, "") else list != .none and isNumberList(arg, "+-.eE");
+            const is_element = if (list) |kind| kind.accepts(std.mem.trim(u8, arg, ",")) else false;
 
-            if (!is_number or list == .option) {
-                try joined.append(arena, if (is_number) std.mem.trim(u8, arg, ",") else arg);
+            if (is_element and is_started) {
+                const last = &joined.items[joined.items.len - 1];
 
-                list = if (is_number) .numbers else if (findColumns(arg) != null) .columns else .none;
-
-                for (options) |option| if (std.mem.eql(u8, arg, option)) {
-                    list = .option;
-                };
+                last.* = try std.mem.join(arena, ",", &.{ std.mem.trimEnd(u8, last.*, ","), std.mem.trim(u8, arg, ",") });
 
                 continue;
             }
 
-            const last = &joined.items[joined.items.len - 1];
+            try joined.append(arena, if (is_element) std.mem.trimEnd(u8, arg, ",") else arg);
 
-            last.* = try std.mem.join(arena, ",", &.{ std.mem.trimEnd(u8, last.*, ","), std.mem.trim(u8, arg, ",") });
+            is_started = is_element or findColumns(arg) != null;
+
+            if (!is_element) list = LIST_OPTIONS.get(arg) orelse if (is_started) .columns else null;
         }
 
         return try joined.toOwnedSlice(arena);
@@ -1262,7 +1266,7 @@ pub const Parser = struct {
         const numbers = try arena.alloc(T, words.len);
 
         for (words, numbers) |word, *number| {
-            number.* = (if (T == f64) std.fmt.parseFloat(T, word) else std.fmt.parseInt(T, word, 10)) catch {
+            number.* = (if (T == usize) std.fmt.parseInt(usize, word, 10) else std.fmt.parseFloat(f64, word)) catch {
                 std.log.err("INVALID NUMBER '{s}' IN THE '{s}' LIST", .{ word, list });
 
                 return error.InvalidOptionValue;
@@ -1345,6 +1349,32 @@ pub const Parser = struct {
         return numbers[0..2].*;
     }
 
+    /// Parses the option holding comma-separated marker names, where an empty one is null, returning null when absent.
+    fn optionMarkers(parsed: ParsedArgs, arena: Allocator) !?[]const ?line_plot.Marker {
+        const words = try optionWords(parsed, Flag.markers, arena) orelse return null;
+
+        const markers = try arena.alloc(?line_plot.Marker, words.len);
+
+        for (words, markers) |word, *marker| marker.* = if (word) |name| std.meta.stringToEnum(line_plot.Marker, name) orelse {
+            std.log.err("UNKNOWN MARKER '{s}'", .{name});
+
+            return error.InvalidOptionValue;
+        } else null;
+
+        return markers;
+    }
+
+    /// Splits an option holding comma-separated words, where an empty one is null, returning null when absent.
+    fn optionWords(parsed: ParsedArgs, comptime flag: Flag, arena: Allocator) !?[]const ?[]const u8 {
+        const elements = try splitList(try optionValue(parsed, flag) orelse return null, arena);
+
+        const words = try arena.alloc(?[]const u8, elements.len);
+
+        for (elements, words) |element, *word| word.* = if (element.len > 0) element else null;
+
+        return words;
+    }
+
     /// Parses an option holding comma-separated integers or real numbers, returning null when absent.
     fn optionNumbers(parsed: ParsedArgs, comptime T: type, comptime flag: Flag, arena: Allocator) !?[]const T {
         return try parseNumbers(T, try optionValue(parsed, flag) orelse return null, arena);
@@ -1423,6 +1453,23 @@ pub const Parser = struct {
     }
 };
 
+/// Decimal digits, at least one of which every number on the command line contains.
+const DIGITS = "0123456789";
+
+/// Options of the plot subcommand whose list elements may also be separated by spaces.
+const LIST_OPTIONS = std.StaticStringMap(ListKind).initComptime(.{
+    .{ "-a", .numbers },
+    .{ "--alphas", .numbers },
+    .{ "--animate", .numbers },
+    .{ "--colors", .colors },
+    .{ "--markers", .markers },
+    .{ "--offsets", .numbers },
+    .{ "--scales", .numbers },
+    .{ "--widths", .numbers },
+    .{ "--xlim", .numbers },
+    .{ "--ylim", .numbers },
+});
+
 /// Option representations for subcommands executed in physical basis space.
 pub const Subcommand = enum {
     eig,
@@ -1446,6 +1493,30 @@ pub const SubcommandAction = struct {
     args: []const []const u8,
 };
 
+/// Kind of the elements of a command-line list, which tells them apart from the file names that may follow the list.
+const ListKind = enum {
+    colors,
+    columns,
+    markers,
+    numbers,
+
+    /// Returns true if all comma-separated elements of an argument are of this kind.
+    fn accepts(self: ListKind, arg: []const u8) bool {
+        var elements = std.mem.tokenizeScalar(u8, arg, ',');
+
+        if (elements.peek() == null) return false;
+
+        while (elements.next()) |element| if (!switch (self) {
+            .colors => line_plot.parseColor(element) != null,
+            .columns => std.mem.indexOfNone(u8, element, DIGITS) == null,
+            .markers => std.meta.stringToEnum(line_plot.Marker, element) != null,
+            .numbers => std.mem.indexOfNone(u8, element, "0123456789+-.eE") == null and std.mem.indexOfAny(u8, element, DIGITS) != null,
+        }) return false;
+
+        return true;
+    }
+};
+
 /// Molecular system specification shared by the electronic structure subcommands, with the optimized geometry path when optimizing.
 const SystemArgs = struct {
     aux_basis: ?[]const u8,
@@ -1465,16 +1536,19 @@ const Flag = struct {
 
     const algorithm: Flag = .{ .short = "-a", .long = "--algorithm", .label = "ALGORITHM" };
     const alpha: Flag = .{ .short = "-a", .long = "--alpha", .label = "ALPHA" };
+    const alphas: Flag = .{ .long = "--alphas", .label = "ALPHAS" };
     const animate: Flag = .{ .short = "-a", .long = "--animate", .label = "ANIMATE" };
     const aux_basis: Flag = .{ .short = "-a", .long = "--aux-basis", .label = "AUX BASIS" };
     const basis: Flag = .{ .short = "-b", .long = "--basis", .label = "BASIS" };
     const charge: Flag = .{ .short = "-c", .long = "--charge", .label = "CHARGE" };
+    const colors: Flag = .{ .long = "--colors", .label = "COLORS" };
     const eigenvalues: Flag = .{ .short = "-e", .long = "--eigenvalues", .label = "EIGENVALUES" };
     const eigenvectors: Flag = .{ .short = "-v", .long = "--eigenvectors", .label = "EIGENVECTORS" };
     const fps: Flag = .{ .long = "--fps", .label = "FPS" };
     const interval: Flag = .{ .short = "-i", .long = "--interval", .label = "INTERVAL" };
     const legends: Flag = .{ .short = "-l", .long = "--legends", .label = "LEGENDS" };
     const log_interval: Flag = .{ .short = "-l", .long = "--log-interval", .label = "LOG INTERVAL" };
+    const markers: Flag = .{ .long = "--markers", .label = "MARKERS" };
     const multiplicity: Flag = .{ .short = "-s", .long = "--multiplicity", .label = "MULTIPLICITY" };
     const nthreads: Flag = .{ .short = "-n", .long = "--nthreads", .label = "NTHREADS" };
     const offsets: Flag = .{ .long = "--offsets", .label = "OFFSETS" };
@@ -1485,6 +1559,7 @@ const Flag = struct {
     const seed: Flag = .{ .short = "-s", .long = "--seed", .label = "SEED" };
     const start: Flag = .{ .short = "-s", .long = "--start", .label = "START" };
     const title: Flag = .{ .short = "-t", .long = "--title", .label = "TITLE" };
+    const widths: Flag = .{ .long = "--widths", .label = "WIDTHS" };
     const xlabel: Flag = .{ .long = "--xlabel", .label = "XLABEL" };
     const xlim: Flag = .{ .long = "--xlim", .label = "XLIM" };
     const ylabel: Flag = .{ .long = "--ylabel", .label = "YLABEL" };
