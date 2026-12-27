@@ -262,10 +262,12 @@ pub const Parser = struct {
         \\USAGE: zinq plot [ARGUMENTS] [OPTIONS]
         \\
         \\OPTIONS:
+        \\  -a, --animate         COLUMNS PER FRAME OF EVERY FILE (DEFAULT: 0 FOR STILL LINES)
         \\  -l, --legends         COMMA-SEPARATED LINE LABELS (DEFAULT: FILE NAMES AND COLUMNS)
         \\  -t, --title           PLOT TITLE
-        \\  --offsets             COMMA-SEPARATED NUMBERS ADDED TO LINES AFTER SCALING (DEFAULT: 0)
-        \\  --scales              COMMA-SEPARATED FACTORS MULTIPLYING LINES (DEFAULT: 1)
+        \\  --fps                 FRAMES PER SECOND OF ANIMATION (DEFAULT: 60)
+        \\  --offsets             NUMBERS ADDED TO LINES AFTER SCALING (DEFAULT: 0)
+        \\  --scales              FACTORS MULTIPLYING LINES (DEFAULT: 1)
         \\  --xlabel              X AXIS LABEL
         \\  --ylabel              Y AXIS LABEL
         \\  --xlim                X AXIS LIMITS 'MIN,MAX' (DEFAULT: FITTED TO DATA)
@@ -275,7 +277,9 @@ pub const Parser = struct {
         \\  -h, --help            PRINT THIS HELP MESSAGE AND EXIT
         \\
         \\ARGUMENTS:
-        \\  file[:columns]...     MATRIX FILES WITH X IN FIRST COLUMN AND COMMA-SEPARATED OTHER COLUMNS COUNTED FROM 0 (DEFAULT: ALL)
+        \\  file[:columns]...     MATRIX FILES WITH X IN FIRST COLUMN AND LIST OF OTHER COLUMNS COUNTED FROM 0 (DEFAULT: ALL)
+        \\
+        \\NUMBERS IN LISTS ARE SEPARATED BY COMMAS OR SPACES
         \\
     ;
 
@@ -818,6 +822,9 @@ pub const Parser = struct {
     /// Runs the plot subcommand, showing selected columns of matrix files as lines in a window.
     pub fn runPlot(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
         const allowed_options = &.{
+            "-a",
+            "--animate",
+            "--fps",
             "-l",
             "--legends",
             "--offsets",
@@ -835,20 +842,34 @@ pub const Parser = struct {
             "--ylog",
         };
 
-        const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
+        const list_options = &.{ "-a", "--animate", "--offsets", "--scales", "--xlim", "--ylim" };
+
+        const parsed = try parseArgs(try joinLists(sub.args, list_options, arena), arena, allowed_options, allowed_flags);
 
         if (try runHelpIfRequested(io, parsed, help_plot)) return;
 
         try requirePositional(parsed, std.math.maxInt(usize), "MATRIX FILES", "plot");
+
+        const steps = try optionNumbers(parsed, usize, Flag.animate, arena);
+
+        if (steps == null and parsed.options.contains(Flag.fps.long)) {
+            std.log.err("FPS OPTION REQUIRES THE ANIMATE OPTION", .{});
+
+            return error.InvalidOptionValue;
+        }
 
         const files, const columns = try parseColumns(parsed.positional, arena);
 
         const opt = line_plot.Options{
             .files = files,
             .columns = columns,
+            .animation = if (steps) |columns_per_frame| .{
+                .columns = columns_per_frame,
+                .fps = try optionInt(parsed, u32, Flag.fps, 60, 1),
+            } else null,
             .legends = if (try optionValue(parsed, Flag.legends)) |list| try splitList(list, arena) else null,
-            .offsets = try optionNumbers(parsed, Flag.offsets, arena),
-            .scales = try optionNumbers(parsed, Flag.scales, arena),
+            .offsets = try optionNumbers(parsed, f64, Flag.offsets, arena),
+            .scales = try optionNumbers(parsed, f64, Flag.scales, arena),
             .title = try optionValue(parsed, Flag.title),
             .x = .{
                 .label = try optionValue(parsed, Flag.xlabel),
@@ -1141,6 +1162,45 @@ pub const Parser = struct {
         return .{ .positional = try positional.toOwnedSlice(allocator), .options = options };
     }
 
+    /// Returns the position of the colon before the columns of a FILE:COLUMNS argument, or null when other text than columns follows it.
+    fn findColumns(arg: []const u8) ?usize {
+        const colon = std.mem.lastIndexOfScalar(u8, arg, ':') orelse return null;
+
+        return if (isNumberList(arg[colon + 1 ..], "")) colon else null;
+    }
+
+    /// Returns true if an argument consists of digits, commas, and the given other characters with at least one digit.
+    fn isNumberList(arg: []const u8, comptime others: []const u8) bool {
+        return std.mem.indexOfNone(u8, arg, "0123456789," ++ others) == null and std.mem.indexOfAny(u8, arg, "0123456789") != null;
+    }
+
+    /// Joins numbers separated by spaces after a list option or the columns of a file by commas, since PowerShell also splits lists.
+    fn joinLists(args: []const []const u8, options: []const []const u8, arena: Allocator) ![]const []const u8 {
+        var joined, var list: enum { none, option, numbers, columns } = .{ ArrayList([]const u8).empty, .none };
+
+        for (args) |arg| {
+            const is_number = if (list == .columns) isNumberList(arg, "") else list != .none and isNumberList(arg, "+-.eE");
+
+            if (!is_number or list == .option) {
+                try joined.append(arena, if (is_number) std.mem.trim(u8, arg, ",") else arg);
+
+                list = if (is_number) .numbers else if (findColumns(arg) != null) .columns else .none;
+
+                for (options) |option| if (std.mem.eql(u8, arg, option)) {
+                    list = .option;
+                };
+
+                continue;
+            }
+
+            const last = &joined.items[joined.items.len - 1];
+
+            last.* = try std.mem.join(arena, ",", &.{ std.mem.trimEnd(u8, last.*, ","), std.mem.trim(u8, arg, ",") });
+        }
+
+        return try joined.toOwnedSlice(arena);
+    }
+
     /// Lists the command-line flag of every molecular integral, spelled as the integral table name in --kebab-case.
     fn integralFlags() [molecular_integrals.integral_table.len][]const u8 {
         const fields = @typeInfo(molecular_integrals.Calculate).@"struct".field_names;
@@ -1180,33 +1240,36 @@ pub const Parser = struct {
         return error.InvalidOptionValue;
     }
 
-    /// Splits FILE:COLUMNS arguments into paths and columns, where a colon not followed by digits and commas belongs to the path.
+    /// Splits FILE:COLUMNS arguments into paths and columns, which are null for a path without columns.
     fn parseColumns(args: []const []const u8, arena: Allocator) !struct { []const []const u8, []const ?[]const usize } {
         const files, const columns = .{ try arena.dupe([]const u8, args), try arena.alloc(?[]const usize, args.len) };
 
         for (args, files, columns) |arg, *file, *selected| {
             selected.* = null;
 
-            const colon = std.mem.lastIndexOfScalar(u8, arg, ':') orelse continue;
+            const colon = findColumns(arg) orelse continue;
 
-            const list = arg[colon + 1 ..];
-
-            if (list.len == 0 or std.mem.indexOfNone(u8, list, "0123456789,") != null) continue;
-
-            const words = try splitList(list, arena);
-
-            const numbers = try arena.alloc(usize, words.len);
-
-            for (words, numbers) |word, *number| number.* = std.fmt.parseInt(usize, word, 10) catch {
-                std.log.err("INVALID COLUMN '{s}' IN THE '{s}' ARGUMENT", .{ word, arg });
-
-                return error.InvalidOptionValue;
-            };
-
-            file.*, selected.* = .{ arg[0..colon], numbers };
+            file.*, selected.* = .{ arg[0..colon], try parseNumbers(usize, arg[colon + 1 ..], arena) };
         }
 
         return .{ files, columns };
+    }
+
+    /// Parses comma-separated integers or real numbers.
+    fn parseNumbers(comptime T: type, list: []const u8, arena: Allocator) ![]const T {
+        const words = try splitList(list, arena);
+
+        const numbers = try arena.alloc(T, words.len);
+
+        for (words, numbers) |word, *number| {
+            number.* = (if (T == f64) std.fmt.parseFloat(T, word) else std.fmt.parseInt(T, word, 10)) catch {
+                std.log.err("INVALID NUMBER '{s}' IN THE '{s}' LIST", .{ word, list });
+
+                return error.InvalidOptionValue;
+            };
+        }
+
+        return numbers;
     }
 
     /// Splits a comma-separated list into its elements.
@@ -1271,7 +1334,7 @@ pub const Parser = struct {
 
     /// Parses an option holding the lower and upper limit of an axis separated by a comma, returning null when absent.
     fn optionLimits(parsed: ParsedArgs, comptime flag: Flag, arena: Allocator) !?[2]f64 {
-        const numbers = try optionNumbers(parsed, flag, arena) orelse return null;
+        const numbers = try optionNumbers(parsed, f64, flag, arena) orelse return null;
 
         if (numbers.len != 2) {
             std.log.err("INVALID VALUE FOR " ++ flag.label ++ " OPTION, TWO NUMBERS 'MIN,MAX' ARE REQUIRED", .{});
@@ -1282,19 +1345,9 @@ pub const Parser = struct {
         return numbers[0..2].*;
     }
 
-    /// Parses an option holding comma-separated numbers, returning null when absent.
-    fn optionNumbers(parsed: ParsedArgs, comptime flag: Flag, arena: Allocator) !?[]const f64 {
-        const words = try splitList(try optionValue(parsed, flag) orelse return null, arena);
-
-        const numbers = try arena.alloc(f64, words.len);
-
-        for (words, numbers) |word, *number| number.* = std.fmt.parseFloat(f64, word) catch {
-            std.log.err("INVALID NUMBER '{s}' IN THE VALUE OF " ++ flag.label ++ " OPTION", .{word});
-
-            return error.InvalidOptionValue;
-        };
-
-        return numbers;
+    /// Parses an option holding comma-separated integers or real numbers, returning null when absent.
+    fn optionNumbers(parsed: ParsedArgs, comptime T: type, comptime flag: Flag, arena: Allocator) !?[]const T {
+        return try parseNumbers(T, try optionValue(parsed, flag) orelse return null, arena);
     }
 
     /// Parses the floating-point precision option, returning f64 when absent and rejecting names that are not a precision.
@@ -1412,11 +1465,13 @@ const Flag = struct {
 
     const algorithm: Flag = .{ .short = "-a", .long = "--algorithm", .label = "ALGORITHM" };
     const alpha: Flag = .{ .short = "-a", .long = "--alpha", .label = "ALPHA" };
+    const animate: Flag = .{ .short = "-a", .long = "--animate", .label = "ANIMATE" };
     const aux_basis: Flag = .{ .short = "-a", .long = "--aux-basis", .label = "AUX BASIS" };
     const basis: Flag = .{ .short = "-b", .long = "--basis", .label = "BASIS" };
     const charge: Flag = .{ .short = "-c", .long = "--charge", .label = "CHARGE" };
     const eigenvalues: Flag = .{ .short = "-e", .long = "--eigenvalues", .label = "EIGENVALUES" };
     const eigenvectors: Flag = .{ .short = "-v", .long = "--eigenvectors", .label = "EIGENVECTORS" };
+    const fps: Flag = .{ .long = "--fps", .label = "FPS" };
     const interval: Flag = .{ .short = "-i", .long = "--interval", .label = "INTERVAL" };
     const legends: Flag = .{ .short = "-l", .long = "--legends", .label = "LEGENDS" };
     const log_interval: Flag = .{ .short = "-l", .long = "--log-interval", .label = "LOG INTERVAL" };

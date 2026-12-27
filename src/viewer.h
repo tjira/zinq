@@ -61,16 +61,15 @@ typedef struct ViewerLine {
     const double *x;
     const double *y;
 
-    int count;
-
-    /// Distance between consecutive points in bytes.
+    int  count;
     int stride;
+    int nframe;
 
-    /// Factor multiplying the ordinates before the offset is added.
+    int frame_stride;
+
     double  scale;
     double offset;
 
-    /// Hides the line until it is enabled by a click in the legend.
     bool hidden;
 } ViewerLine;
 
@@ -89,6 +88,8 @@ typedef struct ViewerPlot {
     const ViewerLine *lines;
 
     size_t nline;
+
+    double fps;
 } ViewerPlot;
 
 /// Opens a window showing only an interactive line plot, blocking until it is closed.

@@ -12,6 +12,8 @@ The first column of a file is the $x$ axis, and the comma-separated numbers afte
 
 | Option | Meaning |
 | --- | --- |
+| `-a`, `--animate` | Comma-separated numbers of columns per animation frame, one for every file, 0 for still lines by default |
+| `--fps` | Frames per second of the animation, 60 by default, allowed only with `-a` |
 | `-l`, `--legends` | Comma-separated labels of the lines in the order of their selection, the file name and the column by default |
 | `-t`, `--title` | Title of the plot |
 | `--offsets` | Comma-separated numbers added to the lines after scaling, 0 by default |
@@ -23,9 +25,24 @@ The first column of a file is the $x$ axis, and the comma-separated numbers afte
 | `--xlog` | Logarithmic $x$ axis |
 | `--ylog` | Logarithmic $y$ axis |
 
+Numbers in lists are separated by commas or spaces, so `--offsets -1,1` and `--offsets -1 1` are equivalent. For this reason, a file whose name is only a number must be given with a path, e.g. `./1`. The legends are separated only by commas and must be quoted in PowerShell, e.g. `-l "A,B"`.
+
 The legends, offsets, and scales belong to the lines in the order of their selection, and lines without a value keep the default. For example, `zinq plot U.mat:0 WFN.mat:0 --scales 1,0.1 --offsets 0,2` draws a wavefunction reduced to a tenth and raised by 2 over its potential.
 
-Labels are plain Unicode text and are not typeset by LaTeX. In PowerShell, a selection of more columns must be quoted, e.g. `"A.mat:0,2"`, and so must the limits, e.g. `"0.8,3.5"`.
+## Animation
+
+The option `-a` animates a file that holds a sequence of steps in its columns by advancing the plotted columns by the given number per frame. The wavefunction of two states occupies four columns per step, the real and imaginary parts of both states, and is animated by
+
+```bash
+zinq plot WFN.mat -a 4
+zinq plot WFN.mat:0,1 U.mat:0 -a 4 --scales 1,1,10 --fps 120
+```
+
+where the first command shows all four columns and the second one the first state over a potential, which stays still because it has no number of columns per frame. The animation starts at once and repeats. The `Pause` button or the space bar stops it, the slider selects a frame, and the arrow keys step by one frame. The $y$ axis is fitted to all frames, so it does not move during the animation.
+
+## Labels and Navigation
+
+Labels are plain Unicode text and are not typeset by LaTeX.
 
 Dragging with the left mouse button moves the plot, the wheel zooms at the cursor, dragging with the right button zooms into a rectangle, and a double click fits the axes to the visible lines. The same actions over an axis affect only that axis. A click on a line in the legend hides or shows it, and a right click opens a menu with further settings. The position of the cursor is shown in the corner of the plot. The command returns when the window is closed.
 
@@ -52,7 +69,7 @@ The `line_plot` target shows the same plot from an [input file](../guide/running
 }
 ```
 
-Only `files` is required. The key `columns` holds one array of column numbers per file, where `null` in place of an array selects all columns of that file. The targets that follow in the input wait until the window is closed.
+Only `files` is required. The key `columns` holds one array of column numbers per file, where `null` in place of an array selects all columns of that file. An animation is requested by the key `animation`, e.g. `"animation" : {"columns" : [4], "fps" : 60}`, where `columns` holds the number of columns per frame of every file. The targets that follow in the input wait until the window is closed.
 
 ## Availability
 

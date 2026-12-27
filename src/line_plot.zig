@@ -21,12 +21,19 @@ const MAX_VISIBLE = 8;
 pub const Options = struct {
     files: []const []const u8,
     columns: ?[]const ?[]const usize = null,
+    animation: ?AnimationOptions = null,
     legends: ?[]const []const u8 = null,
     offsets: ?[]const f64 = null,
     scales: ?[]const f64 = null,
     title: ?[]const u8 = null,
     x: AxisOptions = .{},
     y: AxisOptions = .{},
+};
+
+/// Number of columns that every file advances by per frame, where files without a positive number stay still, and the frame rate.
+pub const AnimationOptions = struct {
+    columns: []const usize,
+    fps: u32 = 60,
 };
 
 /// Label, limits, and scale of an axis, where missing limits are fitted to the data.
@@ -45,12 +52,19 @@ pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
 
     const arena = arena_state.allocator();
 
+    var matrices: ArrayList(Matrix(f64)) = try .initCapacity(arena, opt.files.len);
+    defer for (matrices.items) |*A| A.deinit(gpa);
+
     var lines: ArrayList(viewer.ViewerLine) = .empty;
 
     for (opt.files, 0..) |path, i| {
-        const A = try readMatrix(f64, io, path, arena);
+        matrices.appendAssumeCapacity(try readMatrix(f64, io, path, gpa));
 
-        try appendLines(&lines, path, if (opt.columns) |columns| columns[i] else null, A, arena);
+        const columns = if (opt.columns) |columns| columns[i] else null;
+
+        const step = if (opt.animation) |animation| (if (i < animation.columns.len) animation.columns[i] else 0) else 0;
+
+        try appendLines(&lines, path, columns, step, matrices.items[i], arena);
     }
 
     try applyLineOptions(lines.items, opt, arena);
@@ -65,6 +79,7 @@ pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
         .ylog = opt.y.logarithmic,
         .lines = lines.items.ptr,
         .nline = lines.items.len,
+        .fps = if (opt.animation) |animation| @floatFromInt(animation.fps) else 0,
     });
 
     if (!opened) {
@@ -74,8 +89,8 @@ pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
     }
 }
 
-/// Appends the selected columns of a matrix as lines, or all of them with only the first few visible.
-fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: ?[]const usize, A: Matrix(f64), arena: Allocator) !void {
+/// Appends the selected columns of a matrix as lines, or all of the first frame with only the first few visible.
+fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: ?[]const usize, step: usize, A: Matrix(f64), arena: Allocator) !void {
     if (A.nrow() == 0 or A.ncol() == 0) {
         std.log.err("FILE '{s}' HOLDS NO DATA TO PLOT", .{path});
 
@@ -84,7 +99,13 @@ fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: 
 
     const ncol = @max(A.ncol() - 1, 1);
 
-    for (0..if (columns) |selected| selected.len else ncol) |i| {
+    if (step > ncol) {
+        std.log.err("ANIMATION BY {d} COLUMNS EXCEEDS THE {d} PLOTTABLE COLUMNS OF THE '{s}' FILE", .{ step, ncol, path });
+
+        return error.InvalidInput;
+    }
+
+    for (0..if (columns) |selected| selected.len else if (step > 0) step else ncol) |i| {
         const j, const index = .{ if (columns) |selected| selected[i] else i, lines.items.len };
 
         if (j >= ncol) {
@@ -94,6 +115,8 @@ fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: 
         }
 
         var line = createLine(A, j);
+
+        if (step > 0) line.nframe, line.frame_stride = .{ @intCast((ncol - 1 - j) / step + 1), @intCast(step * @sizeOf(f64)) };
 
         line.label = try createLabel(arena, "{s}:{d}", .{ std.fs.path.basename(path), j }, index);
 
@@ -136,6 +159,7 @@ fn createLine(A: Matrix(f64), column: usize) viewer.ViewerLine {
         .y = A.data.ptr + column + @intFromBool(has_x),
         .count = @intCast(A.nrow()),
         .stride = @intCast(A.ncol() * @sizeOf(f64)),
+        .nframe = 1,
         .scale = 1,
     };
 }
