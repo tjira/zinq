@@ -66,13 +66,17 @@ typedef struct ViewerLine {
     /// Distance between consecutive points in bytes.
     int stride;
 
+    /// Factor multiplying the ordinates before the offset is added.
+    double  scale;
+    double offset;
+
     /// Hides the line until it is enabled by a click in the legend.
     bool hidden;
 } ViewerLine;
 
 /// Lines and axes of a plot, where null labels are omitted and null limits are fitted to the data.
 typedef struct ViewerPlot {
-    const char *title;
+    const char  *title;
     const char *xlabel;
     const char *ylabel;
 

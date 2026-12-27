@@ -66,15 +66,22 @@ static void addFitMargin() {
     }
 }
 
-/// Draws one line in the next color of the colormap, using the point index as the abscissa when it is missing.
-static void drawLine(const ViewerLine& line, float weight) {
-    const ImPlotSpec spec(ImPlotProp_LineWeight, weight, ImPlotProp_Stride, line.stride);
+/// Returns a point of a line with the scaled and shifted ordinate, using the point index as the abscissa when it is missing.
+static ImPlotPoint linePoint(int index, void* data) {
+    const ViewerLine& line = *static_cast<const ViewerLine*>(data); const size_t shift = static_cast<size_t>(index) * line.stride;
 
+    const auto read = [shift](const double* values) {
+        return *reinterpret_cast<const double*>(reinterpret_cast<const char*>(values) + shift);
+    };
+
+    return ImPlotPoint(line.x ? read(line.x) : index, line.scale * read(line.y) + line.offset);
+}
+
+/// Draws one line in the next color of the colormap.
+static void drawLine(const ViewerLine& line, float weight) {
     if (line.hidden) ImPlot::HideNextItem();
 
-    if (line.x) ImPlot::PlotLine(line.label, line.x, line.y, line.count, spec);
-
-    else ImPlot::PlotLine(line.label, line.y, line.count, 1.0, 0.0, spec);
+    ImPlot::PlotLineG(line.label, linePoint, const_cast<ViewerLine*>(&line), line.count, ImPlotSpec(ImPlotProp_LineWeight, weight));
 }
 
 /// Draws the plot over the whole window as a background that the GUI does not move away from the edges.

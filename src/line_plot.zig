@@ -16,11 +16,14 @@ const readMatrix = @import("read_write.zig").readMatrix;
 /// Number of lines shown at first when a file is plotted without selected columns, the number of distinct line colors.
 const MAX_VISIBLE = 8;
 
-/// Matrix files, their plotted columns, line labels, and axes, where null columns select all columns of all files or of one file.
+/// Matrix files, their plotted columns, and axes, where null columns select all columns of all files or of one file.
+/// The legends, offsets, and scales belong to the lines in the order of the files and columns and may omit the last lines.
 pub const Options = struct {
     files: []const []const u8,
     columns: ?[]const ?[]const usize = null,
     legends: ?[]const []const u8 = null,
+    offsets: ?[]const f64 = null,
+    scales: ?[]const f64 = null,
     title: ?[]const u8 = null,
     x: AxisOptions = .{},
     y: AxisOptions = .{},
@@ -50,7 +53,7 @@ pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
         try appendLines(&lines, path, if (opt.columns) |columns| columns[i] else null, A, arena);
     }
 
-    if (opt.legends) |legends| try applyLegends(lines.items, legends, arena);
+    try applyLineOptions(lines.items, opt, arena);
 
     const opened = openPlot(.{
         .title = try optionalZ(arena, opt.title),
@@ -100,15 +103,23 @@ fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: 
     }
 }
 
-/// Replaces the labels of the first lines by the legends.
-fn applyLegends(lines: []viewer.ViewerLine, legends: []const []const u8, arena: Allocator) !void {
-    if (legends.len > lines.len) {
-        std.log.err("NUMBER OF LEGENDS {d} EXCEEDS THE {d} PLOTTED LINES", .{ legends.len, lines.len });
+/// Sets the labels, offsets, and scales of the first lines, leaving the defaults to the lines without a value.
+fn applyLineOptions(lines: []viewer.ViewerLine, opt: Options, arena: Allocator) !void {
+    inline for (.{ "legends", "offsets", "scales" }, .{ "LEGENDS", "OFFSETS", "SCALES" }) |field, name| {
+        const count = if (@field(opt, field)) |values| values.len else 0;
 
-        return error.InvalidInput;
+        if (count > lines.len) {
+            std.log.err("NUMBER OF " ++ name ++ " {d} EXCEEDS THE {d} PLOTTED LINES", .{ count, lines.len });
+
+            return error.InvalidInput;
+        }
     }
 
-    for (legends, lines[0..legends.len], 0..) |legend, *line, i| line.label = try createLabel(arena, "{s}", .{legend}, i);
+    for (opt.legends orelse &.{}, 0..) |legend, i| lines[i].label = try createLabel(arena, "{s}", .{legend}, i);
+
+    for (opt.offsets orelse &.{}, 0..) |offset, i| lines[i].offset = offset;
+
+    for (opt.scales orelse &.{}, 0..) |scale, i| lines[i].scale = scale;
 }
 
 /// Formats a line label with its index hidden behind '##', so that lines with equal labels stay separate.
@@ -116,7 +127,7 @@ fn createLabel(arena: Allocator, comptime fmt: []const u8, args: anytype, index:
     return (try std.fmt.allocPrintSentinel(arena, fmt ++ "##{d}", args ++ .{index}, 0)).ptr;
 }
 
-/// Views a column counted after the abscissa as a line without a label, or the only column of a matrix over its row index.
+/// Views a column counted after the abscissa as an unlabeled line, or the only column of a matrix over its row index.
 fn createLine(A: Matrix(f64), column: usize) viewer.ViewerLine {
     const has_x = A.ncol() > 1;
 
@@ -125,6 +136,7 @@ fn createLine(A: Matrix(f64), column: usize) viewer.ViewerLine {
         .y = A.data.ptr + column + @intFromBool(has_x),
         .count = @intCast(A.nrow()),
         .stride = @intCast(A.ncol() * @sizeOf(f64)),
+        .scale = 1,
     };
 }
 

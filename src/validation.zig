@@ -729,7 +729,7 @@ fn checkNumericDerivatives(opt: anytype) !void {
     };
 }
 
-/// Validates the files, columns, and axes of a line plot.
+/// Validates the files, columns, offsets, scales, and axes of a line plot.
 fn checkLinePlot(opt: line_plot.Options) !void {
     if (opt.files.len == 0) return fail("LINE PLOT REQUIRES AT LEAST ONE FILE");
 
@@ -738,6 +738,10 @@ fn checkLinePlot(opt: line_plot.Options) !void {
 
         for (columns) |selected| if (selected != null and selected.?.len == 0) return fail("LINE PLOT COLUMNS OF A FILE MUST NOT BE EMPTY");
     }
+
+    for (opt.offsets orelse &.{}) |offset| if (!std.math.isFinite(offset)) return fail("LINE PLOT OFFSETS MUST BE FINITE");
+
+    for (opt.scales orelse &.{}) |scale| if (!std.math.isFinite(scale)) return fail("LINE PLOT SCALES MUST BE FINITE");
 
     for ([_]line_plot.AxisOptions{ opt.x, opt.y }) |axis| if (axis.limits) |limits| {
         if (!std.math.isFinite(limits[0]) or !std.math.isFinite(limits[1]) or !(limits[0] < limits[1])) {

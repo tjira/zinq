@@ -14,12 +14,16 @@ The first column of a file is the $x$ axis, and the comma-separated numbers afte
 | --- | --- |
 | `-l`, `--legends` | Comma-separated labels of the lines in the order of their selection, the file name and the column by default |
 | `-t`, `--title` | Title of the plot |
+| `--offsets` | Comma-separated numbers added to the lines after scaling, 0 by default |
+| `--scales` | Comma-separated factors multiplying the lines, 1 by default |
 | `--xlabel` | Label of the $x$ axis |
 | `--ylabel` | Label of the $y$ axis |
 | `--xlim` | Limits of the $x$ axis, e.g. `--xlim 0.8,3.5`, fitted to the data by default |
 | `--ylim` | Limits of the $y$ axis, e.g. `--ylim -1,2`, fitted to the data with a margin of 5 % at the top and bottom by default |
 | `--xlog` | Logarithmic $x$ axis |
 | `--ylog` | Logarithmic $y$ axis |
+
+The legends, offsets, and scales belong to the lines in the order of their selection, and lines without a value keep the default. For example, `zinq plot U.mat:0 WFN.mat:0 --scales 1,0.1 --offsets 0,2` draws a wavefunction reduced to a tenth and raised by 2 over its potential.
 
 Labels are plain Unicode text and are not typeset by LaTeX. In PowerShell, a selection of more columns must be quoted, e.g. `"A.mat:0,2"`, and so must the limits, e.g. `"0.8,3.5"`.
 
@@ -37,6 +41,8 @@ The `line_plot` target shows the same plot from an [input file](../guide/running
                 "files" : ["POP.mat", "CROSS.mat"],
                 "columns" : [[0, 1], [2]],
                 "legends" : ["State 1", "State 2", "Cross Section"],
+                "offsets" : [0, 0, 0.5],
+                "scales" : [1, 1, 0.1],
                 "title" : "Results",
                 "x" : {"label" : "Time (a.u.)", "limits" : [0, 3000]},
                 "y" : {"label" : "Population", "logarithmic" : false}

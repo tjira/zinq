@@ -264,6 +264,8 @@ pub const Parser = struct {
         \\OPTIONS:
         \\  -l, --legends         COMMA-SEPARATED LINE LABELS (DEFAULT: FILE NAMES AND COLUMNS)
         \\  -t, --title           PLOT TITLE
+        \\  --offsets             COMMA-SEPARATED NUMBERS ADDED TO LINES AFTER SCALING (DEFAULT: 0)
+        \\  --scales              COMMA-SEPARATED FACTORS MULTIPLYING LINES (DEFAULT: 1)
         \\  --xlabel              X AXIS LABEL
         \\  --ylabel              Y AXIS LABEL
         \\  --xlim                X AXIS LIMITS 'MIN,MAX' (DEFAULT: FITTED TO DATA)
@@ -818,6 +820,8 @@ pub const Parser = struct {
         const allowed_options = &.{
             "-l",
             "--legends",
+            "--offsets",
+            "--scales",
             "-t",
             "--title",
             "--xlabel",
@@ -843,15 +847,17 @@ pub const Parser = struct {
             .files = files,
             .columns = columns,
             .legends = if (try optionValue(parsed, Flag.legends)) |list| try splitList(list, arena) else null,
+            .offsets = try optionNumbers(parsed, Flag.offsets, arena),
+            .scales = try optionNumbers(parsed, Flag.scales, arena),
             .title = try optionValue(parsed, Flag.title),
             .x = .{
                 .label = try optionValue(parsed, Flag.xlabel),
-                .limits = try optionLimits(parsed, Flag.xlim),
+                .limits = try optionLimits(parsed, Flag.xlim, arena),
                 .logarithmic = parsed.options.contains("--xlog"),
             },
             .y = .{
                 .label = try optionValue(parsed, Flag.ylabel),
-                .limits = try optionLimits(parsed, Flag.ylim),
+                .limits = try optionLimits(parsed, Flag.ylim, arena),
                 .logarithmic = parsed.options.contains("--ylog"),
             },
         };
@@ -1264,22 +1270,31 @@ pub const Parser = struct {
     }
 
     /// Parses an option holding the lower and upper limit of an axis separated by a comma, returning null when absent.
-    fn optionLimits(parsed: ParsedArgs, comptime flag: Flag) !?[2]f64 {
-        const str = try optionValue(parsed, flag) orelse return null;
+    fn optionLimits(parsed: ParsedArgs, comptime flag: Flag, arena: Allocator) !?[2]f64 {
+        const numbers = try optionNumbers(parsed, flag, arena) orelse return null;
 
-        const comma = std.mem.indexOfScalar(u8, str, ',') orelse str.len;
+        if (numbers.len != 2) {
+            std.log.err("INVALID VALUE FOR " ++ flag.label ++ " OPTION, TWO NUMBERS 'MIN,MAX' ARE REQUIRED", .{});
 
-        var limits: [2]f64 = undefined;
-
-        for (&limits, [_][]const u8{ str[0..comma], str[@min(comma + 1, str.len)..] }) |*limit, number| {
-            limit.* = std.fmt.parseFloat(f64, number) catch {
-                std.log.err("INVALID VALUE '{s}' FOR " ++ flag.label ++ " OPTION, TWO NUMBERS 'MIN,MAX' ARE REQUIRED", .{str});
-
-                return error.InvalidOptionValue;
-            };
+            return error.InvalidOptionValue;
         }
 
-        return limits;
+        return numbers[0..2].*;
+    }
+
+    /// Parses an option holding comma-separated numbers, returning null when absent.
+    fn optionNumbers(parsed: ParsedArgs, comptime flag: Flag, arena: Allocator) !?[]const f64 {
+        const words = try splitList(try optionValue(parsed, flag) orelse return null, arena);
+
+        const numbers = try arena.alloc(f64, words.len);
+
+        for (words, numbers) |word, *number| number.* = std.fmt.parseFloat(f64, word) catch {
+            std.log.err("INVALID NUMBER '{s}' IN THE VALUE OF " ++ flag.label ++ " OPTION", .{word});
+
+            return error.InvalidOptionValue;
+        };
+
+        return numbers;
     }
 
     /// Parses the floating-point precision option, returning f64 when absent and rejecting names that are not a precision.
@@ -1407,9 +1422,11 @@ const Flag = struct {
     const log_interval: Flag = .{ .short = "-l", .long = "--log-interval", .label = "LOG INTERVAL" };
     const multiplicity: Flag = .{ .short = "-s", .long = "--multiplicity", .label = "MULTIPLICITY" };
     const nthreads: Flag = .{ .short = "-n", .long = "--nthreads", .label = "NTHREADS" };
+    const offsets: Flag = .{ .long = "--offsets", .label = "OFFSETS" };
     const order: Flag = .{ .short = "-o", .long = "--order", .label = "ORDER" };
     const output: Flag = .{ .short = "-o", .long = "--output", .label = "OUTPUT" };
     const precision: Flag = .{ .short = "-p", .long = "--precision", .label = "PRECISION" };
+    const scales: Flag = .{ .long = "--scales", .label = "SCALES" };
     const seed: Flag = .{ .short = "-s", .long = "--seed", .label = "SEED" };
     const start: Flag = .{ .short = "-s", .long = "--start", .label = "START" };
     const title: Flag = .{ .short = "-t", .long = "--title", .label = "TITLE" };
