@@ -32,6 +32,8 @@ bool WindowContext::tryOpen(int width, int height, const char* title, int api, b
 
     glfwWindowHint(GLFW_CONTEXT_CREATION_API, api);
 
+    glfwWindowHint(GLFW_VISIBLE, visible ? GLFW_TRUE : GLFW_FALSE);
+
     glfwWindowHint(GLFW_SAMPLES, 0);
 
     glfwWindowHint(GLFW_ALPHA_BITS, bits);
@@ -85,9 +87,9 @@ bool WindowContext::openWithFallbacks(int width, int height, const char* title) 
 #endif
 }
 
-/// Initializes GLFW and opens a window with an OpenGL 3.3 core context, printing the reason of a failure.
-bool WindowContext::open(int width, int height, const char* title) {
-    g_glfw_error.clear(); glfwSetErrorCallback(glfwErrorCallback);
+/// Initializes GLFW and opens a window with an OpenGL 3.3 core context, which may stay hidden, printing the reason of a failure.
+bool WindowContext::open(int width, int height, const char* title, bool is_visible) {
+    visible = is_visible; g_glfw_error.clear(); glfwSetErrorCallback(glfwErrorCallback);
 
     if (!glfwInit()) {
         std::cerr << "\nGLFW INITIALIZATION FAILED WITH '" << g_glfw_error << "' ERROR" << std::endl;

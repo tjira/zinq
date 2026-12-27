@@ -13,25 +13,33 @@ const checkInvalidInput = @import("validation.zig").checkInvalidInput;
 const openPlot = @import("viewer.zig").openPlot;
 const readMatrix = @import("read_write.zig").readMatrix;
 
-/// Names and 0xRRGGBB values of the line colors, where neighboring ones are distinguishable with color vision deficiency.
-const COLORS = [_]struct { []const u8, u32 }{
-    .{ "blue", 0x338CED },
-    .{ "orange", 0xE76624 },
-    .{ "teal", 0x00A888 },
-    .{ "yellow", 0xD28E05 },
-    .{ "pink", 0xE24D8B },
-    .{ "green", 0x0AAC23 },
-    .{ "violet", 0x9887EF },
-    .{ "red", 0xEB6263 },
-    .{ "white", 0xFFFFFF },
-    .{ "gray", 0x999999 },
+/// Names and 0xRRGGBB values of the line colors on the dark and on the white background.
+const COLORS = [_]struct { []const u8, Color }{
+    .{ "blue", .{ .dark = 0x338CED, .light = 0x257DE0 } },
+    .{ "orange", .{ .dark = 0xE76624, .light = 0xD9581A } },
+    .{ "teal", .{ .dark = 0x00A888, .light = 0x009479 } },
+    .{ "yellow", .{ .dark = 0xD28E05, .light = 0xB88000 } },
+    .{ "pink", .{ .dark = 0xE24D8B, .light = 0xE0538C } },
+    .{ "green", .{ .dark = 0x0AAC23, .light = 0x008A17 } },
+    .{ "violet", .{ .dark = 0x9887EF, .light = 0x6A4CE2 } },
+    .{ "red", .{ .dark = 0xEB6263, .light = 0xDD3B3C } },
+    .{ "cyan", .{ .dark = 0x22C3DD, .light = 0x008BA3 } },
+    .{ "magenta", .{ .dark = 0xE858E0, .light = 0xC217B8 } },
+    .{ "lime", .{ .dark = 0x9BD320, .light = 0x5F9100 } },
+    .{ "gold", .{ .dark = 0xF2C530, .light = 0xA88400 } },
+    .{ "brown", .{ .dark = 0xB9835A, .light = 0x8B5A2B } },
+    .{ "olive", .{ .dark = 0xA3A33A, .light = 0x767600 } },
+    .{ "navy", .{ .dark = 0x6F86D6, .light = 0x1F3A93 } },
+    .{ "maroon", .{ .dark = 0xC75B73, .light = 0x8E1B3A } },
+    .{ "black", .{ .dark = 0xFFFFFF, .light = 0x000000 } },
+    .{ "white", .{ .dark = 0xFFFFFF, .light = 0x000000 } },
+    .{ "gray", .{ .dark = 0x999999, .light = 0x777777 } },
 };
 
-/// Number of leading colors given to the lines in turn, which is also the number of lines visible at first without selected columns.
+/// Number of leading colors given to the lines in turn, where neighboring ones are distinguishable with color vision deficiency.
 const NCYCLE = 8;
 
 /// Matrix files, their plotted columns, and axes, where null columns select all columns of all files or of one file.
-/// The options from alphas to widths belong to the lines in the order of the files and columns, null or omitted ones keep the defaults.
 pub const Options = struct {
     files: []const []const u8,
     columns: ?[]const ?[]const usize = null,
@@ -44,6 +52,7 @@ pub const Options = struct {
     scales: ?[]const ?f64 = null,
     widths: ?[]const ?f64 = null,
     title: ?[]const u8 = null,
+    write: Write = .{},
     x: AxisOptions = .{},
     y: AxisOptions = .{},
 };
@@ -57,6 +66,17 @@ pub const AnimationOptions = struct {
     fps: u32 = 60,
 };
 
+/// Path of a PNG image, which is saved instead of showing the window, its size in centimeters, resolution, and theme.
+pub const Write = struct {
+    image: ?[]const u8 = null,
+    size: [2]f64 = .{ 8.5, 6.4 },
+    dpi: f64 = 600,
+    theme: Theme = .light,
+};
+
+/// Background of an image, white for print or dark as in the window.
+pub const Theme = enum { light, dark };
+
 /// Label, limits, and scale of an axis, where missing limits are fitted to the data.
 pub const AxisOptions = struct {
     label: ?[]const u8 = null,
@@ -64,18 +84,26 @@ pub const AxisOptions = struct {
     logarithmic: bool = false,
 };
 
-/// Returns the 0xRRGGBB value of a color given by its name or by six hexadecimal digits, or null when it is neither.
-pub fn parseColor(text: []const u8) ?u32 {
+/// Color of a line as 0xRRGGBB on the dark and on the white background.
+const Color = struct {
+    dark: u32,
+    light: u32,
+};
+
+/// Returns a color given by its name or by six hexadecimal digits, which hold for both backgrounds, or null when it is neither.
+pub fn parseColor(text: []const u8) ?Color {
     for (COLORS) |color| if (std.mem.eql(u8, text, color[0])) return color[1];
 
     const digits = if (std.mem.startsWith(u8, text, "#")) text[1..] else text;
 
     if (digits.len != 6 or std.mem.indexOfNone(u8, digits, "0123456789abcdefABCDEF") != null) return null;
 
-    return std.fmt.parseInt(u32, digits, 16) catch null;
+    const value = std.fmt.parseInt(u32, digits, 16) catch return null;
+
+    return .{ .dark = value, .light = value };
 }
 
-/// Reads the files and shows the selected columns as lines in a window until it is closed.
+/// Reads the files and saves the selected columns as lines in an image or shows them in a window until it is closed.
 pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
     try checkInvalidInput(opt);
 
@@ -112,9 +140,22 @@ pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
         .lines = lines.items.ptr,
         .nline = lines.items.len,
         .fps = if (opt.animation) |animation| @floatFromInt(animation.fps) else 0,
+        .image = .{
+            .path = try optionalZ(arena, opt.write.image),
+            .width = opt.write.size[0],
+            .height = opt.write.size[1],
+            .dpi = opt.write.dpi,
+            .dark = opt.write.theme == .dark,
+        },
     });
 
     if (!opened) {
+        if (opt.write.image) |path| {
+            std.log.err("PLOT COULD NOT BE SAVED TO THE '{s}' FILE", .{path});
+
+            return error.PlotNotSaved;
+        }
+
         std.log.err("PLOT WINDOW IS NOT AVAILABLE OR FAILED TO OPEN", .{});
 
         return error.ViewerNotOpened;
@@ -181,7 +222,9 @@ fn applyLineOptions(lines: []viewer.ViewerLine, opt: Options, arena: Allocator) 
 
         line.marker = @backingInt(lineValue(opt.markers, i) orelse .none);
 
-        line.color = if (lineValue(opt.colors, i)) |color| parseColor(color).? else COLORS[i % NCYCLE][1];
+        const color = if (lineValue(opt.colors, i)) |text| parseColor(text).? else COLORS[i % NCYCLE][1];
+
+        line.color, line.print_color = .{ color.dark, color.light };
     }
 }
 

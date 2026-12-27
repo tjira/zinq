@@ -5,6 +5,8 @@
   ·
   <a href="#Molecular-Viewer">Viewer</a>
   ·
+  <a href="#Plotting-and-Animation">Plotting</a>
+  ·
   <a href="#Citation">Citation</a>
   ·
   <a href="https://tjira.github.io/zinq">Docs</a>
@@ -80,6 +82,10 @@ Zinq ships with an interactive molecular viewer that is built into the same exec
   HF, DFT, MPn, CI, and CASSCF runs in the background that load optimized geometries and orbitals.
 
 Press `F1` for the full list of keyboard and mouse shortcuts, `E` to enter the edit mode, and `F3` to set up a calculation. The viewer is available on Windows, macOS, and x86_64 glibc-based Linux builds.
+
+## Plotting and Animation
+
+Zinq turns its results into publication-ready plots without any external tools. Run `zinq plot` with one or more matrix files, such as `zinq plot POP.mat`, to explore them in an interactive window, animate wavefunctions, save PNG images for print, and more. See the [documentation](https://tjira.github.io/zinq/cli/plot) for all options.
 
 ## Citation
 

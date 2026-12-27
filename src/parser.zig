@@ -264,14 +264,18 @@ pub const Parser = struct {
         \\OPTIONS:
         \\  -a, --animate         COLUMNS PER FRAME OF EVERY FILE (DEFAULT: 0 FOR STILL LINES)
         \\  -l, --legends         COMMA-SEPARATED LINE LABELS, EMPTY ONES KEEP DEFAULT (DEFAULT: FILE NAMES AND COLUMNS)
+        \\  -o, --output          SAVE PLOT TO '.png' FILE INSTEAD OF SHOWING WINDOW
         \\  -t, --title           PLOT TITLE
         \\  --alphas              OPACITIES OF LINES BETWEEN 0 AND 1 (DEFAULT: 1)
         \\  --colors              COLORS OF LINES AS NAMES OR HEXADECIMAL DIGITS 'RRGGBB' (DEFAULT: 8 COLORS IN TURN)
+        \\  --dpi                 RESOLUTION OF SAVED PLOT IN DOTS PER INCH (DEFAULT: 600)
         \\  --fps                 FRAMES PER SECOND OF ANIMATION (DEFAULT: 60)
         \\  --markers             MARKERS OF POINTS AS 'circle', 'square', 'diamond', 'up', 'down', 'left', 'right', 'cross',
         \\                        'plus', 'asterisk', OR 'none' (DEFAULT: none)
         \\  --offsets             NUMBERS ADDED TO LINES AFTER SCALING (DEFAULT: 0)
         \\  --scales              FACTORS MULTIPLYING LINES (DEFAULT: 1)
+        \\  --size                SIZE OF SAVED PLOT IN CENTIMETERS 'WIDTH,HEIGHT' (DEFAULT: 8.5,6.4)
+        \\  --theme               BACKGROUND OF SAVED PLOT, 'light' OR 'dark' (DEFAULT: light)
         \\  --widths              WIDTHS OF LINES IN PIXELS (DEFAULT: 2)
         \\  --xlabel              X AXIS LABEL
         \\  --ylabel              Y AXIS LABEL
@@ -831,13 +835,18 @@ pub const Parser = struct {
             "--alphas",
             "--animate",
             "--colors",
+            "--dpi",
             "--fps",
             "-l",
             "--legends",
             "--markers",
+            "-o",
+            "--output",
             "--offsets",
             "--scales",
+            "--size",
             "-t",
+            "--theme",
             "--title",
             "--widths",
             "--xlabel",
@@ -867,6 +876,8 @@ pub const Parser = struct {
 
         const files, const columns = try parseColumns(parsed.positional, arena);
 
+        const write: line_plot.Write = .{};
+
         const opt = line_plot.Options{
             .files = files,
             .columns = columns,
@@ -882,14 +893,20 @@ pub const Parser = struct {
             .scales = try optionNumbers(parsed, ?f64, Flag.scales, arena),
             .widths = try optionNumbers(parsed, ?f64, Flag.widths, arena),
             .title = try optionValue(parsed, Flag.title),
+            .write = .{
+                .image = try optionValue(parsed, Flag.output),
+                .size = try optionPair(parsed, Flag.size, "WIDTH,HEIGHT", arena) orelse write.size,
+                .dpi = @floatFromInt(try optionInt(parsed, u32, Flag.dpi, @trunc(write.dpi), 1)),
+                .theme = try optionTheme(parsed),
+            },
             .x = .{
                 .label = try optionValue(parsed, Flag.xlabel),
-                .limits = try optionLimits(parsed, Flag.xlim, arena),
+                .limits = try optionPair(parsed, Flag.xlim, "MIN,MAX", arena),
                 .logarithmic = parsed.options.contains("--xlog"),
             },
             .y = .{
                 .label = try optionValue(parsed, Flag.ylabel),
-                .limits = try optionLimits(parsed, Flag.ylim, arena),
+                .limits = try optionPair(parsed, Flag.ylim, "MIN,MAX", arena),
                 .logarithmic = parsed.options.contains("--ylog"),
             },
         };
@@ -1336,17 +1353,28 @@ pub const Parser = struct {
         return val;
     }
 
-    /// Parses an option holding the lower and upper limit of an axis separated by a comma, returning null when absent.
-    fn optionLimits(parsed: ParsedArgs, comptime flag: Flag, arena: Allocator) !?[2]f64 {
+    /// Parses an option holding the two numbers described by their names, returning null when absent.
+    fn optionPair(parsed: ParsedArgs, comptime flag: Flag, comptime names: []const u8, arena: Allocator) !?[2]f64 {
         const numbers = try optionNumbers(parsed, f64, flag, arena) orelse return null;
 
         if (numbers.len != 2) {
-            std.log.err("INVALID VALUE FOR " ++ flag.label ++ " OPTION, TWO NUMBERS 'MIN,MAX' ARE REQUIRED", .{});
+            std.log.err("INVALID VALUE FOR " ++ flag.label ++ " OPTION, TWO NUMBERS '" ++ names ++ "' ARE REQUIRED", .{});
 
             return error.InvalidOptionValue;
         }
 
         return numbers[0..2].*;
+    }
+
+    /// Parses the option holding the theme of an image, which is light when absent.
+    fn optionTheme(parsed: ParsedArgs) !line_plot.Theme {
+        const name = try optionValue(parsed, Flag.theme) orelse return .light;
+
+        return std.meta.stringToEnum(line_plot.Theme, name) orelse {
+            std.log.err("UNKNOWN THEME '{s}'", .{name});
+
+            return error.InvalidOptionValue;
+        };
     }
 
     /// Parses the option holding comma-separated marker names, where an empty one is null, returning null when absent.
@@ -1465,6 +1493,7 @@ const LIST_OPTIONS = std.StaticStringMap(ListKind).initComptime(.{
     .{ "--markers", .markers },
     .{ "--offsets", .numbers },
     .{ "--scales", .numbers },
+    .{ "--size", .numbers },
     .{ "--widths", .numbers },
     .{ "--xlim", .numbers },
     .{ "--ylim", .numbers },
@@ -1542,6 +1571,7 @@ const Flag = struct {
     const basis: Flag = .{ .short = "-b", .long = "--basis", .label = "BASIS" };
     const charge: Flag = .{ .short = "-c", .long = "--charge", .label = "CHARGE" };
     const colors: Flag = .{ .long = "--colors", .label = "COLORS" };
+    const dpi: Flag = .{ .long = "--dpi", .label = "DPI" };
     const eigenvalues: Flag = .{ .short = "-e", .long = "--eigenvalues", .label = "EIGENVALUES" };
     const eigenvectors: Flag = .{ .short = "-v", .long = "--eigenvectors", .label = "EIGENVECTORS" };
     const fps: Flag = .{ .long = "--fps", .label = "FPS" };
@@ -1557,7 +1587,9 @@ const Flag = struct {
     const precision: Flag = .{ .short = "-p", .long = "--precision", .label = "PRECISION" };
     const scales: Flag = .{ .long = "--scales", .label = "SCALES" };
     const seed: Flag = .{ .short = "-s", .long = "--seed", .label = "SEED" };
+    const size: Flag = .{ .long = "--size", .label = "SIZE" };
     const start: Flag = .{ .short = "-s", .long = "--start", .label = "START" };
+    const theme: Flag = .{ .long = "--theme", .label = "THEME" };
     const title: Flag = .{ .short = "-t", .long = "--title", .label = "TITLE" };
     const widths: Flag = .{ .long = "--widths", .label = "WIDTHS" };
     const xlabel: Flag = .{ .long = "--xlabel", .label = "XLABEL" };

@@ -83,7 +83,7 @@ const Host = struct {
     }
 };
 
-/// Displays a window with a line plot until closed, returning false when the graphics are not available.
+/// Saves a line plot or displays it in a window until closed, returning false on a failure or without graphics.
 pub fn openPlot(plot: viewer.ViewerPlot) bool {
     return if (config.has_graphics) viewer.viewer_open_plot(&plot) else false;
 }

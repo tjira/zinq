@@ -21,8 +21,12 @@ enum class FileDialogKind {
     SaveGeometry,
     SaveTrajectory,
     SaveInput,
-    CalcDirectory
+    CalcDirectory,
+    SavePlot
 };
+
+/// Loads the proportional font and applies the dark theme to the current ImGui context with all sizes multiplied by a scale.
+void applyUiStyle(float ui_scale);
 
 /// Manages Dear ImGui context lifecycle, HUD overlay rendering, and user parameter bindings for molecular viewing.
 class ViewerGui {
@@ -60,6 +64,12 @@ public:
     /// Opens a modal file selection dialog of the given kind.
     void openDialog(FileDialogKind kind, const ViewerState& state);
 
+    /// Opens the dialog that selects the image file of a line plot.
+    void openPlotDialog();
+
+    /// Renders the image dialog and the toast over a line plot, returning the path once it is confirmed and an empty string otherwise.
+    std::string renderPlotOverlays();
+
     /// Closes any currently active modal file selection dialog.
     void closeDialog();
 
@@ -84,12 +94,14 @@ public:
     /// Shows a short-lived toast at the top of the viewport for the given seconds, e.g. after a file was saved.
     void notify(const std::string& message, double seconds = kToastSeconds);
 
+    /// Returns whether a confirmation toast is still within its display lifetime.
+    bool isToastActive() const;
+
     /// Starts loading a random PubChem compound unless a structure download is running, announcing it when no start screen shows progress.
     void surprise(ViewerState& state);
 
 private:
-    static constexpr float  kFontSize     = 15.0f;
-    static constexpr double kToastSeconds =   3.0;
+    static constexpr double kToastSeconds = 3.0;
 
     bool edit_collapsed = false;
 
@@ -98,9 +110,6 @@ private:
     double toast_seconds = kToastSeconds;
 
     Geometry export_geometry; std::vector<size_t> export_order; vec3 export_shift = vec3(0.0f);
-
-    /// Returns whether a confirmation toast is still within its display lifetime.
-    bool isToastActive() const;
 
     /// Renders the fading top-center confirmation toast.
     void renderToast();

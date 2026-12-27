@@ -14,13 +14,17 @@ The first column of a file is the $x$ axis, and the comma-separated numbers afte
 | --- | --- |
 | `-a`, `--animate` | Comma-separated numbers of columns per animation frame, one for every file, 0 for still lines by default |
 | `--alphas` | Opacities of the lines between 0 and 1, 1 by default |
-| `--colors` | Colors of the lines, 8 different ones in turn by default |
+| `--colors` | Colors of the lines, the first 8 named ones in turn by default |
+| `--dpi` | Resolution of the saved plot in dots per inch, 600 by default |
 | `--fps` | Frames per second of the animation, 60 by default, allowed only with `-a` |
 | `-l`, `--legends` | Comma-separated labels of the lines in the order of their selection, the file name and the column by default |
+| `-o`, `--output` | Path of a `.png` file to which the plot is saved instead of showing the window |
 | `-t`, `--title` | Title of the plot |
 | `--markers` | Markers at the points of the lines, `none` by default |
 | `--offsets` | Comma-separated numbers added to the lines after scaling, 0 by default |
 | `--scales` | Comma-separated factors multiplying the lines, 1 by default |
+| `--size` | Width and height of the saved plot in centimeters, `8.5,6.4` by default |
+| `--theme` | Background of the saved plot, `light` for print by default or `dark` as in the window |
 | `--widths` | Widths of the lines in pixels, 2 by default |
 | `--xlabel` | Label of the $x$ axis |
 | `--ylabel` | Label of the $y$ axis |
@@ -29,7 +33,7 @@ The first column of a file is the $x$ axis, and the comma-separated numbers afte
 | `--xlog` | Logarithmic $x$ axis |
 | `--ylog` | Logarithmic $y$ axis |
 
-A color is one of `blue`, `orange`, `teal`, `yellow`, `pink`, `green`, `violet`, `red`, `white`, and `gray` or six hexadecimal digits such as `ff8800`. A marker is one of `circle`, `square`, `diamond`, `up`, `down`, `left`, `right`, `cross`, `plus`, `asterisk`, and `none`, where the directions are triangles. Markers suit lines with few points, since they merge into a thick line otherwise.
+A color is one of `blue`, `orange`, `teal`, `yellow`, `pink`, `green`, `violet`, `red`, `gray`, `cyan`, `magenta`, `lime`, `gold`, `brown`, `olive`, `navy`, `maroon`, and `black` or six hexadecimal digits such as `ff8800`. The named colors are slightly darker in plots saved with a white background, and `black` or its synonym `white` always contrasts with the background, while the hexadecimal digits are used as they are. A marker is one of `circle`, `square`, `diamond`, `up`, `down`, `left`, `right`, `cross`, `plus`, `asterisk`, and `none`, where the directions are triangles. Markers suit lines with few points, since they merge into a thick line otherwise.
 
 The elements of lists are separated by commas or spaces, so `--offsets -1,1` and `--offsets -1 1` are equivalent. For this reason, a file whose name is only a number, a color, or a marker must be given with a path after a list, e.g. `./1`. The legends are separated only by commas and must be quoted in PowerShell, e.g. `-l "A,B"`.
 
@@ -45,6 +49,19 @@ zinq plot WFN.mat:0,1 U.mat:0 -a 4 --scales 1,1,10 --fps 120
 ```
 
 where the first command shows all four columns and the second one the first state over a potential, which stays still because it has no number of columns per frame. The animation starts at once and repeats. The `Pause` button or the space bar stops it, the slider selects a frame, and the arrow keys step by one frame. The $y$ axis is fitted to all frames, so it does not move during the animation.
+
+## Saving Images
+
+The option `-o` saves the plot to a PNG image without showing the window, for example
+
+```bash
+zinq plot POP.mat -o population.png --xlabel "Time (a.u.)" --ylabel "Population" -l "State 1,State 2"
+zinq plot POP.mat -o population.png --size 17,8 --dpi 300
+```
+
+The image is drawn for print, with black axes on a white background. The default size of 8.5 × 6.4 cm fits a column of a typical journal, and the resolution is stored in the file, so that other programs insert the image in this size. The text is 8 points high, and a line width of 1 pixel in the window corresponds to 0.53 points on paper, independently of the size and the resolution. An animation is saved at its first frame.
+
+In the window, the `Ctrl+S` shortcut or the `Save PNG...` item of the menu opened by a right click saves the plot as it is shown, with the same limits, visible lines, and frame of the animation, and with the settings changed in the menu, such as the position of the legend. The options `--size`, `--dpi`, and `--theme` also apply to images saved from the window. An existing file is overwritten without a question by `-o` and after a confirmation in the window. Saving needs a graphical session even without the window, so it does not work on a computer without a display.
 
 ## Labels and Navigation
 
@@ -75,8 +92,8 @@ The `line_plot` target shows the same plot from an [input file](../guide/running
 }
 ```
 
-Only `files` is required. The key `columns` holds one array of column numbers per file, where `null` in place of an array selects all columns of that file. The keys `alphas`, `colors`, `markers`, and `widths` are arrays like `scales`, and the value `null` in any of these arrays keeps the default of that line, e.g. `"scales" : [null, 0.1]`. An animation is requested by the key `animation`, e.g. `"animation" : {"columns" : [4], "fps" : 60}`, where `columns` holds the number of columns per frame of every file. The targets that follow in the input wait until the window is closed.
+Only `files` is required. The key `columns` holds one array of column numbers per file, where `null` in place of an array selects all columns of that file. The keys `alphas`, `colors`, `markers`, and `widths` are arrays like `scales`, and the value `null` in any of these arrays keeps the default of that line, e.g. `"scales" : [null, 0.1]`. An animation is requested by the key `animation`, e.g. `"animation" : {"columns" : [4], "fps" : 60}`, where `columns` holds the number of columns per frame of every file. The key `write` describes the saved image, e.g. `"write" : {"image" : "plot.png", "size" : [8.5, 6.4], "dpi" : 600, "theme" : "light"}`, and the window is shown when the `image` is missing. The targets that follow in the input wait until the window is closed.
 
 ## Availability
 
-The plot is available in the same builds as the [viewer](viewer.md), and the others print `PLOT WINDOW IS NOT AVAILABLE OR FAILED TO OPEN`.
+The plot is available in the same builds as the [viewer](viewer.md), and the others print `PLOT WINDOW IS NOT AVAILABLE OR FAILED TO OPEN` or that the plot could not be saved.

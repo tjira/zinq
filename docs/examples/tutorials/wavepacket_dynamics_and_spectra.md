@@ -70,7 +70,7 @@ A displaced wavepacket in a harmonic potential oscillates, and its autocorrelati
 }
 ```
 
-The autocorrelation function is multiplied by a Gaussian window that decays to `threshold` at the final time, padded with zeros to refine the energy grid, and Fourier transformed. The file `SPECTRUM.mat` holds the energy in the first column and the intensity in the second, and its peaks lie at the eigenvalues $E=n_x+n_y+1$ of the oscillator, from $E=1$ upward. The intensity of each peak is the summed population of the degenerate eigenstates at that energy in the initial packet.
+The autocorrelation function is multiplied by a Gaussian window that decays to `threshold` at the final time, padded with zeros to refine the energy grid, and Fourier transformed. The file `SPECTRUM.mat`, which is plotted by [`zinq plot SPECTRUM.mat`](../../cli/plot.md), holds the energy in the first column and the intensity in the second, and its peaks lie at the eigenvalues $E=n_x+n_y+1$ of the oscillator, from $E=1$ upward. The intensity of each peak is the summed population of the degenerate eigenstates at that energy in the initial packet.
 
 ## Nonadiabatic Wavepacket Dynamics
 
@@ -93,7 +93,7 @@ The input `quantum_dynamics_tully-1_real.json` gives the exact solution of the [
 }
 ```
 
-The grid must contain the whole packet for the full propagation time, and its spacing must resolve the largest momentum, $|k|<\pi/\Delta x$, which is about 115 here. After 3000 steps the packet has passed the crossing and split into the two states, with the final populations 0.677 and 0.323. The file `POP_QD.mat` holds the populations at every step, which is the reference for the populations of the trajectory methods.
+The grid must contain the whole packet for the full propagation time, and its spacing must resolve the largest momentum, $|k|<\pi/\Delta x$, which is about 115 here. After 3000 steps the packet has passed the crossing and split into the two states, with the final populations 0.677 and 0.323. The file `POP_QD.mat` holds the populations at every step, which are plotted by `zinq plot POP_QD.mat`, which is the reference for the populations of the trajectory methods.
 
 ## Other Models
 

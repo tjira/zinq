@@ -69,7 +69,7 @@ The time-derivative coupling is computed from the overlaps of the adiabatic stat
     3000     0.049830    -0.003440     0.046390 [   11.6008] [   14.0081] [   0.6720,    0.3280]
 ```
 
-The population columns are the fractions of trajectories on each active state, which a hop changes while the total energy is conserved by rescaling the momentum. The file `POP_FS.mat` holds these fractions at every step, with the time in the first column.
+The population columns are the fractions of trajectories on each active state, which a hop changes while the total energy is conserved by rescaling the momentum. The file `POP_FS.mat` holds these fractions at every step, with the time in the first column, and is plotted by [`zinq plot POP_FS.mat`](../../cli/plot.md).
 
 ## Comparison of the Methods
 

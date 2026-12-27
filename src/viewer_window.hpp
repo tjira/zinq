@@ -7,6 +7,7 @@ struct GLFWwindow;
 struct WindowContext {
     GLFWwindow* window = nullptr;
     bool glfw_ready    =   false;
+    bool visible       =    true;
 
     /// Constructs a context without a window.
     WindowContext() = default;
@@ -20,8 +21,8 @@ struct WindowContext {
     /// Forbids copies, since the window has a single owner.
     WindowContext& operator=(const WindowContext&) = delete;
 
-    /// Initializes GLFW and opens a window with an OpenGL 3.3 core context, printing the reason of a failure.
-    bool open(int width, int height, const char* title);
+    /// Initializes GLFW and opens a window with an OpenGL 3.3 core context, which may stay hidden, printing the reason of a failure.
+    bool open(int width, int height, const char* title, bool is_visible = true);
 
     /// Destroys any active GLFW window and terminates the GLFW subsystem.
     void reset();

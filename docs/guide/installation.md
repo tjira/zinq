@@ -1,6 +1,6 @@
 # Installation
 
-Zinq is distributed as a single self-contained executable that bundles the numerical libraries it depends on (OpenBLAS, Libint, and Libxc), the built-in basis sets, and the molecular viewer. It can be installed from the Python Package Index, downloaded as a prebuilt binary, or compiled from source.
+Zinq is distributed as a single self-contained executable that bundles the numerical libraries it depends on (OpenBLAS, Libint, and Libxc), the built-in basis sets, the molecular viewer, and the line plotter. It can be installed from the Python Package Index, downloaded as a prebuilt binary, or compiled from source.
 
 ## Python Package Index
 

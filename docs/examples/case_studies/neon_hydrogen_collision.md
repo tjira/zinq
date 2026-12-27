@@ -10,17 +10,17 @@ All three files are placed in one directory, from which zinq is run.
 - [`input_test.json`](files/neon_hydrogen/input_test.json){ download } propagates a single wavepacket and writes it to a file for inspection.
 - [`input_cross.json`](files/neon_hydrogen/input_cross.json){ download } computes the cross sections.
 
-The plots are made with the [scipl](https://github.com/tjira/scipl) package, which is installed by `pip install scipl` and provides the `scipl-plot` command. Its positional arguments have the form `FILE:COLUMNS`, where the first column of the file is the $x$ axis and the comma-separated `COLUMNS` count the remaining columns from zero. The option `-o` saves the plot to a file instead of opening a window, and the text of labels and legends is typeset by LaTeX.
+The plots are made with the [`zinq plot`](../../cli/plot.md) subcommand. Its positional arguments have the form `FILE:COLUMNS`, where the first column of the file is the $x$ axis and the comma-separated `COLUMNS` count the remaining columns from zero. The option `-o plot.png` saves the plot to an image for print instead of opening a window, and the labels and legends are plain Unicode text.
 
 ## Step 1: Potential
 
-The first line of `U_3S_1D.mat` gives the number of rows and columns, 2048 and 10. Every following row holds the internuclear distance $r$ in bohr and the nine elements of the symmetric $3\times3$ diabatic matrix $\mathbf{V}(r)$ in hartree, stored row by row in the order $^3\Pi$, $^1\Delta$, and $^1\Sigma^+$. The grid spans $0.1\le r\le20$ bohr, and zinq interpolates the matrix linearly between the points and extrapolates it linearly beyond the last point. The diagonal elements, the columns 0, 4, and 8 of the file in the numbering of scipl, are plotted by
+The first line of `U_3S_1D.mat` gives the number of rows and columns, 2048 and 10. Every following row holds the internuclear distance $r$ in bohr and the nine elements of the symmetric $3\times3$ diabatic matrix $\mathbf{V}(r)$ in hartree, stored row by row in the order $^3\Pi$, $^1\Delta$, and $^1\Sigma^+$. The grid spans $0.1\le r\le20$ bohr, and zinq interpolates the matrix linearly between the points and extrapolates it linearly beyond the last point. The diagonal elements, the columns 0, 4, and 8 of the file in the numbering of `zinq plot`, are plotted by
 
-```
-scipl-plot U_3S_1D.mat:0,4,8 --xlim 0.8 3.5 --ylim 0.5 3.5 --xlabel 'r (a$_0$)' --ylabel 'V (E$_h$)' --legends 0,1,2 '$^3\Pi$' '$^1\Delta$' '$^1\Sigma^+$'
+```bash
+zinq plot U_3S_1D.mat:0,4,8 --xlim 0.8,3.5 --ylim 0.5,3.5 --xlabel "r (a₀)" --ylabel "V (Eₕ)" -l "³Π,¹Δ,¹Σ⁺"
 ```
 
-where `--xlim` and `--ylim` set the ranges of the axes, `--xlabel` and `--ylabel` label them, and `--legends` assigns the labels that follow to the listed lines. The curves are dominated by the Coulomb repulsion $2/r$ of the two ions. The $^3\Pi$ curve crosses the $^1\Delta$ curve near $r=1.53$ bohr at about 1.27 $E_h$ and the $^1\Sigma^+$ curve near $r=0.97$ bohr at about 2.19 $E_h$, which are the classical thresholds of the two excitations. The off-diagonal couplings in the columns 1, 2, and 5 reach about $5\cdot10^{-3}$ $E_h$ near $r=1$ bohr, decay to $3\cdot10^{-4}$ $E_h$ at 5 bohr and $3\cdot10^{-5}$ $E_h$ at 10 bohr, and are exactly zero from 15 bohr on. At large distances, the $^1\Delta$ and $^1\Sigma^+$ curves lie 0.116 $E_h$ above the $^3\Pi$ curve. Both crossings are open at the collision energies of this study, and since they lie deep inside the repulsive wall, the grid must resolve the wavepacket there, where it is compressed most.
+where `--xlim` and `--ylim` set the ranges of the axes, `--xlabel` and `--ylabel` label them, and `-l` names the lines in the order of their columns. The curves are dominated by the Coulomb repulsion $2/r$ of the two ions. The $^3\Pi$ curve crosses the $^1\Delta$ curve near $r=1.53$ bohr at about 1.27 $E_h$ and the $^1\Sigma^+$ curve near $r=0.97$ bohr at about 2.19 $E_h$, which are the classical thresholds of the two excitations. The off-diagonal couplings in the columns 1, 2, and 5 reach about $5\cdot10^{-3}$ $E_h$ near $r=1$ bohr, decay to $3\cdot10^{-4}$ $E_h$ at 5 bohr and $3\cdot10^{-5}$ $E_h$ at 10 bohr, and are exactly zero from 15 bohr on. At large distances, the $^1\Delta$ and $^1\Sigma^+$ curves lie 0.116 $E_h$ above the $^3\Pi$ curve. Both crossings are open at the collision energies of this study, and since they lie deep inside the repulsive wall, the grid must resolve the wavepacket there, where it is compressed most.
 
 ## Step 2: Test Propagation
 
@@ -101,11 +101,11 @@ The mean position of the packet reaches its minimum of 1.19 bohr after about 190
 
 The file `WFN.mat` holds the grid in its first column, followed by the real and imaginary parts of the three states at every time step, six columns per step. The animation of the $^3\Pi$ component is shown by
 
-```
-scipl-plot WFN.mat:0,1 -a 6 --xlabel 'r (a$_0$)' --ylabel '$\psi$ (a$_0^{-1/2}$)' --legends 0,1 'Re $\psi_{^3\Pi}$' 'Im $\psi_{^3\Pi}$'
+```bash
+zinq plot WFN.mat:0,1 -a 6 --xlabel "r (a₀)" --ylabel "ψ (1/√a₀)" -l "Re ψ(³Π),Im ψ(³Π)"
 ```
 
-where `0,1` select the real and imaginary parts of the first state at the first step, and `-a 6` animates the plot by advancing the selected columns by six, one time step of the three states, per frame. The columns `2,3` and `4,5` show the $^1\Delta$ and $^1\Sigma^+$ components, whose amplitude is much smaller, and the option `-o WFN.gif` saves the animation to a file, with `--fps` setting its frame rate. The packet moves toward small $r$, is compressed and reflected at the wall, and moves out as an oscillating packet. In the animation, the following points should be checked.
+where `0,1` select the real and imaginary parts of the first state at the first step, and `-a 6` animates the plot by advancing the selected columns by six, one time step of the three states, per frame. The columns `2,3` and `4,5` show the $^1\Delta$ and $^1\Sigma^+$ components, whose amplitude is much smaller, and the option `--fps` sets the frame rate. The space bar pauses the animation, and the `Ctrl+S` shortcut saves the shown frame to an image. The packet moves toward small $r$, is compressed and reflected at the wall, and moves out as an oscillating packet. In the animation, the following points should be checked.
 
 - The oscillations of the real and imaginary parts are resolved by several grid points everywhere. The wavelength $2\pi/k_0=0.045$ bohr spans about five grid points here, and at the highest energy of the flux analysis, $k\approx187$, it spans about 3.5 points, which is enough for the Fourier grid but leaves little margin for faster packets.
 - The packet does not touch the inner edge of the grid at $r=0.1$ bohr.
@@ -214,11 +214,11 @@ The file `CROSS.mat` holds the collision energy and the cross sections in bohr²
 
 The excitation cross sections are plotted on a logarithmic scale by
 
-```
-scipl-plot CROSS.mat:1,2 --ylog 1 --xlabel 'Collision Energy (E$_h$)' --ylabel 'Cross Section (a$_0^2$)' --legends 0,1 '$^3\Pi\to{}^1\Delta$' '$^3\Pi\to{}^1\Sigma^+$'
+```bash
+zinq plot CROSS.mat:1,2 --ylog --xlabel "Collision Energy (Eₕ)" --ylabel "Cross Section (a₀²)" -l "³Π→¹Δ,³Π→¹Σ⁺"
 ```
 
-where `--ylog 1` switches the $y$ axis to a logarithmic scale and `--xlabel` and `--ylabel` label the axes. Both cross sections decrease slowly with the collision energy, and the transition to $^1\Delta$ dominates by an order of magnitude. The first column is not a physical elastic cross section. The probability of remaining in the $^3\Pi$ state is close to one for every partial wave, so every partial wave adds about $\pi(2J+1)/k^2$, and the column is close to $\pi(J_{\max}+1)^2/k^2$ with $k^2=2\mu E$, which grows without bound with $J_{\max}$. This reflects the infinite range of the Coulomb interaction, which deflects the ions at any impact parameter, so the elastic cross section diverges, while the excitation cross sections converge because the couplings act only at short distances. The cross sections are those of the $^3\Pi$ molecular state. The excitation cross section of the Ne²⁺($^3P$) ion is obtained by multiplying them by the statistical weight 2/3 of the $^3\Pi$ state among the triplet states $^3\Sigma^-$ and $^3\Pi$ that correlate with Ne²⁺($^3P$) + H⁺.
+where `--ylog` switches the $y$ axis to a logarithmic scale and `--xlabel` and `--ylabel` label the axes. Both cross sections decrease slowly with the collision energy, and the transition to $^1\Delta$ dominates by an order of magnitude. The first column is not a physical elastic cross section. The probability of remaining in the $^3\Pi$ state is close to one for every partial wave, so every partial wave adds about $\pi(2J+1)/k^2$, and the column is close to $\pi(J_{\max}+1)^2/k^2$ with $k^2=2\mu E$, which grows without bound with $J_{\max}$. This reflects the infinite range of the Coulomb interaction, which deflects the ions at any impact parameter, so the elastic cross section diverges, while the excitation cross sections converge because the couplings act only at short distances. The cross sections are those of the $^3\Pi$ molecular state. The excitation cross section of the Ne²⁺($^3P$) ion is obtained by multiplying them by the statistical weight 2/3 of the $^3\Pi$ state among the triplet states $^3\Sigma^-$ and $^3\Pi$ that correlate with Ne²⁺($^3P$) + H⁺.
 
 ## Production Runs and Wider Energy Ranges
 

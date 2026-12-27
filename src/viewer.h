@@ -55,7 +55,7 @@ typedef struct ViewerHost {
 } ViewerHost;
 
 /// Line of a plot whose coordinates are read from strided memory, where missing abscissas are replaced by the point index.
-/// The color is 0xRRGGBB and the marker is 0 for none or counted from 1 in the order of ImPlot.
+/// The colors on the dark and on the white background are 0xRRGGBB and the marker is 0 for none or counted from 1 in the order of ImPlot.
 typedef struct ViewerLine {
     const char *label;
 
@@ -74,12 +74,25 @@ typedef struct ViewerLine {
     double width;
     double alpha;
 
-    uint32_t color;
+    uint32_t       color;
+    uint32_t print_color;
 
     int marker;
 
     bool hidden;
 } ViewerLine;
+
+/// Path, size in centimeters, and resolution of an image of a plot, whose path is null when it is selected in the window.
+typedef struct ViewerImage {
+    const char *path;
+
+    double  width;
+    double height;
+
+    double dpi;
+
+    bool dark;
+} ViewerImage;
 
 /// Lines and axes of a plot, where null labels are omitted and null limits are fitted to the data.
 typedef struct ViewerPlot {
@@ -98,9 +111,11 @@ typedef struct ViewerPlot {
     size_t nline;
 
     double fps;
+
+    ViewerImage image;
 } ViewerPlot;
 
-/// Opens a window showing only an interactive line plot, blocking until it is closed.
+/// Saves a line plot when its image has a path, otherwise shows it in an interactive window until it is closed.
 bool viewer_open_plot(const ViewerPlot *plot);
 
 /// Opens an interactive OpenGL viewport rendering the molecular system or trajectory at the given file path.

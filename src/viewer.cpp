@@ -1,4 +1,5 @@
 #include "viewer.h"
+#include "viewer_image.hpp"
 #include "viewer_math.hpp"
 #include "viewer_render.hpp"
 #include "viewer_shortcuts.hpp"
@@ -11,10 +12,6 @@
 #define GLFW_INCLUDE_NONE
 
 #include <GLFW/glfw3.h>
-
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-
-#include <stb_image_write.h>
 
 #include <imgui.h>
 
@@ -337,46 +334,13 @@ static void keyCallback(GLFWwindow* window, int key, int scancode, int action, i
     dispatchShortcut(*state, key, mods, repeat, KeyScope::Viewport);
 }
 
-/// Captures active OpenGL framebuffer raster pixels and encodes uncompressed RGBA image data to a PNG file.
-static bool saveScreenshot(const std::string& filepath, int width, int height, bool transparent) {
-    if (width <= 0 || height <= 0) return false;
-
-    std::vector<unsigned char> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
-
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-
-    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-
-    for (size_t i = 0; i < pixels.size(); i += 4) {
-        if (!transparent) {
-            pixels[i + 3] = 255;
-        }
-
-        else if (pixels[i + 3] == 0) {
-            pixels[i] = 0; pixels[i + 1] = 0; pixels[i + 2] = 0;
-        }
-    }
-
-    stbi_flip_vertically_on_write(1);
-
-    int stride = width * 4;
-
-    if (!stbi_write_png(filepath.c_str(), width, height, 4, pixels.data(), stride)) {
-        std::cerr << "\nFAILED TO WRITE SCREENSHOT TO '" << filepath << "' IMAGE FILE" << std::endl;
-
-        return false;
-    }
-
-    return true;
-}
-
 /// Renders the scene into a supersampled offscreen framebuffer and exports a PNG image, returning the viewer error or an empty string.
 static std::string captureScaledScreenshot(Renderer& renderer, const ViewerState& state) {
     int target_w = 0, target_h = 0; SceneTarget target; state.screenshotSize(target_w, target_h);
 
     const bool drawn = renderer.drawOffscreen(state, target, target_w, target_h);
 
-    const bool saved = drawn && saveScreenshot(state.pending_screenshot_path, target_w, target_h, state.background.transparent);
+    const bool saved = drawn && savePng(state.pending_screenshot_path, target_w, target_h, state.background.transparent);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, state.width, state.height);
 

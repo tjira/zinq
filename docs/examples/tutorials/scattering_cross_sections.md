@@ -54,7 +54,7 @@ The absorbing potential acts outside $[-18,18]$ and the flux is measured through
 
 ## Output
 
-The file `CROSS_QD.mat` holds the collision energy, measured from the energy of the reactant asymptote, and the probabilities of transmission on the lower and upper adiabatic state, one row per energy between `e_min` and `e_max`.
+The file `CROSS_QD.mat` holds the collision energy, measured from the energy of the reactant asymptote, and the probabilities of transmission on the lower and upper adiabatic state, one row per energy between `e_min` and `e_max`. The probabilities are plotted by [`zinq plot CROSS_QD.mat`](../../cli/plot.md).
 
 | Collision Energy ($E_h$) | Lower State | Upper State |
 | --- | --- | --- |
