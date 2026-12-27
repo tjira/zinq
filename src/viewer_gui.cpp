@@ -49,6 +49,7 @@ static constexpr FileDialogSpec kDialogs[] = {
     { "save_plot",       "Save Plot",                          ".png",          "plot.png",       ImGuiFileDialogFlags_ConfirmOverwrite },
     { "save_plot_input", "Export Plot as Input",               ".json",         "plot.json",      ImGuiFileDialogFlags_ConfirmOverwrite },
     { "open_plot_file",  "Open Matrix / Plot Input",           ".mat,.json,.*", nullptr,          ImGuiFileDialogFlags_None             },
+    { "save_view",       "Save View as Input",                 ".json",         "view.json",      ImGuiFileDialogFlags_ConfirmOverwrite },
 };
 
 /// Resets the visible file type when opening a viewer dialog, even after another dialog changed the filter.
@@ -716,6 +717,10 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
         if (ImGui::MenuItem("Save Screenshot...", key(Action::ScreenshotDialog))) openDialog(FileDialogKind::Screenshot, state);
         if (ImGui::MenuItem("Quick PNG",          key(Action::QuickScreenshot )))                state.triggerQuickScreenshot();
+
+        if (ImGui::MenuItem("Save View as Input...", nullptr, false, has_atoms)) openDialog(FileDialogKind::SaveView, state);
+
+        ImGui::SetItemTooltip("Saves the opened files, camera, and graphics as a zinq input file that shows the same view.");
 
         ImGui::Separator();
 
@@ -1509,6 +1514,10 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
                         if (calc.saveInput(path)) notify("The calculation input '" + name + "' was saved.");
 
                         else state.last_error = "The calculation input '" + path + "' could not be written to disk.";
+
+                        break;
+                    case FileDialogKind::SaveView:
+                        if (state.saveView(path)) notify("The view input '" + name + "' was saved.");
 
                         break;
                     case FileDialogKind::CalcDirectory:

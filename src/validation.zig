@@ -13,6 +13,7 @@ const potential_plot = @import("potential_plot.zig");
 const prime_numbers = @import("prime_numbers.zig");
 const quantum_dynamics = @import("quantum_dynamics.zig");
 const tensor = @import("tensor.zig");
+const viewer = @import("viewer.zig");
 
 const CouplingOptions = @import("electronic_propagation.zig").CouplingOptions;
 const System = @import("molecular_system.zig").System;
@@ -34,6 +35,7 @@ pub fn checkInvalidInput(opt: anytype) !void {
         prime_numbers.GenerateOptions => checkPrimeGenerate(opt),
         quantum_dynamics.Options => checkQuantumDynamics(opt),
         tensor.EigOptions, tensor.MatmulOptions => checkTensorThreads(opt),
+        viewer.Options => checkMolecularView(opt),
         else => {},
     };
 }
@@ -764,27 +766,25 @@ fn checkLinePlot(opt: line_plot.Options) !void {
 
 /// Validates the files, columns, animation, line options, and axes of one plot.
 fn checkPlotLines(opt: line_plot.PlotOptions) !void {
-    if (opt.columns) |columns| {
-        if (columns.len != opt.files.len) return fail("LINE PLOT COLUMNS MUST HAVE ONE ENTRY PER FILE");
+    if (opt.columns.len != 0 and opt.columns.len != opt.files.len) return fail("LINE PLOT COLUMNS MUST HAVE ONE ENTRY PER FILE");
 
-        for (columns) |selected| if (selected != null and selected.?.len == 0) return fail("LINE PLOT COLUMNS OF A FILE MUST NOT BE EMPTY");
-    }
+    for (opt.columns) |selected| if (selected != null and selected.?.len == 0) return fail("LINE PLOT COLUMNS OF A FILE MUST NOT BE EMPTY");
 
-    if (opt.animate) |steps| if (steps.len > opt.files.len) return fail("LINE PLOT ANIMATION MUST NOT HAVE MORE ENTRIES THAN FILES");
+    if (opt.animate.len > opt.files.len) return fail("LINE PLOT ANIMATION MUST NOT HAVE MORE ENTRIES THAN FILES");
 
-    for (opt.alphas orelse &.{}) |alpha| if (!((alpha orelse 1) >= 0 and (alpha orelse 1) <= 1)) {
+    for (opt.alphas) |alpha| if (!((alpha orelse 1) >= 0 and (alpha orelse 1) <= 1)) {
         return fail("LINE PLOT ALPHAS MUST BE BETWEEN 0 AND 1");
     };
 
-    for (opt.colors orelse &.{}) |color| if (color) |text| if (line_plot.parseColor(text) == null) {
+    for (opt.colors) |color| if (color) |text| if (line_plot.parseColor(text) == null) {
         return failFmt("LINE PLOT COLOR '{s}' IS NEITHER A KNOWN NAME NOR 6 HEXADECIMAL DIGITS", .{text});
     };
 
-    for (opt.widths orelse &.{}) |width| if (!isPositive(width orelse 1)) return fail("LINE PLOT WIDTHS MUST BE FINITE AND GREATER THAN 0");
+    for (opt.widths) |width| if (!isPositive(width orelse 1)) return fail("LINE PLOT WIDTHS MUST BE FINITE AND GREATER THAN 0");
 
-    for (opt.offsets orelse &.{}) |offset| if (!std.math.isFinite(offset orelse 0)) return fail("LINE PLOT OFFSETS MUST BE FINITE");
+    for (opt.offsets) |offset| if (!std.math.isFinite(offset orelse 0)) return fail("LINE PLOT OFFSETS MUST BE FINITE");
 
-    for (opt.scales orelse &.{}) |scale| if (!std.math.isFinite(scale orelse 1)) return fail("LINE PLOT SCALES MUST BE FINITE");
+    for (opt.scales) |scale| if (!std.math.isFinite(scale orelse 1)) return fail("LINE PLOT SCALES MUST BE FINITE");
 
     for ([_]line_plot.AxisOptions{ opt.x, opt.y }) |axis| if (axis.limits) |limits| {
         if (!std.math.isFinite(limits[0]) or !std.math.isFinite(limits[1]) or !(limits[0] < limits[1])) {
@@ -793,6 +793,43 @@ fn checkPlotLines(opt: line_plot.PlotOptions) !void {
 
         if (axis.logarithmic and !(limits[0] > 0)) return fail("LIMITS OF A LOGARITHMIC LINE PLOT AXIS MUST BE POSITIVE");
     };
+}
+
+/// Validates the size, camera, meshes, and written image of a molecular view.
+fn checkMolecularView(opt: viewer.Options) !void {
+    if (opt.cube != null and opt.file == null) return fail("MOLECULAR VIEW WITH A CUBE REQUIRES A FILE WITH THE MOLECULE");
+
+    if (opt.write.image) |path| {
+        if (opt.file == null) return fail("SAVED MOLECULAR VIEW REQUIRES A FILE WITH THE MOLECULE");
+
+        if (!std.ascii.endsWithIgnoreCase(path, ".png")) {
+            return failFmt("MOLECULAR VIEW IMAGE '{s}' MUST HAVE THE '.png' EXTENSION", .{path});
+        }
+    }
+
+    for (opt.size) |length| if (length == 0 or length > 16384) return fail("MOLECULAR VIEW SIZE MUST BE BETWEEN 1 AND 16384 PIXELS");
+
+    const camera, const q = .{ opt.camera, opt.camera.orientation };
+
+    if (!isPositive(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])) {
+        return fail("MOLECULAR VIEW CAMERA ORIENTATION MUST BE A NONZERO QUATERNION");
+    }
+
+    if (!isNonNegative(camera.distance orelse 0)) return fail("MOLECULAR VIEW CAMERA DISTANCE MUST NOT BE NEGATIVE");
+
+    if (!(camera.fov > 0 and camera.fov < 180)) return fail("MOLECULAR VIEW FIELD OF VIEW MUST BE BETWEEN 0 AND 180 DEGREES");
+
+    if (!isPositive(camera.near_plane) or !isPositive(camera.far_plane)) return fail("MOLECULAR VIEW CAMERA PLANES MUST BE GREATER THAN 0");
+
+    const subdivisions, const sectors = .{ opt.atoms.sphere_subdivisions, opt.atoms.cylinder_sectors };
+
+    if (subdivisions < 2 or subdivisions > 4) return fail("MOLECULAR VIEW SPHERE SUBDIVISIONS MUST BE BETWEEN 2 AND 4");
+
+    if (sectors < 4 or sectors > 48) return fail("MOLECULAR VIEW CYLINDER SECTORS MUST BE BETWEEN 4 AND 48");
+
+    if (!isNonNegative(opt.orbital.isovalue orelse 0)) return fail("MOLECULAR VIEW ISOVALUE MUST NOT BE NEGATIVE");
+
+    if (!(opt.write.scale >= 1 and opt.write.scale <= 8)) return fail("MOLECULAR VIEW IMAGE SCALE MUST BE BETWEEN 1 AND 8");
 }
 
 /// Validates the evaluation grid of a potential energy surface plot.

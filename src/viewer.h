@@ -25,6 +25,100 @@ typedef struct ViewerJobSink {
     void (*on_exit)(void *ctx, int code);
 } ViewerJobSink;
 
+/// Files, camera, and graphics of a molecular view, where a negative index and a zero distance or isovalue are chosen automatically.
+typedef struct ViewerView {
+    const char *file;
+    const char *cube;
+
+    int32_t frame;
+
+    int32_t size[2];
+
+    struct {
+        float      target[3];
+        float orientation[4];
+
+        float   distance;
+        float        fov;
+        float near_plane;
+        float  far_plane;
+
+        int32_t projection;
+    } camera;
+
+    struct {
+        int32_t style;
+
+        float scale;
+
+        int32_t geometry;
+
+        int32_t sphere_subdivisions;
+        int32_t    cylinder_sectors;
+
+        bool labels;
+    } atoms;
+
+    struct {
+        int32_t style;
+
+        float    radius;
+        float tolerance;
+        float     blend;
+
+        float color[3];
+
+        bool   gradient;
+        bool lock_first;
+    } bonds;
+
+    struct {
+        float          ambient;
+        float              key;
+        float         specular;
+        float        roughness;
+        float             hemi;
+        float           shadow;
+        float         softness;
+        float     depth_cueing;
+        float        occlusion;
+        float occlusion_radius;
+        float          outline;
+
+        float offset[3];
+    } lighting;
+
+    struct {
+        float     color[3];
+        float       fog[3];
+        float selection[3];
+
+        bool fog_matches;
+    } background;
+
+    struct {
+        bool visible;
+
+        int32_t field;
+
+        float     isovalue;
+        float      opacity;
+        float edge_opacity;
+        float   absorption;
+
+        float positive[3];
+        float negative[3];
+    } orbital;
+
+    struct {
+        const char *image;
+
+        float scale;
+
+        bool transparent;
+    } write;
+} ViewerView;
+
 /// Callbacks of the hosting zinq executable that validate, size, run, and terminate electronic structure calculations.
 typedef struct ViewerHost {
     void *ctx;
@@ -49,6 +143,12 @@ typedef struct ViewerHost {
 
     /// Opens a URL in the default web browser of the operating system without waiting for the browser to close.
     void (*open_url)(void *ctx, const char *url);
+
+    /// Writes an input file that reproduces the given view, returning whether it succeeded.
+    bool (*save_view)(void *ctx, const ViewerView *view, const char *path);
+
+    /// Default view without files, which is the only source of the default camera and graphics.
+    const ViewerView *defaults;
 
     /// Null-terminated version string of the hosting zinq executable, shown in the about window of the viewer.
     const char *version;
@@ -121,7 +221,7 @@ typedef struct ViewerPlot {
     size_t nline;
 } ViewerPlot;
 
-/// Plots filling a grid by rows, with a common frame rate of their animations and a common image.
+/// Plots filling a grid by rows, with a common image, frame rate, and frame at which they are paused unless it is negative.
 typedef struct ViewerFigure {
     const ViewerPlot *plots;
 
@@ -131,6 +231,8 @@ typedef struct ViewerFigure {
     int ncol;
 
     double fps;
+
+    int frame;
 
     ViewerImage image;
 
@@ -147,8 +249,8 @@ typedef struct ViewerFigure {
 /// Saves line plots when their image has a path, otherwise shows them in an interactive window until it is closed.
 bool viewer_open_plot(const ViewerFigure *figure);
 
-/// Opens an interactive OpenGL viewport rendering the molecular system or trajectory at the given file path.
-bool viewer_open_window(const char *filename, const ViewerHost *host);
+/// Saves a molecular view when its image has a path, otherwise shows it in an interactive window until it is closed.
+bool viewer_open_window(const ViewerView *view, const ViewerHost *host);
 
 #ifdef __cplusplus
 }

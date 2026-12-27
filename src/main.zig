@@ -93,6 +93,7 @@ pub const Options = struct {
         hartree_fock: hartree_fock.Options,
         line_plot: line_plot.Options,
         molecular_integrals: molecular_integrals.Options,
+        molecular_view: viewer.Options,
         molint: molecular_integrals.Options,
         moller_plesset: moller_plesset.Options,
         potential_plot: potential_plot.Options,
@@ -192,6 +193,7 @@ pub fn run(comptime T: type, io: std.Io, fname: []const u8, gpa: Allocator, aren
                 try runPrecision(@field(@This(), @tagName(tag)).run, io, field, field.precision, gpa);
             },
             .line_plot => |field| try line_plot.run(io, field, gpa),
+            .molecular_view => |field| try viewer.runView(io, field, gpa),
             .molint => |field| {
                 var result = try molecular_integrals.run(T, io, field, true, gpa);
                 defer result.deinit(gpa);

@@ -20,6 +20,7 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -65,9 +66,9 @@ struct OrbitCamera {
 
     ProjectionMode projection = ProjectionMode::Perspective;
 
-    float fov_deg =   45.00f;
-    float z_near  =    0.05f;
-    float z_far   = 2000.00f;
+    float fov_deg = 0.0f;
+    float z_near  = 0.0f;
+    float z_far   = 0.0f;
 
     bool turntable = false;
 
@@ -225,45 +226,45 @@ struct HistorySnapshot {
 
 /// Sky-ground environment and a camera-relative disk key light on a GGX material, with soft shadows, occlusion, fog, and outlines.
 struct LightingSettings {
-    float ambient          = 0.40f;
-    float key              = 0.55f;
-    float specular         = 0.50f;
-    float roughness        = 0.30f;
-    float hemi             = 0.70f;
-    float shadow           = 1.00f;
-    float softness         = 6.00f;
-    float depth_cueing     = 0.40f;
-    float occlusion        = 2.00f;
-    float occlusion_radius = 1.80f;
-    float outline          = 0.55f;
+    float ambient          = 0.0f;
+    float key              = 0.0f;
+    float specular         = 0.0f;
+    float roughness        = 0.0f;
+    float hemi             = 0.0f;
+    float shadow           = 0.0f;
+    float softness         = 0.0f;
+    float depth_cueing     = 0.0f;
+    float occlusion        = 0.0f;
+    float occlusion_radius = 0.0f;
+    float outline          = 0.0f;
 
-    vec3 offset = vec3(0.90f, 1.10f, -0.10f);
+    vec3 offset = vec3(0.0f);
 };
 
 /// Viewport clear color, depth-cueing fog color, selection halo color, and PNG export transparency and supersampling factor.
 struct BackgroundSettings {
     static constexpr float kMaxScreenshotScale = 8.0f;
 
-    vec3 color     = vec3(0.075f, 0.085f, 0.110f);
-    vec3 fog       = vec3(0.700f, 0.720f, 0.760f);
-    vec3 selection = vec3(1.0f);
+    vec3 color     = vec3(0.0f);
+    vec3 fog       = vec3(0.0f);
+    vec3 selection = vec3(0.0f);
 
-    bool fog_matches = true;
+    bool fog_matches = false;
 
-    bool  transparent      = true;
-    float screenshot_scale = 2.0f;
+    bool  transparent      = false;
+    float screenshot_scale =  1.0f;
 };
 
 /// Face-on and grazing-angle opacity, interior absorption per angstrom, and signed-lobe colors of the orbital or density isosurfaces.
 struct OrbitalStyle {
     static constexpr float kOpaque = 0.999f;
 
-    float opacity      = 0.55f;
-    float edge_opacity = 0.60f;
-    float absorption   = 0.50f;
+    float opacity      = 0.0f;
+    float edge_opacity = 0.0f;
+    float absorption   = 0.0f;
 
-    vec3 pos_color = vec3(0.23f, 0.53f, 1.00f);
-    vec3 neg_color = vec3(1.00f, 0.30f, 0.43f);
+    vec3 pos_color = vec3(0.0f);
+    vec3 neg_color = vec3(0.0f);
 };
 
 /// Atoms a click would place in edit mode, the atom they bond to, the hydrogen they replace, and the existing atom they crowd.
@@ -277,8 +278,8 @@ struct ViewerState {
 
     GLFWwindow* window = nullptr;
 
-    int width = 1280;
-    int height = 720;
+    int width  = 0;
+    int height = 0;
 
     int max_image_size = 16384;
 
@@ -292,7 +293,7 @@ struct ViewerState {
 
     bool fullscreen = false;
 
-    std::string filename; std::string pending_screenshot_path; std::string last_error;
+    std::string filename; std::string cube_filename; std::string pending_screenshot_path; std::string last_error;
 
     OrbitCamera camera;
     MouseState   mouse;
@@ -304,8 +305,8 @@ struct ViewerState {
     BackgroundSettings    background;
     OrbitalStyle       orbital_style;
 
-    int sphere_subdivisions =  3;
-    int cylinder_sectors    = 24;
+    int sphere_subdivisions = 0;
+    int cylinder_sectors    = 0;
 
     AtomGeometry geometry = AtomGeometry::RayCast;
 
@@ -314,7 +315,7 @@ struct ViewerState {
     bool show_atom_labels     = false;
     bool show_measurements_3d =  true;
 
-    float atom_scale = 1.0f;
+    float atom_scale = 0.0f;
 
     Trajectory trajectory;
 
@@ -323,7 +324,7 @@ struct ViewerState {
     Mesh pos_lobe_mesh;
     Mesh neg_lobe_mesh;
 
-    bool show_orbital          =  true;
+    bool show_orbital          = false;
     bool orbital_mesh_dirty    = false;
     bool auto_orbital_isovalue =  true;
 
@@ -453,13 +454,155 @@ struct ViewerState {
 
         loaded.origin += trajectory.getCenterOffset();
 
-        cube = std::move(loaded); show_orbital = true; cube_charge = 0; cube_generalized = false;
+        cube = std::move(loaded); cube_filename = cube_path; show_orbital = true; cube_charge = 0; cube_generalized = false;
 
         cube_frame = trajectory.currentFrame();
 
         selectHomoField();
 
         return true;
+    }
+
+    /// Copies the camera and graphics from the state to a view when saving, or from a view to the state otherwise.
+    void syncView(ViewerView& view, bool saving) {
+        const auto link = [saving](auto& own, auto& other) {
+            if (saving) other = static_cast<std::decay_t<decltype(other)>>(own);
+
+            else own = static_cast<std::decay_t<decltype(own)>>(other);
+        };
+
+        const auto link3 = [&link](vec3& own, float* other) {
+            link(own.x, other[0]); link(own.y, other[1]); link(own.z, other[2]);
+        };
+
+        link(width, view.size[0]); link(height, view.size[1]);
+
+        link(camera.orientation.w, view.camera.orientation[0]);
+        link(camera.orientation.x, view.camera.orientation[1]);
+        link(camera.orientation.y, view.camera.orientation[2]);
+        link(camera.orientation.z, view.camera.orientation[3]);
+
+        link3(camera.target, view.camera.target);
+
+        link(camera.distance,   view.camera.distance  );
+        link(camera.fov_deg,    view.camera.fov       );
+        link(camera.z_near,     view.camera.near_plane);
+        link(camera.z_far,      view.camera.far_plane );
+        link(camera.projection, view.camera.projection);
+
+        link(style,               view.atoms.style              );
+        link(atom_scale,          view.atoms.scale              );
+        link(geometry,            view.atoms.geometry           );
+        link(sphere_subdivisions, view.atoms.sphere_subdivisions);
+        link(cylinder_sectors,    view.atoms.cylinder_sectors   );
+        link(show_atom_labels,    view.atoms.labels             );
+
+        link(bonds.style,      view.bonds.style     );
+        link(bonds.radius,     view.bonds.radius    );
+        link(bonds.tolerance,  view.bonds.tolerance );
+        link(bonds.blend,      view.bonds.blend     );
+        link(bonds.gradient,   view.bonds.gradient  );
+        link(bonds.lock_first, view.bonds.lock_first);
+
+        link3(bonds.color, view.bonds.color);
+
+        link(lighting.ambient,          view.lighting.ambient         );
+        link(lighting.key,              view.lighting.key             );
+        link(lighting.specular,         view.lighting.specular        );
+        link(lighting.roughness,        view.lighting.roughness       );
+        link(lighting.hemi,             view.lighting.hemi            );
+        link(lighting.shadow,           view.lighting.shadow          );
+        link(lighting.softness,         view.lighting.softness        );
+        link(lighting.depth_cueing,     view.lighting.depth_cueing    );
+        link(lighting.occlusion,        view.lighting.occlusion       );
+        link(lighting.occlusion_radius, view.lighting.occlusion_radius);
+        link(lighting.outline,          view.lighting.outline         );
+
+        link3(lighting.offset, view.lighting.offset);
+
+        link3(background.color,     view.background.color    );
+        link3(background.fog,       view.background.fog      );
+        link3(background.selection, view.background.selection);
+
+        link(background.fog_matches, view.background.fog_matches);
+
+        link(show_orbital,               view.orbital.visible     );
+        link(orbital_style.opacity,      view.orbital.opacity     );
+        link(orbital_style.edge_opacity, view.orbital.edge_opacity);
+        link(orbital_style.absorption,   view.orbital.absorption  );
+
+        link3(orbital_style.pos_color, view.orbital.positive);
+        link3(orbital_style.neg_color, view.orbital.negative);
+
+        link(background.screenshot_scale, view.write.scale      );
+        link(background.transparent,      view.write.transparent);
+    }
+
+    /// Changes the camera and graphics of the state through a view, such as by copying a group of values from the default one.
+    template <typename F> void changeView(const F& change) {
+        ViewerView view{}; syncView(view, true); change(view, *host->defaults); syncView(view, false);
+    }
+
+    /// Loads the files of a view and applies its camera and graphics, returning the message of an error or an empty string.
+    std::string applyView(ViewerView view) {
+        syncView(view, false);
+
+        if (view.file && !loadFile(view.file)) return "FAILED TO LOAD INPUT FILE '" + std::string(view.file) + "' FOR VIEWER";
+
+        if (view.frame >= 0 && view.file) {
+            const int count = trajectory.frameCount();
+
+            if (view.frame >= count) {
+                return "FRAME " + std::to_string(view.frame) + " IS NOT AMONG THE " + std::to_string(count) + " FRAMES OF THE FILE";
+            }
+
+            trajectory.setFrame(view.frame); trajectory.setPaused(true);
+        }
+
+        if (view.cube && !loadCube(view.cube)) return "FAILED TO LOAD CUBE '" + std::string(view.cube) + "' FOR THE OPENED MOLECULE";
+
+        if (view.orbital.field >= 0 && !cube.empty()) {
+            const int field = view.orbital.field, count = static_cast<int>(cube.fields.size());
+
+            if (field >= count) {
+                return "FIELD " + std::to_string(field) + " IS NOT AMONG THE " + std::to_string(count) + " FIELDS OF THE CUBE";
+            }
+
+            setActiveCubeField(field);
+        }
+
+        if (view.orbital.isovalue > 0.0f) setManualOrbitalIsovalue(view.orbital.isovalue);
+
+        syncView(view, false);
+
+        if (std::abs(camera.orientation.length() - 1.0f) > 1e-6f) camera.orientation = normalize(camera.orientation);
+
+        if (camera.distance <= 0.0f) camera.distance = computeFitCameraDistance(camera.target);
+
+        return "";
+    }
+
+    /// Writes an input file that reproduces the current view of the opened files, returning whether it succeeded.
+    bool saveView(const std::string& path) {
+        if (!matchesFile()) {
+            last_error = "The molecule differs from its file, so save it with 'Save Geometry...' and open it before saving the view.";
+
+            return false;
+        }
+
+        ViewerView view{}; syncView(view, true);
+
+        view.file = filename.c_str(); view.cube = !cube.empty() && cube_filename != filename ? cube_filename.c_str() : nullptr;
+
+        view.frame = trajectory.currentFrame(); view.orbital.field = active_cube_field;
+
+        view.orbital.isovalue = cube.empty() ? 0.0f : getOrbitalIsovalue();
+
+        if (host->save_view(host->ctx, &view, path.c_str())) return true;
+
+        last_error = "The view input '" + path + "' could not be written to disk.";
+
+        return false;
     }
 
     /// Returns the 1-based HOMO of the loaded cube from its nuclear charge, the molecular charge, and the spin orbital treatment.
@@ -625,13 +768,17 @@ struct ViewerState {
 
     /// Toggles between the dark slate preset, fogging toward the background, and the off-white preset, fogging toward a mid gray.
     void toggleBackground() {
-        const bool was_dark = !lightBackground(); const BackgroundSettings dark;
+        const bool was_dark = !lightBackground();
 
-        background.color   = was_dark ? vec3(0.94f, 0.95f, 0.97f) :   dark.color;
-        background.fog     = was_dark ? vec3(0.70f, 0.72f, 0.76f) :     dark.fog;
-        background.selection = was_dark ? vec3(0.10f) : dark.selection;
+        changeView([](ViewerView& view, const ViewerView& defaults) { view.background = defaults.background; });
 
-        background.fog_matches = !was_dark; lighting.depth_cueing = defaultDepthCueing();
+        if (was_dark) {
+            background.color = vec3(0.94f, 0.95f, 0.97f); background.fog = vec3(0.70f, 0.72f, 0.76f);
+
+            background.selection = vec3(0.10f); background.fog_matches = false;
+        }
+
+        lighting.depth_cueing = defaultDepthCueing();
     }
 
     /// Computes the screenshot size of the framebuffer supersampled by the scale, shrunk to the largest image the GPU renders.
@@ -651,7 +798,7 @@ struct ViewerState {
 
     /// Returns the default depth cueing, which a light background lowers because fading toward its gray fog reads more strongly.
     float defaultDepthCueing() const {
-        return lightBackground() ? 0.25f : LightingSettings{}.depth_cueing;
+        return lightBackground() ? 0.25f : host->defaults->lighting.depth_cueing;
     }
 
     /// Returns the color that distant geometry fades toward, the background itself unless a separate fog color is set.
@@ -1534,29 +1681,31 @@ struct ViewerState {
 
     /// Restores illumination intensities, shading parameters, and light direction offset to default presets.
     void resetLighting() {
-        lighting = {}; lighting.depth_cueing = defaultDepthCueing();
+        changeView([](ViewerView& view, const ViewerView& defaults) { view.lighting = defaults.lighting; });
+
+        lighting.depth_cueing = defaultDepthCueing();
     }
 
     /// Restores representation style, atom scale, mesh tessellation, background, and screenshot defaults.
     void resetStyle() {
-        style = ViewStyle::BallAndStick;
+        const bool labels = show_atom_labels;
 
-        atom_scale = 1.0f;
+        changeView([](ViewerView& view, const ViewerView& defaults) {
+            view.atoms = defaults.atoms; view.background = defaults.background; view.write = defaults.write;
+        });
 
-        background = {}; lighting.depth_cueing = LightingSettings{}.depth_cueing;
-
-        if (geometry != AtomGeometry::RayCast || sphere_subdivisions != 3 || cylinder_sectors != 24) {
-            geometry = AtomGeometry::RayCast; sphere_subdivisions = 3; cylinder_sectors = 24; mesh_dirty = true;
-        }
+        show_atom_labels = labels; lighting.depth_cueing = defaultDepthCueing(); mesh_dirty = true;
 
         refreshAutomaticOrbitalIsovalue();
     }
 
     /// Restores orbital opacity, lobe colors, and automatic isovalue calculation to default presets.
     void resetOrbitalStyle() {
-        auto_orbital_isovalue = true;
+        const bool visible = show_orbital; auto_orbital_isovalue = true;
 
-        orbital_style = {};
+        changeView([](ViewerView& view, const ViewerView& defaults) { view.orbital = defaults.orbital; });
+
+        show_orbital = visible;
 
         refreshAutomaticOrbitalIsovalue();
 
@@ -1679,7 +1828,7 @@ struct ViewerState {
 
     /// Restores covalent bonding parameters, bond style, and bond color to default presets and rebinds trajectories.
     void resetBonds() {
-        bonds = {};
+        changeView([](ViewerView& view, const ViewerView& defaults) { view.bonds = defaults.bonds; });
 
         trajectory.rebind(bonds);
 
@@ -1745,22 +1894,36 @@ private:
 
     /// Verifies that the atomic composition and coordinates in a cube file match the active geometry frame.
     bool cubeMatchesGeometry(const CubeData& loaded) const {
+        return matchesGeometry(loaded.geometry, trajectory.getCenterOffset());
+    }
+
+    /// Checks whether opening the displayed file again would show the active geometry frame, which fails for edited or pasted molecules.
+    bool matchesFile() const {
+        const bool is_cube = hasExtension(filename, ".cube");
+
+        Trajectory saved = is_cube ? Trajectory::fromGeometry(CubeData::load(filename).geometry, bonds) : Trajectory::load(filename, bonds);
+
+        saved.setFrame(trajectory.currentFrame()); const Geometry* geom = saved.currentGeometry();
+
+        return geom && saved.frameCount() == trajectory.frameCount() && matchesGeometry(*geom, vec3(0.0f));
+    }
+
+    /// Verifies that the elements and shifted coordinates of a geometry match the active geometry frame.
+    bool matchesGeometry(const Geometry& other, const vec3& offset) const {
         const Geometry* geom = trajectory.currentGeometry();
 
         if (!geom) return true;
 
-        const auto& cur_atoms  = geom->getAtoms(); const auto& cube_atoms = loaded.geometry.getAtoms();
+        const auto& cur_atoms = geom->getAtoms(); const auto& other_atoms = other.getAtoms();
 
-        if (cur_atoms.size() != cube_atoms.size()) return false;
-
-        const vec3 offset = trajectory.getCenterOffset();
+        if (cur_atoms.size() != other_atoms.size()) return false;
 
         constexpr float kPosTolSq = 1e-2f * 1e-2f;
 
         for (size_t i = 0; i < cur_atoms.size(); ++i) {
-            if (cur_atoms[i].symbol != cube_atoms[i].symbol) return false;
+            if (cur_atoms[i].symbol != other_atoms[i].symbol) return false;
 
-            vec3 delta = (cube_atoms[i].position + offset) - cur_atoms[i].position;
+            vec3 delta = (other_atoms[i].position + offset) - cur_atoms[i].position;
 
             if (dot(delta, delta) > kPosTolSq) return false;
         }

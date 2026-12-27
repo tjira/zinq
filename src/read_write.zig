@@ -278,6 +278,20 @@ pub fn readTensorRank(io: std.Io, path: []const u8) !usize {
     return rank;
 }
 
+/// Writes an input file with a single target, given as a struct with one field, without the missing options.
+pub fn writeInput(io: std.Io, path: []const u8, target: anytype) !void {
+    var output: FileOutput = undefined;
+
+    try output.open(io, path);
+    defer output.close();
+
+    const format: std.json.Stringify.Options = .{ .whitespace = .indent_4, .emit_null_optional_fields = false };
+
+    try output.writer.interface.print("{f}\n", .{std.json.fmt(.{ .zinq = .{target} }, format)});
+
+    try output.writer.interface.flush();
+}
+
 /// Writes real or complex matrix dimensions and elements to a file.
 pub fn writeMatrix(comptime T: type, io: std.Io, fname: []const u8, A: Matrix(T)) !void {
     try writeTensor(T, 2, io, fname, A.asTensor());

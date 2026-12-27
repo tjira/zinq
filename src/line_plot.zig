@@ -8,7 +8,6 @@ const ArrayList = std.ArrayList;
 const viewer = @import("cimport.zig").viewer;
 
 const ZinqOptions = @import("main.zig").Options;
-const FileOutput = @import("read_write.zig").FileOutput;
 const Matrix = @import("tensor.zig").Matrix;
 
 const captureLog = @import("viewer.zig").captureLog;
@@ -16,6 +15,7 @@ const checkInvalidInput = @import("validation.zig").checkInvalidInput;
 const openPlot = @import("viewer.zig").openPlot;
 const parse = @import("main.zig").parse;
 const readMatrix = @import("read_write.zig").readMatrix;
+const writeInput = @import("read_write.zig").writeInput;
 
 /// Names and 0xRRGGBB values of the line colors on the dark and on the white background.
 const COLORS = [_]struct { []const u8, Color }{
@@ -49,29 +49,29 @@ const PLOT_SIZE = [2]f64{ 8.5, 6.4 };
 /// Largest width and height of an image in centimeters.
 pub const MAX_IMAGE_SIZE = 100;
 
-/// Plots filling a grid by rows, its numbers of rows and columns, which is a single row by default, and the common frame rate and image.
+/// Plots filling a grid by rows, its numbers of rows and columns, and the common frame rate, frame at which they are paused, and image.
 pub const Options = struct {
     plots: []const PlotOptions,
     layout: ?[2]usize = null,
     fps: u32 = 60,
+    frame: ?u31 = null,
     write: Write = .{},
 };
 
-/// Matrix files, their plotted columns, and axes, where null columns select all columns of all files or of one file.
-/// The number of columns that every file advances by per frame animates it, where files without a positive number stay still.
+/// Matrix files, their plotted columns, line properties, and axes, where missing or null list elements keep the defaults of a file or line.
 pub const PlotOptions = struct {
     files: []const []const u8,
-    columns: ?[]const ?[]const usize = null,
-    animate: ?[]const usize = null,
-    alphas: ?[]const ?f64 = null,
-    colors: ?[]const ?[]const u8 = null,
-    legends: ?[]const ?[]const u8 = null,
-    markers: ?[]const ?Marker = null,
-    offsets: ?[]const ?f64 = null,
-    scales: ?[]const ?f64 = null,
-    styles: ?[]const ?Style = null,
-    widths: ?[]const ?f64 = null,
-    title: ?[]const u8 = null,
+    columns: []const ?[]const usize = &.{},
+    animate: []const usize = &.{},
+    alphas: []const ?f64 = &.{},
+    colors: []const ?[]const u8 = &.{},
+    legends: []const ?[]const u8 = &.{},
+    markers: []const ?Marker = &.{},
+    offsets: []const ?f64 = &.{},
+    scales: []const ?f64 = &.{},
+    styles: []const ?Style = &.{},
+    widths: []const ?f64 = &.{},
+    title: []const u8 = "",
     x: AxisOptions = .{},
     y: AxisOptions = .{},
 };
@@ -83,7 +83,6 @@ pub const Marker = enum { none, circle, square, diamond, up, down, left, right, 
 pub const Style = enum { solid, dashed, dotted, dashdot };
 
 /// Path of a PNG image, which is saved instead of showing the window, its size in centimeters, resolution, and theme.
-/// The size is a multiple of the size of a single plot by default.
 pub const Write = struct {
     image: ?[]const u8 = null,
     size: ?[2]f64 = null,
@@ -96,7 +95,7 @@ pub const Theme = enum { light, dark };
 
 /// Label, limits, and scale of an axis, where missing limits are fitted to the data.
 pub const AxisOptions = struct {
-    label: ?[]const u8 = null,
+    label: []const u8 = "",
     limits: ?[2]f64 = null,
     logarithmic: bool = false,
 };
@@ -158,6 +157,7 @@ const Session = struct {
             .plots = plots,
             .layout = .{ @intCast(figure.nrow), @intCast(figure.ncol) },
             .fps = @trunc(figure.fps),
+            .frame = if (figure.frame >= 0) @intCast(figure.frame) else null,
             .write = .{
                 .size = if (image.fixed_size) .{ image.width, image.height } else null,
                 .dpi = image.dpi,
@@ -165,18 +165,7 @@ const Session = struct {
             },
         };
 
-        const input = .{ .zinq = .{.{ .line_plot = opt }} };
-
-        var output: FileOutput = undefined;
-
-        try output.open(self.io, path);
-        defer output.close();
-
-        const format: std.json.Stringify.Options = .{ .whitespace = .indent_4, .emit_null_optional_fields = false };
-
-        try output.writer.interface.print("{f}\n", .{std.json.fmt(input, format)});
-
-        try output.writer.interface.flush();
+        try writeInput(self.io, path, .{ .line_plot = opt });
     }
 
     /// C callback opening a file and writing the first error message into a buffer.
@@ -264,6 +253,7 @@ fn createFigure(opt: Options, plots: []const viewer.ViewerPlot, arena: Allocator
         .nrow = @intCast(nrow),
         .ncol = @intCast(ncol),
         .fps = @floatFromInt(opt.fps),
+        .frame = if (opt.frame) |frame| frame else -1,
         .image = .{
             .path = try optionalZ(arena, opt.write.image),
             .width = @min(size[0], MAX_IMAGE_SIZE),
@@ -282,9 +272,9 @@ fn createPlot(io: std.Io, opt: *const PlotOptions, nline: usize, arena: Allocato
     for (opt.files, 0..) |path, i| {
         const A = try readMatrix(f64, io, path, arena);
 
-        const columns = if (opt.columns) |columns| columns[i] else null;
+        const columns = lineValue(opt.columns, i);
 
-        const step = if (opt.animate) |steps| (if (i < steps.len) steps[i] else 0) else 0;
+        const step = if (i < opt.animate.len) opt.animate[i] else 0;
 
         try appendLines(&lines, path, columns, step, nline, A, arena);
     }
@@ -347,7 +337,7 @@ fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: 
 /// Sets the label, position, and style of every line, keeping the defaults for the lines without a value.
 fn applyLineOptions(lines: []viewer.ViewerLine, opt: PlotOptions, nline: usize, arena: Allocator) !void {
     inline for (.{ "alphas", "colors", "legends", "markers", "offsets", "scales", "styles", "widths" }) |field| {
-        const count = if (@field(opt, field)) |values| values.len else 0;
+        const count = @field(opt, field).len;
 
         if (count > lines.len) {
             var name: [field.len]u8 = undefined;
@@ -412,39 +402,30 @@ fn describePlot(plot: viewer.ViewerPlot, arena: Allocator) !PlotOptions {
     return .{
         .files = files.items,
         .columns = columns.items,
-        .animate = if (std.mem.allEqual(usize, steps.items, 0)) null else steps.items,
-        .alphas = try collectValues(f64, lines.items, "alpha", 1, arena),
+        .animate = steps.items,
+        .alphas = try collectValues(f64, lines.items, "alpha", arena),
         .colors = colors,
         .legends = legends,
-        .markers = try collectValues(Marker, lines.items, "marker", .none, arena),
-        .offsets = try collectValues(f64, lines.items, "offset", 0, arena),
-        .scales = try collectValues(f64, lines.items, "scale", 1, arena),
-        .styles = try collectValues(Style, lines.items, "style", .solid, arena),
-        .widths = try collectValues(f64, lines.items, "width", 2, arena),
-        .title = describeLabel(plot.title),
-        .x = .{ .label = describeLabel(plot.xlabel), .limits = plot.xlim[0..2].*, .logarithmic = plot.xlog },
-        .y = .{ .label = describeLabel(plot.ylabel), .limits = plot.ylim[0..2].*, .logarithmic = plot.ylog },
+        .markers = try collectValues(Marker, lines.items, "marker", arena),
+        .offsets = try collectValues(f64, lines.items, "offset", arena),
+        .scales = try collectValues(f64, lines.items, "scale", arena),
+        .styles = try collectValues(Style, lines.items, "style", arena),
+        .widths = try collectValues(f64, lines.items, "width", arena),
+        .title = std.mem.span(plot.title),
+        .x = .{ .label = std.mem.span(plot.xlabel), .limits = plot.xlim[0..2].*, .logarithmic = plot.xlog },
+        .y = .{ .label = std.mem.span(plot.ylabel), .limits = plot.ylim[0..2].*, .logarithmic = plot.ylog },
     };
 }
 
-/// Returns a label of the plot, or null when it is empty.
-fn describeLabel(label: [*c]const u8) ?[]const u8 {
-    const text = std.mem.span(label);
-
-    return if (text.len > 0) text else null;
-}
-
-/// Collects a property of the lines into a list of options, or returns null when all lines have the default value.
-fn collectValues(comptime T: type, lines: []const viewer.ViewerLine, comptime field: []const u8, default: T, arena: Allocator) !?[]const ?T {
-    const values, var is_default = .{ try arena.alloc(?T, lines.len), true };
+/// Collects a property of the lines into a list of options.
+fn collectValues(comptime T: type, lines: []const viewer.ViewerLine, comptime field: []const u8, arena: Allocator) ![]const ?T {
+    const values = try arena.alloc(?T, lines.len);
 
     for (lines, values) |line, *value| {
-        const number = if (T == f64) @field(line, field) else @as(T, @fromBackingInt(@intCast(@field(line, field))));
-
-        value.*, is_default = .{ number, is_default and number == default };
+        value.* = if (T == f64) @field(line, field) else @as(T, @fromBackingInt(@intCast(@field(line, field))));
     }
 
-    return if (is_default) null else values;
+    return values;
 }
 
 /// Returns the name of a color, or its hexadecimal digits when it has none.
@@ -454,11 +435,9 @@ fn formatColor(color: Color, arena: Allocator) ![]const u8 {
     return try std.fmt.allocPrint(arena, "{x:0>6}", .{color.light});
 }
 
-/// Returns the value of a line in an optional list, or null when the list or the value is missing.
-fn lineValue(values: anytype, index: usize) std.meta.Child(std.meta.Child(@TypeOf(values))) {
-    const list = values orelse return null;
-
-    return if (index < list.len) list[index] else null;
+/// Returns the value of a file or line in a list, or null when it is missing.
+fn lineValue(values: anytype, index: usize) std.meta.Child(@TypeOf(values)) {
+    return if (index < values.len) values[index] else null;
 }
 
 /// Reports an error if no visible line of a plot with any lines has a positive coordinate, which a fitted logarithmic axis requires.

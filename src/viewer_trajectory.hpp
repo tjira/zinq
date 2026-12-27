@@ -20,15 +20,15 @@ enum class BondStyle {
 
 /// Covalent bond perception tolerance (A beyond the covalent radius sum), cylinder radius, topology, and coloring.
 struct BondSettings {
-    float tolerance = 0.40f;
-    float radius    = 0.09f;
-    float blend     = 0.52f;
-    bool  gradient  =  true;
+    float tolerance =  0.0f;
+    float radius    =  0.0f;
+    float blend     =  0.0f;
+    bool  gradient  = false;
     bool lock_first = false;
 
-    BondStyle style = BondStyle::Multiple;
+    BondStyle style = BondStyle::Single;
 
-    vec3 color = vec3(0.65f);
+    vec3 color = vec3(0.0f);
 };
 
 /// Encapsulates atom scaling, bond visibility, and bond coloring parameters for geometry rendering.

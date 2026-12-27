@@ -405,8 +405,12 @@ struct EditableFigure {
 struct Playback {
     double position = 0.0; int nframe = 1; bool playing = true;
 
-    /// Starts at the first frame.
-    explicit Playback(const ViewerFigure& figure) { count(figure); }
+    /// Starts at the first frame, or pauses at the frame of the figure, where a shorter animation stays at its last one.
+    explicit Playback(const ViewerFigure& figure) {
+        count(figure);
+
+        if (figure.frame >= 0) seek(std::min(figure.frame, nframe - 1));
+    }
 
     /// Counts the frames of the longest line.
     void count(const ViewerFigure& figure) {
@@ -1318,9 +1322,9 @@ private:
         }
     }
 
-    /// Saves the plots as they are shown to an input file.
+    /// Saves the plots as they are shown to an input file, with the frame of a paused animation.
     void saveInput(const std::string& path) {
-        const ShownFigure shown(*editable, view);
+        ShownFigure shown(*editable, view); shown.figure.frame = playback.nframe > 1 && !playback.playing ? playback.frame() : -1;
 
         if (shown.figure.save_input(shown.figure.ctx, &shown.figure, path.c_str())) gui.notify("The input '" + path + "' was saved.");
 
@@ -1381,7 +1385,7 @@ static bool runPlot(const ViewerFigure& figure) {
     if (has_window && figure.nplot > 1) fitWindow(ctx.window, figure);
 
     if (!has_window) {
-        const ImageStatus status = saveImage(EditableFigure(figure).figure, figure.image.path, 0, nullptr);
+        const ImageStatus status = saveImage(EditableFigure(figure).figure, figure.image.path, std::max(figure.frame, 0), nullptr);
 
         if (status == ImageStatus::TooLarge) {
             const std::string size = imageSize(figure.image);

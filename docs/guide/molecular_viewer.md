@@ -49,6 +49,32 @@ The calculation panel (`F3`) sets up an electronic structure calculation for the
 
 `F12` saves a PNG screenshot of the current view, and `Shift+S` opens a dialog to choose the file name. The 'Render' tab sets the 'Screenshot Scale' of up to eight times the window resolution, limited by the largest image the graphics card renders, and a transparent background, in which depth cueing fades distant geometry toward transparency while the fog matches the background.
 
+## Views as Input Files
+
+'Save View as Input...' in the 'File' menu saves the opened files, the frame, the camera, and all graphics settings as an [input file](running_zinq.md) with the `molecular_view` target, which shows the same view again when it is run. When the `image` of its `write` key is added, the target saves a PNG image without showing a window.
+
+```json
+{
+    "zinq" : [
+        {
+            "molecular_view" : {
+                "file" : "orbitals.cube",
+                "size" : [1280, 720],
+                "camera" : {"orientation" : [0.92, 0.38, 0, 0], "projection" : "orthographic"},
+                "atoms" : {"style" : "licorice"},
+                "background" : {"color" : [1, 1, 1]},
+                "orbital" : {"field" : 4, "isovalue" : 0.05},
+                "write" : {"image" : "orbital.png", "scale" : 2, "transparent" : false}
+            }
+        }
+    ]
+}
+```
+
+All keys are optional except for the `file` of a saved image, and the options printed when the target runs, or a saved view, list all available keys with their values. The key `cube` draws a cube file over the molecule from another `file`. The `frame` and the `field` of the cube file are counted from zero. A missing `frame` plays the trajectory, or selects the first frame of an image, a missing `field` selects the HOMO, and a missing or zero `distance` of the camera or `isovalue` is chosen automatically. The `orientation` is a quaternion with the scalar part first, and colors are given by their red, green, and blue channels between 0 and 1. The image has the `size` of the view multiplied by the `scale`, independently of the screen, but individual pixels may differ slightly between graphics cards and drivers, and rarely by a rounding error between runs.
+
+Molecules that were edited, pasted, or downloaded have to be saved as a file and opened before their view is saved. The selection is not part of the saved view, and the atom labels and measurements are drawn only in the window and not in images. Images also need a graphical session, which a virtual display such as `xvfb-run` provides on a server.
+
 ## Shortcuts
 
 `F1` shows the complete list of keyboard and mouse shortcuts, of which the most common are listed below. The 'Help' menu also opens this documentation and shows the version of Zinq.

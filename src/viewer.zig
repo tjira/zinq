@@ -15,9 +15,97 @@ const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const ZinqOptions = @import("main.zig").Options;
 
 const checkInvalidInput = @import("validation.zig").checkInvalidInput;
+const writeInput = @import("read_write.zig").writeInput;
 
-/// Configuration options for the interactive coordinate visualization viewport.
-pub const Options = struct {};
+/// Files, camera, and graphics of a molecular view with all defaults of the viewer, where null values are chosen automatically.
+pub const Options = struct {
+    file: ?[]const u8 = null,
+    cube: ?[]const u8 = null,
+    frame: ?u31 = null,
+    size: [2]u31 = .{ 1280, 720 },
+    camera: CameraOptions = .{},
+    atoms: AtomOptions = .{},
+    bonds: BondOptions = .{},
+    lighting: LightingOptions = .{},
+    background: BackgroundOptions = .{},
+    orbital: OrbitalOptions = .{},
+    write: Write = .{},
+};
+
+/// Target point and distance in angstrom, orientation quaternion with the scalar first, and projection with the field of view in degrees.
+pub const CameraOptions = struct {
+    target: [3]f64 = .{ 0, 0, 0 },
+    orientation: [4]f64 = .{ 1, 0, 0, 0 },
+    distance: ?f64 = null,
+    fov: f64 = 45,
+    near_plane: f64 = 0.05,
+    far_plane: f64 = 2000,
+    projection: enum { perspective, orthographic } = .perspective,
+};
+
+/// Style, scale, mesh, and labels of the atoms, whose enumerations are listed in the order of the viewer.
+pub const AtomOptions = struct {
+    style: enum { ball_and_stick, space_filling, wireframe, licorice } = .ball_and_stick,
+    scale: f64 = 1,
+    geometry: enum { ray_cast, smooth_mesh, flat_mesh } = .ray_cast,
+    sphere_subdivisions: u31 = 3,
+    cylinder_sectors: u31 = 24,
+    labels: bool = false,
+};
+
+/// Style, radius, coloring, and detection tolerance of the bonds, whose styles are listed in the order of the viewer.
+pub const BondOptions = struct {
+    style: enum { single, multiple, dashed } = .multiple,
+    radius: f64 = 0.09,
+    tolerance: f64 = 0.4,
+    blend: f64 = 0.52,
+    color: [3]f64 = .{ 0.65, 0.65, 0.65 },
+    gradient: bool = true,
+    lock_first: bool = false,
+};
+
+/// Strengths of the lights, surface material, shadows, ambient occlusion, and effects, and the offset of the key light.
+pub const LightingOptions = struct {
+    ambient: f64 = 0.4,
+    key: f64 = 0.55,
+    specular: f64 = 0.5,
+    roughness: f64 = 0.3,
+    hemi: f64 = 0.7,
+    shadow: f64 = 1,
+    softness: f64 = 6,
+    depth_cueing: f64 = 0.4,
+    occlusion: f64 = 2,
+    occlusion_radius: f64 = 1.8,
+    outline: f64 = 0.55,
+    offset: [3]f64 = .{ 0.9, 1.1, -0.1 },
+};
+
+/// Colors of the background, fog, and selection with channels between 0 and 1, where a matching fog takes the background color.
+pub const BackgroundOptions = struct {
+    color: [3]f64 = .{ 0.075, 0.085, 0.11 },
+    fog: [3]f64 = .{ 0.7, 0.72, 0.76 },
+    selection: [3]f64 = .{ 1, 1, 1 },
+    fog_matches: bool = true,
+};
+
+/// Displayed field of the cube file, counted from zero, with the isovalue, opacity, and lobe colors of its isosurfaces.
+pub const OrbitalOptions = struct {
+    visible: bool = true,
+    field: ?u31 = null,
+    isovalue: ?f64 = null,
+    opacity: f64 = 0.55,
+    edge_opacity: f64 = 0.6,
+    absorption: f64 = 0.5,
+    positive: [3]f64 = .{ 0.23, 0.53, 1 },
+    negative: [3]f64 = .{ 1, 0.3, 0.43 },
+};
+
+/// Path of a PNG image, which is saved instead of showing the window, its multiple of the view size, and its transparency.
+pub const Write = struct {
+    image: ?[]const u8 = null,
+    scale: f64 = 2,
+    transparent: bool = true,
+};
 
 /// Execution context handed to the C++ viewer so that it can validate inputs and launch calculations of this executable.
 const Host = struct {
@@ -88,10 +176,15 @@ pub fn openPlot(figure: *const viewer.ViewerFigure) bool {
     return if (config.has_graphics) viewer.viewer_open_plot(figure) else false;
 }
 
-/// Initializes GLFW, binds the OpenGL context, and displays the molecular viewport window until closed.
-pub fn openWindow(io: std.Io, filename: ?[]const u8, gpa: Allocator) !bool {
+/// Saves the image of a molecular view or displays it in a window until closed, returning false on a failure or without graphics.
+pub fn openWindow(io: std.Io, opt: Options, gpa: Allocator) !bool {
     if (config.has_graphics) {
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+
         var host: Host = .{ .gpa = gpa, .io = io };
+
+        const view, const defaults = .{ try createView(opt, arena.allocator()), try createView(.{}, arena.allocator()) };
 
         const table: viewer.ViewerHost = .{
             .ctx = &host,
@@ -102,13 +195,12 @@ pub fn openWindow(io: std.Io, filename: ?[]const u8, gpa: Allocator) !bool {
             .kill = kill,
             .fetch = fetch,
             .open_url = openUrl,
+            .save_view = saveView,
+            .defaults = &defaults,
             .version = std.fmt.comptimePrint("{s}", .{config.version}),
         };
 
-        const path_c = if (filename) |name| try gpa.dupeSentinel(u8, name, 0) else null;
-        defer if (path_c) |path| gpa.free(path);
-
-        return viewer.viewer_open_window(if (path_c) |path| path.ptr else null, &table);
+        return viewer.viewer_open_window(&view, &table);
     }
 
     return false;
@@ -122,7 +214,7 @@ pub fn openDetachedWindow(io: std.Io, args: []const []const u8, gpa: Allocator) 
 
     _ = FreeConsole();
 
-    const opened = openWindow(io, path, gpa) catch |err| {
+    const opened = openWindow(io, .{ .file = path }, gpa) catch |err| {
         showViewerError();
 
         return err;
@@ -131,6 +223,81 @@ pub fn openDetachedWindow(io: std.Io, args: []const []const u8, gpa: Allocator) 
     if (!opened) showViewerError();
 
     return true;
+}
+
+/// Saves the image of the molecular view given by the options or shows it in a window until it is closed.
+pub fn runView(io: std.Io, opt: Options, gpa: Allocator) !void {
+    try checkInvalidInput(opt);
+
+    if (try openWindow(io, opt, gpa)) return;
+
+    if (opt.write.image) |path| {
+        std.log.err("MOLECULAR VIEW COULD NOT BE SAVED TO THE '{s}' FILE", .{path});
+
+        return error.ViewNotSaved;
+    }
+
+    std.log.err("VIEWER IS NOT AVAILABLE OR FAILED TO OPEN", .{});
+
+    return error.ViewerNotOpened;
+}
+
+/// Returns the C struct of a view, whose indices are negative and whose other values are zero when they are chosen automatically.
+fn createView(opt: Options, arena: Allocator) !viewer.ViewerView {
+    var view = std.mem.zeroes(viewer.ViewerView);
+
+    view.frame, view.orbital.field = .{ -1, -1 };
+
+    try assignOptions(&view, opt, arena);
+
+    return view;
+}
+
+/// Copies the given options to the fields of the same names in a C struct, which keeps its values for the null ones.
+fn assignOptions(target: anytype, opt: anytype, arena: Allocator) !void {
+    switch (@typeInfo(@TypeOf(opt))) {
+        .optional => if (opt) |value| try assignOptions(target, value, arena),
+        .@"struct" => |info| inline for (info.field_names) |name| try assignOptions(&@field(target, name), @field(opt, name), arena),
+        .array => for (target, opt) |*element, value| try assignOptions(element, value, arena),
+        .pointer => target.* = (try arena.dupeSentinel(u8, opt, 0)).ptr,
+        .@"enum" => target.* = @backingInt(opt),
+        .float => target.* = @floatCast(opt),
+        else => target.* = opt,
+    }
+}
+
+/// Returns the options with the values of the fields of the same names in a C struct, the inverse of their assignment.
+fn describeOptions(comptime T: type, source: anytype) !T {
+    switch (@typeInfo(T)) {
+        .optional => |info| {
+            if (info.child == []const u8 and source == null) return null;
+
+            return try describeOptions(info.child, source);
+        },
+        .@"struct" => |info| {
+            var opt: T = undefined;
+
+            inline for (info.field_names) |name| @field(opt, name) = try describeOptions(@FieldType(T, name), @field(source, name));
+
+            return opt;
+        },
+        .array => |info| {
+            var values: T = undefined;
+
+            for (&values, source) |*value, element| value.* = try describeOptions(info.child, element);
+
+            return values;
+        },
+        .pointer => return std.mem.span(source),
+        .@"enum" => return @fromBackingInt(@intCast(source)),
+        .int => return @intCast(source),
+        .float => {
+            var buffer: [64]u8 = undefined;
+
+            return std.fmt.parseFloat(T, try std.fmt.bufPrint(&buffer, "{d}", .{source}));
+        },
+        else => return source,
+    }
 }
 
 /// Parses a zinq JSON input into the executable options and checks the physical consistency of every target.
@@ -288,6 +455,17 @@ fn run(ctx: ?*anyopaque, cwd: [*c]const u8, input: [*c]const u8, sink: [*c]const
     };
 
     sink.*.on_exit.?(sink.*.ctx, code);
+}
+
+/// C callback writing an input file that reproduces a view and returning whether it succeeded.
+fn saveView(ctx: ?*anyopaque, view: [*c]const viewer.ViewerView, path: [*c]const u8) callconv(.c) bool {
+    const host: *Host = @ptrCast(@alignCast(ctx.?));
+
+    const opt = describeOptions(Options, view.*) catch return false;
+
+    writeInput(host.io, std.mem.span(path), .{ .molecular_view = opt }) catch return false;
+
+    return true;
 }
 
 /// C callback validating a zinq JSON input text and writing the first error message into a buffer.

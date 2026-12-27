@@ -881,7 +881,7 @@ pub const Parser = struct {
         }
 
         const is_animated = for (plots.items) |plot| {
-            if (plot.animate != null) break true;
+            if (plot.animate.len > 0) break true;
         } else false;
 
         if (!is_animated and common.options.contains(Flag.fps.long)) {
@@ -890,17 +890,17 @@ pub const Parser = struct {
             return error.InvalidOptionValue;
         }
 
-        const write: line_plot.Write = .{};
+        const defaults: line_plot.Options = .{ .plots = plots.items };
 
         const opt = line_plot.Options{
             .plots = plots.items,
             .layout = try optionPair(common, usize, Flag.layout, "ROWS,COLUMNS", arena),
-            .fps = try optionInt(common, u32, Flag.fps, 60, 1),
+            .fps = try optionInt(common, u32, Flag.fps, defaults.fps, 1),
             .write = .{
                 .image = try optionValue(common, Flag.output),
                 .size = try optionPair(common, f64, Flag.size, "WIDTH,HEIGHT", arena),
-                .dpi = @floatFromInt(try optionInt(common, u32, Flag.dpi, @trunc(write.dpi), 1)),
-                .theme = try optionTheme(common),
+                .dpi = @floatFromInt(try optionInt(common, u32, Flag.dpi, @trunc(defaults.write.dpi), 1)),
+                .theme = try optionTheme(common, defaults.write.theme),
             },
         };
 
@@ -1030,7 +1030,7 @@ pub const Parser = struct {
             };
         }
 
-        if (!try viewer.openWindow(io, path, gpa)) {
+        if (!try viewer.openWindow(io, .{ .file = path }, gpa)) {
             std.log.err("VIEWER IS NOT AVAILABLE OR FAILED TO OPEN", .{});
 
             return error.ViewerNotOpened;
@@ -1300,14 +1300,14 @@ pub const Parser = struct {
             .scales = try optionNumbers(parsed, ?f64, Flag.scales, arena),
             .styles = try optionNames(parsed, line_plot.Style, Flag.styles, arena),
             .widths = try optionNumbers(parsed, ?f64, Flag.widths, arena),
-            .title = try optionValue(parsed, Flag.title),
+            .title = try optionValue(parsed, Flag.title) orelse "",
             .x = .{
-                .label = try optionValue(parsed, Flag.xlabel),
+                .label = try optionValue(parsed, Flag.xlabel) orelse "",
                 .limits = try optionPair(parsed, f64, Flag.xlim, "MIN,MAX", arena),
                 .logarithmic = parsed.options.contains("--xlog"),
             },
             .y = .{
-                .label = try optionValue(parsed, Flag.ylabel),
+                .label = try optionValue(parsed, Flag.ylabel) orelse "",
                 .limits = try optionPair(parsed, f64, Flag.ylim, "MIN,MAX", arena),
                 .logarithmic = parsed.options.contains("--ylog"),
             },
@@ -1408,7 +1408,9 @@ pub const Parser = struct {
 
     /// Parses an option holding the two numbers described by their names, returning null when absent.
     fn optionPair(parsed: ParsedArgs, comptime T: type, comptime flag: Flag, comptime names: []const u8, arena: Allocator) !?[2]T {
-        const numbers = try optionNumbers(parsed, T, flag, arena) orelse return null;
+        if (!parsed.options.contains(flag.long)) return null;
+
+        const numbers = try optionNumbers(parsed, T, flag, arena);
 
         if (numbers.len != 2) {
             std.log.err("INVALID VALUE FOR " ++ flag.label ++ " OPTION, TWO NUMBERS '" ++ names ++ "' ARE REQUIRED", .{});
@@ -1419,9 +1421,9 @@ pub const Parser = struct {
         return numbers[0..2].*;
     }
 
-    /// Parses the option holding the theme of an image, which is light when absent.
-    fn optionTheme(parsed: ParsedArgs) !line_plot.Theme {
-        const name = try optionValue(parsed, Flag.theme) orelse return .light;
+    /// Parses the option holding the theme of an image, returning the default one when absent.
+    fn optionTheme(parsed: ParsedArgs, default: line_plot.Theme) !line_plot.Theme {
+        const name = try optionValue(parsed, Flag.theme) orelse return default;
 
         return std.meta.stringToEnum(line_plot.Theme, name) orelse {
             std.log.err("UNKNOWN THEME '{s}'", .{name});
@@ -1430,9 +1432,9 @@ pub const Parser = struct {
         };
     }
 
-    /// Parses an option holding comma-separated names of enumeration members, where an empty one is null, returning null when absent.
-    fn optionNames(parsed: ParsedArgs, comptime T: type, comptime flag: Flag, arena: Allocator) !?[]const ?T {
-        const words = try optionWords(parsed, flag, arena) orelse return null;
+    /// Parses an option holding comma-separated names of enumeration members, where an empty one is null, returning none when absent.
+    fn optionNames(parsed: ParsedArgs, comptime T: type, comptime flag: Flag, arena: Allocator) ![]const ?T {
+        const words = try optionWords(parsed, flag, arena);
 
         const names = try arena.alloc(?T, words.len);
 
@@ -1445,9 +1447,9 @@ pub const Parser = struct {
         return names;
     }
 
-    /// Splits an option holding comma-separated words, where an empty one is null, returning null when absent.
-    fn optionWords(parsed: ParsedArgs, comptime flag: Flag, arena: Allocator) !?[]const ?[]const u8 {
-        const elements = try splitList(try optionValue(parsed, flag) orelse return null, arena);
+    /// Splits an option holding comma-separated words, where an empty one is null, returning none when absent.
+    fn optionWords(parsed: ParsedArgs, comptime flag: Flag, arena: Allocator) ![]const ?[]const u8 {
+        const elements = try splitList(try optionValue(parsed, flag) orelse return &.{}, arena);
 
         const words = try arena.alloc(?[]const u8, elements.len);
 
@@ -1456,9 +1458,9 @@ pub const Parser = struct {
         return words;
     }
 
-    /// Parses an option holding comma-separated integers or real numbers, returning null when absent.
-    fn optionNumbers(parsed: ParsedArgs, comptime T: type, comptime flag: Flag, arena: Allocator) !?[]const T {
-        return try parseNumbers(T, try optionValue(parsed, flag) orelse return null, arena);
+    /// Parses an option holding comma-separated integers or real numbers, returning none when absent.
+    fn optionNumbers(parsed: ParsedArgs, comptime T: type, comptime flag: Flag, arena: Allocator) ![]const T {
+        return try parseNumbers(T, try optionValue(parsed, flag) orelse return &.{}, arena);
     }
 
     /// Parses the floating-point precision option, returning f64 when absent and rejecting names that are not a precision.

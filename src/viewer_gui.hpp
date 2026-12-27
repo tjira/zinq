@@ -24,7 +24,8 @@ enum class FileDialogKind {
     CalcDirectory,
     SavePlot,
     SavePlotInput,
-    OpenPlotFile
+    OpenPlotFile,
+    SaveView
 };
 
 /// Loads the proportional font and applies the dark theme to the current ImGui context with all sizes multiplied by a scale.

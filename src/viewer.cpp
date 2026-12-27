@@ -351,32 +351,42 @@ static std::string captureScaledScreenshot(Renderer& renderer, const ViewerState
     return saved ? "" : "The screenshot '" + state.pending_screenshot_path + "' could not be written to disk.";
 }
 
-/// Opens the GLFW window, runs the render loop, and returns false on any initialization failure.
-static bool runViewer(const char *filename, const ViewerHost *host) {
+/// Opens the GLFW window and saves the image of the view or runs the render loop, returning false on any failure.
+static bool runViewer(const ViewerView& view, const ViewerHost *host) {
     WindowContext ctx;
     ViewerState state;
 
-    state.host = host;
+    state.host = host; const std::string view_error = state.applyView(view);
 
-    if (filename && filename[0] != '\0' && !state.loadFile(filename)) {
-        std::cerr << "\nFAILED TO LOAD INPUT FILE '" << filename << "' FOR VIEWER" << std::endl;
+    if (!view_error.empty()) {
+        std::cerr << "\n" << view_error << std::endl;
 
         return false;
     }
 
-    if (!ctx.open(state.width, state.height, "Zinq Viewer")) return false;
+    if (!ctx.open(state.width, state.height, "Zinq Viewer", !view.write.image)) return false;
 
     state.window = ctx.window;
 
     glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); glfwSwapInterval(1);
 
-    glfwGetFramebufferSize(ctx.window, &state.width, &state.height);
+    if (!view.write.image) glfwGetFramebufferSize(ctx.window, &state.width, &state.height);
 
     GLint max_texture = 0, max_renderbuffer = 0;
 
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture); glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &max_renderbuffer);
 
     if (max_texture > 0 && max_renderbuffer > 0) state.max_image_size = std::min(max_texture, max_renderbuffer);
+
+    if (view.write.image) {
+        Renderer renderer(state.sphere_subdivisions, state.cylinder_sectors, state.geometry != AtomGeometry::FlatMesh);
+
+        if (state.orbital_mesh_dirty) state.rebuildOrbitalMeshes();
+
+        state.pending_screenshot_path = view.write.image;
+
+        return renderer.isValid() && captureScaledScreenshot(renderer, state).empty();
+    }
 
     glfwGetWindowSize(ctx.window, &state.win_width, &state.win_height);
 
@@ -452,10 +462,10 @@ static bool runViewer(const char *filename, const ViewerHost *host) {
 }
 
 extern "C" {
-    /// Opens an interactive OpenGL viewport rendering the molecular system or trajectory at the given file path.
-    bool viewer_open_window(const char *filename, const ViewerHost *host) {
+    /// Saves a molecular view when its image has a path, otherwise shows it in an interactive window until it is closed.
+    bool viewer_open_window(const ViewerView *view, const ViewerHost *host) {
         try {
-            return runViewer(filename, host);
+            return runViewer(*view, host);
         }
 
         catch (const std::exception& err) {
