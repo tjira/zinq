@@ -194,7 +194,7 @@ static int resizeStringCallback(ImGuiInputTextCallbackData* data) {
 }
 
 /// Edits a std::string in a single-line ImGui text field.
-static bool inputString(const char* label, std::string& text, ImGuiInputTextFlags flags = ImGuiInputTextFlags_None) {
+bool inputString(const char* label, std::string& text, int flags) {
     flags |= ImGuiInputTextFlags_CallbackResize;
 
     return ImGui::InputText(label, text.data(), text.capacity() + 1, flags, resizeStringCallback, &text);

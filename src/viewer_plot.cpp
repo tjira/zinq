@@ -7,6 +7,7 @@
 #include "viewer_window.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <implot.h>
 #include <implot_internal.h>
 #include <imgui_impl_opengl3.h>
@@ -16,9 +17,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
-#include <memory>
 #include <string>
-#include <vector>
 
 /// Fraction of the data range left free below and above the lines when the vertical axis is fitted.
 static constexpr double kFitMargin = 0.05;
@@ -31,6 +30,15 @@ static constexpr float kRoundedWidth = 3.0f;
 
 /// Width and height of the window for a single plot in screen coordinates.
 static constexpr int kWindowWidth = 960, kWindowHeight = 720;
+
+/// Factor enlarging the text of the plots in the window over the rest of the interface, since the window is larger than an image.
+static constexpr float kWindowText = 1.4f;
+
+/// Width of the text fields with the labels of a plot in multiples of the font size.
+static constexpr float kLabelWidth = 10.0f;
+
+/// Width of the fields with the limits of an axis in multiples of the font size.
+static constexpr float kLimitWidth = 6.0f;
 
 /// Largest fraction of the width and height of the screen covered by a window with more plots.
 static constexpr double kScreenFraction = 0.9;
@@ -54,10 +62,10 @@ static void applyPrintStyle(bool light) {
 
     const ImVec4 white(1.0f, 1.0f, 1.0f, 1.0f), black(0.0f, 0.0f, 0.0f, 1.0f), gray(0.87f, 0.87f, 0.87f, 1.0f); style.MinorAlpha = 1.0f;
 
-    style.Colors[ImPlotCol_FrameBg]    = style.Colors[ImPlotCol_PlotBg]     = style.Colors[ImPlotCol_LegendBg] = white;
-    style.Colors[ImPlotCol_TitleText]  = style.Colors[ImPlotCol_LegendText] = style.Colors[ImPlotCol_AxisText] = black;
-    style.Colors[ImPlotCol_PlotBorder] = style.Colors[ImPlotCol_AxisTick]                                      = black;
-    style.Colors[ImPlotCol_AxisGrid]   = style.Colors[ImPlotCol_LegendBorder]                                  =  gray;
+    style.Colors[ImPlotCol_FrameBg]    = style.Colors[ImPlotCol_PlotBg]       = style.Colors[ImPlotCol_LegendBg] = white;
+    style.Colors[ImPlotCol_TitleText]  = style.Colors[ImPlotCol_LegendText]   = style.Colors[ImPlotCol_AxisText] = black;
+    style.Colors[ImPlotCol_PlotBorder] = style.Colors[ImPlotCol_AxisTick]                                        = black;
+    style.Colors[ImPlotCol_AxisGrid]   = style.Colors[ImPlotCol_LegendBorder]                                    =  gray;
 }
 
 /// Places the ticks of an image as in a window with unscaled pixels, so that their number does not depend on the resolution.
@@ -187,6 +195,51 @@ struct FigureView {
 
     /// Starts with equally large plots.
     explicit FigureView(const ViewerFigure& figure) : grid(figure), plots(figure.nplot) {}
+};
+
+/// Labels of a plot edited in the window, where an empty legend keeps the one given by the options, and a request to refit its axes.
+struct PlotLabels {
+    std::string title, xlabel, ylabel; std::vector<std::string> legends, ids; std::vector<ViewerLine> lines;
+
+    bool refit_x = false, refit_y = false;
+
+    /// Copies the lines and labels of a plot, omitting the hidden part of the legends.
+    explicit PlotLabels(const ViewerPlot& plot) : legends(plot.nline), ids(plot.nline), lines(plot.lines, plot.lines + plot.nline) {
+        title = plot.title ? plot.title : ""; xlabel = plot.xlabel ? plot.xlabel : ""; ylabel = plot.ylabel ? plot.ylabel : "";
+
+        for (size_t i = 0; i < plot.nline; ++i) {
+            legends[i].assign(plot.lines[i].label, ImGui::FindRenderedTextEnd(plot.lines[i].label));
+        }
+    }
+
+    /// Points a plot to the edited labels, where the hidden index after the legend keeps the identity of a renamed line.
+    void apply(const ViewerPlot& source, ViewerPlot& plot) {
+        for (size_t i = 0; i < lines.size(); ++i) {
+            ids[i] = (legends[i].empty() ? source.lines[i].label : legends[i]) + "###" + std::to_string(i); lines[i].label = ids[i].c_str();
+        }
+
+        plot.title = title.c_str(); plot.xlabel = xlabel.c_str(); plot.ylabel = ylabel.c_str(); plot.lines = lines.data();
+    }
+};
+
+/// Copy of the figure shown in the window, whose labels and scales can be edited.
+struct EditableFigure {
+    const ViewerFigure& source; ViewerFigure figure; std::vector<ViewerPlot> plots; std::vector<PlotLabels> labels;
+
+    /// Copies the plots with their labels.
+    explicit EditableFigure(const ViewerFigure& original) : source(original), figure(original) {
+        plots.assign(original.plots, original.plots + original.nplot); labels.reserve(plots.size()); figure.plots = plots.data();
+
+        for (size_t i = 0; i < plots.size(); ++i) {
+            labels.emplace_back(source.plots[i]); labels[i].apply(source.plots[i], plots[i]);
+        }
+    }
+
+    /// Forbids copies, since the plots point to the owned labels.
+    EditableFigure(const EditableFigure&) = delete;
+
+    /// Points a plot to its labels after they were edited.
+    void apply(size_t i) { labels[i].apply(source.plots[i], plots[i]); }
 };
 
 /// Playback of the animation, which advances with the elapsed time and starts over after the last frame.
@@ -351,7 +404,7 @@ static void beginBackground() {
 
 /// Begins the plot and sets up its axes and legend from the options, or from the state of the window that an image repeats.
 static bool beginPlot(const ViewerPlot& plot, const ImVec2& size, ImPlotFlags flags, const PlotView* view) {
-    const std::string title = std::string(plot.title ? plot.title : "") + "##Plot";
+    const std::string title = std::string(plot.title ? plot.title : "") + "###Plot";
 
     if (!ImPlot::BeginPlot(title.c_str(), size, view ? flags | view->flags : flags)) return false;
 
@@ -369,36 +422,190 @@ static bool beginPlot(const ViewerPlot& plot, const ImVec2& size, ImPlotFlags fl
     return true;
 }
 
+/// Draws a checkbox that sets a flag, or clears it if the flag hides the described element.
+static void drawFlag(const char* label, int& flags, int flag, bool hides) {
+    bool checked = ImHasFlag(flags, flag) != hides;
+
+    if (ImGui::Checkbox(label, &checked)) ImFlipFlag(flags, flag);
+}
+
+/// Draws a checkbox locking the lower or upper limit of an axis and a field changing it, which keeps the aspect ratio of equal axes.
+static void drawLimit(ImPlotAxis& axis, bool upper, bool equal) {
+    double value = upper ? axis.Range.Max : axis.Range.Min;
+
+    const float speed = static_cast<float>(0.01 * axis.Range.Size());
+
+    drawFlag(upper ? "##LockMax" : "##LockMin", axis.Flags, upper ? ImPlotAxisFlags_LockMax : ImPlotAxisFlags_LockMin, false);
+
+    ImGui::SetItemTooltip("The limit is locked if this box is checked."); ImGui::SameLine();
+
+    ImGui::BeginDisabled(upper ? axis.IsLockedMax() : axis.IsLockedMin());
+
+    ImGui::SetNextItemWidth(kLimitWidth * ImGui::GetFontSize());
+
+    if (ImGui::DragScalar(upper ? "Max" : "Min", ImGuiDataType_Double, &value, speed, nullptr, nullptr, "%.5g")) {
+        const bool changed = upper ? axis.SetMax(value, true) : axis.SetMin(value, true);
+
+        if (changed && equal && axis.OrthoAxis) axis.OrthoAxis->SetAspect(axis.GetAspect());
+    }
+
+    ImGui::EndDisabled();
+}
+
+/// Draws the label, limits, scale, and decorations of an axis and returns whether the label was edited.
+static bool drawAxisMenu(ImPlotAxis& axis, std::string& label, bool& logarithmic, bool& refit, bool equal) {
+    ImGui::SetNextItemWidth(kLabelWidth * ImGui::GetFontSize());
+
+    const bool edited = inputString("Label", label);
+
+    ImGui::Separator(); drawLimit(axis, false, equal); drawLimit(axis, true, equal);
+
+    ImGui::Separator(); refit |= ImGui::Checkbox("Logarithmic", &logarithmic);
+
+    drawFlag("Invert",   axis.Flags, ImPlotAxisFlags_Invert,   false);
+    drawFlag("Opposite", axis.Flags, ImPlotAxisFlags_Opposite, false);
+
+    ImGui::Separator();
+
+    drawFlag("Grid Lines",         axis.Flags, ImPlotAxisFlags_NoGridLines,       true);
+    drawFlag("Tick Marks",         axis.Flags, ImPlotAxisFlags_NoTickMarks,       true);
+    drawFlag("Tick Labels",        axis.Flags, ImPlotAxisFlags_NoTickLabels,      true);
+    drawFlag("Tick Labels Inside", axis.Flags, ImPlotAxisFlags_TickLabelsInside, false);
+
+    return edited;
+}
+
+/// Draws the visibility and position of the legend with a text field for every line and returns whether any of them was edited.
+static bool drawLegendMenu(ImPlotPlot& plot, std::vector<std::string>& legends) {
+    const bool visible = !ImHasFlag(plot.Flags, ImPlotFlags_NoLegend);
+
+    if (ImPlot::ShowLegendContextMenu(plot.Items.Legend, visible)) ImFlipFlag(plot.Flags, ImPlotFlags_NoLegend);
+
+    ImGui::Separator(); ImGui::PushItemWidth(kLabelWidth * ImGui::GetFontSize()); bool edited = false;
+
+    for (size_t i = 0; i < legends.size(); ++i) edited |= inputString(("Line " + std::to_string(i + 1)).c_str(), legends[i]);
+
+    ImGui::PopItemWidth();
+
+    return edited;
+}
+
+/// Menus opened by a right click on a plot, its axes, or its legend, which replace those of ImPlot.
+struct PlotMenu {
+    ImPlotPlot& plot; EditableFigure& editable; size_t index; PlotLabels& labels = editable.labels[index];
+
+    bool edited = false, save = false;
+
+    /// Opens the menu of the element under the cursor and draws the open one, where the plot has already ended.
+    void draw(bool clicked) {
+        ImPlotAxis& x = plot.Axes[ImAxis_X1]; ImPlotAxis& y = plot.Axes[ImAxis_Y1]; ImGui::PushOverrideID(plot.ID);
+
+        const bool on_legend = plot.Items.Legend.Hovered && !ImHasFlag(plot.Flags, ImPlotFlags_NoLegend);
+
+        if      (clicked && on_legend   ) ImGui::OpenPopup("##LegendMenu");
+        else if (clicked && plot.Hovered) ImGui::OpenPopup("##PlotMenu"  );
+        else if (clicked && x.Hovered   ) ImGui::OpenPopup("##XMenu"     );
+        else if (clicked && y.Hovered   ) ImGui::OpenPopup("##YMenu"     );
+
+        drawPopup("##LegendMenu", [this] { edited |= drawLegendMenu(plot, labels.legends); });
+
+        drawPopup("##PlotMenu", [this] { drawMain(); }); drawPopup("##XMenu", [this] { drawX(); });
+
+        drawPopup("##YMenu", [this] { drawY(); });
+
+        ImGui::PopID();
+    }
+
+private:
+    /// Draws the content of a popup if it is open.
+    static void drawPopup(const char* name, const std::function<void()>& content) {
+        if (!ImGui::BeginPopup(name)) return;
+
+        content(); ImGui::EndPopup();
+    }
+
+    /// Draws the content of a submenu if it is open.
+    static void drawSubmenu(const char* name, const std::function<void()>& content) {
+        if (!ImGui::BeginMenu(name)) return;
+
+        content(); ImGui::EndMenu();
+    }
+
+    /// Draws the settings of the horizontal axis.
+    void drawX() {
+        const bool equal = ImHasFlag(plot.Flags, ImPlotFlags_Equal); bool& logarithmic = editable.plots[index].xlog;
+
+        edited |= drawAxisMenu(plot.Axes[ImAxis_X1], labels.xlabel, logarithmic, labels.refit_x, equal);
+    }
+
+    /// Draws the settings of the vertical axis.
+    void drawY() {
+        const bool equal = ImHasFlag(plot.Flags, ImPlotFlags_Equal); bool& logarithmic = editable.plots[index].ylog;
+
+        edited |= drawAxisMenu(plot.Axes[ImAxis_Y1], labels.ylabel, logarithmic, labels.refit_y, equal);
+    }
+
+    /// Draws the settings of the whole plot.
+    void drawSettings() {
+        drawFlag("Equal Axes",     plot.Flags, ImPlotFlags_Equal,      false);
+        drawFlag("Box Select",     plot.Flags, ImPlotFlags_NoBoxSelect, true);
+        drawFlag("Mouse Position", plot.Flags, ImPlotFlags_NoMouseText, true);
+        drawFlag("Crosshairs",     plot.Flags, ImPlotFlags_Crosshairs, false);
+    }
+
+    /// Draws the title, the submenus, and the item saving an image.
+    void drawMain() {
+        ImGui::SetNextItemWidth(kLabelWidth * ImGui::GetFontSize()); edited |= inputString("Title", labels.title); ImGui::Separator();
+
+        drawSubmenu("X-Axis", [this] { drawX(); }); drawSubmenu("Y-Axis", [this] { drawY(); });
+
+        drawSubmenu("Legend", [this] { edited |= drawLegendMenu(plot, labels.legends); });
+
+        drawSubmenu("Settings", [this] { drawSettings(); });
+
+        ImGui::Separator(); save = ImGui::MenuItem("Save PNG...", "Ctrl+S");
+    }
+};
+
 /// Draws one plot of the window and copies its state for an image, returning whether its menu requests to save an image.
-static bool drawWindowPlot(const ViewerPlot& plot, const ImVec2& size, int frame, PlotView& view) {
-    if (!beginPlot(plot, size, plot.nline == 1 ? ImPlotFlags_NoLegend : ImPlotFlags_None, nullptr)) return false;
+static bool drawWindowPlot(EditableFigure& editable, size_t index, const ImVec2& size, int frame, PlotView& view) {
+    ViewerPlot& plot = editable.plots[index]; PlotLabels& labels = editable.labels[index];
+
+    if (labels.refit_x) ImPlot::SetNextAxisToFit(ImAxis_X1);
+    if (labels.refit_y) ImPlot::SetNextAxisToFit(ImAxis_Y1);
+
+    labels.refit_x = labels.refit_y = false;
+
+    if (!beginPlot(plot, size, ImPlotFlags_NoMenus | (plot.nline == 1 ? ImPlotFlags_NoLegend : ImPlotFlags_None), nullptr)) return false;
 
     for (size_t i = 0; i < plot.nline; ++i) drawLine(plot.lines[i], frame);
 
-    fitFrames(plot); addFitMargin(); view.capture(plot); bool save = false;
+    fitFrames(plot); addFitMargin(); view.capture(plot);
 
-    const ImGuiID id = ImPlot::GetCurrentPlot()->ID; ImPlot::EndPlot(); ImGui::PushOverrideID(id);
+    PlotMenu menu{*ImPlot::GetCurrentPlot(), editable, index}; const bool clicked = ImPlot::GetCurrentContext()->OpenContextThisFrame;
 
-    if (ImGui::BeginPopup("##PlotContext")) {
-        ImGui::Separator(); save = ImGui::MenuItem("Save PNG...", "Ctrl+S"); ImGui::EndPopup();
-    }
+    ImPlot::EndPlot(); menu.draw(clicked);
 
-    ImGui::PopID();
+    if (menu.edited) editable.apply(index);
 
-    return save;
+    return menu.save;
 }
 
 /// Draws the plots and the playback of an animation over the whole window and copies the state of the plots for an image.
-static void drawWindow(const ViewerFigure& figure, Playback& playback, ViewerGui& gui, FigureView& view) {
+static void drawWindow(EditableFigure& editable, Playback& playback, ViewerGui& gui, FigureView& view) {
     bool save = ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S);
 
     beginBackground(); ImVec2 size = ImGui::GetContentRegionAvail();
 
     if (playback.nframe > 1) size.y -= ImGui::GetFrameHeightWithSpacing() + 10.0f * ImGui::GetStyle().FontScaleDpi;
 
-    view.grid.draw(figure.nplot, size, ImPlotSubplotFlags_None, [&](size_t i, const ImVec2& plot_size) {
-        save |= drawWindowPlot(figure.plots[i], plot_size, playback.frame(), view.plots[i]);
+    ImGui::PushFont(nullptr, kWindowText * ImGui::GetStyle().FontSizeBase);
+
+    view.grid.draw(editable.plots.size(), size, ImPlotSubplotFlags_None, [&](size_t i, const ImVec2& plot_size) {
+        save |= drawWindowPlot(editable, i, plot_size, playback.frame(), view.plots[i]);
     });
+
+    ImGui::PopFont();
 
     if (playback.nframe > 1) drawPlayback(playback, !gui.isAnyDialogOpen());
 
@@ -592,7 +799,9 @@ static int pollEvents(int redraws, bool playing, bool timed) {
 }
 
 /// Redraws the window with the plots until it is closed, sleeping while nothing changes.
-static void runWindow(const ViewerFigure& figure, const WindowContext& ctx, ViewerGui& gui) {
+static void runWindow(const ViewerFigure& source, const WindowContext& ctx, ViewerGui& gui) {
+    EditableFigure editable(source); const ViewerFigure& figure = editable.figure;
+
     const PlotContext plot_context; const ImVec4 background = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
 
     Playback playback(figure); FigureView view(figure); int redraws = kRedraws; glfwSwapInterval(1);
@@ -606,7 +815,7 @@ static void runWindow(const ViewerFigure& figure, const WindowContext& ctx, View
 
         glClearColor(background.x, background.y, background.z, 1.0f); glClear(GL_COLOR_BUFFER_BIT);
 
-        gui.newFrame(); playback.advance(ImGui::GetIO().DeltaTime, figure.fps); drawWindow(figure, playback, gui, view);
+        gui.newFrame(); playback.advance(ImGui::GetIO().DeltaTime, figure.fps); drawWindow(editable, playback, gui, view);
 
         const std::string path = gui.renderPlotOverlays(); gui.draw(); glfwSwapBuffers(ctx.window);
 

@@ -281,3 +281,6 @@ private:
     /// Renders the status line of the last calculation with elapsed time and exit code.
     void renderStatus();
 };
+
+/// Edits a std::string in a single-line ImGui text field with the given ImGui input flags.
+bool inputString(const char* label, std::string& text, int flags = 0);

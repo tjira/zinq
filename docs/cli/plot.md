@@ -81,7 +81,7 @@ In the window, the `Ctrl+S` shortcut or the `Save PNG...` item of the menu opene
 
 Labels are plain Unicode text and are not typeset by LaTeX.
 
-Dragging with the left mouse button moves the plot, the wheel zooms at the cursor, dragging with the right button zooms into a rectangle, and a double click fits the axes to the visible lines. The same actions over an axis affect only that axis. A click on a line in the legend hides or shows it, and a right click opens a menu with further settings. The position of the cursor is shown in the corner of the plot. The command returns when the window is closed.
+Dragging with the left mouse button moves the plot, the wheel zooms at the cursor, dragging with the right button zooms into a rectangle, and a double click fits the axes to the visible lines. The same actions over an axis affect only that axis. A click on a line in the legend hides or shows it, and a right click opens a menu with further settings. The title is edited at the top of the menu, and the label, limits, logarithmic scale, and appearance of an axis in its submenu, which also opens by a right click on the axis. The `Legend` submenu, also opened by a right click on the legend, moves or hides the legend and renames its lines. An empty title or label of an axis is not shown, while an empty name of a line returns to the original one. These changes also appear in images saved from the window, but they are lost when it is closed. The position of the cursor is shown in the corner of the plot. The command returns when the window is closed.
 
 ## JSON Input
 
