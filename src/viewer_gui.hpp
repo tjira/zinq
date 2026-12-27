@@ -22,7 +22,9 @@ enum class FileDialogKind {
     SaveTrajectory,
     SaveInput,
     CalcDirectory,
-    SavePlot
+    SavePlot,
+    SavePlotInput,
+    OpenPlotFile
 };
 
 /// Loads the proportional font and applies the dark theme to the current ImGui context with all sizes multiplied by a scale.
@@ -64,11 +66,14 @@ public:
     /// Opens a modal file selection dialog of the given kind.
     void openDialog(FileDialogKind kind, const ViewerState& state);
 
-    /// Opens the dialog that selects the image file of a line plot.
-    void openPlotDialog();
+    /// Opens the dialog that selects a saved or an opened file of a line plot.
+    void openPlotDialog(FileDialogKind kind);
 
-    /// Renders the image dialog and the toast over a line plot, returning the path once it is confirmed and an empty string otherwise.
-    std::string renderPlotOverlays();
+    /// Renders a centered getting-started hint over a window whose plots have no lines.
+    void renderEmptyPlotHint();
+
+    /// Renders the open dialog and the toast over a line plot, returning the path and setting the kind once it is confirmed.
+    std::string renderPlotOverlays(FileDialogKind& kind);
 
     /// Closes any currently active modal file selection dialog.
     void closeDialog();

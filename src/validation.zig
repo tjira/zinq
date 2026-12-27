@@ -733,7 +733,11 @@ fn checkNumericDerivatives(opt: anytype) !void {
 fn checkLinePlot(opt: line_plot.Options) !void {
     if (opt.plots.len == 0) return fail("LINE PLOT REQUIRES AT LEAST ONE PLOT");
 
-    for (opt.plots) |plot| try checkPlotLines(plot);
+    for (opt.plots) |plot| {
+        if (opt.write.image != null and plot.files.len == 0) return fail("SAVED LINE PLOT REQUIRES AT LEAST ONE FILE");
+
+        try checkPlotLines(plot);
+    }
 
     if (opt.layout) |layout| {
         for (layout) |count| if (count == 0 or count > opt.plots.len) {
@@ -760,8 +764,6 @@ fn checkLinePlot(opt: line_plot.Options) !void {
 
 /// Validates the files, columns, animation, line options, and axes of one plot.
 fn checkPlotLines(opt: line_plot.PlotOptions) !void {
-    if (opt.files.len == 0) return fail("LINE PLOT REQUIRES AT LEAST ONE FILE");
-
     if (opt.columns) |columns| {
         if (columns.len != opt.files.len) return fail("LINE PLOT COLUMNS MUST HAVE ONE ENTRY PER FILE");
 

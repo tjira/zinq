@@ -221,7 +221,7 @@ pub fn runPrecision(comptime job: anytype, io: std.Io, opt: anytype, precision: 
 }
 
 /// Reads and parses the JSON configuration file containing molecular simulation parameters.
-fn parse(comptime T: type, io: std.Io, fname: []const u8, arena: Allocator) !?std.json.Parsed(T) {
+pub fn parse(comptime T: type, io: std.Io, fname: []const u8, arena: Allocator) !?std.json.Parsed(T) {
     const fcontent = std.Io.Dir.cwd().readFileAlloc(io, fname, arena, .unlimited) catch |err| {
         if (err == error.FileNotFound) return null;
 

@@ -1286,8 +1286,6 @@ pub const Parser = struct {
 
     /// Parses the files, columns, animation, line options, and axes of one plot.
     fn parsePlot(parsed: ParsedArgs, arena: Allocator) !line_plot.PlotOptions {
-        try requirePositional(parsed, std.math.maxInt(usize), "MATRIX FILES", "plot");
-
         const files, const columns = try parseColumns(parsed.positional, arena);
 
         return .{

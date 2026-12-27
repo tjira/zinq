@@ -22,6 +22,7 @@
 #include <functional>
 #include <iostream>
 #include <string>
+#include <utility>
 
 /// Fraction of the data range left free below and above the lines when the vertical axis is fitted.
 static constexpr double kFitMargin = 0.05;
@@ -212,15 +213,36 @@ struct AxisView {
 struct PlotView {
     AxisView x, y; ImPlotFlags flags = 0; ImPlotLocation location = 0; ImPlotLegendFlags legend_flags = 0; std::vector<bool> shown;
 
+    ImRect frame; bool is_kept = false;
+
     /// Copies the state of the current plot.
     void capture(const ViewerPlot& plot) {
         const ImPlotPlot& current = *ImPlot::GetCurrentPlot(); shown.assign(plot.nline, true);
+
+        frame = current.FrameRect;
 
         x.capture(current.Axes[ImAxis_X1]); y.capture(current.Axes[ImAxis_Y1]);
 
         flags = current.Flags; location = current.Items.Legend.Location; legend_flags = current.Items.Legend.Flags;
 
         for (size_t i = 0; i < plot.nline; ++i) if (const ImPlotItem* item = ImPlot::GetItem(plot.lines[i].label)) shown[i] = item->Show;
+    }
+
+    /// Returns the copied state to the current plot during its setup if it was forgotten by ImPlot, including its limits.
+    void restore() {
+        if (!is_kept) return;
+
+        ImPlotPlot& current = *ImPlot::GetCurrentPlot(); is_kept = false;
+
+        for (const ImAxis index : { ImAxis_X1, ImAxis_Y1 }) {
+            const AxisView& state = index == ImAxis_X1 ? x : y; ImPlotAxis& axis = current.Axes[index];
+
+            ImPlot::SetupAxisLimits(index, state.range.Min, state.range.Max);
+
+            axis.Flags = state.flags | (axis.Flags & ImPlotAxisFlags_RangeFit);
+        }
+
+        current.Flags = flags; current.Items.Legend.Location = location; current.Items.Legend.Flags = legend_flags;
     }
 };
 
@@ -230,6 +252,11 @@ struct PlotGrid {
 
     /// Starts with rows and columns of equal sizes.
     explicit PlotGrid(const ViewerFigure& figure) : heights(figure.nrow, 1.0f), widths(figure.ncol, 1.0f) {}
+
+    /// Returns to equal sizes if the number of rows or columns has changed.
+    void fit(const ViewerFigure& figure) {
+        if (static_cast<int>(heights.size()) != figure.nrow || static_cast<int>(widths.size()) != figure.ncol) *this = PlotGrid(figure);
+    }
 
     /// Calls a function drawing the plot with the given index and size for all plots, where a single one fills the whole size.
     void draw(size_t nplot, const ImVec2& size, ImPlotSubplotFlags flags, const std::function<void(size_t, const ImVec2&)>& draw_plot) {
@@ -255,61 +282,135 @@ struct FigureView {
     explicit FigureView(const ViewerFigure& figure) : grid(figure), plots(figure.nplot) {}
 };
 
-/// Labels of a plot edited in the window, where an empty legend keeps the one given by the options, and a request to refit its axes.
+/// Name of a line edited in the window, where an empty one keeps the original, and its label with a hidden key that identifies the line.
+struct LineLabel {
+    std::string original, edited, label; int key;
+
+    /// Returns the shown name.
+    const std::string& name() const { return edited.empty() ? original : edited; }
+};
+
+/// Lines and labels of a plot edited in the window and a request to refit its axes.
 struct PlotLabels {
-    std::string title, xlabel, ylabel, shown_title, shown_xlabel, shown_ylabel; std::vector<std::string> legends, ids;
+    std::string title, xlabel, ylabel, shown_title, shown_xlabel, shown_ylabel; std::vector<LineLabel> names;
 
     std::vector<ViewerLine> lines;
 
     bool refit_x = false, refit_y = false;
 
-    /// Copies the lines and labels of a plot.
-    explicit PlotLabels(const ViewerPlot& plot) : legends(plot.nline), ids(plot.nline), lines(plot.lines, plot.lines + plot.nline) {
+    /// Copies the labels of a plot.
+    explicit PlotLabels(const ViewerPlot& plot) {
         title = plot.title ? plot.title : ""; xlabel = plot.xlabel ? plot.xlabel : ""; ylabel = plot.ylabel ? plot.ylabel : "";
-
-        for (size_t i = 0; i < plot.nline; ++i) legends[i] = plot.lines[i].label;
     }
 
-    /// Points a plot to the edited labels, where the hidden index after the legend keeps the identity of a renamed line.
-    void apply(const ViewerPlot& source, ViewerPlot& plot) {
+    /// Points a plot to the edited lines and labels.
+    void apply(ViewerPlot& plot) {
         for (size_t i = 0; i < lines.size(); ++i) {
-            const std::string legend = legends[i].empty() ? source.lines[i].label : legends[i];
+            names[i].label = kLegendSpace + visibleText(names[i].name()) + "###" + std::to_string(names[i].key);
 
-            ids[i] = kLegendSpace + visibleText(legend) + "###" + std::to_string(i); lines[i].label = ids[i].c_str();
+            lines[i].label = names[i].label.c_str();
         }
 
         shown_title = visibleText(title); shown_xlabel = visibleText(xlabel); shown_ylabel = visibleText(ylabel);
 
-        plot.title = shown_title.c_str(); plot.xlabel = shown_xlabel.c_str(); plot.ylabel = shown_ylabel.c_str(); plot.lines = lines.data();
+        plot.title = shown_title.c_str(); plot.xlabel = shown_xlabel.c_str(); plot.ylabel = shown_ylabel.c_str();
+
+        plot.lines = lines.data(); plot.nline = lines.size();
     }
 };
 
-/// Copy of the figure shown in the window, whose labels, scales, and lines can be edited.
+/// Change of the lines or plots selected in a menu, which is made after the frame is drawn, where a target after the last plot is new.
+struct FigureEdit {
+    enum class Kind { None, RemoveLine, MoveLine, AddPlot, RemovePlot } kind = Kind::None; size_t plot = 0, line = 0, target = 0;
+};
+
+/// Copy of the figure shown in the window, whose labels, scales, lines, and plots can be edited.
 struct EditableFigure {
-    const ViewerFigure& source; ViewerFigure figure; std::vector<ViewerPlot> plots; std::vector<PlotLabels> labels;
+    ViewerFigure figure; std::vector<ViewerPlot> plots; std::vector<PlotLabels> labels; FigureEdit edit; int nkey = 0;
 
-    /// Copies the plots with their labels.
-    explicit EditableFigure(const ViewerFigure& original) : source(original), figure(original) {
-        plots.assign(original.plots, original.plots + original.nplot); labels.reserve(plots.size()); figure.plots = plots.data();
-
+    /// Copies the plots with their lines and labels.
+    explicit EditableFigure(const ViewerFigure& original) : figure(original), plots(original.plots, original.plots + original.nplot) {
         for (size_t i = 0; i < plots.size(); ++i) {
-            labels.emplace_back(source.plots[i]); labels[i].apply(source.plots[i], plots[i]);
+            labels.emplace_back(plots[i]); addLines(i, original.plots[i]);
         }
+
+        update();
     }
 
     /// Forbids copies, since the plots point to the owned labels.
     EditableFigure(const EditableFigure&) = delete;
 
-    /// Points a plot to its labels after they were edited.
-    void apply(size_t i) { labels[i].apply(source.plots[i], plots[i]); }
+    /// Appends the lines of another plot.
+    void addLines(size_t index, const ViewerPlot& plot) {
+        for (size_t i = 0; i < plot.nline; ++i) {
+            labels[index].lines.push_back(plot.lines[i]); labels[index].names.push_back({ plot.lines[i].label, "", "", nkey++ });
+        }
+    }
+
+    /// Fits both axes of a plot to all of its visible lines instead of the limits given by the options.
+    void refit(size_t index) {
+        plots[index].xlim = plots[index].ylim = nullptr; labels[index].refit_x = labels[index].refit_y = true;
+    }
+
+    /// Makes a selected change without updating the figure.
+    void change(const FigureEdit& selected) {
+        using Kind = FigureEdit::Kind; const bool moves = selected.kind == Kind::MoveLine;
+
+        if (selected.kind == Kind::AddPlot || (moves && selected.target == plots.size())) {
+            plots.push_back({}); labels.emplace_back(plots.back());
+        }
+
+        if (moves || selected.kind == Kind::RemoveLine) {
+            PlotLabels& source = labels[selected.plot]; const auto shift = static_cast<std::ptrdiff_t>(selected.line);
+
+            if (moves) {
+                PlotLabels& target = labels[selected.target]; refit(selected.target);
+
+                target.lines.push_back(source.lines[selected.line]); target.names.push_back(source.names[selected.line]);
+            }
+
+            source.lines.erase(source.lines.begin() + shift); source.names.erase(source.names.begin() + shift);
+        }
+
+        if (selected.kind == Kind::RemovePlot) {
+            const auto shift = static_cast<std::ptrdiff_t>(selected.plot);
+
+            plots.erase(plots.begin() + shift); labels.erase(labels.begin() + shift);
+        }
+    }
+
+    /// Points the figure to its plots and labels after they were edited and fits the grid to the number of plots.
+    void update() {
+        for (size_t i = 0; i < plots.size(); ++i) labels[i].apply(plots[i]);
+
+        figure.plots = plots.data(); figure.nplot = plots.size(); const int nplot = static_cast<int>(plots.size());
+
+        int nrow = figure.nrow, ncol = figure.ncol;
+
+        while (nrow * ncol < nplot) ++(ncol <= nrow ? ncol : nrow);
+
+        while ((nrow - 1) * ncol >= nplot) --nrow;
+        while (nrow * (ncol - 1) >= nplot) --ncol;
+
+        if (!figure.image.fixed_size) {
+            figure.image.width *= static_cast<double>(ncol) / figure.ncol; figure.image.height *= static_cast<double>(nrow) / figure.nrow;
+        }
+
+        figure.nrow = nrow; figure.ncol = ncol;
+    }
 };
 
 /// Playback of the animation, which advances with the elapsed time and starts over after the last frame.
 struct Playback {
     double position = 0.0; int nframe = 1; bool playing = true;
 
+    /// Starts at the first frame.
+    explicit Playback(const ViewerFigure& figure) { count(figure); }
+
     /// Counts the frames of the longest line.
-    explicit Playback(const ViewerFigure& figure) {
+    void count(const ViewerFigure& figure) {
+        nframe = 1;
+
         for (size_t i = 0; i < figure.nplot; ++i) for (size_t j = 0; j < figure.plots[i].nline; ++j) {
             nframe = std::max(nframe, figure.plots[i].lines[j].nframe);
         }
@@ -608,7 +709,7 @@ static void drawColor(ViewerLine& line) {
 }
 
 /// Draws the name and the appearance of a line and returns whether the name was edited.
-static bool drawLineMenu(std::string& legend, ViewerLine& line) {
+static bool drawLineMenu(std::string& name, const std::string& original, ViewerLine& line) {
     static constexpr const char* kStyles[] = { "Solid", "Dashed", "Dotted", "Dash-Dotted" };
 
     static constexpr const char* kMarkers[] = {
@@ -617,7 +718,9 @@ static bool drawLineMenu(std::string& legend, ViewerLine& line) {
 
     static constexpr double kMinWidth = 0.1, kMaxWidth = 50.0, kMinAlpha = 0.0, kMaxAlpha = 1.0;
 
-    ImGui::PushItemWidth(kLabelWidth * ImGui::GetFontSize()); const bool edited = inputString("Name", legend); ImGui::Separator();
+    ImGui::PushItemWidth(kLabelWidth * ImGui::GetFontSize()); if (name.empty() && ImGui::IsWindowAppearing()) name = original;
+
+    const bool edited = inputString("Name", name); ImGui::Separator();
 
     ImGui::Combo("Style", &line.style, kStyles, IM_ARRAYSIZE(kStyles));
 
@@ -630,21 +733,6 @@ static bool drawLineMenu(std::string& legend, ViewerLine& line) {
     ImGui::SliderScalar("Opacity", ImGuiDataType_Double, &line.alpha, &kMinAlpha, &kMaxAlpha, "%.2f", flags);
 
     drawColor(line); ImGui::PopItemWidth();
-
-    return edited;
-}
-
-/// Draws the visibility and position of the legend with a submenu for every line and returns whether any name was edited.
-static bool drawLegendMenu(ImPlotPlot& plot, PlotLabels& labels) {
-    const bool visible = !ImHasFlag(plot.Flags, ImPlotFlags_NoLegend); bool edited = false;
-
-    if (ImPlot::ShowLegendContextMenu(plot.Items.Legend, visible)) ImFlipFlag(plot.Flags, ImPlotFlags_NoLegend);
-
-    ImGui::Separator();
-
-    for (size_t i = 0; i < labels.lines.size(); ++i) if (ImGui::BeginMenu(labels.lines[i].label + std::strlen(kLegendSpace))) {
-        edited |= drawLineMenu(labels.legends[i], labels.lines[i]); ImGui::EndMenu();
-    }
 
     return edited;
 }
@@ -666,7 +754,7 @@ struct PlotMenu {
         else if (clicked && x.Hovered   ) ImGui::OpenPopup("##XMenu"     );
         else if (clicked && y.Hovered   ) ImGui::OpenPopup("##YMenu"     );
 
-        drawPopup("##LegendMenu", [this] { edited |= drawLegendMenu(plot, labels); });
+        drawPopup("##LegendMenu", [this] { drawLegend(); });
 
         drawPopup("##PlotMenu", [this] { drawMain(); }); drawPopup("##XMenu", [this] { drawX(); });
 
@@ -704,6 +792,34 @@ private:
         edited |= drawAxisMenu(plot.Axes[ImAxis_Y1], labels.ylabel, logarithmic, labels.refit_y, equal);
     }
 
+    /// Draws the visibility and position of the legend with a submenu for every line.
+    void drawLegend() {
+        const bool visible = !ImHasFlag(plot.Flags, ImPlotFlags_NoLegend);
+
+        if (ImPlot::ShowLegendContextMenu(plot.Items.Legend, visible)) ImFlipFlag(plot.Flags, ImPlotFlags_NoLegend);
+
+        ImGui::Separator();
+
+        for (size_t i = 0; i < labels.lines.size(); ++i) {
+            drawSubmenu(labels.lines[i].label + std::strlen(kLegendSpace), [this, i] { drawLine(i); });
+        }
+    }
+
+    /// Draws the settings of a line and the entries that move it to another plot or remove it.
+    void drawLine(size_t line) {
+        edited |= drawLineMenu(labels.names[line].edited, labels.names[line].original, labels.lines[line]); ImGui::Separator();
+
+        drawSubmenu("Move to", [this, line] {
+            for (size_t i = 0; i <= editable.plots.size(); ++i) if (i != index) {
+                const std::string name = i == editable.plots.size() ? "New Plot" : "Plot " + std::to_string(i + 1);
+
+                if (ImGui::MenuItem(name.c_str())) editable.edit = { FigureEdit::Kind::MoveLine, index, line, i };
+            }
+        });
+
+        if (ImGui::MenuItem("Remove Line")) editable.edit = { FigureEdit::Kind::RemoveLine, index, line };
+    }
+
     /// Draws the settings of the whole plot.
     void drawSettings() {
         drawFlag("Equal Axes",     plot.Flags, ImPlotFlags_Equal,      false);
@@ -717,9 +833,15 @@ private:
 
         drawSubmenu("X-Axis", [this] { drawX(); }); drawSubmenu("Y-Axis", [this] { drawY(); });
 
-        drawSubmenu("Legend", [this] { edited |= drawLegendMenu(plot, labels); });
+        drawSubmenu("Legend", [this] { drawLegend(); });
 
-        drawSubmenu("Settings", [this] { drawSettings(); });
+        drawSubmenu("Settings", [this] { drawSettings(); }); ImGui::Separator();
+
+        if (ImGui::MenuItem("Add Plot")) editable.edit = { FigureEdit::Kind::AddPlot };
+
+        if (ImGui::MenuItem("Remove Plot", nullptr, false, editable.plots.size() > 1)) {
+            editable.edit = { FigureEdit::Kind::RemovePlot, index };
+        }
     }
 };
 
@@ -734,6 +856,8 @@ static void drawWindowPlot(EditableFigure& editable, size_t index, const ImVec2&
 
     if (!beginPlot(plot, size, ImPlotFlags_NoMenus | (plot.nline == 1 ? ImPlotFlags_NoLegend : ImPlotFlags_None), nullptr)) return;
 
+    view.restore();
+
     for (size_t i = 0; i < plot.nline; ++i) drawLine(plot.lines[i], frame, false);
 
     fitFrames(plot); addFitMargin(); fixEmptyFit(); view.capture(plot);
@@ -742,7 +866,7 @@ static void drawWindowPlot(EditableFigure& editable, size_t index, const ImVec2&
 
     ImPlot::EndPlot(); drawLegendSamples(menu.plot, plot); menu.draw(clicked);
 
-    if (menu.edited) editable.apply(index);
+    if (menu.edited) labels.apply(plot);
 }
 
 /// Draws the plots and the playback of an animation over the whole window and copies the state of the plots for an image.
@@ -763,7 +887,9 @@ static void drawWindow(EditableFigure& editable, Playback& playback, ViewerGui& 
 
     ImGui::End();
 
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) gui.openPlotDialog();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) gui.openPlotDialog(FileDialogKind::SavePlot     );
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_E)) gui.openPlotDialog(FileDialogKind::SavePlotInput);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O)) gui.openPlotDialog(FileDialogKind::OpenPlotFile );
 }
 
 /// Replaces the tick locators of the axes by those independent of the resolution of the image.
@@ -933,6 +1059,44 @@ static ImageStatus saveImage(const ViewerFigure& figure, const std::string& path
     return status;
 }
 
+/// Figure of the window with its plain labels, visible lines, and limits, which is passed to the host.
+struct ShownFigure {
+    ViewerFigure figure; std::vector<ViewerPlot> plots; std::vector<std::vector<ViewerLine>> lines;
+
+    /// Copies the plots and their lines.
+    ShownFigure(const EditableFigure& editable, const FigureView& view) : figure(editable.figure), plots(editable.plots), lines(plots.size()) {
+        for (size_t i = 0; i < plots.size(); ++i) {
+            const PlotLabels& labels = editable.labels[i]; const PlotView& shown = view.plots[i]; ViewerPlot& plot = plots[i];
+
+            lines[i] = labels.lines;
+
+            for (size_t j = 0; j < lines[i].size(); ++j) {
+                lines[i][j].hidden = !shown.shown[j]; lines[i][j].label = labels.names[j].name().c_str();
+            }
+
+            plot.title = labels.title.c_str(); plot.xlabel = labels.xlabel.c_str(); plot.ylabel = labels.ylabel.c_str();
+
+            plot.xlim = &shown.x.range.Min; plot.ylim = &shown.y.range.Min; plot.lines = lines[i].data();
+        }
+
+        figure.plots = plots.data();
+    }
+
+    /// Forbids copies, since the figure points to the owned plots.
+    ShownFigure(const ShownFigure&) = delete;
+};
+
+/// Returns the index of the plot under the cursor, or the first one if there is none.
+static size_t plotUnderCursor(GLFWwindow* window, const FigureView& view) {
+    double x = 0.0, y = 0.0; glfwGetCursorPos(window, &x, &y);
+
+    for (size_t i = 0; i < view.plots.size(); ++i) {
+        if (view.plots[i].frame.Contains(ImVec2(static_cast<float>(x), static_cast<float>(y)))) return i;
+    }
+
+    return 0;
+}
+
 /// Waits for an event, shortly if timed, unless the plot is animated or still settles, and returns the redraws left without waiting.
 static int pollEvents(int redraws, bool playing, bool timed) {
     if (playing || redraws > 0) {
@@ -948,38 +1112,174 @@ static int pollEvents(int redraws, bool playing, bool timed) {
     return kRedraws;
 }
 
-/// Redraws the window with the plots until it is closed, sleeping while nothing changes.
-static void runWindow(const ViewerFigure& source, const WindowContext& ctx, ViewerGui& gui) {
-    EditableFigure editable(source); const ViewerFigure& figure = editable.figure;
+/// Window with the plots, whose files are saved and opened by the user.
+struct PlotWindow {
+    GLFWwindow* window; ViewerGui& gui; std::optional<EditableFigure> editable; FigureView view; Playback playback;
 
-    const PlotContext plot_context; const ImVec4 background = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
+    std::vector<std::string> dropped; size_t target = 0; int redraws = kRedraws;
 
-    Playback playback(figure); FigureView view(figure); int redraws = kRedraws; glfwSwapInterval(1);
+    /// Starts with the figure given by the options, accepts dropped files, and redraws the plots while the window is resized.
+    PlotWindow(const ViewerFigure& figure, GLFWwindow* handle, ViewerGui& interface_gui) : window(handle), gui(interface_gui), view(figure), playback(figure) {
+        editable.emplace(figure); glfwSetWindowUserPointer(window, this);
 
-    while (!glfwWindowShouldClose(ctx.window)) {
-        int width = 0, height = 0; const bool playing = playback.playing && playback.nframe > 1;
+        glfwSetDropCallback(window, dropCallback); glfwSetWindowRefreshCallback(window, refreshCallback);
+    }
 
-        redraws = pollEvents(redraws, playing, gui.isToastActive() || gui.isAnyDialogOpen());
+    /// Removes the callbacks, which point to this window.
+    ~PlotWindow() {
+        glfwSetDropCallback(window, nullptr); glfwSetWindowRefreshCallback(window, nullptr);
+    }
 
-        glfwGetFramebufferSize(ctx.window, &width, &height); glViewport(0, 0, width, height);
+    /// Forbids copies, since the callbacks point to this window.
+    PlotWindow(const PlotWindow&) = delete;
+
+    /// Redraws the plots until the window is closed, sleeping while nothing changes.
+    void run() {
+        const PlotContext plot_context; glfwSwapInterval(1);
+
+        while (!glfwWindowShouldClose(window)) {
+            const bool playing = playback.playing && playback.nframe > 1;
+
+            redraws = pollEvents(redraws, playing, gui.isToastActive() || gui.isAnyDialogOpen()); drawFrame();
+
+            if (dropped.empty()) continue;
+
+            openFile(dropped.front()); dropped.erase(dropped.begin());
+        }
+    }
+
+private:
+    /// Collects the paths of the files dropped on the window.
+    static void dropCallback(GLFWwindow* window, int count, const char* paths[]) {
+        std::vector<std::string>& dropped = static_cast<PlotWindow*>(glfwGetWindowUserPointer(window))->dropped;
+
+        dropped.insert(dropped.end(), paths, paths + count);
+    }
+
+    /// Redraws the plots when their window is resized, during which Windows and macOS do not return from the polling of events.
+    static void refreshCallback(GLFWwindow* window) { static_cast<PlotWindow*>(glfwGetWindowUserPointer(window))->drawFrame(); }
+
+    /// Draws one frame and makes the changes selected in its menus and dialogs.
+    void drawFrame() {
+        int width = 0, height = 0; const ImVec4 background = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
+
+        glfwGetFramebufferSize(window, &width, &height); glViewport(0, 0, width, height);
 
         glClearColor(background.x, background.y, background.z, 1.0f); glClear(GL_COLOR_BUFFER_BIT);
 
-        gui.newFrame(); playback.advance(ImGui::GetIO().DeltaTime, figure.fps); drawWindow(editable, playback, gui, view);
+        gui.newFrame(); playback.advance(ImGui::GetIO().DeltaTime, editable->figure.fps);
 
-        const std::string path = gui.renderPlotOverlays(); gui.draw(); glfwSwapBuffers(ctx.window);
+        drawWindow(*editable, playback, gui, view); applyEdit();
 
-        if (path.empty()) continue;
+        if (!gui.isAnyDialogOpen()) target = plotUnderCursor(window, view);
 
-        const ImageStatus status = saveImage(figure, path, playback.frame(), &view);
+        if (isEmpty()) gui.renderEmptyPlotHint();
+
+        FileDialogKind kind = FileDialogKind::SavePlot;
+
+        const std::string path = gui.renderPlotOverlays(kind); gui.draw(); glfwSwapBuffers(window);
+
+        if (!path.empty()) handleDialog(kind, path);
+    }
+
+    /// Returns whether no plot has any lines.
+    bool isEmpty() const {
+        return std::all_of(editable->plots.begin(), editable->plots.end(), [](const ViewerPlot& plot) { return plot.nline == 0; });
+    }
+
+    /// Makes the change selected in a menu, keeping the state of the other plots.
+    void applyEdit() {
+        const FigureEdit edit = std::exchange(editable->edit, {});
+
+        if (edit.kind == FigureEdit::Kind::None) return;
+
+        keepState(); editable->change(edit);
+
+        if (edit.kind == FigureEdit::Kind::RemovePlot) view.plots.erase(view.plots.begin() + static_cast<std::ptrdiff_t>(edit.plot));
+
+        view.plots.resize(editable->plots.size()); update();
+    }
+
+    /// Copies the visibility of the lines, and makes ImPlot forget the plots, which it identifies by their positions, and restore them.
+    void keepState() {
+        for (size_t i = 0; i < view.plots.size(); ++i) {
+            std::vector<ViewerLine>& lines = editable->labels[i].lines; view.plots[i].is_kept = true;
+
+            for (size_t j = 0; j < lines.size(); ++j) lines[j].hidden = !view.plots[i].shown[j];
+        }
+
+        ImPlot::BustPlotCache();
+    }
+
+    /// Updates the figure, its grid, and its animation, and shows the legends except for a single visible line.
+    void update() {
+        editable->update(); view.grid.fit(editable->figure); playback.count(editable->figure); redraws = kRedraws;
+
+        for (size_t i = 0; i < view.plots.size(); ++i) {
+            PlotView& plot = view.plots[i]; const std::vector<ViewerLine>& lines = editable->labels[i].lines;
+
+            if (lines.size() == 1 && !lines[0].hidden) plot.flags |= ImPlotFlags_NoLegend;
+
+            else if (lines.size() == 1 || plot.shown.size() <= 1) plot.flags &= ~ImPlotFlags_NoLegend;
+        }
+    }
+
+    /// Saves or opens the file confirmed in a dialog.
+    void handleDialog(FileDialogKind kind, const std::string& path) {
+        if (kind == FileDialogKind::OpenPlotFile) openFile(path);
+
+        else if (kind == FileDialogKind::SavePlotInput) saveInput(path);
+
+        else savePlot(path);
+    }
+
+    /// Saves the plots as they are shown to an image.
+    void savePlot(const std::string& path) {
+        const ImageStatus status = saveImage(editable->figure, path, playback.frame(), &view);
 
         if (status == ImageStatus::Saved) gui.notify("The plot '" + path + "' was saved.");
 
         else if (status == ImageStatus::NotWritten) gui.notify("The plot '" + path + "' could not be written to disk.", 6.0);
 
-        else gui.notify("The image of " + imageSize(figure.image) + " px is too large, so a smaller '--size' or '--dpi' is needed.", 6.0);
+        else {
+            const std::string size = imageSize(editable->figure.image);
+
+            gui.notify("The image of " + size + " px is too large, so a smaller '--size' or '--dpi' is needed.", 6.0);
+        }
     }
-}
+
+    /// Saves the plots as they are shown to an input file.
+    void saveInput(const std::string& path) {
+        const ShownFigure shown(*editable, view);
+
+        if (shown.figure.save_input(shown.figure.ctx, &shown.figure, path.c_str())) gui.notify("The input '" + path + "' was saved.");
+
+        else gui.notify("The input '" + path + "' could not be written to disk.", 6.0);
+    }
+
+    /// Adds the lines of a matrix file to the target plot and refits it, or replaces all plots by those of an input file.
+    void openFile(const std::string& path) {
+        const bool is_input = path.size() >= 5 && path.compare(path.size() - 5, 5, ".json") == 0; char error[512] = "";
+
+        const ViewerFigure& figure = editable->figure; ViewerFigure opened{}; const size_t nline = editable->plots[target].nline;
+
+        if (!figure.open_file(figure.ctx, path.c_str(), is_input, nline, &opened, error, sizeof(error))) {
+            gui.notify("The '" + std::string(error) + "' error prevents opening the file.", 6.0); return;
+        }
+
+        if (is_input) {
+            ImPlot::BustPlotCache(); editable.emplace(opened); view = FigureView(opened); playback = Playback(opened); target = 0;
+        }
+
+        else {
+            keepState(); editable->addLines(target, opened.plots[0]); editable->refit(target); update();
+        }
+
+        redraws = kRedraws;
+
+        gui.notify("The file '" + path + "' was opened.");
+    }
+};
 
 /// Enlarges a hidden window for all rows and columns of plots as far as the screen allows, centers it, and shows it.
 static void fitWindow(GLFWwindow* window, const ViewerFigure& figure) {
@@ -1026,7 +1326,7 @@ static bool runPlot(const ViewerFigure& figure) {
         return false;
     }
 
-    runWindow(figure, ctx, gui);
+    PlotWindow(figure, ctx.window, gui).run();
 
     return true;
 }

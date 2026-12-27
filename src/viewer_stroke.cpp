@@ -66,7 +66,7 @@ struct StrokePath {
         const bool v3 = clipSide(-dy, a.y - clip.y, start, end);
         const bool v4 = clipSide( dy, clip.w - a.y, start, end);
 
-        const bool visible = v1 && v2 && v2 && v3 && v4;
+        const bool visible = v1 && v2 && v3 && v4;
 
         if (!visible || start > 0.0) flush();
 

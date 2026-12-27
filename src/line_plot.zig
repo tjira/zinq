@@ -7,10 +7,14 @@ const ArrayList = std.ArrayList;
 
 const viewer = @import("cimport.zig").viewer;
 
+const ZinqOptions = @import("main.zig").Options;
+const FileOutput = @import("read_write.zig").FileOutput;
 const Matrix = @import("tensor.zig").Matrix;
 
+const captureLog = @import("viewer.zig").captureLog;
 const checkInvalidInput = @import("validation.zig").checkInvalidInput;
 const openPlot = @import("viewer.zig").openPlot;
+const parse = @import("main.zig").parse;
 const readMatrix = @import("read_write.zig").readMatrix;
 
 /// Names and 0xRRGGBB values of the line colors on the dark and on the white background.
@@ -103,6 +107,93 @@ const Color = struct {
     light: u32,
 };
 
+/// Options of the figure shown in the window and the arena with the matrices of all opened files, to which the lines point.
+const Session = struct {
+    io: std.Io,
+
+    arena: Allocator,
+
+    opt: Options,
+
+    /// Reads the files of the options into a figure, whose default colors continue after the given number of lines.
+    fn load(self: *Session, opt: Options, nline: usize) !viewer.ViewerFigure {
+        try checkInvalidInput(opt);
+
+        const plots = try self.arena.alloc(viewer.ViewerPlot, opt.plots.len);
+
+        for (opt.plots, plots) |*options, *plot| plot.* = try createPlot(self.io, options, nline, self.arena);
+
+        var figure = try createFigure(opt, plots, self.arena);
+
+        figure.ctx, figure.open_file, figure.save_input = .{ self, openFile, saveInput };
+
+        return figure;
+    }
+
+    /// Reads the plots of an input file, which replace the options, or the lines of a matrix file.
+    fn open(self: *Session, path: []const u8, is_input: bool, nline: usize) !viewer.ViewerFigure {
+        if (!is_input) return self.load(.{ .plots = &.{.{ .files = &.{path} }} }, nline);
+
+        const opt = try readInput(self.io, path, self.arena);
+
+        const figure = try self.load(opt, 0);
+
+        self.opt = opt;
+
+        return figure;
+    }
+
+    /// Opens a file and returns whether it succeeded, writing the name of an error that was not explained by a message.
+    fn tryOpen(self: *Session, path: []const u8, is_input: bool, nline: usize, figure: *viewer.ViewerFigure, writer: *std.Io.Writer) bool {
+        figure.* = self.open(path, is_input, nline) catch |err| {
+            if (writer.end == 0) writer.writeAll(@errorName(err)) catch {};
+
+            return false;
+        };
+
+        return true;
+    }
+
+    /// Writes the figure as it is shown to an input file without the missing options.
+    fn save(self: *Session, figure: viewer.ViewerFigure, path: []const u8) !void {
+        const plots = try self.arena.alloc(PlotOptions, figure.nplot);
+
+        for (plots, figure.plots[0..plots.len]) |*plot, shown| plot.* = try describePlot(shown, self.arena);
+
+        var opt = self.opt;
+        opt.plots, opt.layout = .{ plots, .{ @intCast(figure.nrow), @intCast(figure.ncol) } };
+
+        const input = .{ .zinq = .{.{ .line_plot = opt }} };
+
+        var output: FileOutput = undefined;
+
+        try output.open(self.io, path);
+        defer output.close();
+
+        const format: std.json.Stringify.Options = .{ .whitespace = .indent_4, .emit_null_optional_fields = false };
+
+        try output.writer.interface.print("{f}\n", .{std.json.fmt(input, format)});
+
+        try output.writer.interface.flush();
+    }
+
+    /// C callback opening a file and writing the first error message into a buffer.
+    fn openFile(ctx: ?*anyopaque, path: [*c]const u8, is_input: bool, nline: usize, figure: [*c]viewer.ViewerFigure, err: [*c]u8, len: usize) callconv(.c) bool {
+        const self: *Session = @ptrCast(@alignCast(ctx.?));
+
+        return captureLog(err, len, tryOpen, .{ self, std.mem.span(path), is_input, nline, @as(*viewer.ViewerFigure, figure) });
+    }
+
+    /// C callback writing an input file and returning whether it succeeded.
+    fn saveInput(ctx: ?*anyopaque, figure: [*c]const viewer.ViewerFigure, path: [*c]const u8) callconv(.c) bool {
+        const self: *Session = @ptrCast(@alignCast(ctx.?));
+
+        self.save(figure.*, std.mem.span(path)) catch return false;
+
+        return true;
+    }
+};
+
 /// Returns a color given by its name or by six hexadecimal digits, which hold for both backgrounds, or null when it is neither.
 pub fn parseColor(text: []const u8) ?Color {
     for (COLORS) |color| if (std.mem.eql(u8, text, color[0])) return color[1];
@@ -118,40 +209,14 @@ pub fn parseColor(text: []const u8) ?Color {
 
 /// Reads the files and saves the plots of the selected columns in an image or shows them in a window until it is closed.
 pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
-    try checkInvalidInput(opt);
-
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
 
-    const arena = arena_state.allocator();
+    var session: Session = .{ .io = io, .arena = arena_state.allocator(), .opt = opt };
 
-    var matrices: ArrayList(Matrix(f64)) = .empty;
-    defer for (matrices.items) |*A| A.deinit(gpa);
+    const figure = try session.load(opt, 0);
 
-    const plots = try arena.alloc(viewer.ViewerPlot, opt.plots.len);
-
-    for (opt.plots, plots) |*options, *plot| plot.* = try createPlot(io, options, &matrices, arena, gpa);
-
-    const nrow, const ncol = opt.layout orelse .{ 1, plots.len };
-
-    const size = opt.write.size orelse .{ PLOT_SIZE[0] * @as(f64, @floatFromInt(ncol)), PLOT_SIZE[1] * @as(f64, @floatFromInt(nrow)) };
-
-    const opened = openPlot(.{
-        .plots = plots.ptr,
-        .nplot = plots.len,
-        .nrow = @intCast(nrow),
-        .ncol = @intCast(ncol),
-        .fps = @floatFromInt(opt.fps),
-        .image = .{
-            .path = try optionalZ(arena, opt.write.image),
-            .width = @min(size[0], MAX_IMAGE_SIZE),
-            .height = @min(size[1], MAX_IMAGE_SIZE),
-            .dpi = opt.write.dpi,
-            .dark = opt.write.theme == .dark,
-        },
-    });
-
-    if (!opened) {
+    if (!openPlot(&figure)) {
         if (opt.write.image) |path| {
             std.log.err("PLOT COULD NOT BE SAVED TO THE '{s}' FILE", .{path});
 
@@ -164,23 +229,65 @@ pub fn run(io: std.Io, opt: Options, gpa: Allocator) !void {
     }
 }
 
-/// Reads the files of one plot into the list of matrices, which own the plotted numbers, and views their selected columns as lines.
-fn createPlot(io: std.Io, opt: *const PlotOptions, matrices: *ArrayList(Matrix(f64)), arena: Allocator, gpa: Allocator) !viewer.ViewerPlot {
+/// Returns the options of the first line plot in an input file, whose image is not saved because they are shown in the window.
+fn readInput(io: std.Io, path: []const u8, arena: Allocator) !Options {
+    const input = try parse(ZinqOptions, io, path, arena) orelse {
+        std.log.err("INPUT FILE '{s}' DOES NOT EXIST", .{path});
+
+        return error.FileNotFound;
+    };
+
+    for (input.value.zinq) |target| if (target == .line_plot) {
+        var opt = target.line_plot;
+
+        opt.write.image = null;
+
+        return opt;
+    };
+
+    std.log.err("INPUT FILE '{s}' CONTAINS NO LINE PLOT", .{path});
+
+    return error.InvalidInput;
+}
+
+/// Arranges the plots in a grid with a common frame rate and image, whose size is a multiple of that of a single plot by default.
+fn createFigure(opt: Options, plots: []const viewer.ViewerPlot, arena: Allocator) !viewer.ViewerFigure {
+    const nrow, const ncol = opt.layout orelse .{ 1, plots.len };
+
+    const size = opt.write.size orelse .{ PLOT_SIZE[0] * @as(f64, @floatFromInt(ncol)), PLOT_SIZE[1] * @as(f64, @floatFromInt(nrow)) };
+
+    return .{
+        .plots = plots.ptr,
+        .nplot = plots.len,
+        .nrow = @intCast(nrow),
+        .ncol = @intCast(ncol),
+        .fps = @floatFromInt(opt.fps),
+        .image = .{
+            .path = try optionalZ(arena, opt.write.image),
+            .width = @min(size[0], MAX_IMAGE_SIZE),
+            .height = @min(size[1], MAX_IMAGE_SIZE),
+            .dpi = opt.write.dpi,
+            .dark = opt.write.theme == .dark,
+            .fixed_size = opt.write.size != null,
+        },
+    };
+}
+
+/// Reads the files of one plot after the given number of lines and views the selected columns of their matrices as lines.
+fn createPlot(io: std.Io, opt: *const PlotOptions, nline: usize, arena: Allocator) !viewer.ViewerPlot {
     var lines: ArrayList(viewer.ViewerLine) = .empty;
 
     for (opt.files, 0..) |path, i| {
-        try matrices.ensureUnusedCapacity(arena, 1);
-
-        matrices.appendAssumeCapacity(try readMatrix(f64, io, path, gpa));
+        const A = try readMatrix(f64, io, path, arena);
 
         const columns = if (opt.columns) |columns| columns[i] else null;
 
         const step = if (opt.animate) |steps| (if (i < steps.len) steps[i] else 0) else 0;
 
-        try appendLines(&lines, path, columns, step, matrices.items[matrices.items.len - 1], arena);
+        try appendLines(&lines, path, columns, step, nline, A, arena);
     }
 
-    try applyLineOptions(lines.items, opt.*, arena);
+    try applyLineOptions(lines.items, opt.*, nline, arena);
 
     if (opt.x.logarithmic and opt.x.limits == null) try checkLogarithmic(lines.items, .x);
     if (opt.y.logarithmic and opt.y.limits == null) try checkLogarithmic(lines.items, .y);
@@ -198,15 +305,15 @@ fn createPlot(io: std.Io, opt: *const PlotOptions, matrices: *ArrayList(Matrix(f
     };
 }
 
-/// Appends the selected columns of a matrix as lines, or all of the first frame with only the first few visible.
-fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: ?[]const usize, step: usize, A: Matrix(f64), arena: Allocator) !void {
+/// Appends the selected columns of a matrix as lines, or all of the first frame with only the first few lines of a plot visible.
+fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: ?[]const usize, step: usize, nline: usize, A: Matrix(f64), arena: Allocator) !void {
     if (A.nrow() == 0 or A.ncol() == 0) {
         std.log.err("FILE '{s}' HOLDS NO DATA TO PLOT", .{path});
 
         return error.InvalidInput;
     }
 
-    const ncol = @max(A.ncol() - 1, 1);
+    const ncol, const file = .{ @max(A.ncol() - 1, 1), try optionalZ(arena, path) };
 
     if (step > ncol) {
         std.log.err("ANIMATION BY {d} COLUMNS EXCEEDS THE {d} PLOTTABLE COLUMNS OF THE '{s}' FILE", .{ step, ncol, path });
@@ -215,7 +322,7 @@ fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: 
     }
 
     for (0..if (columns) |selected| selected.len else if (step > 0) step else ncol) |i| {
-        const j, const index = .{ if (columns) |selected| selected[i] else i, lines.items.len };
+        const j, const index = .{ if (columns) |selected| selected[i] else i, nline + lines.items.len };
 
         if (j >= ncol) {
             std.log.err("COLUMN {d} IS NOT AMONG THE {d} PLOTTABLE COLUMNS OF THE '{s}' FILE", .{ j, ncol, path });
@@ -229,14 +336,14 @@ fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: 
 
         line.label = (try std.fmt.allocPrintSentinel(arena, "{s}:{d}", .{ std.fs.path.basename(path), j }, 0)).ptr;
 
-        line.hidden = columns == null and index >= NCYCLE;
+        line.path, line.hidden = .{ file.?, columns == null and index >= NCYCLE };
 
         try lines.append(arena, line);
     }
 }
 
 /// Sets the label, position, and style of every line, keeping the defaults for the lines without a value.
-fn applyLineOptions(lines: []viewer.ViewerLine, opt: PlotOptions, arena: Allocator) !void {
+fn applyLineOptions(lines: []viewer.ViewerLine, opt: PlotOptions, nline: usize, arena: Allocator) !void {
     inline for (.{ "alphas", "colors", "legends", "markers", "offsets", "scales", "styles", "widths" }) |field| {
         const count = if (@field(opt, field)) |values| values.len else 0;
 
@@ -260,10 +367,89 @@ fn applyLineOptions(lines: []viewer.ViewerLine, opt: PlotOptions, arena: Allocat
 
         line.style = @backingInt(lineValue(opt.styles, i) orelse .solid);
 
-        const color = if (lineValue(opt.colors, i)) |text| parseColor(text).? else COLORS[i % NCYCLE][1];
+        const color = if (lineValue(opt.colors, i)) |text| parseColor(text).? else COLORS[(nline + i) % NCYCLE][1];
 
         line.color, line.print_color = .{ color.dark, color.light };
     }
+}
+
+/// Returns the options that show a plot as it was changed in the window, with its visible lines or all of them if none is visible.
+fn describePlot(plot: viewer.ViewerPlot, arena: Allocator) !PlotOptions {
+    var lines: ArrayList(viewer.ViewerLine) = .empty;
+
+    for (plot.lines[0..plot.nline]) |line| if (!line.hidden) try lines.append(arena, line);
+
+    if (lines.items.len == 0) try lines.appendSlice(arena, plot.lines[0..plot.nline]);
+
+    var files: ArrayList([]const u8), var columns: ArrayList(?[]const usize) = .{ .empty, .empty };
+
+    var steps: ArrayList(usize), var start: usize = .{ .empty, 0 };
+
+    const selected = try arena.alloc(usize, lines.items.len);
+
+    for (lines.items, selected, 1..) |line, *column, end| {
+        column.* = @intCast(line.column);
+
+        if (end < lines.items.len and lines.items[end].path == line.path and lines.items[end].frame_stride == line.frame_stride) continue;
+
+        try files.append(arena, std.mem.span(line.path));
+        try columns.append(arena, selected[start..end]);
+        try steps.append(arena, @as(usize, @intCast(line.frame_stride)) / @sizeOf(f64));
+
+        start = end;
+    }
+
+    const colors, const legends = .{ try arena.alloc(?[]const u8, lines.items.len), try arena.alloc(?[]const u8, lines.items.len) };
+
+    for (lines.items, colors, legends) |line, *color, *legend| {
+        color.* = try formatColor(.{ .dark = line.color, .light = line.print_color }, arena);
+
+        legend.* = std.mem.span(line.label);
+    }
+
+    return .{
+        .files = files.items,
+        .columns = columns.items,
+        .animate = if (std.mem.allEqual(usize, steps.items, 0)) null else steps.items,
+        .alphas = try collectValues(f64, lines.items, "alpha", 1, arena),
+        .colors = colors,
+        .legends = legends,
+        .markers = try collectValues(Marker, lines.items, "marker", .none, arena),
+        .offsets = try collectValues(f64, lines.items, "offset", 0, arena),
+        .scales = try collectValues(f64, lines.items, "scale", 1, arena),
+        .styles = try collectValues(Style, lines.items, "style", .solid, arena),
+        .widths = try collectValues(f64, lines.items, "width", 2, arena),
+        .title = describeLabel(plot.title),
+        .x = .{ .label = describeLabel(plot.xlabel), .limits = plot.xlim[0..2].*, .logarithmic = plot.xlog },
+        .y = .{ .label = describeLabel(plot.ylabel), .limits = plot.ylim[0..2].*, .logarithmic = plot.ylog },
+    };
+}
+
+/// Returns a label of the plot, or null when it is empty.
+fn describeLabel(label: [*c]const u8) ?[]const u8 {
+    const text = std.mem.span(label);
+
+    return if (text.len > 0) text else null;
+}
+
+/// Collects a property of the lines into a list of options, or returns null when all lines have the default value.
+fn collectValues(comptime T: type, lines: []const viewer.ViewerLine, comptime field: []const u8, default: T, arena: Allocator) !?[]const ?T {
+    const values, var is_default = .{ try arena.alloc(?T, lines.len), true };
+
+    for (lines, values) |line, *value| {
+        const number = if (T == f64) @field(line, field) else @as(T, @fromBackingInt(@intCast(@field(line, field))));
+
+        value.*, is_default = .{ number, is_default and number == default };
+    }
+
+    return if (is_default) null else values;
+}
+
+/// Returns the name of a color, or its hexadecimal digits when it has none.
+fn formatColor(color: Color, arena: Allocator) ![]const u8 {
+    for (COLORS) |named| if (std.meta.eql(named[1], color)) return named[0];
+
+    return try std.fmt.allocPrint(arena, "{x:0>6}", .{color.light});
 }
 
 /// Returns the value of a line in an optional list, or null when the list or the value is missing.
@@ -273,8 +459,10 @@ fn lineValue(values: anytype, index: usize) std.meta.Child(std.meta.Child(@TypeO
     return if (index < list.len) list[index] else null;
 }
 
-/// Reports an error if no visible line has a positive coordinate, which a fitted logarithmic axis requires.
+/// Reports an error if no visible line of a plot with any lines has a positive coordinate, which a fitted logarithmic axis requires.
 fn checkLogarithmic(lines: []const viewer.ViewerLine, axis: enum { x, y }) !void {
+    if (lines.len == 0) return;
+
     for (lines) |line| if (!line.hidden) for (0..@intCast(line.count)) |i| for (0..if (axis == .x) 1 else @intCast(line.nframe)) |frame| {
         const row = i * @as(usize, @intCast(line.stride)) / @sizeOf(f64);
 
@@ -302,6 +490,7 @@ fn createLine(A: Matrix(f64), column: usize) viewer.ViewerLine {
         .count = @intCast(A.nrow()),
         .stride = @intCast(A.ncol() * @sizeOf(f64)),
         .nframe = 1,
+        .column = @intCast(column),
     };
 }
 

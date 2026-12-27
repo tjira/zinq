@@ -47,6 +47,8 @@ static constexpr FileDialogSpec kDialogs[] = {
     { "save_input",      "Save Calculation Input",             ".json",         "input.json",     ImGuiFileDialogFlags_ConfirmOverwrite },
     { "calc_directory",  "Choose Calculation Directory",       nullptr,         nullptr,          ImGuiFileDialogFlags_None             },
     { "save_plot",       "Save Plot",                          ".png",          "plot.png",       ImGuiFileDialogFlags_ConfirmOverwrite },
+    { "save_plot_input", "Export Plot as Input",               ".json",         "plot.json",      ImGuiFileDialogFlags_ConfirmOverwrite },
+    { "open_plot_file",  "Open Matrix / Plot Input",           ".mat,.json,.*", nullptr,          ImGuiFileDialogFlags_None             },
 };
 
 /// Resets the visible file type when opening a viewer dialog, even after another dialog changed the filter.
@@ -329,21 +331,44 @@ void ViewerGui::openDialog(FileDialogKind kind, const ViewerState& state) {
     fileDialog().open(kDialogs[static_cast<int>(kind)]);
 }
 
-/// Opens the dialog that selects the image file of a line plot.
-void ViewerGui::openPlotDialog() {
-    if (!isAnyDialogOpen()) fileDialog().open(kDialogs[static_cast<int>(FileDialogKind::SavePlot)]);
+/// Opens the dialog that selects a saved or an opened file of a line plot.
+void ViewerGui::openPlotDialog(FileDialogKind kind) {
+    if (!isAnyDialogOpen()) fileDialog().open(kDialogs[static_cast<int>(kind)]);
 }
 
-/// Renders the image dialog and the toast over a line plot, returning the path once it is confirmed and an empty string otherwise.
-std::string ViewerGui::renderPlotOverlays() {
+/// Renders a centered getting-started hint over a window whose plots have no lines.
+void ViewerGui::renderEmptyPlotHint() {
+    if (isAnyDialogOpen()) return;
+
+    if (beginOverlay("##EmptyPlotHint", ImVec2(0.5f, 0.5f))) {
+        ImGui::TextUnformatted("No File Loaded");
+
+        ImGui::TextDisabled("Drop a '.mat' or '.json' file here to open it.");
+
+        ImGui::Spacing();
+
+        if (ImGui::SmallButton("Open File...")) openPlotDialog(FileDialogKind::OpenPlotFile);
+
+        shortcutHint(Action::OpenFile);
+    }
+
+    ImGui::End();
+}
+
+/// Renders the open dialog and the toast over a line plot, returning the path and setting the kind once it is confirmed.
+std::string ViewerGui::renderPlotOverlays(FileDialogKind& kind) {
     const ImVec2 screen = ImGui::GetIO().DisplaySize; std::string path; ViewerFileDialog& dialog = fileDialog();
 
     const ImVec2 size(std::min(px(700.0f), screen.x - px(16.0f)), std::min(px(450.0f), screen.y - px(16.0f)));
 
     ImGui::SetNextWindowPos(ImVec2(0.5f * screen.x, 0.5f * screen.y), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 
-    if (dialog.Display(kDialogs[static_cast<int>(FileDialogKind::SavePlot)].key, ImGuiWindowFlags_NoCollapse, size)) {
-        if (dialog.IsOk()) path = dialog.GetFilePathName(IGFD_ResultMode_AddIfNoFileExt);
+    for (const FileDialogKind shown : { FileDialogKind::SavePlot, FileDialogKind::SavePlotInput, FileDialogKind::OpenPlotFile }) {
+        if (!dialog.Display(kDialogs[static_cast<int>(shown)].key, ImGuiWindowFlags_NoCollapse, size)) continue;
+
+        if (dialog.IsOk()) {
+            path = dialog.GetFilePathName(IGFD_ResultMode_AddIfNoFileExt); kind = shown;
+        }
 
         closeDialog();
     }
@@ -1489,6 +1514,8 @@ void ViewerGui::renderFileDialogs(ViewerState& state) {
                     case FileDialogKind::CalcDirectory:
                         calc.setWorkingDirectory(path); break;
                     case FileDialogKind::SavePlot:
+                    case FileDialogKind::SavePlotInput:
+                    case FileDialogKind::OpenPlotFile:
                         break;
                     case FileDialogKind::SaveGeometry:
                         if (export_geometry.save(path, export_shift, export_order)) notify("The geometry '" + name + "' was saved.");

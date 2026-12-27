@@ -57,6 +57,7 @@ typedef struct ViewerHost {
 /// Line of a plot whose coordinates are read from strided memory, where missing abscissas are replaced by the point index.
 /// The colors on the dark and on the white background are 0xRRGGBB and the marker is 0 for none or counted from 1 in the order of ImPlot.
 /// The style is 0 for a solid, 1 for a dashed, 2 for a dotted, and 3 for a dash-dotted line.
+/// The path and the column locate the plotted numbers in their matrix file, which only the host uses.
 typedef struct ViewerLine {
     const char *label;
 
@@ -81,10 +82,15 @@ typedef struct ViewerLine {
     int marker;
     int  style;
 
+    const char *path;
+
+    int column;
+
     bool hidden;
 } ViewerLine;
 
 /// Path, size in centimeters, and resolution of an image of the plots, whose path is null when it is selected in the window.
+/// A size that is not fixed grows with the number of rows and columns.
 typedef struct ViewerImage {
     const char *path;
 
@@ -94,6 +100,8 @@ typedef struct ViewerImage {
     double dpi;
 
     bool dark;
+
+    bool fixed_size;
 } ViewerImage;
 
 /// Lines and axes of a plot, where null labels are omitted and null limits are fitted to the data.
@@ -125,6 +133,15 @@ typedef struct ViewerFigure {
     double fps;
 
     ViewerImage image;
+
+    void *ctx;
+
+    /// Reads a figure with the lines of a matrix file, or all plots of an input file, writing a null-terminated error message on failure.
+    /// The default colors and the visibility of the lines follow those of the given number of preceding lines.
+    bool (*open_file)(void *ctx, const char *path, bool is_input, size_t nline, struct ViewerFigure *figure, char *err, size_t err_len);
+
+    /// Writes an input file showing the given figure, which is this one with the changes made in the window.
+    bool (*save_input)(void *ctx, const struct ViewerFigure *figure, const char *path);
 } ViewerFigure;
 
 /// Saves line plots when their image has a path, otherwise shows them in an interactive window until it is closed.

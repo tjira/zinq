@@ -84,8 +84,8 @@ const Host = struct {
 };
 
 /// Saves line plots or displays them in a window until closed, returning false on a failure or without graphics.
-pub fn openPlot(figure: viewer.ViewerFigure) bool {
-    return if (config.has_graphics) viewer.viewer_open_plot(&figure) else false;
+pub fn openPlot(figure: *const viewer.ViewerFigure) bool {
+    return if (config.has_graphics) viewer.viewer_open_plot(figure) else false;
 }
 
 /// Initializes GLFW, binds the OpenGL context, and displays the molecular viewport window until closed.
@@ -190,7 +190,7 @@ fn processHandle(id: std.process.Child.Id) u64 {
 }
 
 /// Calls a check with the messages logged on this thread captured into a null-terminated C error buffer passed as its last argument.
-fn captureLog(err: [*c]u8, err_len: usize, comptime func: anytype, args: anytype) @typeInfo(@TypeOf(func)).@"fn".return_type.? {
+pub fn captureLog(err: [*c]u8, err_len: usize, comptime func: anytype, args: anytype) @typeInfo(@TypeOf(func)).@"fn".return_type.? {
     var writer: std.Io.Writer = .fixed(err[0 .. err_len - 1]);
 
     const outer = @import("read_write.zig").log_capture;
