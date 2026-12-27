@@ -276,6 +276,7 @@ pub const Parser = struct {
         \\  --offsets             NUMBERS ADDED TO LINES AFTER SCALING (DEFAULT: 0)
         \\  --scales              FACTORS MULTIPLYING LINES (DEFAULT: 1)
         \\  --size                SIZE OF SAVED IMAGE IN CENTIMETERS 'WIDTH,HEIGHT' (DEFAULT: 8.5,6.4 PER PLOT)
+        \\  --styles              STYLES OF LINES AS 'solid', 'dashed', 'dotted', OR 'dashdot' (DEFAULT: solid)
         \\  --theme               BACKGROUND OF SAVED PLOT, 'light' OR 'dark' (DEFAULT: light)
         \\  --widths              WIDTHS OF LINES IN PIXELS (DEFAULT: 2)
         \\  --xlabel              X AXIS LABEL
@@ -849,6 +850,7 @@ pub const Parser = struct {
             "--offsets",
             "--scales",
             "--size",
+            "--styles",
             "-t",
             "--theme",
             "--title",
@@ -1295,9 +1297,10 @@ pub const Parser = struct {
             .alphas = try optionNumbers(parsed, ?f64, Flag.alphas, arena),
             .colors = try optionWords(parsed, Flag.colors, arena),
             .legends = try optionWords(parsed, Flag.legends, arena),
-            .markers = try optionMarkers(parsed, arena),
+            .markers = try optionNames(parsed, line_plot.Marker, Flag.markers, arena),
             .offsets = try optionNumbers(parsed, ?f64, Flag.offsets, arena),
             .scales = try optionNumbers(parsed, ?f64, Flag.scales, arena),
+            .styles = try optionNames(parsed, line_plot.Style, Flag.styles, arena),
             .widths = try optionNumbers(parsed, ?f64, Flag.widths, arena),
             .title = try optionValue(parsed, Flag.title),
             .x = .{
@@ -1429,19 +1432,19 @@ pub const Parser = struct {
         };
     }
 
-    /// Parses the option holding comma-separated marker names, where an empty one is null, returning null when absent.
-    fn optionMarkers(parsed: ParsedArgs, arena: Allocator) !?[]const ?line_plot.Marker {
-        const words = try optionWords(parsed, Flag.markers, arena) orelse return null;
+    /// Parses an option holding comma-separated names of enumeration members, where an empty one is null, returning null when absent.
+    fn optionNames(parsed: ParsedArgs, comptime T: type, comptime flag: Flag, arena: Allocator) !?[]const ?T {
+        const words = try optionWords(parsed, flag, arena) orelse return null;
 
-        const markers = try arena.alloc(?line_plot.Marker, words.len);
+        const names = try arena.alloc(?T, words.len);
 
-        for (words, markers) |word, *marker| marker.* = if (word) |name| std.meta.stringToEnum(line_plot.Marker, name) orelse {
-            std.log.err("UNKNOWN MARKER '{s}'", .{name});
+        for (words, names) |word, *name| name.* = if (word) |text| std.meta.stringToEnum(T, text) orelse {
+            std.log.err("UNKNOWN VALUE '{s}' FOR " ++ flag.label ++ " OPTION", .{text});
 
             return error.InvalidOptionValue;
         } else null;
 
-        return markers;
+        return names;
     }
 
     /// Splits an option holding comma-separated words, where an empty one is null, returning null when absent.
@@ -1547,6 +1550,7 @@ const LIST_OPTIONS = std.StaticStringMap(ListKind).initComptime(.{
     .{ "--offsets", .numbers },
     .{ "--scales", .numbers },
     .{ "--size", .numbers },
+    .{ "--styles", .styles },
     .{ "--widths", .numbers },
     .{ "--xlim", .numbers },
     .{ "--ylim", .numbers },
@@ -1581,6 +1585,7 @@ const ListKind = enum {
     columns,
     markers,
     numbers,
+    styles,
 
     /// Returns true if all comma-separated elements of an argument are of this kind.
     fn accepts(self: ListKind, arg: []const u8) bool {
@@ -1592,6 +1597,7 @@ const ListKind = enum {
             .colors => line_plot.parseColor(element) != null,
             .columns => std.mem.indexOfNone(u8, element, DIGITS) == null,
             .markers => std.meta.stringToEnum(line_plot.Marker, element) != null,
+            .styles => std.meta.stringToEnum(line_plot.Style, element) != null,
             .numbers => std.mem.indexOfNone(u8, element, "0123456789+-.eE") == null and std.mem.indexOfAny(u8, element, DIGITS) != null,
         }) return false;
 
@@ -1643,6 +1649,7 @@ const Flag = struct {
     const seed: Flag = .{ .short = "-s", .long = "--seed", .label = "SEED" };
     const size: Flag = .{ .long = "--size", .label = "SIZE" };
     const start: Flag = .{ .short = "-s", .long = "--start", .label = "START" };
+    const styles: Flag = .{ .long = "--styles", .label = "STYLES" };
     const theme: Flag = .{ .long = "--theme", .label = "THEME" };
     const title: Flag = .{ .short = "-t", .long = "--title", .label = "TITLE" };
     const widths: Flag = .{ .long = "--widths", .label = "WIDTHS" };

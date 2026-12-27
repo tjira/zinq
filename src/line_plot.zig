@@ -65,6 +65,7 @@ pub const PlotOptions = struct {
     markers: ?[]const ?Marker = null,
     offsets: ?[]const ?f64 = null,
     scales: ?[]const ?f64 = null,
+    styles: ?[]const ?Style = null,
     widths: ?[]const ?f64 = null,
     title: ?[]const u8 = null,
     x: AxisOptions = .{},
@@ -73,6 +74,9 @@ pub const PlotOptions = struct {
 
 /// Shape drawn at the points of a line, listed in the order of ImPlot after none.
 pub const Marker = enum { none, circle, square, diamond, up, down, left, right, cross, plus, asterisk };
+
+/// Pattern of a line, listed in the order of the viewer.
+pub const Style = enum { solid, dashed, dotted, dashdot };
 
 /// Path of a PNG image, which is saved instead of showing the window, its size in centimeters, resolution, and theme.
 /// The size is a multiple of the size of a single plot by default.
@@ -178,6 +182,9 @@ fn createPlot(io: std.Io, opt: *const PlotOptions, matrices: *ArrayList(Matrix(f
 
     try applyLineOptions(lines.items, opt.*, arena);
 
+    if (opt.x.logarithmic and opt.x.limits == null) try checkLogarithmic(lines.items, .x);
+    if (opt.y.logarithmic and opt.y.limits == null) try checkLogarithmic(lines.items, .y);
+
     return .{
         .title = try optionalZ(arena, opt.title),
         .xlabel = try optionalZ(arena, opt.x.label),
@@ -220,7 +227,7 @@ fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: 
 
         if (step > 0) line.nframe, line.frame_stride = .{ @intCast((ncol - 1 - j) / step + 1), @intCast(step * @sizeOf(f64)) };
 
-        line.label = try createLabel(arena, "{s}:{d}", .{ std.fs.path.basename(path), j }, index);
+        line.label = (try std.fmt.allocPrintSentinel(arena, "{s}:{d}", .{ std.fs.path.basename(path), j }, 0)).ptr;
 
         line.hidden = columns == null and index >= NCYCLE;
 
@@ -230,7 +237,7 @@ fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: 
 
 /// Sets the label, position, and style of every line, keeping the defaults for the lines without a value.
 fn applyLineOptions(lines: []viewer.ViewerLine, opt: PlotOptions, arena: Allocator) !void {
-    inline for (.{ "alphas", "colors", "legends", "markers", "offsets", "scales", "widths" }) |field| {
+    inline for (.{ "alphas", "colors", "legends", "markers", "offsets", "scales", "styles", "widths" }) |field| {
         const count = if (@field(opt, field)) |values| values.len else 0;
 
         if (count > lines.len) {
@@ -243,13 +250,15 @@ fn applyLineOptions(lines: []viewer.ViewerLine, opt: PlotOptions, arena: Allocat
     }
 
     for (lines, 0..) |*line, i| {
-        if (lineValue(opt.legends, i)) |legend| line.label = try createLabel(arena, "{s}", .{legend}, i);
+        if (lineValue(opt.legends, i)) |legend| line.label = (try optionalZ(arena, legend)).?;
 
         line.scale, line.offset = .{ lineValue(opt.scales, i) orelse 1, lineValue(opt.offsets, i) orelse 0 };
 
         line.width, line.alpha = .{ lineValue(opt.widths, i) orelse 2, lineValue(opt.alphas, i) orelse 1 };
 
         line.marker = @backingInt(lineValue(opt.markers, i) orelse .none);
+
+        line.style = @backingInt(lineValue(opt.styles, i) orelse .solid);
 
         const color = if (lineValue(opt.colors, i)) |text| parseColor(text).? else COLORS[i % NCYCLE][1];
 
@@ -264,9 +273,23 @@ fn lineValue(values: anytype, index: usize) std.meta.Child(std.meta.Child(@TypeO
     return if (index < list.len) list[index] else null;
 }
 
-/// Formats a line label with its index hidden behind '##', so that lines with equal labels stay separate.
-fn createLabel(arena: Allocator, comptime fmt: []const u8, args: anytype, index: usize) ![*:0]const u8 {
-    return (try std.fmt.allocPrintSentinel(arena, fmt ++ "##{d}", args ++ .{index}, 0)).ptr;
+/// Reports an error if no visible line has a positive coordinate, which a fitted logarithmic axis requires.
+fn checkLogarithmic(lines: []const viewer.ViewerLine, axis: enum { x, y }) !void {
+    for (lines) |line| if (!line.hidden) for (0..@intCast(line.count)) |i| for (0..if (axis == .x) 1 else @intCast(line.nframe)) |frame| {
+        const row = i * @as(usize, @intCast(line.stride)) / @sizeOf(f64);
+
+        const column = frame * @as(usize, @intCast(line.frame_stride)) / @sizeOf(f64);
+
+        const x = if (line.x == null) @as(f64, @floatFromInt(i)) else line.x[row];
+
+        const value = if (axis == .x) x else line.scale * line.y[row + column] + line.offset;
+
+        if (value > 0 and std.math.isFinite(value)) return;
+    };
+
+    std.log.err("LOGARITHMIC AXIS '{s}' REQUIRES AT LEAST ONE POSITIVE VALUE OR ITS LIMITS", .{@tagName(axis)});
+
+    return error.InvalidInput;
 }
 
 /// Views a column counted after the abscissa as an unlabeled and unstyled line, or the only column of a matrix over its row index.

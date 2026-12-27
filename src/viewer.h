@@ -56,6 +56,7 @@ typedef struct ViewerHost {
 
 /// Line of a plot whose coordinates are read from strided memory, where missing abscissas are replaced by the point index.
 /// The colors on the dark and on the white background are 0xRRGGBB and the marker is 0 for none or counted from 1 in the order of ImPlot.
+/// The style is 0 for a solid, 1 for a dashed, 2 for a dotted, and 3 for a dash-dotted line.
 typedef struct ViewerLine {
     const char *label;
 
@@ -78,6 +79,7 @@ typedef struct ViewerLine {
     uint32_t print_color;
 
     int marker;
+    int  style;
 
     bool hidden;
 } ViewerLine;

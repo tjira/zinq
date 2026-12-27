@@ -72,6 +72,8 @@ ImageTarget::~ImageTarget() {
     glDeleteFramebuffers(1, &fbo); glDeleteFramebuffers(1, &resolve_fbo);
 
     glDeleteRenderbuffers(1, &color); glDeleteRenderbuffers(1, &resolve_color);
+
+    glDeleteRenderbuffers(1, &stencil);
 }
 
 /// Allocates the framebuffers, returning false when the image exceeds the limits or the memory of the graphics card.
@@ -94,7 +96,15 @@ bool ImageTarget::init(int target_w, int target_h) {
 
     if (!createFramebuffer(resolve_fbo, resolve_color, 0, width, height)) return false;
 
-    return createFramebuffer(fbo, color, std::min(samples, static_cast<int>(max_samples)), width, height);
+    if (!createFramebuffer(fbo, color, std::min(samples, static_cast<int>(max_samples)), width, height)) return false;
+
+    glGenRenderbuffers(1, &stencil); glBindRenderbuffer(GL_RENDERBUFFER, stencil);
+
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, std::min(samples, static_cast<int>(max_samples)), GL_DEPTH24_STENCIL8, width, height);
+
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, stencil);
+
+    return glGetError() == GL_NO_ERROR && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
 }
 
 /// Averages the samples into the single-sample framebuffer and binds it, so that its pixels can be read.
