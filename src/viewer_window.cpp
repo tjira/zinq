@@ -8,6 +8,7 @@
 #include <GLFW/glfw3.h>
 
 #include <cstdlib>
+#include <exception>
 #include <iostream>
 #include <string>
 
@@ -117,4 +118,21 @@ void WindowContext::reset() {
     if (glfw_ready) {
         glfwTerminate(); glfw_ready = false;
     }
+}
+
+/// Runs a window or the saving of its image, printing an exception with the name of the window and returning false on any failure.
+bool runGuarded(const char* name, const std::function<bool()>& run) {
+    try {
+        return run();
+    }
+
+    catch (const std::exception& err) {
+        std::cerr << "\n" << name << " FAILED WITH '" << err.what() << "' EXCEPTION" << std::endl;
+    }
+
+    catch (...) {
+        std::cerr << "\n" << name << " FAILED WITH AN UNKNOWN EXCEPTION" << std::endl;
+    }
+
+    return false;
 }

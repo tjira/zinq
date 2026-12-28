@@ -1,6 +1,8 @@
 /// Declares the GLFW window with an OpenGL context shared by the molecular viewer and the line plots.
 #pragma once
 
+#include <functional>
+
 struct GLFWwindow;
 
 /// Manages GLFW window and context lifecycle with automated resource reclamation.
@@ -34,3 +36,6 @@ private:
     /// Opens an OpenGL 3.3 core window, falling back across relaxed alpha and stencil bits, EGL, and software X11 configurations.
     bool openWithFallbacks(int width, int height, const char* title);
 };
+
+/// Runs a window or the saving of its image, printing an exception with the name of the window and returning false on any failure.
+bool runGuarded(const char* name, const std::function<bool()>& run);

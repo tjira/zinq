@@ -285,9 +285,11 @@ pub fn writeInput(io: std.Io, path: []const u8, target: anytype) !void {
     try output.open(io, path);
     defer output.close();
 
-    const format: std.json.Stringify.Options = .{ .whitespace = .indent_4, .emit_null_optional_fields = false };
+    var json: std.json.Stringify = .{ .writer = &output.writer.interface, .options = .{ .whitespace = .indent_4 } };
 
-    try output.writer.interface.print("{f}\n", .{std.json.fmt(.{ .zinq = .{target} }, format)});
+    try writeJson(&json, .{ .zinq = [_]@TypeOf(target){target} });
+
+    try output.writer.interface.writeByte('\n');
 
     try output.writer.interface.flush();
 }
@@ -408,6 +410,75 @@ fn writeElement(writer: *std.Io.Writer, val: anytype) !void {
     }
 
     try writer.print("{d:20.14}", .{val});
+}
+
+/// Writes a value as indented JSON without the missing fields of structs, keeping every array that holds no structs on a single line.
+fn writeJson(json: *std.json.Stringify, value: anytype) !void {
+    switch (@typeInfo(@TypeOf(value))) {
+        .optional => {
+            if (value) |payload| try writeJson(json, payload) else try json.write(null);
+        },
+        .@"struct" => |info| {
+            try json.beginObject();
+
+            inline for (info.field_names) |name| {
+                const field = @field(value, name);
+
+                const missing = if (@typeInfo(@TypeOf(field)) == .optional) field == null else false;
+
+                if (!missing) {
+                    try json.objectField(name);
+
+                    try writeJson(json, field);
+                }
+            }
+
+            try json.endObject();
+        },
+        .array, .pointer => {
+            if (comptime @typeInfo(std.meta.Elem(@TypeOf(value))) == .@"struct") {
+                try json.beginArray();
+
+                for (value) |elem| try writeJson(json, elem);
+
+                try json.endArray();
+            }
+
+            if (comptime @typeInfo(std.meta.Elem(@TypeOf(value))) != .@"struct") {
+                try json.beginWriteRaw();
+
+                try writeJsonLine(json.writer, value);
+
+                json.endWriteRaw();
+            }
+        },
+        else => {
+            try json.write(value);
+        },
+    }
+}
+
+/// Writes a scalar, a string, or a possibly nested array of them as JSON on a single line with comma and space separated elements.
+fn writeJsonLine(writer: *std.Io.Writer, value: anytype) !void {
+    const T = @TypeOf(value);
+
+    if (@typeInfo(T) == .optional) {
+        return if (value) |payload| writeJsonLine(writer, payload) else writer.writeAll("null");
+    }
+
+    if (comptime (@typeInfo(T) != .array and @typeInfo(T) != .pointer) or std.meta.Elem(T) == u8) {
+        return std.json.Stringify.value(value, .{}, writer);
+    }
+
+    try writer.writeByte('[');
+
+    for (value, 0..) |elem, i| {
+        if (i > 0) try writer.writeAll(", ");
+
+        try writeJsonLine(writer, elem);
+    }
+
+    try writer.writeByte(']');
 }
 
 /// Writes one space-separated row of real or complex elements terminated by a newline.

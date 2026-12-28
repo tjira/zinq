@@ -176,8 +176,42 @@ pub fn openPlot(figure: *const viewer.ViewerFigure) bool {
     return if (config.has_graphics) viewer.viewer_open_plot(figure) else false;
 }
 
+/// Opens the viewer without a console window on Windows when launched by double-click with no parent console.
+pub fn openDetachedWindow(io: std.Io, args: []const []const u8, gpa: Allocator) !bool {
+    if (builtin.os.tag != .windows or !config.has_graphics or !isStandaloneConsole()) return false;
+
+    const path: ?[]const u8 = if (args.len <= 1) null else if (args.len == 2 and isViewerFile(args[1])) args[1] else return false;
+
+    _ = FreeConsole();
+
+    runView(io, .{ .file = path }, gpa) catch |err| {
+        showViewerError();
+
+        return err;
+    };
+
+    return true;
+}
+
+/// Saves the image of the molecular view given by the options or shows it in a window until it is closed.
+pub fn runView(io: std.Io, opt: Options, gpa: Allocator) !void {
+    try checkInvalidInput(opt);
+
+    if (try openWindow(io, opt, gpa)) return;
+
+    if (opt.write.image) |path| {
+        std.log.err("MOLECULAR VIEW COULD NOT BE SAVED TO THE '{s}' FILE", .{path});
+
+        return error.ViewNotSaved;
+    }
+
+    std.log.err("VIEWER IS NOT AVAILABLE OR FAILED TO OPEN", .{});
+
+    return error.ViewerNotOpened;
+}
+
 /// Saves the image of a molecular view or displays it in a window until closed, returning false on a failure or without graphics.
-pub fn openWindow(io: std.Io, opt: Options, gpa: Allocator) !bool {
+fn openWindow(io: std.Io, opt: Options, gpa: Allocator) !bool {
     if (config.has_graphics) {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
@@ -206,42 +240,6 @@ pub fn openWindow(io: std.Io, opt: Options, gpa: Allocator) !bool {
     return false;
 }
 
-/// Opens the viewer without a console window on Windows when launched by double-click with no parent console.
-pub fn openDetachedWindow(io: std.Io, args: []const []const u8, gpa: Allocator) !bool {
-    if (builtin.os.tag != .windows or !config.has_graphics or !isStandaloneConsole()) return false;
-
-    const path: ?[]const u8 = if (args.len <= 1) null else if (args.len == 2 and isViewerFile(args[1])) args[1] else return false;
-
-    _ = FreeConsole();
-
-    const opened = openWindow(io, .{ .file = path }, gpa) catch |err| {
-        showViewerError();
-
-        return err;
-    };
-
-    if (!opened) showViewerError();
-
-    return true;
-}
-
-/// Saves the image of the molecular view given by the options or shows it in a window until it is closed.
-pub fn runView(io: std.Io, opt: Options, gpa: Allocator) !void {
-    try checkInvalidInput(opt);
-
-    if (try openWindow(io, opt, gpa)) return;
-
-    if (opt.write.image) |path| {
-        std.log.err("MOLECULAR VIEW COULD NOT BE SAVED TO THE '{s}' FILE", .{path});
-
-        return error.ViewNotSaved;
-    }
-
-    std.log.err("VIEWER IS NOT AVAILABLE OR FAILED TO OPEN", .{});
-
-    return error.ViewerNotOpened;
-}
-
 /// Returns the C struct of a view, whose indices are negative and whose other values are zero when they are chosen automatically.
 fn createView(opt: Options, arena: Allocator) !viewer.ViewerView {
     var view = std.mem.zeroes(viewer.ViewerView);
@@ -256,13 +254,27 @@ fn createView(opt: Options, arena: Allocator) !viewer.ViewerView {
 /// Copies the given options to the fields of the same names in a C struct, which keeps its values for the null ones.
 fn assignOptions(target: anytype, opt: anytype, arena: Allocator) !void {
     switch (@typeInfo(@TypeOf(opt))) {
-        .optional => if (opt) |value| try assignOptions(target, value, arena),
-        .@"struct" => |info| inline for (info.field_names) |name| try assignOptions(&@field(target, name), @field(opt, name), arena),
-        .array => for (target, opt) |*element, value| try assignOptions(element, value, arena),
-        .pointer => target.* = (try arena.dupeSentinel(u8, opt, 0)).ptr,
-        .@"enum" => target.* = @backingInt(opt),
-        .float => target.* = @floatCast(opt),
-        else => target.* = opt,
+        .optional => {
+            if (opt) |value| try assignOptions(target, value, arena);
+        },
+        .@"struct" => |info| {
+            inline for (info.field_names) |name| try assignOptions(&@field(target, name), @field(opt, name), arena);
+        },
+        .array => {
+            for (target, opt) |*element, value| try assignOptions(element, value, arena);
+        },
+        .pointer => {
+            target.* = (try arena.dupeSentinel(u8, opt, 0)).ptr;
+        },
+        .@"enum" => {
+            target.* = @backingInt(opt);
+        },
+        .float => {
+            target.* = @floatCast(opt);
+        },
+        else => {
+            target.* = opt;
+        },
     }
 }
 
@@ -288,15 +300,23 @@ fn describeOptions(comptime T: type, source: anytype) !T {
 
             return values;
         },
-        .pointer => return std.mem.span(source),
-        .@"enum" => return @fromBackingInt(@intCast(source)),
-        .int => return @intCast(source),
+        .pointer => {
+            return std.mem.span(source);
+        },
+        .@"enum" => {
+            return @fromBackingInt(@intCast(source));
+        },
+        .int => {
+            return @intCast(source);
+        },
         .float => {
             var buffer: [64]u8 = undefined;
 
             return std.fmt.parseFloat(T, try std.fmt.bufPrint(&buffer, "{d}", .{source}));
         },
-        else => return source,
+        else => {
+            return source;
+        },
     }
 }
 

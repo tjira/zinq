@@ -18,7 +18,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <exception>
 #include <functional>
 #include <iostream>
 #include <sstream>
@@ -1410,18 +1409,6 @@ static bool runPlot(const ViewerFigure& figure) {
 extern "C" {
     /// Saves line plots when their image has a path, otherwise shows them in an interactive window until it is closed.
     bool viewer_open_plot(const ViewerFigure *figure) {
-        try {
-            return runPlot(*figure);
-        }
-
-        catch (const std::exception& err) {
-            std::cerr << "\nPLOT FAILED WITH '" << err.what() << "' EXCEPTION" << std::endl;
-        }
-
-        catch (...) {
-            std::cerr << "\nPLOT FAILED WITH AN UNKNOWN EXCEPTION" << std::endl;
-        }
-
-        return false;
+        return runGuarded("PLOT", [&] { return runPlot(*figure); });
     }
 }

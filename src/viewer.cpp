@@ -16,8 +16,6 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <ctime>
-#include <exception>
 #include <iostream>
 #include <string>
 
@@ -351,6 +349,19 @@ static std::string captureScaledScreenshot(Renderer& renderer, const ViewerState
     return saved ? "" : "The screenshot '" + state.pending_screenshot_path + "' could not be written to disk.";
 }
 
+/// Connects the mouse, keyboard, resizing, and dropped files of a window to the state of the viewer.
+static void connectWindow(GLFWwindow* window, ViewerState& state) {
+    glfwSetWindowUserPointer(window, &state);
+
+    glfwSetMouseButtonCallback    (window, mouseButtonCallback);
+    glfwSetCursorPosCallback      (window, cursorPosCallback  );
+    glfwSetScrollCallback         (window, scrollCallback     );
+    glfwSetFramebufferSizeCallback(window, resizeCallback     );
+    glfwSetWindowSizeCallback     (window, windowSizeCallback );
+    glfwSetDropCallback           (window, dropCallback       );
+    glfwSetKeyCallback            (window, keyCallback        );
+}
+
 /// Opens the GLFW window and saves the image of the view or runs the render loop, returning false on any failure.
 static bool runViewer(const ViewerView& view, const ViewerHost *host) {
     WindowContext ctx;
@@ -370,53 +381,35 @@ static bool runViewer(const ViewerView& view, const ViewerHost *host) {
 
     glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); glfwSwapInterval(1);
 
-    if (!view.write.image) glfwGetFramebufferSize(ctx.window, &state.width, &state.height);
-
     GLint max_texture = 0, max_renderbuffer = 0;
 
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture); glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &max_renderbuffer);
 
     if (max_texture > 0 && max_renderbuffer > 0) state.max_image_size = std::min(max_texture, max_renderbuffer);
 
-    if (view.write.image) {
-        Renderer renderer(state.sphere_subdivisions, state.cylinder_sectors, state.geometry != AtomGeometry::FlatMesh);
+    Renderer renderer(state.sphere_subdivisions, state.cylinder_sectors, state.geometry != AtomGeometry::FlatMesh);
 
+    if (!renderer.isValid()) return false;
+
+    if (view.write.image) {
         if (state.orbital_mesh_dirty) state.rebuildOrbitalMeshes();
 
         state.pending_screenshot_path = view.write.image;
 
-        return renderer.isValid() && captureScaledScreenshot(renderer, state).empty();
+        return captureScaledScreenshot(renderer, state).empty();
     }
 
-    glfwGetWindowSize(ctx.window, &state.win_width, &state.win_height);
+    glfwGetFramebufferSize(ctx.window, &state.width, &state.height); glfwGetWindowSize(ctx.window, &state.win_width, &state.win_height);
 
     glViewport(0, 0, state.width, state.height);
 
-    glfwSetWindowUserPointer(ctx.window, &state);
-
-    glfwSetMouseButtonCallback(ctx.window, mouseButtonCallback);
-
-    glfwSetCursorPosCallback(ctx.window, cursorPosCallback);
-
-    glfwSetScrollCallback(ctx.window, scrollCallback);
-
-    glfwSetFramebufferSizeCallback(ctx.window, resizeCallback);
-
-    glfwSetWindowSizeCallback(ctx.window, windowSizeCallback);
-
-    glfwSetDropCallback(ctx.window, dropCallback);
-
-    glfwSetKeyCallback(ctx.window, keyCallback);
+    connectWindow(ctx.window, state);
 
     if (!state.gui.init(ctx.window)) {
         std::cerr << "\nIMGUI INITIALIZATION FAILED FOR VIEWER" << std::endl;
 
         return false;
     }
-
-    Renderer renderer(state.sphere_subdivisions, state.cylinder_sectors, state.geometry != AtomGeometry::FlatMesh);
-
-    if (!renderer.isValid()) return false;
 
     double prev_time = glfwGetTime(); float  fps_smooth = 60.0f;
 
@@ -464,18 +457,6 @@ static bool runViewer(const ViewerView& view, const ViewerHost *host) {
 extern "C" {
     /// Saves a molecular view when its image has a path, otherwise shows it in an interactive window until it is closed.
     bool viewer_open_window(const ViewerView *view, const ViewerHost *host) {
-        try {
-            return runViewer(*view, host);
-        }
-
-        catch (const std::exception& err) {
-            std::cerr << "\nVIEWER FAILED WITH '" << err.what() << "' EXCEPTION" << std::endl;
-        }
-
-        catch (...) {
-            std::cerr << "\nVIEWER FAILED WITH AN UNKNOWN EXCEPTION" << std::endl;
-        }
-
-        return false;
+        return runGuarded("VIEWER", [&] { return runViewer(*view, host); });
     }
 }

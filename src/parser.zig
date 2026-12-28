@@ -1030,11 +1030,7 @@ pub const Parser = struct {
             };
         }
 
-        if (!try viewer.openWindow(io, .{ .file = path }, gpa)) {
-            std.log.err("VIEWER IS NOT AVAILABLE OR FAILED TO OPEN", .{});
-
-            return error.ViewerNotOpened;
-        }
+        try viewer.runView(io, .{ .file = path }, gpa);
     }
 
     /// Dispatches a parsed subcommand to the function that runs it, defaulting BLAS to one thread only once real work begins.
