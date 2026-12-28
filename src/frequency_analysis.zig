@@ -224,11 +224,7 @@ pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSy
     const mi = try MassInertia(T).init(sys, gpa);
     defer gpa.free(mi.masses);
 
-    var I_tensor, var inertia_ev: [3]T, var inertia_vecs: [9]T = .{ mi.inertia, undefined, undefined };
-
-    var ev, var evec = .{ Vector(T).fromSlice(&inertia_ev), Matrix(T).fromSlice(3, 3, &inertia_vecs) };
-
-    try syevd(T, &ev, &evec, Matrix(T).fromSlice(3, 3, &I_tensor));
+    const inertia_ev = (try PrincipalAxes(T).init(mi.inertia)).moments;
 
     const total_mass = mi.total;
 

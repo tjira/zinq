@@ -425,9 +425,7 @@ fn Propagator(comptime T: type) type {
                 try n.ehrenfest.step(ens, gb.V, gb.W, gb.U, self.nacv, pot.isTd(), self.dt);
             };
 
-            const coefics = self.ehrenfestCoefs();
-
-            gb.setAccelerations(ens, pot.*, if (coefics) |*c| c else null);
+            gb.setAccelerations(ens, pot.*, self.ehrenfestCoefs());
 
             for (0..ens.r.nrow()) |i| for (0..ens.r.ncol()) |j| {
                 ens.p.ptr(i, j).* += 0.5 * ens.m[j] * ens.a.at(i, j) * self.dt;
@@ -649,17 +647,11 @@ fn init(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator) !
 
     try prop.updateGradients(&ensemble, &gb, &pot, 0);
 
-    if (prop.nonadia_dynamic) |*n| if (n.* == .surface_hopping) {
-        n.surface_hopping.update(if (opt.adiabatic) gb.W else gb.V, gb.U);
+    if (prop.nonadia_dynamic) |*n| switch (n.*) {
+        inline else => |*dynamic| dynamic.update(if (opt.adiabatic) gb.W else gb.V, gb.U),
     };
 
-    if (prop.nonadia_dynamic) |*n| if (n.* == .ehrenfest) {
-        n.ehrenfest.update(if (opt.adiabatic) gb.W else gb.V, gb.U);
-    };
-
-    const coefs = if (prop.nonadia_dynamic) |*n| (if (n.* == .ehrenfest) &n.ehrenfest.prop.coefics else null) else null;
-
-    gb.setAccelerations(&ensemble, pot, coefs);
+    gb.setAccelerations(&ensemble, pot, prop.ehrenfestCoefs());
 
     const scratch = try Vector(T).init(@max(pot.ndim(), pot.nstate()), gpa);
 

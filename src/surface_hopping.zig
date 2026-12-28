@@ -108,7 +108,7 @@ pub fn SurfaceHopping(comptime T: type) type {
                     .fewest_switches = try FewestSwitches(T).init(opt, nstate, ntraj, istate, adia, gpa),
                 },
                 .landau_zener => |opt| .{
-                    .landau_zener = try LandauZener(T).init(opt, nstate, ntraj, istate, adia, gpa),
+                    .landau_zener = try LandauZener(T).init(opt, nstate, ntraj, adia, gpa),
                 },
             };
 
@@ -244,26 +244,12 @@ pub fn SurfaceHopping(comptime T: type) type {
         fn computeProbabilities(self: *@This(), ensemble: *Ensemble(T), is_td: bool, dt: T) !void {
             self.probs.zero();
 
-            if (self.adia_alg) {
-                try self.computeProbabilitiesAdiabatic(ensemble, is_td, dt);
-            }
-
-            if (!self.adia_alg) {
-                try self.computeProbabilitiesDiabatic(ensemble, dt);
-            }
-        }
-
-        /// Computes adiabatic representation state transition probabilities.
-        fn computeProbabilitiesAdiabatic(self: *@This(), ensemble: *Ensemble(T), is_td: bool, dt: T) !void {
             switch (self.method) {
-                inline else => |*field| try field.computeProbabilitiesAdiabatic(&self.probs, ensemble, is_td, dt),
-            }
-        }
+                inline else => |*field| {
+                    if (self.adia_alg) try field.computeProbabilitiesAdiabatic(&self.probs, ensemble, is_td, dt);
 
-        /// Computes diabatic representation state transition probabilities.
-        fn computeProbabilitiesDiabatic(self: *@This(), ensemble: *Ensemble(T), dt: T) !void {
-            switch (self.method) {
-                inline else => |*field| try field.computeProbabilitiesDiabatic(&self.probs, ensemble, dt),
+                    if (!self.adia_alg) try field.computeProbabilitiesDiabatic(&self.probs, ensemble, dt);
+                },
             }
         }
 
@@ -317,8 +303,6 @@ fn FewestSwitches(comptime T: type) type {
 
         /// Computes adiabatic transition probabilities using time-derivative couplings.
         pub fn computeProbabilitiesAdiabatic(self: *@This(), probs: *Matrix(T), ensemble: *Ensemble(T), is_td: bool, dt: T) !void {
-            if (!self.prop.hasHistory()) return;
-
             for (0..ensemble.s.length()) |i| {
                 const c = ensemble.s.at(i);
 
@@ -378,7 +362,7 @@ fn LandauZener(comptime T: type) type {
         multi_state: MultiState,
 
         /// Allocates history matrices for tracking energy levels.
-        pub fn init(options: LandauZenerOptions, nstate: usize, ntraj: usize, _: usize, adia: bool, gpa: Allocator) !@This() {
+        pub fn init(options: LandauZenerOptions, nstate: usize, ntraj: usize, adia: bool, gpa: Allocator) !@This() {
             var history: [3]Matrix(T) = undefined;
 
             const cols = if (adia) nstate else nstate * nstate;
@@ -526,8 +510,6 @@ fn computeDecoherenceTime(comptime T: type, delta_e: T, ekin: T, alpha: T) T {
 
 /// Damps inactive amplitudes by exp(-dt/2tau_j) and rescales the active one so that the total electronic population is exactly one.
 fn dampStateAmplitudes(comptime T: type, coefs: []Complex(T), ham: []const T, c: usize, ekin: T, alpha: T, dt: T) void {
-    if (ekin <= DECOHERENCE_EKIN_MIN) return;
-
     const rho_cc = coefs[c].squaredMagnitude();
 
     if (rho_cc < POPULATION_MIN) return;

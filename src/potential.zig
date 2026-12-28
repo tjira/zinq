@@ -67,9 +67,6 @@ pub const AbInitioOptions = union(enum) {
     moller_plesset: MollerPlessetOptions,
 };
 
-/// Available electronic structure methods for on-the-fly potential evaluation.
-pub const MethodOptions = AbInitioOptions;
-
 /// User-defined analytical potential matrix elements and coordinate dimension.
 const CustomOptions = struct {
     matrix: []const []const []const u8,

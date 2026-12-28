@@ -19,8 +19,8 @@ const ao2mo1eScratch = @import("integral_transform.zig").ao2mo1eScratch;
 const contractFockDerivative = @import("two_electron_contraction.zig").contractFockDerivative;
 const contractResponseHessian = @import("two_electron_contraction.zig").contractResponseHessian;
 const formatElapsed = @import("read_write.zig").formatElapsed;
+const gemm = @import("linear_algebra.zig").gemm;
 const hfExchangeFactor = @import("hartree_fock.zig").hfExchangeFactor;
-const rotateCoefficients = @import("integral_transform.zig").rotateCoefficients;
 const occupationNumber = @import("hartree_fock.zig").occupationNumber;
 const occupiedCount = @import("hartree_fock.zig").occupiedCount;
 const printf = @import("read_write.zig").printf;
@@ -175,10 +175,6 @@ pub fn CphfSolver(comptime T: type) type {
                     };
 
                     try d.update(&ws.U_x, ws.E_diis, false, gpa);
-
-                    for (0..self.nocc) |k| for (self.nocc..nbf) |a| {
-                        ws.U_x.ptr(k, a).* = -ws.S_x_mo.at(k, a) - ws.U_x.at(a, k);
-                    };
                 }
 
                 if (log) {
@@ -235,7 +231,7 @@ pub fn CphfSolver(comptime T: type) type {
         fn applyResponse(self: *@This()) !T {
             const ints, const C, const ws = .{ self.hfres.ints, self.hfres.C_mo, &self.ws };
 
-            try rotateCoefficients(T, &ws.dC_x, ws.U_x, C);
+            gemm(T, &ws.dC_x, C, ws.U_x, 1, 0, false, false);
 
             const rms_dp = computeResponseDensity(T, &ws.P_x, ws.dC_x, C, self.nocc, self.dens_factor);
 
@@ -392,9 +388,7 @@ fn initOrbitalRotations(comptime T: type, U_x: *Matrix(T), F_x_mo: Matrix(T), S_
         const diff = e.at(a) - e.at(i);
 
         if (@abs(diff) > DEGENERACY_THRESHOLD) {
-            const u_ai = (e.at(i) * S_x_mo.at(a, i) - F_x_mo.at(a, i)) / diff;
-
-            U_x.ptr(a, i).*, U_x.ptr(i, a).* = .{ u_ai, -S_x_mo.at(i, a) - u_ai };
+            U_x.ptr(a, i).* = (e.at(i) * S_x_mo.at(a, i) - F_x_mo.at(a, i)) / diff;
         }
     };
 }
@@ -422,7 +416,7 @@ fn computeResponseDensity(comptime T: type, P_x: *Matrix(T), dC_x: Matrix(T), C:
     return @sqrt(sum_sq_dp / @as(T, @floatFromInt(nbf * nbf)));
 }
 
-/// Updates occupied-virtual orbital rotations using the response potential and overlap derivative.
+/// Updates virtual-occupied orbital rotations using the response potential and overlap derivative.
 fn updateOrbitalRotations(comptime T: type, U_x: *Matrix(T), F_x_mo: Matrix(T), V_x_mo: Matrix(T), S_x_mo: Matrix(T), e: Vector(T), nocc: usize) T {
     const nbf = U_x.nrow();
 
@@ -444,13 +438,7 @@ fn updateOrbitalRotations(comptime T: type, U_x: *Matrix(T), F_x_mo: Matrix(T), 
 
     const nrot = (nbf - nocc) * nocc;
 
-    const rms_du = if (nrot == 0) 0 else @sqrt(sum_sq_du / @as(T, @floatFromInt(nrot)));
-
-    for (0..nocc) |k| for (nocc..nbf) |a| {
-        U_x.ptr(k, a).* = -S_x_mo.at(k, a) - U_x.at(a, k);
-    };
-
-    return rms_du;
+    return if (nrot == 0) 0 else @sqrt(sum_sq_du / @as(T, @floatFromInt(nrot)));
 }
 
 /// Computes complete orbital rotations, back-transforms to AO basis, and canonicalizes coupled degenerate blocks.
@@ -472,7 +460,7 @@ fn finalizeCoordinateResponse(comptime T: type, dC: *Tensor(T, 3), de: *Matrix(T
         ws.U_x.ptr(p, q).* = if (canonical) (f + v - e.at(q) * sx) / delta_e else -0.5 * sx;
     };
 
-    try rotateCoefficients(T, &ws.dC_x, ws.U_x, C);
+    gemm(T, &ws.dC_x, C, ws.U_x, 1, 0, false, false);
 
     for (0..nbf) |mu| for (0..nbf) |p| {
         dC.ptr(.{ c, mu, p }).* = ws.dC_x.at(mu, p);

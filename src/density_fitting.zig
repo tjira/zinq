@@ -443,13 +443,13 @@ pub fn ReferenceFitting(comptime T: type) type {
 }
 
 /// Evaluates the auxiliary Coulomb integrals of a correlated method, returning those of a reference fitted in another auxiliary basis.
-pub fn buildFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const u8, ref_basis: ?[]const u8, needs_derivs: bool, nthreads: usize, gpa: Allocator) !ReferenceFitting(T) {
+pub fn buildFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const u8, ref_basis: ?[]const u8, derivs: bool, nthreads: usize, gpa: Allocator) !ReferenceFitting(T) {
     const req: FittingRequest = .{
         .metric = true,
-        .three_center = needs_derivs,
+        .three_center = derivs,
         .fitted = true,
-        .metric_d1 = needs_derivs,
-        .three_center_d1 = needs_derivs,
+        .metric_d1 = derivs,
+        .three_center_d1 = derivs,
     };
 
     var ref: ReferenceFitting(T) = .{};

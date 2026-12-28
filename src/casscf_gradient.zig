@@ -404,11 +404,6 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
 
     const relax = weights.len > 1 and pairs.len > 0;
 
-    var h_mo_conv = try Matrix(T).init(space.nmo, space.nmo, gpa);
-    defer h_mo_conv.deinit(gpa);
-
-    try ao2mo1e(T, &h_mo_conv, hfres.ints.H.?, C, gpa);
-
     var two_e_conv: ?TwoElectron(T) = if (relax) try TwoElectron(T).transform(hfres.ints, C, gpa) else null;
     defer if (two_e_conv) |*t| t.deinit(gpa);
 
@@ -421,6 +416,11 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
     for (states, X) |s, *x| addSymmetricOuter(T, x, C_ci, .{ s, s }, 0.5);
 
     if (two_e_conv) |two_e| {
+        var h_mo_conv = try Matrix(T).init(space.nmo, space.nmo, gpa);
+        defer h_mo_conv.deinit(gpa);
+
+        try ao2mo1e(T, &h_mo_conv, hfres.ints.H.?, C, gpa);
+
         const ctx: ResponseContext(T) = .{ .h_mo = h_mo_conv, .two_e = two_e, .cas = cas, .E_ci = ci[0], .C_ci = C_ci, .pairs = pairs };
 
         var cp = try CpMcscf(T).init(ctx, .{ D_act_sa, d_act_sa }, gpa);

@@ -265,40 +265,17 @@ pub fn generateCombinations(n: usize, k: usize, offset: usize, gpa: Allocator) !
 
     if (k > n) return results;
 
-    if (k == 0) {
-        try results.append(gpa, &.{});
-
-        return results;
-    }
-
-    var current = try gpa.alloc(usize, k);
+    const current = try gpa.alloc(usize, k);
     defer gpa.free(current);
 
-    for (0..k) |i| {
-        current[i] = i;
-    }
+    for (current, offset..) |*c, i| c.* = i;
 
     while (true) {
-        const copy = try gpa.alloc(usize, k);
-        errdefer gpa.free(copy);
+        try results.ensureUnusedCapacity(gpa, 1);
 
-        for (0..k) |i| {
-            copy[i] = current[i] + offset;
-        }
+        results.appendAssumeCapacity(try gpa.dupe(usize, current));
 
-        try results.append(gpa, copy);
-
-        var i: usize = k - 1;
-
-        while (current[i] == n - k + i) : (i -= 1) {
-            if (i == 0) return results;
-        }
-
-        current[i] += 1;
-
-        for (i + 1..k) |j| {
-            current[j] = current[j - 1] + 1;
-        }
+        if (!nextCombination(current, n + offset)) return results;
     }
 }
 
@@ -461,6 +438,25 @@ pub fn signOfExcitations(S: []const usize, U: []const usize) i2 {
     }
 
     return if (exp % 2 == 0) 1 else -1;
+}
+
+/// Advances the ascending index combination idx to the next one with entries below hi, returning false after the last one.
+pub fn nextCombination(idx: []usize, hi: usize) bool {
+    var i = idx.len;
+
+    while (i > 0) {
+        i -= 1;
+
+        if (idx[i] + idx.len - i < hi) {
+            idx[i] += 1;
+
+            for (i + 1..idx.len) |k| idx[k] = idx[k - 1] + 1;
+
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /// Formats a Slater determinant into an allocated occupation string representation over specified molecular orbitals.

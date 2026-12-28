@@ -703,8 +703,8 @@ fn denseRoots(comptime T: type, space: DeterminantSpace, kernel: anytype, nroot:
 }
 
 /// Finds the lowest nroot penalized eigenpairs of a block by Davidson from the start vectors, shifted by the lowest penalty-free diagonal.
-fn davidsonRoots(comptime T: type, log: ?DavidsonLog, space: DeterminantSpace, kernel: anytype, nroot: usize, dav: DavidsonOptions, start: []const T, gpa: Allocator) !CiSolution(T) {
-    const n = space.len();
+fn davidsonRoots(comptime T: type, log: ?DavidsonLog, sp: DeterminantSpace, kernel: anytype, nroot: usize, dav: DavidsonOptions, start: []const T, gpa: Allocator) !CiSolution(T) {
+    const n = sp.len();
 
     const work = try gpa.alloc(T, 2 * n);
     defer gpa.free(work);
@@ -715,11 +715,11 @@ fn davidsonRoots(comptime T: type, log: ?DavidsonLog, space: DeterminantSpace, k
 
     free.penalty = null;
 
-    try diagonal(T, rank, space, free, gpa);
+    try diagonal(T, rank, sp, free, gpa);
 
-    try diagonal(T, diag, space, kernel, gpa);
+    try diagonal(T, diag, sp, kernel, gpa);
 
-    const op: CiOperator(T) = .{ .space = space, .kernel = kernel, .shift = std.mem.min(T, rank) };
+    const op: CiOperator(T) = .{ .space = sp, .kernel = kernel, .shift = std.mem.min(T, rank) };
 
     for (diag) |*d_i| d_i.* -= op.shift;
 

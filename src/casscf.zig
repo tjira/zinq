@@ -219,11 +219,11 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
         ref_fit.deinit(gpa);
     }
 
-    try evaluateCasscf(T, io, &C, hfres.ints, .{ .dets = dets.items, .weights = weights, .space = space }, opt, log, gpa);
+    const cas: CasState(T) = .{ .dets = dets.items, .weights = weights, .space = space };
+
+    try evaluateCasscf(T, io, &C, hfres.ints, cas, opt, log, gpa);
 
     try canonicalizeOrbitals(T, &C, hfres.ints, space, gpa);
-
-    const cas: CasState(T) = .{ .dets = dets.items, .weights = weights, .space = space };
 
     var final_energies, var final_C_ci = try computeCasCiInOrbitals(T, hfres.ints, C, cas, opt, gpa);
 
@@ -234,18 +234,16 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
     }
 
     if (log) {
-        const n_states = @min(opt.nstate, final_energies.length());
-
-        if (n_states == 1) {
+        if (opt.nstate == 1) {
             try printf(io, "\nFINAL CASSCF ENERGY: {d:.14} Eh\n", .{final_energies.at(0)});
         }
 
-        if (n_states > 1) {
+        if (opt.nstate > 1) {
             try printf(io, "\n", .{});
 
             var final_sa_energy: T = 0;
 
-            for (0..n_states) |s| {
+            for (0..opt.nstate) |s| {
                 final_sa_energy += weights[s] * final_energies.at(s);
 
                 try printf(io, "STATE {d:2} FINAL CASSCF ENERGY: {d:.14} Eh\n", .{ s, final_energies.at(s) });
@@ -254,7 +252,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
             try printf(io, "\nSTATE-AVERAGED FINAL CASSCF ENERGY: {d:.14} Eh\n", .{final_sa_energy});
         }
 
-        const prt_opt: PrintOptions = .{ .nstates = n_states, .ncore = space.ncore, .norbs = space.nact };
+        const prt_opt: PrintOptions = .{ .nstates = opt.nstate, .ncore = space.ncore, .norbs = space.nact };
 
         try printDeterminants(T, io, final_C_ci, C, hfres.ints.S.?, dets.items, prt_opt, gpa);
     }
@@ -267,11 +265,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
         .analytic => |a| {
             const states = a.states orelse &[_]u32{0};
 
-            const cas_st: CasState(T) = .{ .dets = dets.items, .weights = weights, .space = space };
-
             try ensureDerivativeIntegrals(T, &hfres.ints, resolveThreads(opt.nthreads), gpa);
 
-            grad = try calculateCasscfGradient(T, hfres, C, .{ final_energies, final_C_ci }, cas_st, states, gpa);
+            grad = try calculateCasscfGradient(T, hfres, C, .{ final_energies, final_C_ci }, cas, states, gpa);
         },
         .numeric => {},
     };
@@ -282,8 +278,6 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
         .energy = final_energies.data,
         .C_mo = C,
         .grad = grad,
-        .hess = &.{},
-        .nacv = &.{},
         .C_ci = final_C_ci,
     };
 }

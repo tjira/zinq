@@ -72,7 +72,7 @@ Molecular geometries are read from `.xyz` files, whose first line holds the numb
 
 The total charge and the spin multiplicity $2S+1$ are set by the `charge` and `multiplicity` keys.
 
-The `basis` key accepts either the path to a basis set file in Gaussian 94 format or the name of a built-in basis set prefixed with `builtin:`. Built-in names are case-insensitive, and `+` and `*` may be written as `p` and `s`, so `builtin:6-31+G*` and `builtin:6-31pgs` are equivalent. The built-in library contains the following sets.
+The `basis` key accepts either the path to a basis set file in Gaussian 94 format or the name of a built-in basis set prefixed with `builtin:`. Built-in names are case-insensitive, and `+` and `*` may be written as `p` and `s`, so `builtin:6-31+G*` and `builtin:6-31pgs` are equivalent. Shells with $l\geq2$ always use the $2l+1$ spherical functions, so 6-31G* has five d functions per shell, and its energies differ from programs that use the six Cartesian ones by default, such as Gaussian. The built-in library contains the following sets.
 
 | Family | Basis Sets |
 | --- | --- |
@@ -132,7 +132,7 @@ All electronic structure targets share the following keys.
 | `optimize` | `{"bfgs" : {}}` or `{"steepest_descent" : {}}` | Geometry optimization |
 | `frequency` | `{"temperature" : 298.15, "pressure" : 101325, "symmetry_number" : null}` | Harmonic frequencies and thermochemistry, requires `hessian`, with the symmetry number detected from the geometry when null |
 
-Multistate methods accept a `states` list in `gradient` and `hessian` and a `pairs` list in `nacv` to restrict the derivatives to selected states, which are counted from zero. The `bfgs` optimizer accepts `coordinates` (`"internal"` or `"cartesian"`), the initial `hessian` (`"lindh"` or `"identity"`), `trust_radius` (0.3 Bohr), `iterations` (100), the `gradient` method, and a `convergence` object with the limits `gradient_max` (3e-4), `gradient_rms` (1e-4), `step_max` (4e-3), and `step_rms` (2e-3) in atomic units.
+Multistate methods accept a `states` list in `gradient` and `hessian` and a `pairs` list in `nacv` to restrict the derivatives to selected states, which are counted from zero. Numerical and seminumerical derivatives tighten the convergence thresholds of the displaced calculations automatically, which a `threshold` next to `step` overrides, for example `{"numeric" : {"threshold" : 1e-11}}` for a gradient closer to the analytic one. The `bfgs` optimizer accepts `coordinates` (`"internal"` or `"cartesian"`), the initial `hessian` (`"lindh"` or `"identity"`), `trust_radius` (0.3 Bohr), `iterations` (100), the `gradient` method, and a `convergence` object with the limits `gradient_max` (3e-4), `gradient_rms` (1e-4), `step_max` (4e-3), and `step_rms` (2e-3) in atomic units.
 
 ## Output Files
 

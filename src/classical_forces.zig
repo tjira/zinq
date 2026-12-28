@@ -71,7 +71,7 @@ pub fn GradientBuffer(comptime T: type) type {
         }
 
         /// Sets accelerations from mean-field or single-state forces F = -sum_kl Re(c_k* c_l) <k|grad H|l>.
-        pub fn setAccelerations(self: *@This(), ensemble: *Ensemble(T), pot: Potential(T), coefs: ?*const Matrix(Complex(T))) void {
+        pub fn setAccelerations(self: *@This(), ensemble: *Ensemble(T), pot: Potential(T), coefs: ?Matrix(Complex(T))) void {
             const n = pot.nstate();
 
             for (0..ensemble.r.nrow()) |i| for (0..ensemble.r.ncol()) |j| {

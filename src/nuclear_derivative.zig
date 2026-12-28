@@ -303,7 +303,7 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
     var sys_p = try ctx.sys.clone(ctx.gpa);
     defer sys_p.deinit(ctx.gpa);
 
-    const nthreads = if (@hasField(@TypeOf(opt), "nthreads")) resolveThreads(opt.nthreads) else 1;
+    const nthreads = resolveThreads(opt.nthreads);
 
     const nsp = 2 * ctx.sys.nbf;
 
