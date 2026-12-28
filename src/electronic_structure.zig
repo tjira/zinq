@@ -313,9 +313,9 @@ fn computeHfReference(comptime T: type, io: std.Io, opt: anytype, sys: *Molecula
     return hfres;
 }
 
-/// Bundles the system, IO, and the converged density, orbitals, and CI roots of a result into a finite-difference derivative context.
+/// Bundles the system, IO, and the converged energies, density, orbitals, and CI roots of a result into a finite-difference context.
 fn derivativeContext(comptime T: type, io: std.Io, sys: *MolecularSystem(T), result: anytype, log: bool, gpa: Allocator) DerivativeContext(T) {
-    return .{ .gpa = gpa, .io = io, .log = log, .sys = sys, .guess = getGuess(T, result) };
+    return .{ .gpa = gpa, .io = io, .log = log, .sys = sys, .guess = getGuess(T, result), .energy = result.energy };
 }
 
 /// Strips pointer indirection from a result type to access its fields.

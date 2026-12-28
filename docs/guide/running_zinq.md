@@ -117,6 +117,7 @@ The method-specific keys of the correlated targets are listed below.
 | `casscf` | `nstate`, `weights` | 1, equal | Number of averaged states and their weights |
 | `casscf` | `multiplicity` | 1 | Spin multiplicity of the CI states |
 | `casscf` | `iterations`, `threshold`, `orbital_threshold` | 100, 1e-8, 1e-6 | Macroiteration limit, energy and orbital gradient thresholds |
+| `casscf` | `stability` | `true` | Test whether the solution is a minimum and leave saddle points, which can be costly for large active spaces |
 
 Both CI spaces and CASSCF accept `spin_penalty`, the shift $\lambda$ of the [spin penalty](../theory/electronic_structure/configuration_interaction.md) that moves states of the wrong spin up in energy, and the excitation space accepts an explicit `multiplicity`.
 

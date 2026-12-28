@@ -44,7 +44,7 @@ struct History {
 /// Coulomb constant of the UFF force constants in kcal A / mol, and proportionality constant of the bond order correction.
 static constexpr float kG = 332.06f, kLambda = 0.1332f;
 
-/// Distance in angstrom beyond which the van der Waals interaction is neglected.
+/// Multiple of the van der Waals distance x_ij beyond which the van der Waals interaction is neglected.
 static constexpr float kVdwCutoff = 4.0f;
 
 /// Largest gradient of a relaxed geometry, largest displacement of an atom per step, and displacement off saddle points.

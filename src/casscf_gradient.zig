@@ -1,4 +1,4 @@
-//! Evaluates analytic CASSCF and RI-CASSCF state gradients through the shared engine with CP-MCSCF response for state averaging.
+//! Evaluates analytic CASSCF state gradients with CP-MCSCF response and the lowest curvature of the CI-relaxed orbital Hessian.
 
 const std = @import("std");
 
@@ -37,6 +37,7 @@ const getrs = @import("linear_algebra.zig").getrs;
 const initMatrices = @import("tensor.zig").initMatrices;
 const scatterSpatialToSpin = @import("integral_transform.zig").scatterSpatialToSpin;
 const scatterSpatialToSpin1e = @import("integral_transform.zig").scatterSpatialToSpin1e;
+const syevd = @import("linear_algebra.zig").syevd;
 
 /// Largest element of the transition orbital gradient of a state pair below which the pair does not enter the SA-CASSCF response.
 const COUPLING_MIN = 1e-12;
@@ -97,6 +98,25 @@ fn CiRotation(comptime T: type) type {
         dE: T,
 
         g: Matrix(T),
+
+        /// Tells whether the CI gap vanishes, which makes the relaxation of the pair under orbital rotations undefined.
+        pub fn isDegenerate(self: @This()) bool {
+            return @abs(self.dE) < DEGENERACY_THRESHOLD;
+        }
+    };
+}
+
+/// Lowest eigenvalue of the CI-relaxed orbital Hessian and its normalized eigenvector over the non-redundant orbital pairs.
+pub fn OrbitalMode(comptime T: type) type {
+    return struct {
+        curvature: T,
+
+        direction: Matrix(T),
+
+        /// Frees the eigenvector.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            self.direction.deinit(gpa);
+        }
     };
 }
 
@@ -113,22 +133,20 @@ fn CpMcscf(comptime T: type) type {
 
         /// Builds A + sum_IJ 2(w_I - w_J) / (E_J - E_I) g_IJ g_IJ^T from the SA orbital Hessian A and LU-factorizes it.
         pub fn init(ctx: ResponseContext(T), rdm_sa: anytype, gpa: Allocator) !@This() {
-            const nrot = ctx.pairs.len;
-
-            var A_LU = try Matrix(T).initZero(nrot, nrot, gpa);
-            errdefer A_LU.deinit(gpa);
-
-            const ipiv = try gpa.alloc(i32, nrot);
+            const ipiv = try gpa.alloc(i32, ctx.pairs.len);
             errdefer gpa.free(ipiv);
 
-            var rots = try collectRotations(ctx, gpa);
-            errdefer freeRotations(&rots, gpa);
+            var rots = try collectRotations(T, ctx, gpa);
+            errdefer freeRotations(T, &rots, gpa);
 
-            switch (ctx.two_e) {
-                inline else => |t| try buildOrbitalHessian(T, &A_LU, ctx.h_mo, t, rdm_sa, ctx.pairs, ctx.cas.space, gpa),
-            }
+            for (rots.items) |rot| if (rot.isDegenerate()) {
+                std.log.err("DEGENERATE CI STATES {d} AND {d} COUPLE TO THE ORBITALS IN THE SA-CASSCF RESPONSE", .{ rot.I, rot.J });
 
-            for (rots.items) |rot| gemm(T, &A_LU, rot.g, rot.g, 2 * rot.dw / rot.dE, 1, false, true);
+                return error.InvalidInput;
+            };
+
+            var A_LU = try buildRelaxedHessian(T, ctx, rots.items, rdm_sa, gpa);
+            errdefer A_LU.deinit(gpa);
 
             try getrf(T, &A_LU, ipiv);
 
@@ -137,7 +155,7 @@ fn CpMcscf(comptime T: type) type {
 
         /// Frees the factorized Hessian, pivots, and CI rotation gradients.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
-            freeRotations(&self.rots, gpa);
+            freeRotations(T, &self.rots, gpa);
 
             gpa.free(self.ipiv);
 
@@ -162,69 +180,6 @@ fn CpMcscf(comptime T: type) type {
 
                 addSymmetricOuter(T, X, self.ctx.C_ci, .{ rot.I, rot.J }, rot.dw * z / rot.dE);
             }
-        }
-
-        /// Enumerates CI rotations I < J with w_I != w_J and nonzero orbital coupling, subtracting the RDM-free core gradient.
-        fn collectRotations(ctx: ResponseContext(T), gpa: Allocator) !std.ArrayList(CiRotation(T)) {
-            const w, const nrot, const sp = .{ ctx.cas.weights, ctx.pairs.len, ctx.cas.space };
-
-            var rots: std.ArrayList(CiRotation(T)) = .empty;
-            errdefer freeRotations(&rots, gpa);
-
-            var g_core = try Matrix(T).init(nrot, 1, gpa);
-            defer g_core.deinit(gpa);
-
-            var D_zero = try Matrix(T).initZero(sp.nact, sp.nact, gpa);
-            defer D_zero.deinit(gpa);
-
-            var d_zero = try Tensor(T, 4).initZero(.{ sp.nact, sp.nact, sp.nact, sp.nact }, gpa);
-            defer d_zero.deinit(gpa);
-
-            try ctx.orbitalGradientFromRdm(&g_core, D_zero, d_zero, gpa);
-
-            for (0..w.len) |I| for (I + 1..ctx.C_ci.ncol()) |J| {
-                const dw = w[I] - if (J < w.len) w[J] else 0;
-
-                if (dw == 0) continue;
-
-                var g = try Matrix(T).init(nrot, 1, gpa);
-                errdefer g.deinit(gpa);
-
-                try ctx.orbitalGradient(&g, .{ I, J }, gpa);
-
-                var gmax: T = 0;
-
-                for (g.data, g_core.data) |*x, c| {
-                    x.* -= c;
-
-                    gmax = @max(gmax, @abs(x.*));
-                }
-
-                if (gmax < COUPLING_MIN) {
-                    g.deinit(gpa);
-
-                    continue;
-                }
-
-                const dE = ctx.E_ci.at(J) - ctx.E_ci.at(I);
-
-                if (@abs(dE) < DEGENERACY_THRESHOLD) {
-                    std.log.err("DEGENERATE CI STATES {d} AND {d} COUPLE TO THE ORBITALS IN THE SA-CASSCF RESPONSE", .{ I, J });
-
-                    return error.InvalidInput;
-                }
-
-                try rots.append(gpa, .{ .I = I, .J = J, .dw = dw, .dE = dE, .g = g });
-            };
-
-            return rots;
-        }
-
-        /// Frees the orbital gradients of all CI rotations and the rotation list.
-        fn freeRotations(rots: *std.ArrayList(CiRotation(T)), gpa: Allocator) void {
-            for (rots.items) |*rot| rot.g.deinit(gpa);
-
-            rots.deinit(gpa);
         }
     };
 }
@@ -437,6 +392,52 @@ pub fn calculateCasscfGradient(comptime T: type, hfres: HartreeFockResult(T), C:
     return calculateAnalyticGradient(T, hfres.ints, C, .none, &method, states.len, gpa);
 }
 
+/// Finds the lowest mode of the CI-relaxed orbital Hessian, or null if a degenerate CI pair coupled to the orbitals leaves it undefined.
+pub fn lowestOrbitalMode(comptime T: type, ints: anytype, C: Matrix(T), ci: anytype, cas: CasState(T), pairs: []const OrbitalPair, gpa: Allocator) !?OrbitalMode(T) {
+    const space, const nrot = .{ cas.space, pairs.len };
+
+    var rdm_sa = try buildStateAveragedActRdm(T, cas.dets, ci[1], cas.weights, space.ncore, space.nact, gpa);
+
+    defer {
+        rdm_sa[0].deinit(gpa);
+        rdm_sa[1].deinit(gpa);
+    }
+
+    var h_mo = try Matrix(T).init(space.nmo, space.nmo, gpa);
+    defer h_mo.deinit(gpa);
+
+    try ao2mo1e(T, &h_mo, ints.H.?, C, gpa);
+
+    var two_e = try TwoElectron(T).transform(ints, C, gpa);
+    defer two_e.deinit(gpa);
+
+    const ctx: ResponseContext(T) = .{ .h_mo = h_mo, .two_e = two_e, .cas = cas, .E_ci = ci[0], .C_ci = ci[1], .pairs = pairs };
+
+    var rots = try collectRotations(T, ctx, gpa);
+    defer freeRotations(T, &rots, gpa);
+
+    for (rots.items) |rot| if (rot.isDegenerate()) return null;
+
+    var A = try buildRelaxedHessian(T, ctx, rots.items, rdm_sa, gpa);
+    defer A.deinit(gpa);
+
+    A.muls(-1);
+
+    var W = try Vector(T).init(nrot, gpa);
+    defer W.deinit(gpa);
+
+    var U = try Matrix(T).init(nrot, nrot, gpa);
+    defer U.deinit(gpa);
+
+    try syevd(T, &W, &U, A);
+
+    var direction = try Matrix(T).init(nrot, 1, gpa);
+
+    for (0..nrot) |k| direction.ptr(k, 0).* = U.at(k, 0);
+
+    return .{ .curvature = W.at(0), .direction = direction };
+}
+
 /// Adds scale * (c_I c_J^T + c_J c_I^T) of CI eigenvector columns I and J to the symmetric determinant-space density X.
 fn addSymmetricOuter(comptime T: type, X: *Matrix(T), C_ci: Matrix(T), states: [2]usize, scale: T) void {
     const I, const J = states;
@@ -444,4 +445,73 @@ fn addSymmetricOuter(comptime T: type, X: *Matrix(T), C_ci: Matrix(T), states: [
     for (0..X.nrow()) |m| for (0..X.ncol()) |n| {
         X.ptr(m, n).* += scale * (C_ci.at(m, I) * C_ci.at(n, J) + C_ci.at(m, J) * C_ci.at(n, I));
     };
+}
+
+/// Builds the negative CI-relaxed orbital Hessian A + sum_IJ 2(w_I - w_J) / (E_J - E_I) g_IJ g_IJ^T of the state-averaged energy.
+fn buildRelaxedHessian(comptime T: type, ctx: ResponseContext(T), rots: []const CiRotation(T), rdm_sa: anytype, gpa: Allocator) !Matrix(T) {
+    var A = try Matrix(T).initZero(ctx.pairs.len, ctx.pairs.len, gpa);
+    errdefer A.deinit(gpa);
+
+    switch (ctx.two_e) {
+        inline else => |t| try buildOrbitalHessian(T, &A, ctx.h_mo, t, rdm_sa, ctx.pairs, ctx.cas.space, gpa),
+    }
+
+    for (rots) |rot| gemm(T, &A, rot.g, rot.g, 2 * rot.dw / rot.dE, 1, false, true);
+
+    return A;
+}
+
+/// Enumerates CI rotations I < J with w_I != w_J and nonzero orbital coupling, subtracting the RDM-free core gradient.
+fn collectRotations(comptime T: type, ctx: ResponseContext(T), gpa: Allocator) !std.ArrayList(CiRotation(T)) {
+    const w, const nrot, const sp = .{ ctx.cas.weights, ctx.pairs.len, ctx.cas.space };
+
+    var rots: std.ArrayList(CiRotation(T)) = .empty;
+    errdefer freeRotations(T, &rots, gpa);
+
+    var g_core = try Matrix(T).init(nrot, 1, gpa);
+    defer g_core.deinit(gpa);
+
+    var D_zero = try Matrix(T).initZero(sp.nact, sp.nact, gpa);
+    defer D_zero.deinit(gpa);
+
+    var d_zero = try Tensor(T, 4).initZero(.{ sp.nact, sp.nact, sp.nact, sp.nact }, gpa);
+    defer d_zero.deinit(gpa);
+
+    try ctx.orbitalGradientFromRdm(&g_core, D_zero, d_zero, gpa);
+
+    for (0..w.len) |I| for (I + 1..ctx.C_ci.ncol()) |J| {
+        const dw = w[I] - if (J < w.len) w[J] else 0;
+
+        if (dw == 0) continue;
+
+        var g = try Matrix(T).init(nrot, 1, gpa);
+        errdefer g.deinit(gpa);
+
+        try ctx.orbitalGradient(&g, .{ I, J }, gpa);
+
+        var gmax: T = 0;
+
+        for (g.data, g_core.data) |*x, c| {
+            x.* -= c;
+
+            gmax = @max(gmax, @abs(x.*));
+        }
+
+        if (gmax < COUPLING_MIN) {
+            g.deinit(gpa);
+
+            continue;
+        }
+
+        try rots.append(gpa, .{ .I = I, .J = J, .dw = dw, .dE = ctx.E_ci.at(J) - ctx.E_ci.at(I), .g = g });
+    };
+
+    return rots;
+}
+
+/// Frees the orbital gradients of all CI rotations and the rotation list.
+fn freeRotations(comptime T: type, rots: *std.ArrayList(CiRotation(T)), gpa: Allocator) void {
+    for (rots.items) |*rot| rot.g.deinit(gpa);
+
+    rots.deinit(gpa);
 }

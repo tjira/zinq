@@ -152,7 +152,7 @@ pub const AN2SM = std.StaticStringMap(i32).initComptime(.{
 pub const AN2M = std.StaticStringMap(f64).initComptime(.{
     // zig fmt: off
     .{ "H",    1.007825 },
-    .{ "He",   4.002602 },
+    .{ "He",   4.002603 },
     .{ "Li",   7.016004 },
     .{ "Be",   9.012182 },
     .{ "B",   11.009305 },

@@ -629,7 +629,7 @@ static double estimateCubeBytes(const Geometry& geom, const CalcSettings& s, siz
 
     double points = 1.0;
 
-    for (float length : { extent.x, extent.y, extent.z }) points *= std::floor(length / s.spacing) + 1.0;
+    for (float length : { extent.x, extent.y, extent.z }) points *= std::max(2.0, std::ceil(length / s.spacing) + 1.0);
 
     return points * kBytesPerValue * static_cast<double>(nfields);
 }

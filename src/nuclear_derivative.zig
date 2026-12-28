@@ -34,6 +34,9 @@ const HESSIAN_ACCURACY = 1e-4;
 /// Target accuracy in 1/Bohr of numerical NACVs, whose error from displaced wavefunctions converged to delta is about delta / h.
 const NACV_ACCURACY = 1e-5;
 
+/// Smallest energy deviation (Eh) that reveals a reference calculation converged to another solution than the differentiated one.
+const REFERENCE_TOLERANCE = 1e-6;
+
 /// Smallest automatic convergence threshold, below which the round-off of double precision total energies dominates.
 const THRESHOLD_MIN = 1e-12;
 
@@ -65,7 +68,7 @@ fn NumericOptions(comptime multistate: bool, comptime default_step: f64) type {
     return if (multistate) struct { states: ?[]const u32 = null, step: f64 = default_step, threshold: ?f64 = null } else Single;
 }
 
-/// Finite difference context: system, IO, allocator, logging, and the guess of the reference calculation at the undisplaced geometry.
+/// Finite difference context: system, IO, allocator, logging, and the guess and state energies of the differentiated calculation.
 pub fn DerivativeContext(comptime T: type) type {
     return struct {
         gpa: Allocator,
@@ -73,6 +76,7 @@ pub fn DerivativeContext(comptime T: type) type {
         log: bool = false,
         sys: *MolecularSystem(T),
         guess: InitialGuess(T) = .{},
+        energy: []const T,
     };
 }
 
@@ -101,6 +105,8 @@ pub fn calculateNumericalGradient(comptime T: type, ctx: DerivativeContext(T), r
 
     var res_ref = try runFn(T, ctx.io, run_opt, ctx.sys, ctx.guess, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
+
+    try checkReference(T, ctx, opt, res_ref.energy);
 
     if (res_ref.energy.len < n) return stateUnavailable();
 
@@ -147,6 +153,8 @@ pub fn calculateNumericalHessian(comptime T: type, ctx: DerivativeContext(T), ru
 
     var res_ref = try runFn(T, ctx.io, run_opt, ctx.sys, ctx.guess, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
+
+    try checkReference(T, ctx, opt, res_ref.energy);
 
     if (res_ref.energy.len < n) return stateUnavailable();
 
@@ -211,6 +219,8 @@ pub fn calculateSeminumericalHessian(comptime T: type, ctx: DerivativeContext(T)
     var res_ref = try runFn(T, ctx.io, ref_opt, ctx.sys, ctx.guess, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
 
+    try checkReference(T, ctx, opt, res_ref.energy);
+
     const guess, const grad_opt = .{ electronic_structure.getGuess(T, res_ref), analyticGradientOptions(ref_opt, states) };
 
     for (0..ncoor) |a| {
@@ -265,6 +275,8 @@ pub fn calculateNumericalNacv(comptime T: type, ctx: DerivativeContext(T), runFn
 
     var res_ref = try runFn(T, ctx.io, modified_opt, ctx.sys, ctx.guess, false, ctx.gpa);
     defer res_ref.deinit(ctx.gpa);
+
+    try checkReference(T, ctx, opt, res_ref.energy);
 
     var dets = try electronic_structure.generateDeterminants(ctx.sys.nel, ctx.sys.nbf, opt, ctx.gpa);
 
@@ -472,6 +484,35 @@ fn automaticThreshold(user: ?f64, error_bound: f64) f64 {
     return user orelse @max(THRESHOLD_MIN, error_bound);
 }
 
+/// Fails if the restarted reference converged to another solution, comparing the state-averaged CASSCF energy or else every state energy.
+fn checkReference(comptime T: type, ctx: DerivativeContext(T), opt: anytype, energy: []const T) !void {
+    if (energy.len != ctx.energy.len) return stateUnavailable();
+
+    var deviation: T = 0;
+
+    if (comptime @hasField(@TypeOf(opt), "weights")) {
+        var sum: T = 0;
+
+        for (0..opt.nstate) |s| {
+            const w: T = if (opt.weights) |weights| @floatCast(weights[s]) else 1;
+
+            deviation += w * (energy[s] - ctx.energy[s]);
+
+            sum += w;
+        }
+
+        deviation = @abs(deviation / sum);
+    } else for (energy, ctx.energy) |a, b| {
+        deviation = @max(deviation, @abs(a - b));
+    }
+
+    if (deviation <= referenceTolerance(opt)) return;
+
+    std.log.err("REFERENCE OF THE FINITE DIFFERENCES CONVERGED TO A DIFFERENT SOLUTION WITH ENERGY DEVIATION {e:.3} Eh", .{deviation});
+
+    return error.ReferenceNotReproduced;
+}
+
 /// Evaluates the state energies or flattened state gradients of the calculation at the geometry displaced by the (coordinate, step) pairs.
 fn computeDisplaced(comptime T: type, comptime kind: Quantity, ctx: DerivativeContext(T), runFn: anytype, opt: anytype, perts: anytype, guess: InitialGuess(T), out: []T) !void {
     std.debug.assert(@typeInfo(@TypeOf(perts)).@"struct".field_names.len % 2 == 0);
@@ -520,6 +561,8 @@ fn displacedOptions(opt: anytype, delta: f64) @TypeOf(opt) {
 
     if (comptime @hasField(@TypeOf(clean), "hartree_fock")) clean.hartree_fock.response = clean.hartree_fock.response orelse .{};
 
+    if (comptime @hasField(@TypeOf(clean), "stability")) clean.stability = false;
+
     tightenThresholds(&clean, delta);
 
     return clean;
@@ -548,6 +591,17 @@ fn logHessian(comptime T: type, io: std.Io, opt: anytype, atoms: []const i32, s:
 /// Prints the convergence threshold cap of the reference and displaced calculations before the derivative components.
 fn logThreshold(ctx: anytype, delta: f64) !void {
     if (ctx.log) try printf(ctx.io, "\nFINITE DIFFERENCE CONVERGENCE THRESHOLD: {e:.1}\n\n", .{delta});
+}
+
+/// Returns the largest energy deviation between two runs to the same solution under the thresholds of the calculation and its reference.
+fn referenceTolerance(opt: anytype) f64 {
+    var tolerance: f64 = @max(REFERENCE_TOLERANCE, if (comptime @hasField(@TypeOf(opt), "threshold")) 100 * opt.threshold else 0);
+
+    if (comptime @hasField(@TypeOf(opt), "orbital_threshold")) tolerance = @max(tolerance, opt.orbital_threshold);
+
+    if (comptime @hasField(@TypeOf(opt), "hartree_fock")) tolerance = @max(tolerance, referenceTolerance(opt.hartree_fock));
+
+    return tolerance;
 }
 
 /// Formats the " STATE s" label of multi-state methods into buf, returning an empty label for single-state methods.
