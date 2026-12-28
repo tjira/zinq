@@ -5,6 +5,7 @@ const config = @import("config");
 const embed = @import("embed");
 const std = @import("std");
 
+const read_write = @import("read_write.zig");
 const viewer = @import("cimport.zig").viewer;
 
 const Allocator = std.mem.Allocator;
@@ -15,6 +16,15 @@ const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const ZinqOptions = @import("main.zig").Options;
 
 const checkInvalidInput = @import("validation.zig").checkInvalidInput;
+
+/// Null-terminated names of the basis sets embedded in the executable, shown by the calculation panel.
+const BASIS_NAMES = blk: {
+    var names: [embed.bases.keys().len][*:0]const u8 = undefined;
+
+    for (&names, embed.bases.keys()) |*name, key| name.* = key ++ "";
+
+    break :blk names;
+};
 
 /// Configuration options for the interactive coordinate visualization viewport.
 pub const Options = struct {};
@@ -83,6 +93,9 @@ const Host = struct {
     }
 };
 
+/// Context of the callbacks, which outlives the window because PubChem downloads may still run on their threads when it closes.
+var window_host: Host = undefined;
+
 /// Saves line plots or displays them in a window until closed, returning false on a failure or without graphics.
 pub fn openPlot(figure: viewer.ViewerFigure) bool {
     return if (config.has_graphics) viewer.viewer_open_plot(&figure) else false;
@@ -91,11 +104,12 @@ pub fn openPlot(figure: viewer.ViewerFigure) bool {
 /// Initializes GLFW, binds the OpenGL context, and displays the molecular viewport window until closed.
 pub fn openWindow(io: std.Io, filename: ?[]const u8, gpa: Allocator) !bool {
     if (config.has_graphics) {
-        var host: Host = .{ .gpa = gpa, .io = io };
+        window_host = .{ .gpa = gpa, .io = io };
 
         const table: viewer.ViewerHost = .{
-            .ctx = &host,
-            .basis_name = basisName,
+            .ctx = &window_host,
+            .basis_names = &BASIS_NAMES,
+            .nbasis = BASIS_NAMES.len,
             .validate = validate,
             .count_basis = countBasis,
             .run = run,
@@ -122,30 +136,17 @@ pub fn openDetachedWindow(io: std.Io, args: []const []const u8, gpa: Allocator) 
 
     _ = FreeConsole();
 
-    const opened = openWindow(io, path, gpa) catch |err| {
-        showViewerError();
+    errdefer showViewerError();
 
-        return err;
-    };
-
-    if (!opened) showViewerError();
-
-    return true;
+    return if (try openWindow(io, path, gpa)) true else error.ViewerNotOpened;
 }
 
 /// Parses a zinq JSON input into the executable options and checks the physical consistency of every target.
 fn checkInput(gpa: Allocator, json: []const u8, writer: *std.Io.Writer) bool {
-    var scanner = std.json.Scanner.initCompleteInput(gpa, json);
-    defer scanner.deinit();
+    var position: [2]u64 = undefined;
 
-    var diagnostics: std.json.Diagnostics = .{};
-
-    scanner.enableDiagnostics(&diagnostics);
-
-    const parsed = std.json.parseFromTokenSource(ZinqOptions, gpa, &scanner, .{}) catch |err| {
-        const line, const column = .{ diagnostics.getLine(), diagnostics.getColumn() };
-
-        writer.print("JSON ERROR '{s}' AT LINE {d} AND COLUMN {d} OF THE INPUT", .{ @errorName(err), line, column }) catch {};
+    const parsed = read_write.parseJson(ZinqOptions, gpa, json, &position) catch |err| {
+        writer.print("JSON ERROR '{s}' AT LINE {d} AND COLUMN {d} OF THE INPUT", .{ @errorName(err), position[0], position[1] }) catch {};
 
         return false;
     };
@@ -189,34 +190,28 @@ fn processHandle(id: std.process.Child.Id) u64 {
     return if (builtin.os.tag == .windows) @intFromPtr(id) else @intCast(id);
 }
 
+/// Waits for a browser launcher to exit on its own thread, since some launchers run as long as the browser.
+fn awaitLauncher(io: std.Io, launcher: std.process.Child) void {
+    var child = launcher;
+
+    _ = child.wait(io) catch {};
+}
+
 /// Calls a check with the messages logged on this thread captured into a null-terminated C error buffer passed as its last argument.
 fn captureLog(err: [*c]u8, err_len: usize, comptime func: anytype, args: anytype) @typeInfo(@TypeOf(func)).@"fn".return_type.? {
     var writer: std.Io.Writer = .fixed(err[0 .. err_len - 1]);
 
-    const outer = @import("read_write.zig").log_capture;
+    const outer = read_write.log_capture;
 
-    @import("read_write.zig").log_capture = &writer;
+    read_write.log_capture = &writer;
 
     defer {
-        @import("read_write.zig").log_capture = outer;
+        read_write.log_capture = outer;
 
         err[writer.end] = 0;
     }
 
     return @call(.auto, func, args ++ .{&writer});
-}
-
-/// C callback exposing the names of the basis sets embedded in the executable.
-fn basisName(ctx: ?*anyopaque, index: usize, name: [*c][*c]const u8, len: [*c]usize) callconv(.c) bool {
-    _ = ctx;
-
-    const keys = embed.bases.keys();
-
-    if (index >= keys.len) return false;
-
-    name.*, len.* = .{ keys[index].ptr, keys[index].len };
-
-    return true;
 }
 
 /// C callback counting the basis functions of a system for the frontier orbital window of the calculation panel.
@@ -268,9 +263,9 @@ fn openUrl(ctx: ?*anyopaque, url: [*c]const u8) callconv(.c) void {
 
     const argv: []const []const u8 = &.{ launcher, std.mem.span(url) };
 
-    var child = std.process.spawn(host.io, .{ .argv = argv, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return;
+    const child = std.process.spawn(host.io, .{ .argv = argv, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return;
 
-    _ = child.wait(host.io) catch {};
+    if (std.Thread.spawn(.{}, awaitLauncher, .{ host.io, child })) |thread| thread.detach() else |_| {}
 }
 
 /// C callback running a calculation to completion on the calling thread and reporting its output and exit code.

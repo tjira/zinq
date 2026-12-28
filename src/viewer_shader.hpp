@@ -1,3 +1,4 @@
+/// Declares the wrapper of GLSL shader programs and their uniforms.
 #pragma once
 
 #include "viewer_math.hpp"

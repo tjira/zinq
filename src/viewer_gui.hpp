@@ -79,17 +79,14 @@ public:
     /// Checks whether any modal file selection dialog is currently open.
     bool isAnyDialogOpen() const;
 
-    /// Returns whether any part of the graphical user interface overlay is currently displayed.
-    bool isVisible(const ViewerState* state = nullptr) const;
-
     /// Queries whether the Dear ImGui subsystem currently consumes cursor pointing events.
     bool wantsCaptureMouse() const;
 
     /// Queries whether the Dear ImGui subsystem currently consumes keyboard text input.
-    bool wantsCaptureKeyboard(const ViewerState* state) const;
+    bool wantsCaptureKeyboard() const;
 
     /// Queries whether an ImGui text input field is actively capturing keyboard characters.
-    bool wantsTextInput(const ViewerState* state) const;
+    bool wantsTextInput() const;
 
     /// Shows a short-lived toast at the top of the viewport for the given seconds, e.g. after a file was saved.
     void notify(const std::string& message, double seconds = kToastSeconds);
@@ -159,11 +156,14 @@ private:
     /// Constructs the collapsible background color and scaled screenshot export section.
     void renderBackgroundSection(ViewerState& state);
 
-    /// Constructs the collapsible Phong, hemisphere, rim, and depth-cueing lighting section.
+    /// Constructs the collapsible lighting section: material presets, environment, key light, shadows, occlusion, and depth cueing.
     void renderLightingSection(ViewerState& state);
 
     /// Constructs the collapsible camera framing, axis-aligned view presets, and projection optics section.
     void renderCameraSection(ViewerState& state);
+
+    /// Renders the buttons that go to the first, previous, next, and last frame and that play or pause the trajectory.
+    void renderPlaybackButtons(ViewerState& state);
 
     /// Constructs the Trajectory Playback tab inside the controls panel.
     void renderTrajectoryTab(ViewerState& state);
@@ -204,7 +204,7 @@ private:
     /// Renders the measurement of 2 to 4 selected atoms with bond order buttons for a pair, and the delete and hydrogen actions.
     void renderEditSelection(ViewerState& state);
 
-    /// Renders the editing actions: hydrogens, automatic hydrogens, geometry clean-up or its progress, undo, redo, and leaving edit mode.
+    /// Renders the editing actions: hydrogens, automatic hydrogens, geometry clean-up, undo, redo, and leaving edit mode.
     void renderEditActions(ViewerState& state);
 
     /// Constructs the collapsible selection inspector and detailed measurement section inside the controls panel.

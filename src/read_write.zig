@@ -125,6 +125,20 @@ pub fn formatElapsed(buf: []u8, elapsed: anytype) []const u8 {
     return std.fmt.bufPrint(buf, "{f}", .{elapsed}) catch buf[0..0];
 }
 
+/// Parses a JSON text whose strings the result may reference, storing the line and column reached when the text is invalid.
+pub fn parseJson(comptime T: type, gpa: std.mem.Allocator, text: []const u8, position: *[2]u64) !std.json.Parsed(T) {
+    var scanner = std.json.Scanner.initCompleteInput(gpa, text);
+    defer scanner.deinit();
+
+    var diagnostics: std.json.Diagnostics = .{};
+
+    scanner.enableDiagnostics(&diagnostics);
+
+    errdefer position.* = .{ diagnostics.getLine(), diagnostics.getColumn() };
+
+    return try std.json.parseFromTokenSource(T, gpa, &scanner, .{});
+}
+
 /// Holds a logged error in the thread-local writer when one is installed and prints all other messages immediately.
 pub fn logMessage(comptime level: std.log.Level, comptime scope: @EnumLiteral(), comptime format: []const u8, args: anytype) void {
     if (level != .err) return std.log.defaultLog(level, scope, format, args);

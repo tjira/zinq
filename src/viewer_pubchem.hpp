@@ -1,3 +1,4 @@
+/// Declares the search and download of compounds from PubChem.
 #pragma once
 
 #include <atomic>

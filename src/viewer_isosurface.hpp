@@ -1,3 +1,4 @@
+/// Declares the isosurface extraction from volumetric fields.
 #pragma once
 
 #include "viewer_cube.hpp"

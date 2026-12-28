@@ -3,6 +3,7 @@
 
 #include <cctype>
 
+/// Parameters of the UFF atom types.
 const UffType kUffTypes[kUffTypeCount] = {
     { "H",  "H_",      0.354,     180,  2.886,  0.044,  0.712,      0,     0,   4.528 },
     { "H",  "H_b",      0.46,    83.5,  2.886,  0.044,  0.712,      0,     0,   4.528 },

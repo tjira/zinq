@@ -1,3 +1,4 @@
+/// Compiles GLSL shader programs and sets their uniforms.
 #include "viewer_shader.hpp"
 
 #include <glad/gl.h>

@@ -1,3 +1,4 @@
+/// Declares molecular geometries with perceived covalent bonds and the trajectories that play them.
 #pragma once
 
 #include "viewer_math.hpp"
@@ -258,16 +259,16 @@ public:
     /// Returns the playback wait interval between consecutive frames in milliseconds.
     float getWaitMs() const { return wait_ms; }
 
-    /// Toggles between playback and paused states.
-    void togglePause() { paused = !paused; }
+    /// Toggles between playback and paused states, restarting a trajectory that is played once from its last frame.
+    void togglePause();
 
     /// Explicitly sets the trajectory playback pause state.
     void setPaused(bool p) { paused = p; }
 
-    /// Advances or rewinds the active frame by the specified frame count.
+    /// Pauses the playback and advances or rewinds the active frame by the specified frame count.
     void stepFrame(int delta);
 
-    /// Clamps and sets the active trajectory frame index.
+    /// Pauses the playback and sets the active trajectory frame index clamped to the existing frames.
     void setFrame(int f);
 
     /// Multiplies playback frame delay by a scaling factor.

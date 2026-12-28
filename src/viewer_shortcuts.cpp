@@ -13,7 +13,7 @@ static void stepOrNudgeHorizontal(ViewerState& s, int delta, bool repeat) {
         s.nudgeSelection(static_cast<float>(delta), 0.0f, repeat); return;
     }
 
-    s.trajectory.stepFrame(delta); s.trajectory.setPaused(true);
+    s.trajectory.stepFrame(delta);
 }
 
 /// Scales the playback frame delay, or nudges the selected atoms vertically while editing them.
@@ -23,11 +23,6 @@ static void speedOrNudgeVertical(ViewerState& s, float wait_factor, float up, bo
     else {
         s.trajectory.adjustSpeed(wait_factor);
     }
-}
-
-/// Jumps to an absolute trajectory frame and pauses playback so the frame stays on screen.
-static void jumpToFrame(ViewerState& s, int frame) {
-    s.trajectory.setFrame(frame); s.trajectory.setPaused(true);
 }
 
 /// Deletes the selected atoms with or without their hydrogens in edit mode, or explains through a toast that deletion requires edit mode.
@@ -268,9 +263,9 @@ static void runShortcut(Action action, ViewerState& s, bool r) {
         case Action::Redo:              s.redo();                   return;
         case Action::Escape:            escape(s);                  return;
 
-        case Action::NextStyle:         s.cycleViewStyle( 1);                             return;
-        case Action::PreviousStyle:     s.cycleViewStyle(-1);                             return;
-        case Action::CycleBondStyle:    s.cycleBondStyle();                               return;
+        case Action::NextStyle:         s.setViewStyle(cycleEnum(s.style,  1));           return;
+        case Action::PreviousStyle:     s.setViewStyle(cycleEnum(s.style, -1));           return;
+        case Action::CycleBondStyle:    s.setBondStyle(cycleEnum(s.bonds.style, 1));      return;
         case Action::GradientBonds:     s.bonds.gradient = !s.bonds.gradient;             return;
         case Action::Background:        s.toggleBackground();                             return;
         case Action::Hud:               s.gui.show_hud = !s.gui.show_hud;                 return;
@@ -289,13 +284,13 @@ static void runShortcut(Action action, ViewerState& s, bool r) {
         case Action::StopCalculation:   s.gui.calc.stop();                                    return;
         case Action::OptimizeGeometry:  s.gui.calc.optimize(s);                               return;
 
-        case Action::PlayPause:         s.trajectory.togglePause();                    return;
-        case Action::StepBackward:      stepOrNudgeHorizontal(s, -1, r);               return;
-        case Action::StepForward:       stepOrNudgeHorizontal(s,  1, r);               return;
-        case Action::Faster:            speedOrNudgeVertical(s, 0.80f,  1.0f, r);      return;
-        case Action::Slower:            speedOrNudgeVertical(s, 1.25f, -1.0f, r);      return;
-        case Action::FirstFrame:        jumpToFrame(s, 0);                             return;
-        case Action::LastFrame:         jumpToFrame(s, s.trajectory.frameCount() - 1); return;
+        case Action::PlayPause:         s.trajectory.togglePause();                           return;
+        case Action::StepBackward:      stepOrNudgeHorizontal(s, -1, r);                      return;
+        case Action::StepForward:       stepOrNudgeHorizontal(s,  1, r);                      return;
+        case Action::Faster:            speedOrNudgeVertical(s, 0.80f,  1.0f, r);             return;
+        case Action::Slower:            speedOrNudgeVertical(s, 1.25f, -1.0f, r);             return;
+        case Action::FirstFrame:        s.trajectory.setFrame(0);                             return;
+        case Action::LastFrame:         s.trajectory.setFrame(s.trajectory.frameCount() - 1); return;
 
         case Action::OpenFile:          s.gui.toggleDialog(FileDialogKind::OpenGeometry, s);   return;
         case Action::CloseMolecule:     s.closeMolecule();                                     return;

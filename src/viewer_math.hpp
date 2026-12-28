@@ -1,10 +1,14 @@
+/// Defines vectors, matrices, quaternions, rays, and the projections and internal coordinates built from them.
 #pragma once
 
 #include <algorithm>
 #include <cmath>
 #include <optional>
 
-inline constexpr float kPi   = 3.1415926535897932f;
+/// Ratio of the circumference of a circle to its diameter.
+inline constexpr float kPi = 3.1415926535897932f;
+
+/// Bohr radius in angstrom.
 inline constexpr float kBohr2Ang = 0.529177210544f;
 
 /// Converts a plane angle from degrees to radians.
@@ -50,6 +54,12 @@ struct vec3 {
 
 /// Scales a 3D vector by a scalar factor.
 inline vec3 operator*(float s, const vec3& v) { return vec3(v.x * s, v.y * s, v.z * s); }
+
+/// Returns the smaller components of two 3D vectors, which extends the lower corner of a bounding box.
+inline vec3 min(const vec3& a, const vec3& b) { return vec3(std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)); }
+
+/// Returns the larger components of two 3D vectors, which extends the upper corner of a bounding box.
+inline vec3 max(const vec3& a, const vec3& b) { return vec3(std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)); }
 
 /// Computes the standard Euclidean dot product between two 3D vectors.
 inline float dot(const vec3& a, const vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -332,15 +342,13 @@ inline quat normalize(const quat& q) {
 struct Ray {
     vec3 origin, direction;
 
-    /// Tests ray intersection with a sphere and returns the nearest positive distance.
+    /// Tests ray intersection with a sphere by its distance from the ray axis, which stays accurate far away, and returns the nearest hit.
     bool intersectSphere(const vec3& center, float radius, float& t_out) const {
         vec3 m = origin - center;
 
-        float b = dot(m, direction); float c = dot(m, m) - radius * radius;
+        const float b = dot(m, direction); const vec3 perp = m - direction * b;
 
-        if (c > 0.0f && b > 0.0f) return false;
-
-        float disc = b * b - c;
+        const float disc = radius * radius - dot(perp, perp);
 
         if (disc < 0.0f) return false;
 

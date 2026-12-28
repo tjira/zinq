@@ -262,6 +262,10 @@ uniform mat4 u_inv_view_proj;
 void viewRay(vec2 pixel, out vec3 ro, out vec3 rd) {
     vec2 ndc = pixel / u_viewport * 2.0 - 1.0;
 
+    if (u_ortho > 0.5) {
+        ro = (u_inv_view_proj * vec4(ndc, 0.0, 1.0)).xyz; rd = u_forward; return;
+    }
+
     vec4 near_pos = u_inv_view_proj * vec4(ndc, -1.0, 1.0), far_pos = u_inv_view_proj * vec4(ndc, 1.0, 1.0);
 
     ro = near_pos.xyz / near_pos.w; rd = normalize(far_pos.xyz / far_pos.w - ro);
@@ -828,7 +832,7 @@ static float shadowFloor(const ViewerState& state, const std::vector<Occluder>& 
 
     for (const Occluder& o : occluders) floor = std::min(floor, dot(o.center(), l) - o.extent());
 
-    if (!state.show_orbital || cube.empty()) return floor;
+    if (!state.orbitalVisible()) return floor;
 
     for (int k = 0; k < 8; ++k) {
         floor = std::min(floor, dot(cube.gridPos(k & 1 ? cube.nx - 1 : 0, k & 2 ? cube.ny - 1 : 0, k & 4 ? cube.nz - 1 : 0), l));
@@ -947,8 +951,7 @@ void OccluderGrid::build(const std::vector<vec3>& lo, const std::vector<vec3>& h
     cells.clear(); items.clear(); dims[0] = dims[1] = dims[2] = 0;
 
     for (size_t i = 0; i < lo.size(); ++i) if (lo[i].x <= hi[i].x) {
-        lower = vec3(std::min(lower.x, lo[i].x), std::min(lower.y, lo[i].y), std::min(lower.z, lo[i].z));
-        upper = vec3(std::max(upper.x, hi[i].x), std::max(upper.y, hi[i].y), std::max(upper.z, hi[i].z));
+        lower = min(lower, lo[i]); upper = max(upper, hi[i]);
     }
 
     if (lower.x > upper.x) return;
@@ -1420,7 +1423,7 @@ void Renderer::applyContours(const ViewerState& state, SceneTarget& target, floa
 
 /// Draws opaque orbital lobes two-sided with depth writes.
 void Renderer::drawOpaqueOrbitals(const ViewerState& state) const {
-    if (!state.show_orbital || state.cube.empty() || state.orbital_style.opacity < OrbitalStyle::kOpaque) return;
+    if (!state.orbitalVisible() || state.orbital_style.opacity < OrbitalStyle::kOpaque) return;
 
     const InstanceData pos_inst = { mat4(1.0f), state.orbital_style.pos_color, state.orbital_style.pos_color };
     const InstanceData neg_inst = { mat4(1.0f), state.orbital_style.neg_color, state.orbital_style.neg_color };
@@ -1436,7 +1439,7 @@ void Renderer::drawOpaqueOrbitals(const ViewerState& state) const {
 void Renderer::drawTransparentOrbitals(const ViewerState& state, SceneTarget& target) const {
     const OrbitalStyle& style = state.orbital_style;
 
-    if (!state.show_orbital || state.cube.empty() || style.opacity >= OrbitalStyle::kOpaque) return;
+    if (!state.orbitalVisible() || style.opacity >= OrbitalStyle::kOpaque) return;
 
     const InstanceData pos_inst = { mat4(1.0f), style.pos_color, style.pos_color };
     const InstanceData neg_inst = { mat4(1.0f), style.neg_color, style.neg_color };

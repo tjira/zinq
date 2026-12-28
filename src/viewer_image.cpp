@@ -1,5 +1,6 @@
 /// Draws images offscreen and encodes them as PNG files with a print resolution.
 #include "viewer_image.hpp"
+#include "viewer_path.hpp"
 
 #include <glad/gl.h>
 
@@ -10,7 +11,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <filesystem>
 #include <fstream>
 #include <vector>
 
@@ -142,7 +142,7 @@ bool savePng(const std::string& path, int width, int height, bool transparent, d
         png.insert(png.begin() + kPngHeaderSize, chunk.begin(), chunk.end());
     }
 
-    std::ofstream file(std::filesystem::u8path(path), std::ios::binary);
+    std::ofstream file(nativePath(path), std::ios::binary);
 
     file.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size())); file.close();
 

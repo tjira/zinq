@@ -230,17 +230,10 @@ fn parse(comptime T: type, io: std.Io, fname: []const u8, arena: Allocator) !?st
         return err;
     };
 
-    var scanner = std.json.Scanner.initCompleteInput(arena, fcontent);
-    defer scanner.deinit();
+    var position: [2]u64 = undefined;
 
-    var diagnostics: std.json.Diagnostics = .{};
-
-    scanner.enableDiagnostics(&diagnostics);
-
-    return std.json.parseFromTokenSource(T, arena, &scanner, .{}) catch |err| {
-        const line, const column = .{ diagnostics.getLine(), diagnostics.getColumn() };
-
-        std.log.err("JSON ERROR AT LINE {d} AND COLUMN {d} OF THE '{s}' INPUT FILE", .{ line, column, fname });
+    return read_write.parseJson(T, arena, fcontent, &position) catch |err| {
+        std.log.err("JSON ERROR AT LINE {d} AND COLUMN {d} OF THE '{s}' INPUT FILE", .{ position[0], position[1], fname });
 
         return err;
     };

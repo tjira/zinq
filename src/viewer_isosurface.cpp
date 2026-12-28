@@ -1,3 +1,4 @@
+/// Extracts smooth-shaded isosurfaces of volumetric fields with the marching cubes algorithm.
 #include "viewer_isosurface.hpp"
 
 #include <algorithm>
@@ -6,110 +7,23 @@
 #include <limits>
 #include <vector>
 
+/// Marks a grid edge that has no isosurface vertex yet.
 static constexpr unsigned int kInvalidIdx = std::numeric_limits<unsigned int>::max();
 
-/// Stores reciprocal lattice vectors and handedness mapping grid index derivatives to Cartesian gradients.
-struct ReciprocalBasis {
-    vec3 bx = vec3(0.0f);
-    vec3 by = vec3(0.0f);
-    vec3 bz = vec3(0.0f);
-
-    bool left_handed = false;
-
-    /// Constructs reciprocal basis vectors from the cube voxel step vectors.
-    static ReciprocalBasis fromCube(const CubeData& cube) {
-        vec3 cyz = cross(cube.step_y, cube.step_z);
-        vec3 czx = cross(cube.step_z, cube.step_x);
-        vec3 cxy = cross(cube.step_x, cube.step_y);
-
-        float det = dot(cube.step_x, cyz);
-
-        if (std::abs(det) <= 1e-12f) return {};
-
-        float inv = 1.0f / det;
-
-        return { cyz * inv, czx * inv, cxy * inv, det < 0.0f };
-    }
-};
-
-/// Bundles immutable cube volume data, active field index, reciprocal basis vectors, and target isovalue for extraction.
-struct IsosurfaceContext {
-    const CubeData& cube;
-
-    int field;
-
-    ReciprocalBasis rec;
-
-    float isovalue;
-};
-
-/// Accumulates indexed smooth-shaded triangle mesh geometry and deduplicates shared cube-edge vertices.
-struct LobeBuilder {
-    int ny = 0, nz = 0;
-
-    std::vector<Vertex>       vertices;
-    std::vector<unsigned int>  indices;
-
-    std::vector<unsigned int> x_edges, y_curr, y_next, z_curr, z_next;
-
-    /// Initializes two-slice edge index caches for a YZ cross-section of size ny * nz.
-    LobeBuilder(int ny_in, int nz_in) : ny(ny_in), nz(nz_in) {
-        size_t nplane = static_cast<size_t>(ny) * static_cast<size_t>(nz);
-
-        x_edges.assign(nplane, kInvalidIdx);
-
-        y_curr.assign(nplane, kInvalidIdx); y_next.assign(nplane, kInvalidIdx);
-        z_curr.assign(nplane, kInvalidIdx); z_next.assign(nplane, kInvalidIdx);
-    }
-
-    /// Returns the edge cache slot pointer corresponding to cube edge id at cell (ix, iy, iz).
-    unsigned int* edgeSlot(int edge_id, int iy, int iz) {
-        size_t nzs = static_cast<size_t>(nz);
-
-        size_t i00 = static_cast<size_t>(iy)     * nzs + static_cast<size_t>(iz);
-        size_t i10 = static_cast<size_t>(iy + 1) * nzs + static_cast<size_t>(iz);
-
-        switch (edge_id) {
-            case 0:  return &x_edges[i00];
-            case 2:  return &x_edges[i10];
-
-            case 3:  return &y_curr[i00];
-            case 8:  return &z_curr[i00];
-            case 1:  return &y_next[i00];
-            case 9:  return &z_next[i00];
-            case 10: return &z_next[i10];
-
-            case 4:  return &x_edges[i00 + 1];
-            case 6:  return &x_edges[i10 + 1];
-
-            case 5:  return &y_next[i00 + 1];
-            case 7:  return &y_curr[i00 + 1];
-
-            default: return &z_curr[i10];
-        }
-    }
-
-    /// Advances the two-slice edge vertex cache by one X plane, invalidating every entry not shared with the new slice.
-    void advance() {
-        std::swap(y_curr, y_next); std::swap(z_curr, z_next);
-
-        std::fill(x_edges.begin(), x_edges.end(), kInvalidIdx);
-        std::fill(y_next.begin(),  y_next.end(),  kInvalidIdx);
-        std::fill(z_next.begin(),  z_next.end(),  kInvalidIdx);
-    }
-};
-
+/// Grid offsets of the eight corners of a cell.
 static constexpr int kCornerOff[8][3] = {
     { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 },
     { 0, 0, 1 }, { 1, 0, 1 }, { 1, 1, 1 }, { 0, 1, 1 }
 };
 
+/// Pairs of corners joined by the twelve edges of a cell.
 static constexpr int kEdgeCorners[12][2] = {
     { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 0 },
     { 4, 5 }, { 5, 6 }, { 6, 7 }, { 7, 4 },
     { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 }
 };
 
+/// Edges crossed by the triangles of every inside-outside pattern of the corners.
 static constexpr int8_t kTriTable[256][19] = {
     { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
     {  0,  8,  3, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
@@ -367,6 +281,97 @@ static constexpr int8_t kTriTable[256][19] = {
     {  0,  9,  1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
     {  0,  3,  8, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
     { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 }
+};
+
+/// Stores reciprocal lattice vectors and handedness mapping grid index derivatives to Cartesian gradients.
+struct ReciprocalBasis {
+    vec3 bx = vec3(0.0f);
+    vec3 by = vec3(0.0f);
+    vec3 bz = vec3(0.0f);
+
+    bool left_handed = false;
+
+    /// Constructs reciprocal basis vectors from the cube voxel step vectors.
+    static ReciprocalBasis fromCube(const CubeData& cube) {
+        vec3 cyz = cross(cube.step_y, cube.step_z);
+        vec3 czx = cross(cube.step_z, cube.step_x);
+        vec3 cxy = cross(cube.step_x, cube.step_y);
+
+        float det = dot(cube.step_x, cyz);
+
+        if (std::abs(det) <= 1e-12f) return {};
+
+        float inv = 1.0f / det;
+
+        return { cyz * inv, czx * inv, cxy * inv, det < 0.0f };
+    }
+};
+
+/// Bundles immutable cube volume data, active field index, reciprocal basis vectors, and target isovalue for extraction.
+struct IsosurfaceContext {
+    const CubeData& cube;
+
+    int field;
+
+    ReciprocalBasis rec;
+
+    float isovalue;
+};
+
+/// Accumulates indexed smooth-shaded triangle mesh geometry and deduplicates shared cube-edge vertices.
+struct LobeBuilder {
+    int ny = 0, nz = 0;
+
+    std::vector<Vertex>       vertices;
+    std::vector<unsigned int>  indices;
+
+    std::vector<unsigned int> x_edges, y_curr, y_next, z_curr, z_next;
+
+    /// Initializes two-slice edge index caches for a YZ cross-section of size ny * nz.
+    LobeBuilder(int ny_in, int nz_in) : ny(ny_in), nz(nz_in) {
+        size_t nplane = static_cast<size_t>(ny) * static_cast<size_t>(nz);
+
+        x_edges.assign(nplane, kInvalidIdx);
+
+        y_curr.assign(nplane, kInvalidIdx); y_next.assign(nplane, kInvalidIdx);
+        z_curr.assign(nplane, kInvalidIdx); z_next.assign(nplane, kInvalidIdx);
+    }
+
+    /// Returns the edge cache slot pointer corresponding to cube edge id at cell (ix, iy, iz).
+    unsigned int* edgeSlot(int edge_id, int iy, int iz) {
+        size_t nzs = static_cast<size_t>(nz);
+
+        size_t i00 = static_cast<size_t>(iy)     * nzs + static_cast<size_t>(iz);
+        size_t i10 = static_cast<size_t>(iy + 1) * nzs + static_cast<size_t>(iz);
+
+        switch (edge_id) {
+            case 0:  return &x_edges[i00];
+            case 2:  return &x_edges[i10];
+
+            case 3:  return &y_curr[i00];
+            case 8:  return &z_curr[i00];
+            case 1:  return &y_next[i00];
+            case 9:  return &z_next[i00];
+            case 10: return &z_next[i10];
+
+            case 4:  return &x_edges[i00 + 1];
+            case 6:  return &x_edges[i10 + 1];
+
+            case 5:  return &y_next[i00 + 1];
+            case 7:  return &y_curr[i00 + 1];
+
+            default: return &z_curr[i10];
+        }
+    }
+
+    /// Advances the two-slice edge vertex cache by one X plane, invalidating every entry not shared with the new slice.
+    void advance() {
+        std::swap(y_curr, y_next); std::swap(z_curr, z_next);
+
+        std::fill(x_edges.begin(), x_edges.end(), kInvalidIdx);
+        std::fill(y_next.begin(),  y_next.end(),  kInvalidIdx);
+        std::fill(z_next.begin(),  z_next.end(),  kInvalidIdx);
+    }
 };
 
 /// Computes the unnormalized outward normal -grad(f) at a grid corner from central (boundary one-sided) differences.

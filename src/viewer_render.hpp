@@ -1,3 +1,4 @@
+/// Declares the renderer of molecules and isosurfaces with its occlusion grids and offscreen targets.
 #pragma once
 
 #include "viewer_mesh.hpp"

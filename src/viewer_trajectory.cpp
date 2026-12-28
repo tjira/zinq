@@ -1,4 +1,6 @@
+/// Perceives covalent bonds of molecular geometries, plays their trajectories, and reads and writes XYZ files.
 #include "viewer_trajectory.hpp"
+#include "viewer_path.hpp"
 #include "viewer_ptable.hpp"
 
 #include <algorithm>
@@ -9,13 +11,25 @@
 #include <sstream>
 #include <utility>
 
-static constexpr float kAtomSizeFactor     = 0.007f;
-static constexpr float kMinBondDistance    = 0.400f;
-static constexpr float kPlanarAngleSumMin  = 6.070f;
-static constexpr float kLinearAngleMin     = 2.700f;
+/// Rendered sphere radius in angstrom per picometer of the atomic radius.
+static constexpr float kAtomSizeFactor = 0.007f;
+
+/// Shortest interatomic distance in angstrom that counts as a bond.
+static constexpr float kMinBondDistance = 0.400f;
+
+/// Smallest sum of three bond angles in radians, just below a full turn, that makes a center planar.
+static constexpr float kPlanarAngleSumMin = 6.070f;
+
+/// Smallest bond angle in radians that makes a two-coordinate center linear.
+static constexpr float kLinearAngleMin = 2.700f;
+
+/// Largest ratio of a double bond length to the sum of the covalent radii.
 static constexpr float kDoubleBondMaxRatio = 0.975f;
+
+/// Largest ratio of a triple bond length to the sum of the covalent radii.
 static constexpr float kTripleBondMaxRatio = 0.850f;
 
+/// Neighbor and bond indices of every atom.
 using BondAdjacency = std::vector<std::vector<std::pair<size_t, size_t>>>;
 
 /// Stores covalent bond endpoint indices, interatomic vector, distance, and perceived bond order.
@@ -32,6 +46,18 @@ struct AtomValenceState {
 struct BondGraph {
     const std::vector<Geometry::Atom>& atoms; std::vector<CovalentBond>& bonds; BondAdjacency adj;
 };
+
+/// Bond that may adopt a multiple order, ranked by its length relative to the covalent radii.
+struct PromotionCandidate {
+    float ratio; size_t idx; int max_bo;
+};
+
+/// Constructs an atom of an element at a position with its color and radii from the periodic table.
+static Geometry::Atom makeAtom(const std::string& symbol, const vec3& position) {
+    const AtomInfo& info = get_atom_info(symbol);
+
+    return { position, info.color, kAtomSizeFactor * info.radius, info.covalent, symbol };
+}
 
 /// Computes the 3D rotation matrix aligning the cylinder Y-axis with the normalized bond vector.
 static mat4 computeBondRotation(const vec3& v_norm) {
@@ -203,9 +229,7 @@ static void perceiveBondOrders(const std::vector<Geometry::Atom>& atoms, std::ve
 
     for (size_t a = 0; a < n; ++a) val[a] = classifyAtomValence(atoms, g.adj, a);
 
-    struct Candidate { float ratio; size_t idx; int max_bo; };
-
-    std::vector<Candidate> candidates; std::vector<int> edge_max_bo(m, 1);
+    std::vector<PromotionCandidate> candidates; std::vector<int> edge_max_bo(m, 1);
 
     for (size_t e = 0; e < m; ++e) {
         float ratio = 1.0f; int max_bo = 1;
@@ -215,7 +239,7 @@ static void perceiveBondOrders(const std::vector<Geometry::Atom>& atoms, std::ve
         }
     }
 
-    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.ratio < b.ratio; });
+    std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) { return a.ratio < b.ratio; });
 
     for (const auto& c : candidates) {
         auto& b = bonds[c.idx];
@@ -338,9 +362,7 @@ static void appendBondSegment(std::vector<Geometry::Bond>& bonds, const vec3& p0
 
 /// Parses natoms XYZ atom lines from a stream, returning an empty geometry if any line is missing or malformed.
 Geometry Geometry::load(std::istream& is, int natoms) {
-    Geometry geom; geom.atoms.reserve(natoms);
-
-    std::string line; bool valid = true;
+    Geometry geom; std::string line; bool valid = true;
 
     for (int i = 0; i < natoms; ++i) {
         if (!std::getline(is, line)) return Geometry{};
@@ -351,9 +373,7 @@ Geometry Geometry::load(std::istream& is, int natoms) {
 
         if (!(iss >> symbol >> x >> y >> z)) { valid = false; continue; }
 
-        const AtomInfo& info = get_atom_info(symbol);
-
-        geom.atoms.push_back({ vec3(x, y, z), info.color, kAtomSizeFactor * info.radius, info.covalent, symbol });
+        geom.atoms.push_back(makeAtom(symbol, vec3(x, y, z)));
     }
 
     return valid ? geom : Geometry{};
@@ -418,11 +438,7 @@ void Geometry::moveAtoms(const std::vector<int>& indices, const vec3& offset) {
 
 /// Appends a new atom with the given chemical symbol and Cartesian position, returning its index.
 int Geometry::addAtom(const std::string& symbol, const vec3& position) {
-    const AtomInfo& info = get_atom_info(symbol);
-
-    atoms.push_back({ position, info.color, kAtomSizeFactor * info.radius, info.covalent, symbol });
-
-    thawBonds(); markDirty();
+    atoms.push_back(makeAtom(symbol, position)); thawBonds(); markDirty();
 
     return static_cast<int>(atoms.size()) - 1;
 }
@@ -436,11 +452,7 @@ float Geometry::elementRadius(const std::string& symbol) {
 void Geometry::setElement(int index, const std::string& symbol) {
     if (index < 0 || index >= static_cast<int>(atoms.size())) return;
 
-    const AtomInfo& info = get_atom_info(symbol);
-
-    atoms[index] = { atoms[index].position, info.color, kAtomSizeFactor * info.radius, info.covalent, symbol };
-
-    markDirty();
+    atoms[index] = makeAtom(symbol, atoms[index].position); markDirty();
 }
 
 /// Removes the atoms at the specified indices from the geometry.
@@ -497,8 +509,8 @@ bool Geometry::canReset() const {
     return false;
 }
 
-/// Evaluates pairwise covalent bonds in the geometry and prunes valence-exceeding contacts.
-static std::vector<CovalentBond> computeRawCovalentBonds(const std::vector<Geometry::Atom>& atoms, float tolerance) {
+/// Evaluates pairwise covalent bonds, prunes valence-exceeding contacts, and perceives their orders unless every bond stays single.
+static std::vector<CovalentBond> perceiveBonds(const std::vector<Geometry::Atom>& atoms, float tolerance, bool orders) {
     size_t n = atoms.size();
 
     std::vector<CovalentBond> raw_bonds;
@@ -521,6 +533,8 @@ static std::vector<CovalentBond> computeRawCovalentBonds(const std::vector<Geome
 
     filterCovalentBonds(atoms, raw_bonds);
 
+    if (orders && !raw_bonds.empty()) perceiveBondOrders(atoms, raw_bonds);
+
     return raw_bonds;
 }
 
@@ -540,19 +554,12 @@ std::vector<int> Geometry::getConnectedSubtree(const std::vector<int>& seeds, co
 
     if (q.empty()) return result;
 
-    std::vector<CovalentBond> raw_bonds = computeRawCovalentBonds(atoms, tolerance);
-
-    std::vector<std::vector<int>> adj(n);
-
-    for (const auto& rb : raw_bonds) {
-        adj[rb.i].push_back(static_cast<int>(rb.j));
-        adj[rb.j].push_back(static_cast<int>(rb.i));
-    }
+    const std::vector<std::vector<int>>& neighbors = perceiveValence(tolerance).neighbors;
 
     while (!q.empty()) {
         int u = q.front(); q.pop();
 
-        for (int v : adj[u]) if (!visited[v]) {
+        for (int v : neighbors[u]) if (!visited[v]) {
             visited[v] = true; result.push_back(v); q.push(v);
         }
     }
@@ -568,11 +575,7 @@ const Geometry::Valence& Geometry::perceiveValence(float tolerance) const {
 
     valence = { std::vector<std::vector<int>>(atoms.size()), std::vector<int>(atoms.size(), 0) };
 
-    std::vector<CovalentBond> raw_bonds = computeRawCovalentBonds(atoms, tolerance);
-
-    if (!raw_bonds.empty()) perceiveBondOrders(atoms, raw_bonds);
-
-    for (const CovalentBond& bond : raw_bonds) {
+    for (const CovalentBond& bond : perceiveBonds(atoms, tolerance, true)) {
         valence.neighbors[bond.i].push_back(static_cast<int>(bond.j)); valence.order_sum[bond.i] += bond.order;
         valence.neighbors[bond.j].push_back(static_cast<int>(bond.i)); valence.order_sum[bond.j] += bond.order;
 
@@ -584,15 +587,11 @@ const Geometry::Valence& Geometry::perceiveValence(float tolerance) const {
 
 /// Fixes the current bond list so that rebinding during a drag only moves the cylinders without changing the topology.
 void Geometry::freezeBonds(const BondSettings& settings) {
-    std::vector<CovalentBond> raw_bonds = computeRawCovalentBonds(atoms, settings.tolerance);
+    const std::vector<CovalentBond> raw_bonds = perceiveBonds(atoms, settings.tolerance, settings.style == BondStyle::Multiple);
 
-    if (settings.style == BondStyle::Multiple && !raw_bonds.empty()) perceiveBondOrders(atoms, raw_bonds);
-
-    frozen_bonds.clear();
+    frozen_bonds.clear(); bonds_frozen = true;
 
     for (const CovalentBond& bond : raw_bonds) frozen_bonds.push_back({ bond.i, bond.j, bond.order });
-
-    bonds_frozen = true;
 }
 
 /// Adopts the frozen bond list of a reference frame with the same atoms, or perceives its own bonds if the atom count differs.
@@ -627,9 +626,7 @@ void Geometry::rebind(const BondSettings& settings) {
         if (dist > 1e-6f) raw_bonds.push_back({ frozen.i, frozen.j, dist, vec, frozen.order });
     }
 
-    if (!bonds_frozen) raw_bonds = computeRawCovalentBonds(atoms, tolerance);
-
-    if (!bonds_frozen && bond_style == BondStyle::Multiple && !raw_bonds.empty()) perceiveBondOrders(atoms, raw_bonds);
+    if (!bonds_frozen) raw_bonds = perceiveBonds(atoms, tolerance, bond_style == BondStyle::Multiple);
 
     constexpr int kDashes = 7; constexpr float kDuty = 0.55f;
 
@@ -758,7 +755,7 @@ void Geometry::save(std::ostream& os, const vec3& shift, const std::vector<size_
 bool Geometry::save(const std::string& filename, const vec3& shift, const std::vector<size_t>& atom_order) const {
     if (!atom_order.empty() && *std::max_element(atom_order.begin(), atom_order.end()) >= atoms.size()) return false;
 
-    std::ofstream file(filename);
+    std::ofstream file(nativePath(filename));
 
     if (!file) {
         std::cerr << "FAILED TO OPEN '" << filename << "' GEOMETRY FILE FOR WRITING" << std::endl;
@@ -775,7 +772,7 @@ bool Geometry::save(const std::string& filename, const vec3& shift, const std::v
 
 /// Reads a multi-frame molecular trajectory file from disk and calculates covalent connectivity.
 Trajectory Trajectory::load(const std::string& filename, const BondSettings& settings) {
-    std::ifstream file(filename);
+    std::ifstream file(nativePath(filename));
 
     return file ? load(file, filename, settings) : Trajectory{};
 }
@@ -850,7 +847,7 @@ void Trajectory::resetClock() {
     time_accumulator_ms = 0.0;
 }
 
-/// Advances or rewinds the active frame by the specified frame count.
+/// Pauses the playback and advances or rewinds the active frame by the specified frame count.
 void Trajectory::stepFrame(int delta) {
     if (geoms.empty()) return;
 
@@ -860,10 +857,17 @@ void Trajectory::stepFrame(int delta) {
 
     if (frame < 0) frame += n;
 
-    resetClock();
+    paused = true; resetClock();
 }
 
-/// Clamps and sets the active trajectory frame index.
+/// Toggles between playback and paused states, restarting a trajectory that is played once from its last frame.
+void Trajectory::togglePause() {
+    if (paused && loop_mode == LoopMode::Once && frame == frameCount() - 1) setFrame(0);
+
+    paused = !paused;
+}
+
+/// Pauses the playback and sets the active trajectory frame index clamped to the existing frames.
 void Trajectory::setFrame(int f) {
     if (geoms.empty()) return;
 
@@ -871,7 +875,7 @@ void Trajectory::setFrame(int f) {
 
     frame = std::clamp(f, 0, n - 1);
 
-    resetClock();
+    paused = true; resetClock();
 }
 
 /// Multiplies playback frame delay by a scaling factor.
@@ -1000,7 +1004,7 @@ bool Trajectory::save(const std::string& filename, const std::vector<size_t>& at
         if (!hasSameAtomLayout(geoms.front())) return false;
     }
 
-    std::ofstream file(filename);
+    std::ofstream file(nativePath(filename));
 
     if (!file) {
         std::cerr << "FAILED TO OPEN '" << filename << "' TRAJECTORY FILE FOR WRITING" << std::endl;
