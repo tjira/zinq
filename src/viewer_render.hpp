@@ -87,7 +87,7 @@ private:
 
     bool sample_shading = false; Mesh sphere, cylinder, atom_box, bond_box;
 
-    SceneTarget window_target; unsigned int empty_vao = 0; bool impostor_mode = true, fade_to_alpha = false;
+    SceneTarget window_target; unsigned int empty_vao = 0; bool impostor_mode = true; float fog_strength = 0.0f;
 
     std::vector<Occluder> occluders; OccluderGrid ao_grid, shadow_grid; unsigned int occ_buffers[6] = {}, occ_textures[6] = {};
 

@@ -48,7 +48,6 @@ uniform float      u_fog_start;
 uniform float        u_fog_end;
 uniform float   u_fog_strength;
 uniform vec3       u_fog_color;
-uniform int        u_fog_alpha;
 uniform int          u_receive;
 
 uniform samplerBuffer         u_occluders;
@@ -247,11 +246,7 @@ vec3 shade(vec3 p, vec3 n, vec3 v, vec3 base_color, float view_depth, int self, 
 
     color = toneMap(color);
 
-    return u_fog_alpha != 0 ? color : mix(color, toLinear(u_fog_color), fogFactor(view_depth));
-}
-
-float fogKeep(float view_depth) {
-    return u_fog_alpha != 0 ? 1.0 - fogFactor(view_depth) : 1.0;
+    return mix(color, toLinear(u_fog_color), fogFactor(view_depth));
 }
 )";
 
@@ -339,7 +334,7 @@ void main() {
 
     vec3 color = shade(v_position, n, v, bondColor(v_color_a, v_color_b, v_bond_t), v_view_depth, v_self, variance);
 
-    float alpha = (u_alpha + (1.0 - u_alpha) * u_edge_alpha * pow(1.0 - min(abs(dot(n, v)), 1.0), 3.0)) * fogKeep(v_view_depth);
+    float alpha = u_alpha + (1.0 - u_alpha) * u_edge_alpha * pow(1.0 - min(abs(dot(n, v)), 1.0), 3.0);
 
 #ifdef OIT
     float a = min(alpha, 0.999), w = a * clamp(pow(u_oit_depth / max(v_view_depth, 1e-3), 4.0), 1e-2, 1e2);
@@ -528,9 +523,9 @@ void main() {
 
     vec3 base = bondColor(texelFetch(u_instances, 4 * id + 2).rgb, texelFetch(u_instances, 4 * id + 3).rgb, t_axis);
 
-    float depth = -(u_view * vec4(hit, 1.0)).z, keep = fogKeep(depth);
+    float depth = -(u_view * vec4(hit, 1.0)).z;
 
-    o_color = vec4(shade(hit, n, -rd, base, depth, id, curvatureVariance(depth, center.w, dot(n, -rd))) * keep, keep);
+    o_color = vec4(shade(hit, n, -rd, base, depth, id, curvatureVariance(depth, center.w, dot(n, -rd))), 1.0);
 }
 #endif
 )";
@@ -569,7 +564,7 @@ vec3 viewPos(ivec2 p, int s) {
 }
 )";
 
-/// Darkens anti-aliased depth-discontinuity contours, fading them with depth cueing, and covers the faded background they darken.
+/// Darkens anti-aliased depth-discontinuity contours, fading them with depth cueing, and covers the background behind the edges they darken.
 static const char* const kContourFragment = R"(
 uniform int        u_samples;
 uniform int        u_edge_px;
@@ -1172,7 +1167,7 @@ void Renderer::drawScene(const ViewerState& state, SceneTarget& target, bool int
 
     const bool straight = state.background.transparent && !interactive; const vec3 bg = straight ? vec3(0.0f) : state.background.color;
 
-    fade_to_alpha = straight && state.background.fog_matches;
+    fog_strength = straight && state.background.fog_matches ? 0.0f : state.lighting.depth_cueing;
 
     glBindFramebuffer(GL_FRAMEBUFFER, target.scene_fbo); glViewport(0, 0, target.width, target.height);
 
@@ -1238,9 +1233,7 @@ void Renderer::setSceneUniforms(const ViewerState& state, int view_w, int view_h
 
         shader->set("u_fog_start", fog_start); shader->set("u_fog_end", fog_end);
 
-        shader->set("u_fog_strength", light.depth_cueing); shader->set("u_fog_color", state.fogColor());
-
-        shader->set("u_fog_alpha", fade_to_alpha && shader != &sphere_shader && shader != &cylinder_shader ? 1 : 0);
+        shader->set("u_fog_strength", fog_strength); shader->set("u_fog_color", state.fogColor());
 
         shader->set("u_alpha", 1.0f); shader->set("u_edge_alpha", 0.0f); shader->set("u_oit_depth", cam.distance);
 
@@ -1411,7 +1404,7 @@ void Renderer::applyContours(const ViewerState& state, SceneTarget& target, floa
 
     contour_shader.set("u_outline", light.outline); contour_shader.set("u_fog_start", fog_start); contour_shader.set("u_fog_end", fog_end);
 
-    contour_shader.set("u_fog_strength", light.depth_cueing);
+    contour_shader.set("u_fog_strength", fog_strength);
 
     glEnable(GL_BLEND); glBlendFuncSeparate(GL_ZERO, GL_SRC_COLOR, GL_ONE_MINUS_DST_ALPHA, GL_ONE); drawFullscreen();
 

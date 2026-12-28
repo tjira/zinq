@@ -1258,7 +1258,7 @@ void ViewerGui::renderLightingSection(ViewerState& state) {
 
         ImGui::SliderFloat("Depth Cueing", &light.depth_cueing, 0.0f, 1.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Fades distant geometry toward the fog color, or toward transparency in transparent exports.");
+        ImGui::SetItemTooltip("Fades distant atoms toward the fog color, except in transparent exports whose fog matches the background.");
 
         ImGui::SliderFloat("Contour Outline", &light.outline, 0.0f, 1.0f, "%.2f");
 

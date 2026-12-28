@@ -73,10 +73,10 @@ pub const LightingOptions = struct {
     hemi: f64 = 0.7,
     shadow: f64 = 1,
     softness: f64 = 6,
-    depth_cueing: f64 = 0.4,
+    depth_cueing: f64 = 0.2,
     occlusion: f64 = 2,
     occlusion_radius: f64 = 1.8,
-    outline: f64 = 0.55,
+    outline: f64 = 0,
     offset: [3]f64 = .{ 0.9, 1.1, -0.1 },
 };
 

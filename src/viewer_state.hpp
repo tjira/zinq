@@ -798,7 +798,7 @@ struct ViewerState {
 
     /// Returns the default depth cueing, which a light background lowers because fading toward its gray fog reads more strongly.
     float defaultDepthCueing() const {
-        return lightBackground() ? 0.25f : host->defaults->lighting.depth_cueing;
+        return (lightBackground() ? 0.6f : 1.0f) * host->defaults->lighting.depth_cueing;
     }
 
     /// Returns the color that distant geometry fades toward, the background itself unless a separate fog color is set.
