@@ -369,7 +369,11 @@ static bool runViewer(const ViewerView& view, const ViewerHost *host) {
 
         state.pending_screenshot_path = view.write.image;
 
-        return captureScaledScreenshot(renderer, state).empty();
+        const std::string error = captureScaledScreenshot(renderer, state);
+
+        if (!error.empty()) std::cerr << "\nIMAGE EXPORT FAILED WITH '" << error << "' ERROR" << std::endl;
+
+        return error.empty();
     }
 
     glfwGetFramebufferSize(ctx.window, &state.width, &state.height); glfwGetWindowSize(ctx.window, &state.win_width, &state.win_height);

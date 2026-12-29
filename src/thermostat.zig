@@ -19,20 +19,43 @@ pub const Options = union(enum) {
 };
 
 /// Configuration options for the Berendsen velocity rescaling thermostat.
-pub const BerendsenOptions = struct {
+const BerendsenOptions = struct {
     tau: f64 = 100,
     temperature: f64,
 };
 
 /// Configuration options for the Langevin thermostat.
-pub const LangevinOptions = struct {
+const LangevinOptions = struct {
     gamma: f64 = 1,
     seed: u64 = 1,
     temperature: f64,
 };
 
+/// Generic thermostat wrapper providing unified interface for canonical ensemble sampling.
+pub fn Thermostat(comptime T: type) type {
+    return union(enum) {
+        berendsen: Berendsen(T),
+        langevin: Langevin(T),
+
+        /// Initializes the configured thermostat method.
+        pub fn init(opt: Options, dt: T) @This() {
+            return switch (opt) {
+                .berendsen => |bopt| .{ .berendsen = Berendsen(T).init(bopt, dt) },
+                .langevin => |lopt| .{ .langevin = Langevin(T).init(lopt, dt) },
+            };
+        }
+
+        /// Applies the thermalization update to the trajectory ensemble momenta.
+        pub fn apply(self: *@This(), p: *Matrix(T), m: []const T, ndof: usize, frac: T) void {
+            switch (self.*) {
+                inline else => |*t| t.apply(p, m, ndof, frac),
+            }
+        }
+    };
+}
+
 /// Implements Berendsen velocity rescaling thermostat for canonical temperature coupling.
-pub fn Berendsen(comptime T: type) type {
+fn Berendsen(comptime T: type) type {
     return struct {
         dt_over_tau: T,
         target_temp: T,
@@ -66,7 +89,7 @@ pub fn Berendsen(comptime T: type) type {
 }
 
 /// Implements Langevin dynamics thermalization via Ornstein-Uhlenbeck stochastic integration.
-pub fn Langevin(comptime T: type) type {
+fn Langevin(comptime T: type) type {
     return struct {
         gamma_dt: T,
         target_t: T,
@@ -92,29 +115,6 @@ pub fn Langevin(comptime T: type) type {
             for (0..p.nrow()) |i| for (0..p.ncol()) |j| {
                 p.ptr(i, j).* = c1 * p.at(i, j) + c2 * @sqrt(m[j]) * random.floatNorm(T);
             };
-        }
-    };
-}
-
-/// Generic thermostat wrapper providing unified interface for canonical ensemble sampling.
-pub fn Thermostat(comptime T: type) type {
-    return union(enum) {
-        berendsen: Berendsen(T),
-        langevin: Langevin(T),
-
-        /// Initializes the configured thermostat method.
-        pub fn init(opt: Options, dt: T) @This() {
-            return switch (opt) {
-                .berendsen => |bopt| .{ .berendsen = Berendsen(T).init(bopt, dt) },
-                .langevin => |lopt| .{ .langevin = Langevin(T).init(lopt, dt) },
-            };
-        }
-
-        /// Applies the thermalization update to the trajectory ensemble momenta.
-        pub fn apply(self: *@This(), p: *Matrix(T), m: []const T, ndof: usize, frac: T) void {
-            switch (self.*) {
-                inline else => |*t| t.apply(p, m, ndof, frac),
-            }
         }
     };
 }

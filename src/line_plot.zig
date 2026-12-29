@@ -83,7 +83,7 @@ pub const Marker = enum { none, circle, square, diamond, up, down, left, right, 
 pub const Style = enum { solid, dashed, dotted, dashdot };
 
 /// Path of a PNG image, which is saved instead of showing the window, its size in centimeters, resolution, and theme.
-pub const Write = struct {
+const Write = struct {
     image: ?[]const u8 = null,
     size: ?[2]f64 = null,
     dpi: f64 = 600,

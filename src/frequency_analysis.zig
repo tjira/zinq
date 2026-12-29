@@ -33,7 +33,7 @@ const AU2K = @import("constants.zig").AU2K;
 const CM2AU = @import("constants.zig").CM2AU;
 
 /// Smallest harmonic wavenumber (cm^-1) counted as a vibration, separating the projected rigid-body modes from real vibrations.
-pub const VIBRATION_MIN_CM = 1.0;
+const VIBRATION_MIN_CM = 1.0;
 
 /// Largest reduced vibrational energy hbar omega / kT for which a mode is thermally populated, beyond which exp(-x) underflows.
 const BOLTZMANN_EXPONENT_MAX = 100.0;
@@ -51,20 +51,6 @@ pub const Options = struct {
     temperature: f64 = 298.15,
 };
 
-/// Holds mass-weighted harmonic vibrational frequencies and corresponding normal mode eigenvectors.
-pub fn NormalModes(comptime T: type) type {
-    return struct {
-        freqs: Vector(T),
-        modes: Matrix(T),
-
-        /// Deallocates memory associated with the normal mode frequencies and eigenvectors.
-        pub fn deinit(self: *@This(), gpa: Allocator) void {
-            self.freqs.deinit(gpa);
-            self.modes.deinit(gpa);
-        }
-    };
-}
-
 /// Thermodynamic state functions derived from molecular partition functions under the RRHO approximation.
 pub fn Thermochemistry(comptime T: type) type {
     return struct {
@@ -79,6 +65,20 @@ pub fn Thermochemistry(comptime T: type) type {
         S_rota: T,
         S_tran: T,
         S_vibr: T,
+    };
+}
+
+/// Holds mass-weighted harmonic vibrational frequencies and corresponding normal mode eigenvectors.
+fn NormalModes(comptime T: type) type {
+    return struct {
+        freqs: Vector(T),
+        modes: Matrix(T),
+
+        /// Deallocates memory associated with the normal mode frequencies and eigenvectors.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            self.freqs.deinit(gpa);
+            self.modes.deinit(gpa);
+        }
     };
 }
 
@@ -190,10 +190,6 @@ pub fn calculateNormalModes(comptime T: type, hessian: Matrix(T), sys: Molecular
 /// Evaluates thermodynamic state functions and partition functions under the ideal gas and RRHO approximations.
 pub fn calculateThermochemistry(comptime T: type, opt: Options, sys: MolecularSystem(T), freqs: Vector(T), multiplicity: u32, gpa: Allocator) !Thermochemistry(T) {
     const temp, const pres = .{ opt.temperature, opt.pressure };
-
-    if ((opt.symmetry_number orelse 1) == 0 or !std.math.isFinite(temp) or !(temp > 0) or !std.math.isFinite(pres) or !(pres > 0)) {
-        return error.InvalidInput;
-    }
 
     const mi = try MassInertia(T).init(sys, gpa);
     defer gpa.free(mi.masses);

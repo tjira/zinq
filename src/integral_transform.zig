@@ -251,7 +251,7 @@ pub fn transformInts(comptime T: type, mo: anytype, H: anytype, g: anytype, gpa:
 }
 
 /// Transforms core Hamiltonian and density fitting 3-center tensors to molecular spin-orbital basis using BLAS.
-pub fn transformIntsRi(comptime T: type, mo: anytype, H: anytype, B: anytype, gpa: Allocator) !struct { @TypeOf(H), if (isDual(@TypeOf(H))) DualTensor(T, 4) else Tensor(T, 4) } {
+fn transformIntsRi(comptime T: type, mo: anytype, H: anytype, B: anytype, gpa: Allocator) !struct { @TypeOf(H), if (isDual(@TypeOf(H))) DualTensor(T, 4) else Tensor(T, 4) } {
     const C, const gen = mo;
 
     const Ten4Type = if (comptime isDualTensor(@TypeOf(B))) DualTensor(T, 4) else Tensor(T, 4);

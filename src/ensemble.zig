@@ -123,9 +123,9 @@ pub fn Ensemble(comptime T: type) type {
 
             const random = rng.random();
 
-            sampleGaussianCoordinates(T, &self.r, ic.position, default_pos, gamma, random);
+            sampleGaussianCoordinates(&self.r, ic.position, default_pos, gamma, random);
 
-            sampleMomenta(T, &self.p, ic.momentum, self.m, temperature, gamma, random);
+            sampleMomenta(&self.p, ic.momentum, self.m, temperature, gamma, random);
         }
 
         /// Subtracts the center-of-mass momentum m_k P / M from every atom of every trajectory.
@@ -158,53 +158,53 @@ pub fn Ensemble(comptime T: type) type {
 
                 const L, const inertia = .{ angularMomentum(T, r_row, p_row, r_cm), inertiaTensor(T, r_row, self.m, 3, r_cm) };
 
-                const ang = computeAngularVelocity(T, L, inertia);
+                const ang = computeAngularVelocity(L, inertia);
 
                 if (i == 0 or axes_removed == 0) axes_removed = ang.axes_removed;
 
-                removeRotationalVelocity(T, p_row, r_row, self.m, r_cm, ang.omega);
+                removeRotationalVelocity(p_row, r_row, self.m, r_cm, ang.omega);
             }
 
             return axes_removed;
         }
 
         /// Diagonalizes the inertia tensor and projects angular momentum to obtain angular velocity.
-        fn computeAngularVelocity(comptime U: type, L: [3]U, I_tensor: [9]U) struct { omega: [3]U, axes_removed: usize } {
-            const pa = PrincipalAxes(U).init(I_tensor) catch return .{ .omega = .{ 0, 0, 0 }, .axes_removed = 0 };
+        fn computeAngularVelocity(L: [3]T, I_tensor: [9]T) struct { omega: [3]T, axes_removed: usize } {
+            const pa = PrincipalAxes(T).init(I_tensor) catch return .{ .omega = .{ 0, 0, 0 }, .axes_removed = 0 };
 
-            var omega, var cur_axes: usize = .{ [3]U{ 0, 0, 0 }, 0 };
+            var omega, var cur_axes: usize = .{ [3]T{ 0, 0, 0 }, 0 };
 
-            for (0..3) |k| if (isRotationalAxis(U, pa.moments, k)) {
+            for (0..3) |k| if (isRotationalAxis(T, pa.moments, k)) {
                 cur_axes += 1;
 
                 const e = pa.axis(k);
 
-                for (0..3) |c| omega[c] += dot(U, e, L) / pa.moments[k] * e[c];
+                for (0..3) |c| omega[c] += dot(T, e, L) / pa.moments[k] * e[c];
             };
 
             return .{ .omega = omega, .axes_removed = cur_axes };
         }
 
         /// Subtracts rotational linear momentum from trajectory coordinates.
-        fn removeRotationalVelocity(comptime U: type, p: []U, r: []const U, m: []const U, r_cm: [3]U, omega: [3]U) void {
+        fn removeRotationalVelocity(p: []T, r: []const T, m: []const T, r_cm: [3]T, omega: [3]T) void {
             const natom = m.len / 3;
 
             for (0..natom) |k| {
-                const v = cross(U, omega, .{ r[3 * k] - r_cm[0], r[3 * k + 1] - r_cm[1], r[3 * k + 2] - r_cm[2] });
+                const v = cross(T, omega, .{ r[3 * k] - r_cm[0], r[3 * k + 1] - r_cm[1], r[3 * k + 2] - r_cm[2] });
 
                 for (0..3) |c| p[3 * k + c] -= m[3 * k] * v[c];
             }
         }
 
         /// Samples ensemble Cartesian coordinates from reference geometry and optional harmonic widths.
-        fn sampleGaussianCoordinates(comptime U: type, r: *Matrix(U), pos_opt: ?[]const f64, def_pos: ?[]const U, gamma: ?[]const f64, random: anytype) void {
+        fn sampleGaussianCoordinates(r: *Matrix(T), pos_opt: ?[]const f64, def_pos: ?[]const T, gamma: ?[]const f64, random: anytype) void {
             for (0..r.nrow()) |i| for (0..r.ncol()) |j| {
-                const r0 = if (pos_opt) |r_pos| @as(U, @floatCast(r_pos[j])) else def_pos.?[j];
+                const r0 = if (pos_opt) |r_pos| @as(T, @floatCast(r_pos[j])) else def_pos.?[j];
 
                 if (gamma) |gam| {
-                    const stdev = 1.0 / std.math.sqrt(2.0 * @as(U, @floatCast(gam[j])));
+                    const stdev = 1.0 / std.math.sqrt(2.0 * @as(T, @floatCast(gam[j])));
 
-                    r.ptr(i, j).* = r0 + stdev * random.floatNorm(U);
+                    r.ptr(i, j).* = r0 + stdev * random.floatNorm(T);
                 }
 
                 if (gamma == null) {
@@ -214,22 +214,22 @@ pub fn Ensemble(comptime T: type) type {
         }
 
         /// Samples ensemble Cartesian momenta from thermal or harmonic phase space distributions.
-        fn sampleMomenta(comptime U: type, p: *Matrix(U), mom_opt: ?[]const f64, m: []const U, temp_opt: ?f64, gamma: ?[]const f64, random: anytype) void {
+        fn sampleMomenta(p: *Matrix(T), mom_opt: ?[]const f64, m: []const T, temp_opt: ?f64, gamma: ?[]const f64, random: anytype) void {
             for (0..p.nrow()) |i| for (0..p.ncol()) |j| {
-                const p0 = if (mom_opt) |p_mom| @as(U, @floatCast(p_mom[j])) else 0;
+                const p0 = if (mom_opt) |p_mom| @as(T, @floatCast(p_mom[j])) else 0;
 
                 if (temp_opt) |t_val| {
-                    const stdev = std.math.sqrt(m[j] * @as(U, @floatCast(t_val)) / AU2K);
+                    const stdev = std.math.sqrt(m[j] * @as(T, @floatCast(t_val)) / AU2K);
 
-                    p.ptr(i, j).* = p0 + stdev * random.floatNorm(U);
+                    p.ptr(i, j).* = p0 + stdev * random.floatNorm(T);
 
                     continue;
                 }
 
                 if (gamma) |gam| {
-                    const stdev = std.math.sqrt(@as(U, @floatCast(gam[j])) / 2.0);
+                    const stdev = std.math.sqrt(@as(T, @floatCast(gam[j])) / 2.0);
 
-                    p.ptr(i, j).* = p0 + stdev * random.floatNorm(U);
+                    p.ptr(i, j).* = p0 + stdev * random.floatNorm(T);
 
                     continue;
                 }

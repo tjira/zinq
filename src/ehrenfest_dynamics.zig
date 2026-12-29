@@ -2,8 +2,6 @@
 
 const std = @import("std");
 
-const Complex = std.math.Complex;
-
 const CouplingOptions = @import("electronic_propagation.zig").CouplingOptions;
 const ElectronicPropagator = @import("electronic_propagation.zig").ElectronicPropagator;
 const Ensemble = @import("ensemble.zig").Ensemble;
@@ -35,11 +33,6 @@ pub fn Ehrenfest(comptime T: type) type {
         /// Deallocates coefficients, Hamiltonians, coupling histories, and integrator workspaces.
         pub fn deinit(self: *@This(), gpa: std.mem.Allocator) void {
             self.prop.deinit(gpa);
-        }
-
-        /// Returns electronic wavefunction coefficients for nonadiabatic Ehrenfest dynamics.
-        pub fn coefs(self: @This()) Matrix(Complex(T)) {
-            return self.prop.coefs();
         }
 
         /// Propagates electronic coefficients over nuclear time step dt in adiabatic or diabatic representation.

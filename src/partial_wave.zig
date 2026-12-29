@@ -30,7 +30,7 @@ pub const PartialWaveOptions = struct {
 };
 
 /// Output file destinations for persisting computed partial wave scattering observables.
-pub const PartialWaveWrite = struct {
+const PartialWaveWrite = struct {
     cross_section: ?[]const u8 = null,
 };
 
@@ -112,7 +112,7 @@ pub fn PartialWaveContext(comptime T: type) type {
                 if (res.cross_section) |*s_j| {
                     const fa = opt.flux_analysis.?;
 
-                    const flux_res = integratePartialFlux(T, s_j, fa, opt.initial_conditions.state);
+                    const flux_res = integratePartialFlux(s_j, fa, opt.initial_conditions.state);
 
                     p_peak, p_integ = .{ flux_res.peak, flux_res.integ };
 
@@ -176,15 +176,15 @@ pub fn PartialWaveContext(comptime T: type) type {
         }
 
         /// Integrates reaction probability across energies and finds peak probability.
-        fn integratePartialFlux(comptime U: type, s_j: *const Matrix(U), fa: anytype, init_state: u32) struct { peak: U, integ: U } {
-            var p_peak: U, var p_integ: U, var p_prev: U = .{ 0, 0, 0 };
+        fn integratePartialFlux(s_j: *const Matrix(T), fa: anytype, init_state: u32) struct { peak: T, integ: T } {
+            var p_peak: T, var p_integ: T, var p_prev: T = .{ 0, 0, 0 };
 
-            var e_prev: U = FluxAnalysis(U).getCollisionEnergy(fa, 0);
+            var e_prev: T = FluxAnalysis(T).getCollisionEnergy(fa, 0);
 
             for (0..s_j.nrow()) |ei| {
-                const e_curr = FluxAnalysis(U).getCollisionEnergy(fa, ei);
+                const e_curr = FluxAnalysis(T).getCollisionEnergy(fa, ei);
 
-                var p_row: U = 0;
+                var p_row: T = 0;
 
                 for (0..s_j.ncol()) |col| {
                     if (s_j.ncol() > 1 and col == init_state) continue;
@@ -273,7 +273,7 @@ pub fn estimateMaxJ(comptime T: type, io: std.Io, opt: anytype, gpa: Allocator) 
 }
 
 /// Injects the J partial wave index into output filenames.
-pub fn injectAngularFname(path: []const u8, j: u32, allocator: Allocator) ![]const u8 {
+fn injectAngularFname(path: []const u8, j: u32, allocator: Allocator) ![]const u8 {
     if (std.mem.indexOf(u8, path, "{J}")) |idx| {
         return try std.fmt.allocPrint(allocator, "{s}{d}{s}", .{ path[0..idx], j, path[idx + 3 ..] });
     }

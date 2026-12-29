@@ -51,7 +51,7 @@ pub fn Guess(comptime T: type) type {
 }
 
 /// Lowest eigenvalues and orthonormal eigenvectors, stored as rows, of the operator restricted to the converged Davidson subspace.
-pub fn Solution(comptime T: type) type {
+fn Solution(comptime T: type) type {
     return struct { Vector(T), Matrix(T) };
 }
 
@@ -222,11 +222,6 @@ fn Subspace(comptime T: type) type {
             return @sqrt(dotSlice(T, t, t));
         }
     };
-}
-
-/// Finds the lowest nroot eigenpairs of the symmetric operator op from its action op.apply(S, C, gpa), its diagonal, and a guess.
-pub fn solve(comptime T: type, io: ?std.Io, op: anytype, diag: []const T, seed: Guess(T), nroot: usize, opt: Options, gpa: Allocator) !Solution(T) {
-    return solveWithLog(T, if (io) |out| .{ .io = out } else null, op, diag, seed, nroot, opt, gpa);
 }
 
 /// Finds the lowest eigenpairs and labels the iteration table with the operator or subspace being solved.

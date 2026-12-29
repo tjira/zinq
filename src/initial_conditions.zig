@@ -24,18 +24,18 @@ const AU2K = @import("constants.zig").AU2K;
 const ZERO_TEMPERATURE = 1e-6;
 
 /// Tagged union selecting thermal Maxwell-Boltzmann or quantum harmonic Wigner distributions.
-pub const DistributionOptions = union(enum) {
+const DistributionOptions = union(enum) {
     maxwell_boltzmann: MaxwellBoltzmannOptions,
     wigner: WignerOptions,
 };
 
 /// Configuration options for thermal Maxwell-Boltzmann momentum sampling.
-pub const MaxwellBoltzmannOptions = struct {
+const MaxwellBoltzmannOptions = struct {
     temperature: f64 = 298.15,
 };
 
 /// Parameters for quantum harmonic oscillator Wigner phase space distribution sampling.
-pub const WignerOptions = struct {
+const WignerOptions = struct {
     gamma: ?[]const f64 = null,
     method: ?AbInitioOptions = null,
     temperature: ?f64 = null,
@@ -49,25 +49,6 @@ pub const InitialConditions = struct {
     seed: u64 = 1,
     state: u32 = 0,
 };
-
-/// Extracts or configures electronic structure method options for ab initio Wigner Hessian calculations.
-pub fn getWignerMethod(opt: anytype) AbInitioOptions {
-    if (opt.initial_conditions.distribution.?.wigner.method) |m| {
-        return stripSecondaryOptions(m, .{ .hessian = true });
-    }
-
-    var method = stripSecondaryOptions(opt.potential.ab_initio, .{});
-
-    switch (method) {
-        inline else => |*m| {
-            const has_dft = if (comptime @hasField(@TypeOf(m.*), "dft")) m.dft != null else false;
-
-            m.hessian = if (has_dft) .{ .numeric = .{} } else .{ .seminumeric = .{} };
-        },
-    }
-
-    return method;
-}
 
 /// Executes ab initio electronic structure calculation to obtain Hessian and samples Wigner distribution.
 pub fn sampleWignerAbInitio(comptime T: type, io: std.Io, ensemble: *Ensemble(T), opt: anytype, atoms: []const i32, log: bool, gpa: Allocator) !void {
@@ -93,7 +74,7 @@ pub fn sampleWignerAbInitio(comptime T: type, io: std.Io, ensemble: *Ensemble(T)
 }
 
 /// Samples ensemble positions and momenta from normal modes computed from a molecular Hessian.
-pub fn sampleWignerFromHessian(comptime T: type, ensemble: *Ensemble(T), hess: Matrix(T), sys: MolecularSystem(T), opt: anytype, gpa: Allocator) !void {
+fn sampleWignerFromHessian(comptime T: type, ensemble: *Ensemble(T), hess: Matrix(T), sys: MolecularSystem(T), opt: anytype, gpa: Allocator) !void {
     var nm = try calculateNormalModes(T, hess, sys, gpa);
     defer nm.deinit(gpa);
 
@@ -126,6 +107,25 @@ pub fn sampleWignerFromHessian(comptime T: type, ensemble: *Ensemble(T), hess: M
 
         transformModesToCartesian(T, ensemble, sys, nm.modes, Q, P_Q, i);
     }
+}
+
+/// Extracts or configures electronic structure method options for ab initio Wigner Hessian calculations.
+fn getWignerMethod(opt: anytype) AbInitioOptions {
+    if (opt.initial_conditions.distribution.?.wigner.method) |m| {
+        return stripSecondaryOptions(m, .{ .hessian = true });
+    }
+
+    var method = stripSecondaryOptions(opt.potential.ab_initio, .{});
+
+    switch (method) {
+        inline else => |*m| {
+            const has_dft = if (comptime @hasField(@TypeOf(m.*), "dft")) m.dft != null else false;
+
+            m.hessian = if (has_dft) .{ .numeric = .{} } else .{ .seminumeric = .{} };
+        },
+    }
+
+    return method;
 }
 
 /// Computes quantum harmonic oscillator normal coordinate and momentum standard deviations.

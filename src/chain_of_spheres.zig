@@ -25,7 +25,7 @@ pub const Options = struct {
 };
 
 /// Angular and radial COSX grid sizes; 50 radial shells keep exchange energies within ~0.1 mEh of the analytic exchange.
-pub const GridOptions = struct {
+const GridOptions = struct {
     angular: usize = 110,
     radial: usize = 50,
 };

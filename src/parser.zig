@@ -23,20 +23,6 @@ const System = @import("molecular_system.zig").System;
 
 const printf = @import("read_write.zig").printf;
 
-/// Represents the action mapping command parameters to the simulation trajectory.
-pub const Action = union(enum) {
-    files: []const []const u8,
-    help: void,
-    subcommand: SubcommandAction,
-    unknown_option: []const u8,
-};
-
-/// Represents the phase space mapping of discrete physical options and coordinate arguments.
-pub const ParsedArgs = struct {
-    positional: []const []const u8,
-    options: std.StringHashMap([]const u8),
-};
-
 /// Maps input configuration paths and execution flags to the Hamiltonian state space.
 pub const Parser = struct {
     action: Action,
@@ -1504,6 +1490,20 @@ pub const Parser = struct {
     }
 };
 
+/// Represents the action mapping command parameters to the simulation trajectory.
+const Action = union(enum) {
+    files: []const []const u8,
+    help: void,
+    subcommand: SubcommandAction,
+    unknown_option: []const u8,
+};
+
+/// Represents the phase space mapping of discrete physical options and coordinate arguments.
+const ParsedArgs = struct {
+    positional: []const []const u8,
+    options: std.StringHashMap([]const u8),
+};
+
 /// Decimal digits, at least one of which every number on the command line contains.
 const DIGITS = "0123456789";
 
@@ -1525,7 +1525,7 @@ const LIST_OPTIONS = std.StaticStringMap(ListKind).initComptime(.{
 });
 
 /// Option representations for subcommands executed in physical basis space.
-pub const Subcommand = enum {
+const Subcommand = enum {
     eig,
     factor,
     fft,
@@ -1542,7 +1542,7 @@ pub const Subcommand = enum {
 };
 
 /// Represents subcommand arguments mapped to physical actions.
-pub const SubcommandAction = struct {
+const SubcommandAction = struct {
     name: Subcommand,
     args: []const []const u8,
 };

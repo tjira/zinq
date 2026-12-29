@@ -3,13 +3,13 @@
 const std = @import("std");
 
 pub const h = 6.62607015e-34; // PLANCK CONSTANT [J s]
-pub const e = 1.602176634e-19; // ELEMENTARY CHARGE [C]
-pub const c = 299792458.0; // SPEED OF LIGHT [m/s]
+const e = 1.602176634e-19; // ELEMENTARY CHARGE [C]
+const c = 299792458.0; // SPEED OF LIGHT [m/s]
 pub const a0 = 5.29177210544e-11; // BOHR RADIUS [m]
-pub const Eh = 4.3597447222060e-18; // HARTREE ENERGY [J]
+const Eh = 4.3597447222060e-18; // HARTREE ENERGY [J]
 pub const kB = 1.380649e-23; // BOLTZMANN CONSTANT [J/K]
 pub const mu = 1.66053906892e-27; // ATOMIC MASS UNIT [kg]
-pub const NA = 6.02214076e23; // AVOGADRO CONSTANT [1/mol]
+const NA = 6.02214076e23; // AVOGADRO CONSTANT [1/mol]
 pub const CAL2J = 4.184; // THERMOCHEMICAL CALORIE TO JOULE [J/cal]
 pub const R = kB * NA; // GAS CONSTANT [J/(mol K)]
 
@@ -25,7 +25,7 @@ pub const EV2AU = e / Eh; // EV TO ATOMIC UNIT OF ENERGY
 pub const J0_ZERO = 2.4048255576957728; // FIRST ZERO OF THE BESSEL FUNCTION J0
 
 /// Maps element symbols to their atomic numbers.
-pub const AN2SM = std.StaticStringMap(i32).initComptime(.{
+const AN2SM = std.StaticStringMap(i32).initComptime(.{
     // zig fmt: off
     .{ "H",    1 },
     .{ "He",   2 },

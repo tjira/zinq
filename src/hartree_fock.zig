@@ -132,24 +132,6 @@ pub const Guess = enum {
     sad,
 };
 
-/// Atomic charges, bond orders, and <S^2> of a converged density, null unless requested or, for the spin, generalized.
-pub fn Properties(comptime T: type) type {
-    return struct {
-        lowdin: ?Vector(T) = null,
-        mulliken: ?Vector(T) = null,
-
-        mayer: ?Matrix(T) = null,
-        wiberg: ?Matrix(T) = null,
-
-        spin_squared: ?T = null,
-
-        /// Frees the calculated charges and bond orders.
-        pub fn deinit(self: *@This(), gpa: Allocator) void {
-            inline for (.{ "lowdin", "mulliken", "mayer", "wiberg" }) |name| if (@field(self, name)) |*M| M.deinit(gpa);
-        }
-    };
-}
-
 /// Output molecular orbitals, density, Fock matrix, orbital energies, and gradients from an SCF calculation.
 pub fn Result(comptime T: type) type {
     return struct {
@@ -210,6 +192,24 @@ pub fn Result(comptime T: type) type {
         /// Returns true when the orbitals are generalized spin orbitals spanning twice the spatial basis.
         pub fn isGeneralized(self: @This()) bool {
             return self.ints.sys.nbf != self.C_mo.shape[0];
+        }
+    };
+}
+
+/// Atomic charges, bond orders, and <S^2> of a converged density, null unless requested or, for the spin, generalized.
+fn Properties(comptime T: type) type {
+    return struct {
+        lowdin: ?Vector(T) = null,
+        mulliken: ?Vector(T) = null,
+
+        mayer: ?Matrix(T) = null,
+        wiberg: ?Matrix(T) = null,
+
+        spin_squared: ?T = null,
+
+        /// Frees the calculated charges and bond orders.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            inline for (.{ "lowdin", "mulliken", "mayer", "wiberg" }) |name| if (@field(self, name)) |*M| M.deinit(gpa);
         }
     };
 }
@@ -361,60 +361,6 @@ fn Orthogonalizer(comptime T: type) type {
             gemm(T, M, self.X, self.W, 1, 0, true, false);
         }
     };
-}
-
-/// Evaluates the nuclear gradient of the total molecular energy from Hellmann-Feynman, two-electron, and Pulay forces.
-pub fn calculateNuclearGradient(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), generalized: bool, dft: ?*DftPotential(T), nthreads: usize, gpa: Allocator) !Matrix(T) {
-    const dS = ints.dS orelse return error.MissingIntegrals;
-    const dH = ints.dH orelse return error.MissingIntegrals;
-
-    const nocc = occupiedCount(generalized, ints.sys.nel);
-
-    var G = try ints.sys.nuclearRepulsionGradient(gpa);
-    errdefer G.deinit(gpa);
-
-    const exch_factor = fockExchangeFactor(T, generalized, dft);
-
-    const exch_2e: T = if (ws.cosx != null) 0 else exch_factor;
-
-    var W = try Matrix(T).init(ws.P.shape[0], ws.P.shape[0], gpa);
-    defer W.deinit(gpa);
-
-    buildEnergyWeightedDensity(T, &W, ws.C.*, ws.e.*, nocc, generalized);
-
-    for (0..ints.sys.atoms.len) |A| for (0..3) |alpha| {
-        const coord = 3 * A + alpha;
-
-        const h_G = dot(T, ws.P.asVector(), dH.slice(coord).asVector());
-
-        const s_G = dot(T, W.asVector(), dS.slice(coord).asVector());
-
-        var g_G: T = 0;
-
-        if (ints.dg) |dg| {
-            g_G += contractGradient(T, dg, coord, ws.P.*, exch_2e);
-        }
-
-        G.ptr(A, alpha).* += h_G + g_G - s_G;
-    };
-
-    if (ints.dJ != null and ints.dI != null) {
-        try ws.ri.?.contractGradient(&G, ints, ws.C.*, ws.P.*, exch_2e, gpa);
-    }
-
-    if (ints.dg == null and ints.dI == null) {
-        if (generalized) {
-            ints.sys.coulombGradientGhf(&G, ws.P.*, exch_2e, nthreads);
-        }
-
-        if (!generalized) {
-            ints.sys.coulombGradientRhf(&G, ws.P.*, exch_2e, nthreads);
-        }
-    }
-
-    if (ws.cosx) |cosx| try cosx.addGradient(&G, ws.P.*, ints.sys, exch_factor, gpa);
-
-    return G;
 }
 
 /// Returns the Hartree-Fock exchange scaling K of the Fock build: 1 for spin orbitals and 1/2 for a restricted total density.
@@ -628,6 +574,60 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     }
 
     return result;
+}
+
+/// Evaluates the nuclear gradient of the total molecular energy from Hellmann-Feynman, two-electron, and Pulay forces.
+fn calculateNuclearGradient(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), generalized: bool, dft: ?*DftPotential(T), nthreads: usize, gpa: Allocator) !Matrix(T) {
+    const dS = ints.dS orelse return error.MissingIntegrals;
+    const dH = ints.dH orelse return error.MissingIntegrals;
+
+    const nocc = occupiedCount(generalized, ints.sys.nel);
+
+    var G = try ints.sys.nuclearRepulsionGradient(gpa);
+    errdefer G.deinit(gpa);
+
+    const exch_factor = fockExchangeFactor(T, generalized, dft);
+
+    const exch_2e: T = if (ws.cosx != null) 0 else exch_factor;
+
+    var W = try Matrix(T).init(ws.P.shape[0], ws.P.shape[0], gpa);
+    defer W.deinit(gpa);
+
+    buildEnergyWeightedDensity(T, &W, ws.C.*, ws.e.*, nocc, generalized);
+
+    for (0..ints.sys.atoms.len) |A| for (0..3) |alpha| {
+        const coord = 3 * A + alpha;
+
+        const h_G = dot(T, ws.P.asVector(), dH.slice(coord).asVector());
+
+        const s_G = dot(T, W.asVector(), dS.slice(coord).asVector());
+
+        var g_G: T = 0;
+
+        if (ints.dg) |dg| {
+            g_G += contractGradient(T, dg, coord, ws.P.*, exch_2e);
+        }
+
+        G.ptr(A, alpha).* += h_G + g_G - s_G;
+    };
+
+    if (ints.dJ != null and ints.dI != null) {
+        try ws.ri.?.contractGradient(&G, ints, ws.C.*, ws.P.*, exch_2e, gpa);
+    }
+
+    if (ints.dg == null and ints.dI == null) {
+        if (generalized) {
+            ints.sys.coulombGradientGhf(&G, ws.P.*, exch_2e, nthreads);
+        }
+
+        if (!generalized) {
+            ints.sys.coulombGradientRhf(&G, ws.P.*, exch_2e, nthreads);
+        }
+    }
+
+    if (ws.cosx) |cosx| try cosx.addGradient(&G, ws.P.*, ints.sys, exch_factor, gpa);
+
+    return G;
 }
 
 /// Constructs the initial density and orbitals from the core Hamiltonian, for GHF filling N_a alpha and N_b beta spatial orbitals.

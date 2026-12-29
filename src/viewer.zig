@@ -43,7 +43,7 @@ pub const Options = struct {
 };
 
 /// Target point and distance in angstrom, orientation quaternion with the scalar first, and projection with the field of view in degrees.
-pub const CameraOptions = struct {
+const CameraOptions = struct {
     target: [3]f64 = .{ 0, 0, 0 },
     orientation: [4]f64 = .{ 1, 0, 0, 0 },
     distance: ?f64 = null,
@@ -54,7 +54,7 @@ pub const CameraOptions = struct {
 };
 
 /// Style, scale, mesh, and labels of the atoms, whose enumerations are listed in the order of the viewer.
-pub const AtomOptions = struct {
+const AtomOptions = struct {
     style: enum { ball_and_stick, space_filling, wireframe, licorice } = .ball_and_stick,
     scale: f64 = 1,
     geometry: enum { ray_cast, smooth_mesh, flat_mesh } = .ray_cast,
@@ -64,7 +64,7 @@ pub const AtomOptions = struct {
 };
 
 /// Style, radius, coloring, and detection tolerance of the bonds, whose styles are listed in the order of the viewer.
-pub const BondOptions = struct {
+const BondOptions = struct {
     style: enum { single, multiple, dashed } = .multiple,
     radius: f64 = 0.09,
     tolerance: f64 = 0.4,
@@ -75,7 +75,7 @@ pub const BondOptions = struct {
 };
 
 /// Strengths of the lights, surface material, shadows, ambient occlusion, and effects, and the offset of the key light.
-pub const LightingOptions = struct {
+const LightingOptions = struct {
     ambient: f64 = 0.4,
     key: f64 = 0.55,
     specular: f64 = 0.5,
@@ -91,7 +91,7 @@ pub const LightingOptions = struct {
 };
 
 /// Colors of the background, fog, and selection with channels between 0 and 1, where a matching fog takes the background color.
-pub const BackgroundOptions = struct {
+const BackgroundOptions = struct {
     color: [3]f64 = .{ 0.075, 0.085, 0.11 },
     fog: [3]f64 = .{ 0.7, 0.72, 0.76 },
     selection: [3]f64 = .{ 1, 1, 1 },
@@ -99,7 +99,7 @@ pub const BackgroundOptions = struct {
 };
 
 /// Displayed field of the cube file, counted from zero, with the isovalue, opacity, and lobe colors of its isosurfaces.
-pub const OrbitalOptions = struct {
+const OrbitalOptions = struct {
     visible: bool = true,
     field: ?u31 = null,
     isovalue: ?f64 = null,
@@ -111,7 +111,7 @@ pub const OrbitalOptions = struct {
 };
 
 /// Path of a PNG image, which is saved instead of showing the window, its multiple of the view size, and its transparency.
-pub const Write = struct {
+const Write = struct {
     image: ?[]const u8 = null,
     scale: f64 = 2,
     transparent: bool = true,

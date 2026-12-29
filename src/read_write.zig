@@ -16,20 +16,6 @@ const AU2FS = @import("constants.zig").AU2FS;
 /// Thread-local writer holding the last logged error, so that it is printed with the name of the error or shown in the viewer.
 pub threadlocal var log_capture: ?*std.Io.Writer = null;
 
-/// Physical quantity stored in an XYZ block, selecting the conversion from atomic units to output units.
-pub const XyzQuantity = enum {
-    momentum,
-    position,
-
-    /// Returns the factor converting Bohr to Å or a.u. momentum to amu Å/fs.
-    fn factor(self: @This()) f64 {
-        return switch (self) {
-            .position => 1.0 / A2BOHR,
-            .momentum => 1.0 / (AMU2AU * A2BOHR * AU2FS),
-        };
-    }
-};
-
 /// Buffered output file owning its handle and an 8 KiB write buffer, opened in place because the writer points into the buffer.
 pub const FileOutput = struct {
     file: std.Io.File,
@@ -88,6 +74,20 @@ pub const Stopwatch = struct {
     /// Restarts the timer without printing.
     pub fn reset(self: *@This()) void {
         self.start = std.Io.Timestamp.now(self.io, .real);
+    }
+};
+
+/// Physical quantity stored in an XYZ block, selecting the conversion from atomic units to output units.
+const XyzQuantity = enum {
+    momentum,
+    position,
+
+    /// Returns the factor converting Bohr to Å or a.u. momentum to amu Å/fs.
+    fn factor(self: @This()) f64 {
+        return switch (self) {
+            .position => 1.0 / A2BOHR,
+            .momentum => 1.0 / (AMU2AU * A2BOHR * AU2FS),
+        };
     }
 };
 

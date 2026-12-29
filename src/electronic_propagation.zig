@@ -25,13 +25,13 @@ pub const CouplingOptions = union(enum) {
 };
 
 /// Options for Hammes-Schiffer-Tully antisymmetric wavefunction overlap coupling.
-pub const HstOptions = struct {};
+const HstOptions = struct {};
 
 /// Options for nonadiabatic coupling vectors time-derivative coupling.
-pub const NacvOptions = struct {};
+const NacvOptions = struct {};
 
 /// Options for norm-preserving interpolation overlap matrix logarithm coupling.
-pub const NpiOptions = struct {};
+const NpiOptions = struct {};
 
 /// Manages electronic coefficients, Hamiltonians, and Runge-Kutta propagation along classical trajectories.
 pub fn ElectronicPropagator(comptime T: type) type {
@@ -130,11 +130,6 @@ pub fn ElectronicPropagator(comptime T: type) type {
             self.sigmatdc.deinit(gpa);
             self.uhist[0].deinit(gpa);
             self.uhist[1].deinit(gpa);
-        }
-
-        /// Returns electronic wavefunction coefficients for nonadiabatic dynamics.
-        pub fn coefs(self: @This()) Matrix(Complex(T)) {
-            return self.coefics;
         }
 
         /// Evaluates time-derivative nonadiabatic couplings for a single trajectory.
@@ -251,7 +246,7 @@ pub fn buildModelNacvs(comptime T: type, out: *Matrix(T), grad: Matrix(T), energ
 }
 
 /// Verifies electronic wavefunction norm conservation within specified tolerance.
-pub fn checkNorm(comptime T: type, coefs: []const Complex(T), tol: ?T) !void {
+fn checkNorm(comptime T: type, coefs: []const Complex(T), tol: ?T) !void {
     const t = tol orelse return;
 
     var norm_val: T = 0;
@@ -268,7 +263,7 @@ pub fn checkNorm(comptime T: type, coefs: []const Complex(T), tol: ?T) !void {
 }
 
 /// Evaluates adiabatic electronic coefficient time-derivatives including nonadiabatic couplings.
-pub fn coefficientDerivativeAdiabatic(ctx: anytype, y: anytype, dy: anytype) void {
+fn coefficientDerivativeAdiabatic(ctx: anytype, y: anytype, dy: anytype) void {
     const e_ref = if (ctx.is_td) 0 else ctx.ham[0];
 
     const T = @TypeOf(y[0].re);
@@ -287,7 +282,7 @@ pub fn coefficientDerivativeAdiabatic(ctx: anytype, y: anytype, dy: anytype) voi
 }
 
 /// Evaluates diabatic electronic coefficient time-derivatives from diabatic Hamiltonian matrix elements.
-pub fn coefficientDerivativeDiabatic(ctx: anytype, y: anytype, dy: anytype) void {
+fn coefficientDerivativeDiabatic(ctx: anytype, y: anytype, dy: anytype) void {
     const nstate = std.math.sqrt(ctx.ham.len);
 
     const T = @TypeOf(y[0].re);
@@ -306,7 +301,7 @@ pub fn coefficientDerivativeDiabatic(ctx: anytype, y: anytype, dy: anytype) void
 }
 
 /// Computes time-derivative couplings via Hammes-Schiffer-Tully wave function overlap approximation.
-pub fn hstCouplings(comptime T: type, sigma: []T, U_new: []const T, U_old: []const T, dt: T) void {
+fn hstCouplings(comptime T: type, sigma: []T, U_new: []const T, U_old: []const T, dt: T) void {
     const nstate = std.math.sqrt(sigma.len);
 
     for (0..nstate) |i| for (0..nstate) |j| {
@@ -329,7 +324,7 @@ pub fn hstCouplings(comptime T: type, sigma: []T, U_new: []const T, U_old: []con
 }
 
 /// Computes time-derivative nonadiabatic couplings from nonadiabatic coupling vectors and nuclear velocities.
-pub fn nacvCouplings(comptime T: type, sigma: []T, nacv: []const T, p: []const T, m: []const T) void {
+fn nacvCouplings(comptime T: type, sigma: []T, nacv: []const T, p: []const T, m: []const T) void {
     const nstate = std.math.sqrt(sigma.len);
 
     for (0..nstate) |i| for (0..nstate) |j| {
@@ -352,12 +347,12 @@ pub fn nacvCouplings(comptime T: type, sigma: []T, nacv: []const T, p: []const T
 }
 
 /// Computes the required workspace slice length for norm-preserving interpolation.
-pub fn npiWorkspaceSize(nstate: usize) usize {
+fn npiWorkspaceSize(nstate: usize) usize {
     return logmWorkspaceSize(nstate) + nstate * nstate;
 }
 
 /// Computes norm-preserving time-derivative couplings from the logarithm of the phase-aligned overlap.
-pub fn npiCouplings(comptime T: type, sigma: []T, U_new: []const T, U_old: []const T, dt: T, work: []T) !void {
+fn npiCouplings(comptime T: type, sigma: []T, U_new: []const T, U_old: []const T, dt: T, work: []T) !void {
     const nstate = std.math.sqrt(sigma.len);
 
     std.debug.assert(work.len >= npiWorkspaceSize(nstate));

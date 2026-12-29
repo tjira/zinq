@@ -74,34 +74,34 @@ pub const RandomOptions = struct {
 };
 
 /// Flags for printing computed eigenvalues and eigenvectors to terminal output.
-pub const EigLog = struct {
+const EigLog = struct {
     eigenvalues: bool = false,
     eigenvectors: bool = false,
 };
 
 /// Output target file paths for saving computed eigenvalues and eigenvectors.
-pub const EigWrite = struct {
+const EigWrite = struct {
     eigenvalues: ?[]const u8 = null,
     eigenvectors: ?[]const u8 = null,
 };
 
 /// Flags for printing formatted matrices to terminal output.
-pub const FormatLog = struct {
+const FormatLog = struct {
     matrix: bool = false,
 };
 
 /// Output target file paths for saving formatted matrices.
-pub const FormatWrite = struct {
+const FormatWrite = struct {
     matrix: ?[]const u8 = null,
 };
 
 /// Flags for printing computed matrix multiplication quantities to terminal output.
-pub const MatmulLog = struct {
+const MatmulLog = struct {
     product: bool = false,
 };
 
 /// Output target file paths for saving matrix multiplication products.
-pub const MatmulWrite = struct {
+const MatmulWrite = struct {
     product: ?[]const u8 = null,
 };
 
@@ -109,12 +109,6 @@ pub const MatmulWrite = struct {
 pub const MatrixSource = union(enum) {
     file: []const u8,
     random: RandomOptions,
-};
-
-/// Mean and standard deviation parameters for Gaussian random number generation.
-pub const NormalDistribution = struct {
-    mean: f64 = 0,
-    std: f64 = 1,
 };
 
 /// Tagged union specifying the linear algebra operation to execute.
@@ -132,19 +126,13 @@ pub const RandomDistribution = union(enum) {
 };
 
 /// Flags for printing generated random matrices to terminal output.
-pub const RandomLog = struct {
+const RandomLog = struct {
     matrix: bool = false,
 };
 
 /// Output target file paths for saving generated random matrices.
-pub const RandomWrite = struct {
+const RandomWrite = struct {
     matrix: ?[]const u8 = null,
-};
-
-/// Interval bounds for uniform pseudorandom number generation.
-pub const UniformDistribution = struct {
-    max: f64 = 1,
-    min: f64 = 0,
 };
 
 /// Returns a 2D matrix type representing linear operators or grids in coordinate space.
@@ -516,6 +504,18 @@ pub fn Vector(comptime T: type) type {
         }
     };
 }
+
+/// Mean and standard deviation parameters for Gaussian random number generation.
+const NormalDistribution = struct {
+    mean: f64 = 0,
+    std: f64 = 1,
+};
+
+/// Interval bounds for uniform pseudorandom number generation.
+const UniformDistribution = struct {
+    max: f64 = 1,
+    min: f64 = 0,
+};
 
 /// Element-wise operations shared by all dense containers storing a flat data slice and a shape array.
 fn Common(comptime Self: type, comptime T: type) type {

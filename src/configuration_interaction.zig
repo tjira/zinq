@@ -84,7 +84,7 @@ pub const Options = struct {
 };
 
 /// Active space dimensions specifying active electrons and active orbitals for CASCI calculations.
-pub const CasSpaceOptions = struct {
+const CasSpaceOptions = struct {
     active_electrons: u32,
     active_orbitals: u32,
     multiplicity: u32 = 1,
@@ -92,14 +92,14 @@ pub const CasSpaceOptions = struct {
 };
 
 /// Excitation levels relative to the Hartree-Fock reference with an optional S^2 penalty toward a target multiplicity.
-pub const ExcitationSpaceOptions = struct {
+const ExcitationSpaceOptions = struct {
     levels: []const u32,
     multiplicity: ?u32 = null,
     spin_penalty: ?f64 = null,
 };
 
 /// Tagged union specifying determinant subspace selection via CAS or excitation levels.
-pub const SpaceOptions = union(enum) {
+const SpaceOptions = union(enum) {
     cas: CasSpaceOptions,
     excitations: ExcitationSpaceOptions,
 };
@@ -242,38 +242,6 @@ fn BlockRoots(comptime T: type) type {
     };
 }
 
-/// Transforms the integrals to spin orbitals and solves the CI eigenproblem in the determinant basis for the CI state energies.
-pub fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, dets: anytype, VN: T, gen: bool, solver: CiSolver(T), gpa: Allocator) !CiSolution(T) {
-    var sw = if (io) |out| Stopwatch.init(out, true) else null;
-
-    var h_ms, var g_ms = if (ints.B) |B| blk: {
-        break :blk try transformInts(T, .{ C, gen }, ints.H.?, B, gpa);
-    } else try transformInts(T, .{ C, gen }, ints.H.?, ints.g.?, gpa);
-
-    defer {
-        h_ms.deinit(gpa);
-        g_ms.deinit(gpa);
-    }
-
-    if (sw) |*w| try w.lap(" ");
-
-    if (sw) |*w| w.reset();
-
-    const res = try solveHamiltonian(T, io, dets, h_ms, g_ms, VN, solver, gpa);
-
-    if (sw) |*w| {
-        if (solver.davidson != null) {
-            try w.lap("\nCI DIAGONALIZATION TIME: ");
-        }
-
-        if (solver.davidson == null) {
-            try w.lap("CI DIAGONALIZATION TIME: ");
-        }
-    }
-
-    return res;
-}
-
 /// Computes CAS-CI energies and coefficients from MO integrals restricted to the leading nocc core and active orbitals.
 pub fn diagonalizeCasHamiltonian(comptime T: type, dets: anytype, h_mo: Matrix(T), two_e: anytype, VN: T, sp: ?f64, s2: f64, nocc: usize, gpa: Allocator) !CiSolution(T) {
     const nsp = 2 * nocc;
@@ -293,144 +261,6 @@ pub fn diagonalizeCasHamiltonian(comptime T: type, dets: anytype, h_mo: Matrix(T
     const penalty: ?SpinPenalty = if (sp) |lambda| .{ .lambda = lambda, .s2 = s2 } else null;
 
     return try diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, penalty, gpa);
-}
-
-/// Builds the determinant Hamiltonian, diagonalizes it with an optional S^2 penalty, and returns penalty-free state energies.
-pub fn diagonalizeHamiltonian(comptime T: type, dets: anytype, h_ms: Matrix(T), g_ms: Tensor(T, 4), VN: T, penalty: ?SpinPenalty, gpa: Allocator) !CiSolution(T) {
-    var H_ci = try buildHamiltonianMatrix(T, dets, h_ms, g_ms, gpa);
-    defer H_ci.deinit(gpa);
-
-    const pen = penalty orelse return try diagonalizeCiMatrix(T, H_ci, VN, gpa);
-
-    var H_pen = try H_ci.clone(gpa);
-    defer H_pen.deinit(gpa);
-
-    applySpinPenalty(T, &H_pen, dets, pen.lambda, pen.s2);
-
-    var E, var C_ci = try diagonalizeCiMatrix(T, H_pen, VN, gpa);
-
-    errdefer E.deinit(gpa);
-
-    errdefer C_ci.deinit(gpa);
-
-    gemm(T, &H_pen, H_ci, C_ci, 1, 0, false, false);
-
-    for (0..E.length()) |k| {
-        var e_k: T = VN;
-
-        for (0..dets.len) |i| e_k += C_ci.at(i, k) * H_pen.at(i, k);
-
-        E.ptr(k).* = e_k;
-    }
-
-    return .{ E, C_ci };
-}
-
-/// Diagonalizes densely unless Davidson is requested, which finds the lowest roots per block, refined on the full space unless certified.
-pub fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matrix(T), g_ms: Tensor(T, 4), VN: T, solver: CiSolver(T), gpa: Allocator) !CiSolution(T) {
-    const dense = if (solver.davidson) |d| solver.nstate * d.subspace >= dets.len else true;
-
-    if (dense) return diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, solver.penalty, gpa) catch |err| {
-        const oom = "DENSE DIAGONALIZATION OF {d} DETERMINANTS EXCEEDS THE MEMORY, ENABLE DAVIDSON";
-
-        if (err == error.OutOfMemory) std.log.err(oom, .{dets.len});
-
-        return err;
-    };
-
-    const dav = solver.davidson.?;
-
-    var kernel = try SigmaKernel(T, Matrix(T), Tensor(T, 4)).init(h_ms, g_ms, solver.penalty, gpa);
-    defer kernel.deinit(gpa);
-
-    const labels = try gpa.alloc(u32, dets.len);
-    defer gpa.free(labels);
-
-    const order = try gpa.alloc(usize, dets.len);
-    defer gpa.free(order);
-
-    const nblock, const delta = try groupBlocks(T, labels, order, dets, kernel, dav.coupling, gpa);
-
-    const fmt = "\nCI HAMILTONIAN DECOUPLES INTO {d} BLOCKS WITH A {e:.2} Eh BOUND ON THE NEGLECTED COUPLINGS\n";
-
-    if (io) |out| try printf(out, fmt, .{ nblock, delta });
-
-    var seeded = solver;
-
-    if (solver.guess) |G| if (G.nrow() != dets.len) {
-        seeded.guess = null;
-    };
-
-    var blocks: std.ArrayList(BlockRoots(T)) = .empty;
-
-    defer {
-        for (blocks.items) |*b| b.deinit(gpa);
-
-        blocks.deinit(gpa);
-    }
-
-    var start: usize = 0;
-
-    while (start < order.len) {
-        var end = start + 1;
-
-        while (end < order.len and labels[order[end]] == labels[order[start]]) end += 1;
-
-        const block_number = if (nblock == 1) null else blocks.items.len + 1;
-        var block = try solveBlock(T, io, dets, order[start..end], kernel, seeded, block_number, gpa);
-        errdefer block.deinit(gpa);
-
-        try blocks.append(gpa, block);
-
-        start = end;
-    }
-
-    var E, var C_ci = try selectRoots(T, blocks.items, dets.len, solver.nstate, VN, gpa);
-
-    if (nblock == 1) return .{ E, C_ci };
-
-    {
-        errdefer {
-            E.deinit(gpa);
-
-            C_ci.deinit(gpa);
-        }
-
-        if (delta <= dav.threshold and try fullResidual(T, dets, kernel, C_ci, gpa) < dav.threshold) return .{ E, C_ci };
-    }
-
-    E.deinit(gpa);
-
-    C_ci.deinit(gpa);
-
-    if (io) |out| try printf(out, "\nREFINING CI ROOTS WITH THE FULL HAMILTONIAN\n", .{});
-
-    const window = try keptTheta(T, blocks.items, solver.nstate, gpa) + 2 * @as(T, @floatCast(delta));
-
-    for (blocks.items, 1..) |*b, block_number| while (b.theta.at(b.theta.length() - 1) <= window and b.theta.length() < b.members.len) {
-        var G = try windowGuess(T, b[0..1], dets.len, std.math.inf(T), gpa);
-        defer G.deinit(gpa);
-
-        seeded.nstate, seeded.guess = .{ @min(2 * b.theta.length(), b.members.len), G };
-
-        const more = try solveBlock(T, io, dets, b.members, kernel, seeded, block_number, gpa);
-
-        b.deinit(gpa);
-
-        b.* = more;
-    };
-
-    var G = try windowGuess(T, blocks.items, dets.len, window, gpa);
-    defer G.deinit(gpa);
-
-    seeded.nstate, seeded.guess = .{ G.ncol(), G };
-
-    for (order, 0..) |*o, i| o.* = i;
-
-    var full = try solveBlock(T, io, dets, order, kernel, seeded, null, gpa);
-    defer full.deinit(gpa);
-
-    return try selectRoots(T, &.{full}, dets.len, solver.nstate, VN, gpa);
 }
 
 /// Solves the Configuration Interaction Hamiltonian eigenvalue problem over the determinant space.
@@ -585,7 +415,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 }
 
 /// Diagonalizes the CI Hamiltonian matrix to yield state energies and coefficients.
-pub fn diagonalizeCiMatrix(comptime T: type, H_ci: Matrix(T), VN: T, gpa: Allocator) !CiSolution(T) {
+fn diagonalizeCiMatrix(comptime T: type, H_ci: Matrix(T), VN: T, gpa: Allocator) !CiSolution(T) {
     var E = try Vector(T).init(H_ci.shape[0], gpa);
     errdefer E.deinit(gpa);
 
@@ -599,6 +429,176 @@ pub fn diagonalizeCiMatrix(comptime T: type, H_ci: Matrix(T), VN: T, gpa: Alloca
     }
 
     return .{ E, C_ci };
+}
+
+/// Transforms the integrals to spin orbitals and solves the CI eigenproblem in the determinant basis for the CI state energies.
+fn computeCi(comptime T: type, io: ?std.Io, C: Matrix(T), ints: anytype, dets: anytype, VN: T, gen: bool, solver: CiSolver(T), gpa: Allocator) !CiSolution(T) {
+    var sw = if (io) |out| Stopwatch.init(out, true) else null;
+
+    var h_ms, var g_ms = if (ints.B) |B| blk: {
+        break :blk try transformInts(T, .{ C, gen }, ints.H.?, B, gpa);
+    } else try transformInts(T, .{ C, gen }, ints.H.?, ints.g.?, gpa);
+
+    defer {
+        h_ms.deinit(gpa);
+        g_ms.deinit(gpa);
+    }
+
+    if (sw) |*w| try w.lap(" ");
+
+    if (sw) |*w| w.reset();
+
+    const res = try solveHamiltonian(T, io, dets, h_ms, g_ms, VN, solver, gpa);
+
+    if (sw) |*w| {
+        if (solver.davidson != null) {
+            try w.lap("\nCI DIAGONALIZATION TIME: ");
+        }
+
+        if (solver.davidson == null) {
+            try w.lap("CI DIAGONALIZATION TIME: ");
+        }
+    }
+
+    return res;
+}
+
+/// Builds the determinant Hamiltonian, diagonalizes it with an optional S^2 penalty, and returns penalty-free state energies.
+fn diagonalizeHamiltonian(comptime T: type, dets: anytype, h_ms: Matrix(T), g_ms: Tensor(T, 4), VN: T, penalty: ?SpinPenalty, gpa: Allocator) !CiSolution(T) {
+    var H_ci = try buildHamiltonianMatrix(T, dets, h_ms, g_ms, gpa);
+    defer H_ci.deinit(gpa);
+
+    const pen = penalty orelse return try diagonalizeCiMatrix(T, H_ci, VN, gpa);
+
+    var H_pen = try H_ci.clone(gpa);
+    defer H_pen.deinit(gpa);
+
+    applySpinPenalty(T, &H_pen, dets, pen.lambda, pen.s2);
+
+    var E, var C_ci = try diagonalizeCiMatrix(T, H_pen, VN, gpa);
+
+    errdefer E.deinit(gpa);
+
+    errdefer C_ci.deinit(gpa);
+
+    gemm(T, &H_pen, H_ci, C_ci, 1, 0, false, false);
+
+    for (0..E.length()) |k| {
+        var e_k: T = VN;
+
+        for (0..dets.len) |i| e_k += C_ci.at(i, k) * H_pen.at(i, k);
+
+        E.ptr(k).* = e_k;
+    }
+
+    return .{ E, C_ci };
+}
+
+/// Diagonalizes densely unless Davidson is requested, which finds the lowest roots per block, refined on the full space unless certified.
+fn solveHamiltonian(comptime T: type, io: ?std.Io, dets: anytype, h_ms: Matrix(T), g_ms: Tensor(T, 4), VN: T, solver: CiSolver(T), gpa: Allocator) !CiSolution(T) {
+    const dense = if (solver.davidson) |d| solver.nstate * d.subspace >= dets.len else true;
+
+    if (dense) return diagonalizeHamiltonian(T, dets, h_ms, g_ms, VN, solver.penalty, gpa) catch |err| {
+        const oom = "DENSE DIAGONALIZATION OF {d} DETERMINANTS EXCEEDS THE MEMORY, ENABLE DAVIDSON";
+
+        if (err == error.OutOfMemory) std.log.err(oom, .{dets.len});
+
+        return err;
+    };
+
+    const dav = solver.davidson.?;
+
+    var kernel = try SigmaKernel(T, Matrix(T), Tensor(T, 4)).init(h_ms, g_ms, solver.penalty, gpa);
+    defer kernel.deinit(gpa);
+
+    const labels = try gpa.alloc(u32, dets.len);
+    defer gpa.free(labels);
+
+    const order = try gpa.alloc(usize, dets.len);
+    defer gpa.free(order);
+
+    const nblock, const delta = try groupBlocks(T, labels, order, dets, kernel, dav.coupling, gpa);
+
+    const fmt = "\nCI HAMILTONIAN DECOUPLES INTO {d} BLOCKS WITH A {e:.2} Eh BOUND ON THE NEGLECTED COUPLINGS\n";
+
+    if (io) |out| try printf(out, fmt, .{ nblock, delta });
+
+    var seeded = solver;
+
+    if (solver.guess) |G| if (G.nrow() != dets.len) {
+        seeded.guess = null;
+    };
+
+    var blocks: std.ArrayList(BlockRoots(T)) = .empty;
+
+    defer {
+        for (blocks.items) |*b| b.deinit(gpa);
+
+        blocks.deinit(gpa);
+    }
+
+    var start: usize = 0;
+
+    while (start < order.len) {
+        var end = start + 1;
+
+        while (end < order.len and labels[order[end]] == labels[order[start]]) end += 1;
+
+        const block_number = if (nblock == 1) null else blocks.items.len + 1;
+        var block = try solveBlock(T, io, dets, order[start..end], kernel, seeded, block_number, gpa);
+        errdefer block.deinit(gpa);
+
+        try blocks.append(gpa, block);
+
+        start = end;
+    }
+
+    var E, var C_ci = try selectRoots(T, blocks.items, dets.len, solver.nstate, VN, gpa);
+
+    if (nblock == 1) return .{ E, C_ci };
+
+    {
+        errdefer {
+            E.deinit(gpa);
+
+            C_ci.deinit(gpa);
+        }
+
+        if (delta <= dav.threshold and try fullResidual(T, dets, kernel, C_ci, gpa) < dav.threshold) return .{ E, C_ci };
+    }
+
+    E.deinit(gpa);
+
+    C_ci.deinit(gpa);
+
+    if (io) |out| try printf(out, "\nREFINING CI ROOTS WITH THE FULL HAMILTONIAN\n", .{});
+
+    const window = try keptTheta(T, blocks.items, solver.nstate, gpa) + 2 * @as(T, @floatCast(delta));
+
+    for (blocks.items, 1..) |*b, block_number| while (b.theta.at(b.theta.length() - 1) <= window and b.theta.length() < b.members.len) {
+        var G = try windowGuess(T, b[0..1], dets.len, std.math.inf(T), gpa);
+        defer G.deinit(gpa);
+
+        seeded.nstate, seeded.guess = .{ @min(2 * b.theta.length(), b.members.len), G };
+
+        const more = try solveBlock(T, io, dets, b.members, kernel, seeded, block_number, gpa);
+
+        b.deinit(gpa);
+
+        b.* = more;
+    };
+
+    var G = try windowGuess(T, blocks.items, dets.len, window, gpa);
+    defer G.deinit(gpa);
+
+    seeded.nstate, seeded.guess = .{ G.ncol(), G };
+
+    for (order, 0..) |*o, i| o.* = i;
+
+    var full = try solveBlock(T, io, dets, order, kernel, seeded, null, gpa);
+    defer full.deinit(gpa);
+
+    return try selectRoots(T, &.{full}, dets.len, solver.nstate, VN, gpa);
 }
 
 /// Computes analytic CI state gradients with the shared engine, using HF Z-vectors (reference fitting) or CPHF for CAS spaces.

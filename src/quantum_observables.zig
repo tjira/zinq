@@ -107,7 +107,7 @@ pub fn Observables(comptime T: type) type {
 
 /// Evaluates the kinetic energy contained in the effective potential of cylindrical coordinates with the opposite sign.
 fn computeLangerCorrection(comptime T: type, wfn: anytype, grid: anytype, hams: anytype, needed: bool) T {
-    if (!hams.cylindric or !needed) return 0;
+    if (!grid.cylindrical or !needed) return 0;
 
     var langer: T = 0;
 

@@ -16,15 +16,6 @@ const freeMatrices = @import("tensor.zig").freeMatrices;
 const gemm = @import("linear_algebra.zig").gemm;
 const initMatrices = @import("tensor.zig").initMatrices;
 
-/// Orbital relaxation of the gradient: none for stationary energies, CPHF-relaxed dC/dx, or HF Z-vectors contracted with CPHF residuals.
-pub fn Relaxation(comptime T: type) type {
-    return union(enum) {
-        none,
-        cphf: Tensor(T, 3),
-        z_vector: struct { solver: *CphfSolver(T), Z: []const Matrix(T) },
-    };
-}
-
 /// Dual AO two-electron quantity of one nuclear coordinate, either four-center integrals g + eps dg or the fitting tensor B + eps dB.
 pub fn DualCoulomb(comptime T: type) type {
     return union(enum) {
@@ -69,7 +60,7 @@ pub fn DerivativeIntegrals(comptime T: type) type {
 }
 
 /// Unrelaxed orbital connection dC = -C (C^T dS C) / 2 that keeps the orbitals orthonormal to first order without orbital response.
-pub fn UnrelaxedConnection(comptime T: type) type {
+fn UnrelaxedConnection(comptime T: type) type {
     return struct {
         dC: Matrix(T),
 
@@ -108,6 +99,15 @@ pub fn UnrelaxedConnection(comptime T: type) type {
 
             return DualMatrix(T).fromMatrices(C, self.dC);
         }
+    };
+}
+
+/// Orbital relaxation of the gradient: none for stationary energies, CPHF-relaxed dC/dx, or HF Z-vectors contracted with CPHF residuals.
+fn Relaxation(comptime T: type) type {
+    return union(enum) {
+        none,
+        cphf: Tensor(T, 3),
+        z_vector: struct { solver: *CphfSolver(T), Z: []const Matrix(T) },
     };
 }
 

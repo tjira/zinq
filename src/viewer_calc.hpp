@@ -158,7 +158,7 @@ public:
     bool canRun(const ViewerState& state) const { return blocker(state).empty(); }
 
     /// Returns whether the geometry can be optimized with the settings of the form, which a manually edited input does not follow.
-    bool canOptimize(const ViewerState& state) const { return !manual_input && canRun(state); }
+    bool canOptimize(const ViewerState& state) const { return !manual_input && blocker(state, true).empty(); }
 
     /// Shows a tooltip of the preceding widget that explains the geometry optimization or why an edited input prevents it.
     void renderOptimizeHint() const;
@@ -218,8 +218,8 @@ private:
     /// Returns the number of molecular orbitals, doubled for generalized spin orbitals, or -1 when the basis is unknown.
     int64_t orbitalCount() const;
 
-    /// Returns the first reason that prevents a calculation from starting, or an empty string when it can run.
-    std::string blocker(const ViewerState& state) const;
+    /// Returns the first reason that prevents a calculation or a geometry optimization, which validates its own input, or an empty string.
+    std::string blocker(const ViewerState& state, bool optimize = false) const;
 
     /// Counts the settings that differ from their defaults and are only editable among the advanced options.
     int advancedChanges() const;

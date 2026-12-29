@@ -172,14 +172,6 @@ pub const DeterminantSpace = struct {
     }
 };
 
-/// Spin orbitals vacated in the bra determinant, filled in the ket determinant, their count, and the fermionic phase of the excitation.
-pub const Excitation = struct {
-    holes: [2]usize = .{ 0, 0 },
-    parts: [2]usize = .{ 0, 0 },
-    degree: usize = 0,
-    phase: f64 = 1,
-};
-
 /// Penalty lambda (S^2 - S^2_target) added to the Hamiltonian that raises states of the wrong spin above the target spin states.
 pub const SpinPenalty = struct {
     lambda: f64,
@@ -459,6 +451,14 @@ pub fn SigmaKernel(comptime Out: type, comptime H: type, comptime G: type) type 
     };
 }
 
+/// Spin orbitals vacated in the bra determinant, filled in the ket determinant, their count, and the fermionic phase of the excitation.
+const Excitation = struct {
+    holes: [2]usize = .{ 0, 0 },
+    parts: [2]usize = .{ 0, 0 },
+    degree: usize = 0,
+    phase: f64 = 1,
+};
+
 /// Adds an S^2 penalty operator to the CI Hamiltonian to shift non-target spin states to higher energies.
 pub fn applySpinPenalty(comptime T: type, H: *Matrix(T), dets: []const []const usize, lambda: f64, s2_target: f64) void {
     for (0..dets.len) |i| {
@@ -516,18 +516,6 @@ pub fn accumulateDensityGradient(comptime T: type, grads: []Matrix(T), coord: us
 
         for (X, grads) |x, *g| g.ptr(coord / 3, coord % 3).* += factor * x.at(m, n) * der;
     };
-}
-
-/// Computes the Hamiltonian matrix element between two Slater determinants using the Slater-Condon rules.
-pub fn slater(comptime T: type, A: []const usize, B: []const usize, h_ms: Matrix(T), g_ms: Tensor(T, 4)) T {
-    const diff = findDeterminantDifferences(A, B) orelse return Value(T).fromFloat(0).val;
-
-    const s_A = signOfExcitations(A, diff.a[0..diff.len]);
-    const s_B = signOfExcitations(B, diff.b[0..diff.len]);
-
-    const phase = @as(primType(T), @floatFromInt(s_A * s_B));
-
-    return evaluateSlaterCondon(T, A, diff.a, diff.b, diff.len, phase, h_ms, g_ms);
 }
 
 /// Labels every determinant with the lowest index of its block, joined by |H_ij| > tol, and returns the largest row sum of dropped |H_ij|.
@@ -594,6 +582,18 @@ pub fn quadraticForm(C: anytype, space: DeterminantSpace, kernel: anytype, gpa: 
     for (S, C) |S_k, C_k| form = form.add(Value(Out).init(S_k).mul(Value(Out).init(C_k)));
 
     return if (sweeps) form.muls(2) else form;
+}
+
+/// Computes the Hamiltonian matrix element between two Slater determinants using the Slater-Condon rules.
+fn slater(comptime T: type, A: []const usize, B: []const usize, h_ms: Matrix(T), g_ms: Tensor(T, 4)) T {
+    const diff = findDeterminantDifferences(A, B) orelse return Value(T).fromFloat(0).val;
+
+    const s_A = signOfExcitations(A, diff.a[0..diff.len]);
+    const s_B = signOfExcitations(B, diff.b[0..diff.len]);
+
+    const phase = @as(primType(T), @floatFromInt(s_A * s_B));
+
+    return evaluateSlaterCondon(T, A, diff.a, diff.b, diff.len, phase, h_ms, g_ms);
 }
 
 /// Evaluates Hamiltonian matrix elements between Slater determinants using the Slater-Condon excitation rules.

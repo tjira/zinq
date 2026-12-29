@@ -84,26 +84,6 @@ pub fn determinantSpinSquared(det: []const usize) f64 {
     return ms * (ms + 1.0) + (n_b_f - n_p_f);
 }
 
-/// Evaluates the total spin squared expectation value <S^2> of a single Slater determinant from its density matrix.
-pub fn determinantSpinSquaredFromOrbitals(comptime T: type, det: []const usize, C_ms: Matrix(T), S_ao: Matrix(T), gpa: Allocator) !T {
-    const nsp = C_ms.shape[0];
-
-    var P = try Matrix(T).initZero(nsp, nsp, gpa);
-    defer P.deinit(gpa);
-
-    for (det) |k| for (0..nsp) |mu| {
-        const c_mu = C_ms.at(mu, k);
-
-        if (c_mu == 0) continue;
-
-        for (0..nsp) |nu| {
-            P.ptr(mu, nu).* += c_mu * C_ms.at(nu, k);
-        }
-    };
-
-    return try spinSquaredFromDensity(T, P, S_ao, gpa);
-}
-
 /// Evaluates the total spin squared expectation value <S^2> of a CI electronic state from determinant coefficients.
 pub fn stateSpinSquared(comptime T: type, C_ci: Matrix(T), state: usize, dets: []const []const usize) f64 {
     var s2: f64 = 0;
@@ -254,28 +234,6 @@ pub fn generateCasDets(ncore: usize, nact: usize, nact_el: usize, mult: u32, gpa
     };
 
     return dets;
-}
-
-/// Generates all k-combinations from a set of size n, representing orbital indices.
-pub fn generateCombinations(n: usize, k: usize, offset: usize, gpa: Allocator) !std.ArrayList([]const usize) {
-    var results: std.ArrayList([]const usize) = .empty;
-
-    errdefer freeDeterminants(&results, gpa);
-
-    if (k > n) return results;
-
-    const current = try gpa.alloc(usize, k);
-    defer gpa.free(current);
-
-    for (current, offset..) |*c, i| c.* = i;
-
-    while (true) {
-        try results.ensureUnusedCapacity(gpa, 1);
-
-        results.appendAssumeCapacity(try gpa.dupe(usize, current));
-
-        if (!nextCombination(current, n + offset)) return results;
-    }
 }
 
 /// Removes the determinants whose spin projection differs from M_S = (multiplicity - 1) / 2, counting even spin orbitals as alpha.
@@ -449,6 +407,48 @@ pub fn nextCombination(idx: []usize, hi: usize) bool {
     }
 
     return false;
+}
+
+/// Evaluates the total spin squared expectation value <S^2> of a single Slater determinant from its density matrix.
+fn determinantSpinSquaredFromOrbitals(comptime T: type, det: []const usize, C_ms: Matrix(T), S_ao: Matrix(T), gpa: Allocator) !T {
+    const nsp = C_ms.shape[0];
+
+    var P = try Matrix(T).initZero(nsp, nsp, gpa);
+    defer P.deinit(gpa);
+
+    for (det) |k| for (0..nsp) |mu| {
+        const c_mu = C_ms.at(mu, k);
+
+        if (c_mu == 0) continue;
+
+        for (0..nsp) |nu| {
+            P.ptr(mu, nu).* += c_mu * C_ms.at(nu, k);
+        }
+    };
+
+    return try spinSquaredFromDensity(T, P, S_ao, gpa);
+}
+
+/// Generates all k-combinations from a set of size n, representing orbital indices.
+fn generateCombinations(n: usize, k: usize, offset: usize, gpa: Allocator) !std.ArrayList([]const usize) {
+    var results: std.ArrayList([]const usize) = .empty;
+
+    errdefer freeDeterminants(&results, gpa);
+
+    if (k > n) return results;
+
+    const current = try gpa.alloc(usize, k);
+    defer gpa.free(current);
+
+    for (current, offset..) |*c, i| c.* = i;
+
+    while (true) {
+        try results.ensureUnusedCapacity(gpa, 1);
+
+        results.appendAssumeCapacity(try gpa.dupe(usize, current));
+
+        if (!nextCombination(current, n + offset)) return results;
+    }
 }
 
 /// Formats a Slater determinant into an allocated occupation string representation over specified molecular orbitals.

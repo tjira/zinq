@@ -18,7 +18,7 @@ const printf = @import("read_write.zig").printf;
 const suffixPath = @import("read_write.zig").suffixPath;
 
 /// Options specifying the cube destination, 1-based MO indices, and file splitting. Omit indices to export every molecular orbital.
-pub const CubeOrbitalsOptions = struct {
+const CubeOrbitalsOptions = struct {
     indices: ?[]const u32 = null,
     path: []const u8,
     split: bool = false,

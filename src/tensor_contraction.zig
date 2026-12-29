@@ -248,9 +248,7 @@ fn permuteSlice(comptime T: type, comptime N: usize, dst: []T, src: []const T, s
                 break;
             }
 
-            if (idx[dim] == shape[dim]) {
-                idx[dim], offset = .{ 0, offset - strides[dim] * (shape[dim] - 1) };
-            }
+            idx[dim], offset = .{ 0, offset - strides[dim] * (shape[dim] - 1) };
         }
     }
 }

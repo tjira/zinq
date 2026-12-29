@@ -162,14 +162,10 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
     var hfres = ref;
     errdefer hfres.deinit(gpa);
 
-    var timer = std.Io.Timestamp.now(io, .real);
-
     const space = try CasSpace.init(hfres.ints.sys.nel, opt.active_electrons, opt.active_orbitals, hfres.C_mo.ncol());
 
     if (log) {
-        const fmt = "\nHARTREE-FOCK CYCLE TIME: {f}\n\nCASSCF SPACE: CAS({d}, {d})\n\n";
-
-        try printf(io, fmt, .{ timer.untilNow(io, .real), opt.active_electrons, space.nact });
+        try printf(io, "\nCASSCF SPACE: CAS({d}, {d})\n\n", .{ opt.active_electrons, space.nact });
     }
 
     var dets = try generateDeterminants(hfres.ints.sys.nel, hfres.ints.sys.nbf, opt, gpa);

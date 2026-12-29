@@ -1916,11 +1916,6 @@ private:
         return std::max(0.5f, dist);
     }
 
-    /// Computes the initial camera distance around the origin for the default orientation.
-    float computeInitialCameraDistance() const {
-        return computeFitCameraDistance(vec3(0.0f));
-    }
-
     /// Resets camera framing, filename, and editing history after loading a molecular structure or cube file.
     void resetViewportForTrajectory(const std::string& new_path) {
         ++trajectory_generation;
@@ -1931,7 +1926,7 @@ private:
 
         resetCamera();
 
-        float camera_dist = computeInitialCameraDistance();
+        float camera_dist = computeFitCameraDistance(vec3(0.0f));
 
         camera.distance         = camera_dist;
         camera.initial_distance = camera_dist;

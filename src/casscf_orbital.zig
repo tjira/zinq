@@ -451,38 +451,6 @@ pub fn applyCayleyTransform(comptime T: type, C: *Matrix(T), kappa: Matrix(T), g
     C.copyFrom(C_new);
 }
 
-/// Constructs core Fock matrix in molecular orbital basis from 4-center or 3-center integrals.
-pub fn buildCoreFock(comptime T: type, F_core: *Matrix(T), h_mo: Matrix(T), two_e: anytype, space: CasSpace, gpa: Allocator) !void {
-    const nmo = space.nmo;
-
-    if (two_e.shape.len == 4) {
-        for (0..nmo) |p| for (0..nmo) |q| {
-            var sum = h_mo.at(p, q);
-
-            for (0..space.ncore) |i| {
-                sum += 2 * two_e.at(.{ p, i, q, i }) - two_e.at(.{ p, i, i, q });
-            }
-
-            F_core.ptr(p, q).* = sum;
-        };
-
-        return;
-    }
-
-    const naux = two_e.shape[2];
-
-    var v_core = try Vector(T).initZero(naux, gpa);
-    defer v_core.deinit(gpa);
-
-    accumulateCoreAux(T, &v_core, two_e, space.ncore);
-
-    F_core.copyFrom(h_mo);
-
-    addCoulomb(T, F_core, two_e, v_core);
-
-    contractExchange(T, F_core, .{ 0, -1 }, two_e, 0, two_e, space.ncore);
-}
-
 /// Constructs generalized Fock matrix from active RDMs and 4-center or 3-center integrals.
 pub fn buildGeneralizedFock(comptime T: type, F_gen: *Matrix(T), h_mo: Matrix(T), two_e: anytype, D_act: Matrix(T), d_act: Tensor(T, 4), space: CasSpace, gpa: Allocator) !void {
     const nmo = space.nmo;
@@ -671,6 +639,38 @@ pub fn computeOrbitalGradient(comptime T: type, g_orb: *Matrix(T), F_gen: Matrix
     };
 
     return max_norm;
+}
+
+/// Constructs core Fock matrix in molecular orbital basis from 4-center or 3-center integrals.
+fn buildCoreFock(comptime T: type, F_core: *Matrix(T), h_mo: Matrix(T), two_e: anytype, space: CasSpace, gpa: Allocator) !void {
+    const nmo = space.nmo;
+
+    if (two_e.shape.len == 4) {
+        for (0..nmo) |p| for (0..nmo) |q| {
+            var sum = h_mo.at(p, q);
+
+            for (0..space.ncore) |i| {
+                sum += 2 * two_e.at(.{ p, i, q, i }) - two_e.at(.{ p, i, i, q });
+            }
+
+            F_core.ptr(p, q).* = sum;
+        };
+
+        return;
+    }
+
+    const naux = two_e.shape[2];
+
+    var v_core = try Vector(T).initZero(naux, gpa);
+    defer v_core.deinit(gpa);
+
+    accumulateCoreAux(T, &v_core, two_e, space.ncore);
+
+    F_core.copyFrom(h_mo);
+
+    addCoulomb(T, F_core, two_e, v_core);
+
+    contractExchange(T, F_core, .{ 0, -1 }, two_e, 0, two_e, space.ncore);
 }
 
 /// Finds the lowest augmented Hessian eigenvector by Davidson and writes the level-shifted Newton step to kappa, or null if it is unusable.

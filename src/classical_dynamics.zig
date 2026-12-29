@@ -36,9 +36,9 @@ const writeXyzTrajectory = @import("read_write.zig").writeXyzTrajectory;
 const AMU2AU = @import("constants.zig").AMU2AU;
 const AU2K = @import("constants.zig").AU2K;
 
-pub const Ensemble = ensemble_mod.Ensemble;
-pub const GradientBuffer = classical_forces.GradientBuffer;
-pub const InitialConditions = initial_conditions_mod.InitialConditions;
+const Ensemble = ensemble_mod.Ensemble;
+const GradientBuffer = classical_forces.GradientBuffer;
+const InitialConditions = initial_conditions_mod.InitialConditions;
 
 const sampleWignerAbInitio = initial_conditions_mod.sampleWignerAbInitio;
 
@@ -399,7 +399,7 @@ fn Propagator(comptime T: type) type {
         pub fn coefs(self: @This()) ?Matrix(Complex(T)) {
             if (self.nonadia_dynamic) |n| switch (n) {
                 .surface_hopping => |sh| return sh.coefs(),
-                .ehrenfest => |eh| return eh.coefs(),
+                .ehrenfest => |eh| return eh.prop.coefics,
             };
 
             return null;

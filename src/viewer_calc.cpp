@@ -932,7 +932,7 @@ void CalculationPanel::optimize(ViewerState& state) {
 
     refresh(state); CalcSettings opt = settings; char err[1024] = {};
 
-    if (const std::string reason = blocker(state); !reason.empty()) {
+    if (const std::string reason = blocker(state, true); !reason.empty()) {
         state.gui.notify(reason); return;
     }
 
@@ -1166,17 +1166,19 @@ int64_t CalculationPanel::orbitalCount() const {
     return nbf > 0 ? (settings.generalized ? 2 * nbf : nbf) : -1;
 }
 
-/// Returns the first reason that prevents a calculation from starting, or an empty string when it can run.
-std::string CalculationPanel::blocker(const ViewerState& state) const {
+/// Returns the first reason that prevents a calculation or a geometry optimization, which validates its own input, or an empty string.
+std::string CalculationPanel::blocker(const ViewerState& state, bool optimize) const {
     if (!state.host) return "Calculations are not available in this viewer.";
 
     if (job.isRunning()) return "A calculation is already running.";
 
     if (!currentAtoms(state)) return "Open or build a molecule to set up a calculation.";
 
-    if (!validation_error.empty()) return validation_error;
+    if (!optimize && !validation_error.empty()) return validation_error;
 
     if (!manual_input && !system_error.empty()) return system_error;
+
+    if (optimize) return "";
 
     if (!manual_input && !orbital_error.empty()) return orbital_error;
 

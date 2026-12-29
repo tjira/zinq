@@ -172,11 +172,11 @@ pub fn SplitOperator(comptime T: type) type {
                 if (w == 0) continue;
 
                 if (adia) {
-                    try accumulateAbsorbedAdiabatic(T, sim, sums, w, t, j);
+                    try accumulateAbsorbedAdiabatic(sim, sums, w, t, j);
                 }
 
                 if (!adia) {
-                    accumulateAbsorbedDiabatic(T, sim, sums, w, j);
+                    accumulateAbsorbedDiabatic(sim, sums, w, j);
                 }
             }
 
@@ -186,14 +186,14 @@ pub fn SplitOperator(comptime T: type) type {
         }
 
         /// Computes adiabatic absorbed boundary population contributions for a grid point.
-        fn accumulateAbsorbedAdiabatic(comptime U: type, sim: anytype, sums: []U, w: U, t: U, j: usize) !void {
+        fn accumulateAbsorbedAdiabatic(sim: anytype, sums: []T, w: T, t: T, j: usize) !void {
             _, const u = try sim.hams.getEigensystem(sim.wfn_kpgrids, sim.epoten, t, j);
 
             sim.wfn.accumulateAdiabaticDensity(u, j, w, sums);
         }
 
         /// Computes diabatic absorbed boundary population contributions for a grid point.
-        fn accumulateAbsorbedDiabatic(comptime U: type, sim: anytype, sums: []U, w: U, j: usize) void {
+        fn accumulateAbsorbedDiabatic(sim: anytype, sums: []T, w: T, j: usize) void {
             const nstate = sim.wfn.W.nrow();
 
             for (0..nstate) |i| {

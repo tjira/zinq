@@ -107,7 +107,7 @@ fn CiRotation(comptime T: type) type {
 }
 
 /// Lowest eigenvalue of the CI-relaxed orbital Hessian and its normalized eigenvector over the non-redundant orbital pairs.
-pub fn OrbitalMode(comptime T: type) type {
+fn OrbitalMode(comptime T: type) type {
     return struct {
         curvature: T,
 

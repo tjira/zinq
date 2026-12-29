@@ -30,7 +30,6 @@ pub fn Hamiltonian(comptime T: type) type {
         V_axial: ?Vector(T),
 
         mass: []const T,
-        cylindric: bool,
         j_quantn: usize,
         rotational: bool,
 
@@ -72,7 +71,6 @@ pub fn Hamiltonian(comptime T: type) type {
                     .K = null,
                     .V_axial = V_axial,
                     .mass = mass,
-                    .cylindric = grid.cylindrical,
                     .j_quantn = j_quantn,
                     .rotational = rotational,
                     .w_buf = w_buf,
@@ -103,7 +101,6 @@ pub fn Hamiltonian(comptime T: type) type {
                 .K = K,
                 .V_axial = V_axial,
                 .mass = mass,
-                .cylindric = grid.cylindrical,
                 .j_quantn = j_quantn,
                 .rotational = rotational,
                 .w_buf = null,
@@ -165,7 +162,7 @@ pub fn Hamiltonian(comptime T: type) type {
 
             const buffer, const r_coords = .{ self.v_buf.?.data, self.r_buf.? };
 
-            self.gridCoordinates(r_coords, grid, i);
+            gridCoordinates(r_coords, grid, i);
 
             try pot.evaluate(T, buffer, r_coords, t);
 
@@ -181,14 +178,14 @@ pub fn Hamiltonian(comptime T: type) type {
             var U_prev = if (pot.isTd() and t > 0) try self.U.?.clone(gpa) else null;
             defer if (U_prev) |*u| u.deinit(gpa);
 
-            if (grid.r != null and !self.cylindric) try pot.evaluateBatch(T, &self.V.?, grid.r.?, t);
+            if (grid.r != null and !grid.cylindrical) try pot.evaluateBatch(T, &self.V.?, grid.r.?, t);
 
-            if (grid.r == null or self.cylindric) {
+            if (grid.r == null or grid.cylindrical) {
                 const r_coords = try gpa.alloc(T, grid.ncol());
                 defer gpa.free(r_coords);
 
                 for (0..grid.nrow()) |i| {
-                    self.gridCoordinates(r_coords, grid, i);
+                    gridCoordinates(r_coords, grid, i);
 
                     try pot.evaluate(T, self.V.?.rowSlice(i), r_coords, t);
                 }
@@ -248,11 +245,11 @@ pub fn Hamiltonian(comptime T: type) type {
         }
 
         /// Writes the coordinates of grid point i, folding the cylindrical radius onto its non-negative absolute value.
-        fn gridCoordinates(self: @This(), out: []T, grid: Grid(T), i: usize) void {
+        fn gridCoordinates(out: []T, grid: Grid(T), i: usize) void {
             for (0..grid.ncol()) |j| {
                 const val = grid.getR(i, j);
 
-                out[j] = if (self.cylindric and j == grid.ncol() - 1) @abs(val) else val;
+                out[j] = if (grid.cylindrical and j == grid.ncol() - 1) @abs(val) else val;
             }
         }
     };

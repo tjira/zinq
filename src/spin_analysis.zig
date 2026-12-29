@@ -11,7 +11,7 @@ const gemm = @import("linear_algebra.zig").gemm;
 const printf = @import("read_write.zig").printf;
 
 /// Holds spin-resolved blocks of a generalized single-particle density matrix.
-pub fn SpinBlocks(comptime T: type) type {
+fn SpinBlocks(comptime T: type) type {
     return struct {
         a: Matrix(T),
         b: Matrix(T),

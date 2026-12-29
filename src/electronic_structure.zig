@@ -41,14 +41,6 @@ const suffixPath = @import("read_write.zig").suffixPath;
 const writeMatrix = @import("read_write.zig").writeMatrix;
 const writeXyzFile = @import("read_write.zig").writeXyzFile;
 
-/// Categories of electronic structure calculation methods supported by the computation engine.
-pub const MethodKind = enum {
-    casscf,
-    configuration_interaction,
-    hartree_fock,
-    moller_plesset,
-};
-
 /// Starting point of a calculation from a nearby geometry: SCF density, method orbitals, and CI roots, each read by its own solver.
 pub fn InitialGuess(comptime T: type) type {
     return struct {
@@ -77,11 +69,19 @@ pub fn InitialGuess(comptime T: type) type {
 }
 
 /// Molecular geometry file, basis set, total charge, and spin multiplicity defining the electronic Hamiltonian of a system.
-pub const SystemParams = struct {
+const SystemParams = struct {
     basis: []const u8,
     charge: i32,
     multiplicity: u32,
     system: System,
+};
+
+/// Categories of electronic structure calculation methods supported by the computation engine.
+const MethodKind = enum {
+    casscf,
+    configuration_interaction,
+    hartree_fock,
+    moller_plesset,
 };
 
 /// Generates electronic Slater determinants for complete active space or truncated CI excitation spaces.
@@ -128,17 +128,6 @@ pub fn getGuess(comptime T: type, result: anytype) InitialGuess(T) {
     const C_ci: ?Matrix(T) = if (comptime @hasField(Deref(@TypeOf(result)), "C_ci")) result.C_ci else null;
 
     return .{ .Pg = getDensity(T, result), .C_mo = getOrbitals(T, result), .C_ci = C_ci };
-}
-
-/// Identifies the active electronic structure method type from configuration options.
-pub fn getMethodKind(comptime OptType: type) MethodKind {
-    return switch (OptType) {
-        casscf.Options => .casscf,
-        configuration_interaction.Options => .configuration_interaction,
-        hartree_fock.Options => .hartree_fock,
-        moller_plesset.Options => .moller_plesset,
-        else => @compileError("OPTIONS TYPE '" ++ @typeName(OptType) ++ "' IS NOT SUPPORTED"),
-    };
 }
 
 /// Extracts electronic state index pairs targeted for nonadiabatic coupling evaluation.
@@ -207,11 +196,6 @@ pub fn isMultiState(comptime Opt: type) bool {
         .casscf, .configuration_interaction => true,
         .hartree_fock, .moller_plesset => false,
     };
-}
-
-/// Indicates whether the specified electronic structure method builds upon an SCF reference.
-pub fn isPostScf(comptime Opt: type) bool {
-    return getMethodKind(Opt) != .hartree_fock;
 }
 
 /// Runs an electronic structure method on a molecular system specified by file paths and basis set.
@@ -307,6 +291,22 @@ pub fn stripSecondaryOptions(opt: anytype, preserve: anytype) @TypeOf(opt) {
     }
 
     return clean;
+}
+
+/// Identifies the active electronic structure method type from configuration options.
+fn getMethodKind(comptime OptType: type) MethodKind {
+    return switch (OptType) {
+        casscf.Options => .casscf,
+        configuration_interaction.Options => .configuration_interaction,
+        hartree_fock.Options => .hartree_fock,
+        moller_plesset.Options => .moller_plesset,
+        else => @compileError("OPTIONS TYPE '" ++ @typeName(OptType) ++ "' IS NOT SUPPORTED"),
+    };
+}
+
+/// Indicates whether the specified electronic structure method builds upon an SCF reference.
+fn isPostScf(comptime Opt: type) bool {
+    return getMethodKind(Opt) != .hartree_fock;
 }
 
 /// Evaluates the Hartree-Fock reference of a correlated method, solving the CPHF equations only when its analytic gradient needs them.

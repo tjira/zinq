@@ -395,7 +395,7 @@ pub fn MolecularSystem(comptime T: type) type {
 }
 
 /// One-electron operators available from the integral engine with their value and derivative entry points.
-pub const OneElectron = enum {
+const OneElectron = enum {
     kinetic,
     nuclear,
     overlap,

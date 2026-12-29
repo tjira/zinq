@@ -313,16 +313,6 @@ fn RsptSeries(comptime Out: type) type {
     };
 }
 
-/// Computes the nuclear gradient of Møller-Plesset correlation energies using dual number differentiation.
-pub fn calculateCorrelationGradients(comptime T: type, order: usize, hfres: HartreeFockResult(T), rspt: ?RsptSpace, gpa: Allocator) ![]Matrix(T) {
-    const grads = try initMatrices(T, order + 1, hfres.ints.sys.atoms.len, 3, gpa);
-    errdefer freeMatrices(T, grads, gpa);
-
-    try calculateMpGradient(T, grads, order, hfres, rspt, gpa);
-
-    return grads;
-}
-
 /// Computes the Møller-Plesset perturbation series for electronic correlation energy corrections.
 pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(T), log: bool, gpa: Allocator) !Result(T) {
     var hfres = ref;
@@ -382,7 +372,7 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 }
 
 /// Evaluates canonical second-order Møller-Plesset correlation energy from two-electron integrals.
-pub fn calculateCanonicalMp2Energy(comptime T: type, g: anytype, C: anytype, e: anytype, nocc: usize, gen: bool, gpa: Allocator) !if (isDual(@TypeOf(g))) ScalarDual(T) else T {
+fn calculateCanonicalMp2Energy(comptime T: type, g: anytype, C: anytype, e: anytype, nocc: usize, gen: bool, gpa: Allocator) !if (isDual(@TypeOf(g))) ScalarDual(T) else T {
     @setFloatMode(.optimized);
 
     const is_dual = comptime isDualTensor(@TypeOf(g));
@@ -408,7 +398,7 @@ pub fn calculateCanonicalMp2Energy(comptime T: type, g: anytype, C: anytype, e: 
 }
 
 /// Computes Møller-Plesset corrections up to order ord, beyond MP2 by RSPT in the determinant space rspt.
-pub fn calculateCorrelationEnergies(comptime T: type, io: ?std.Io, ord: usize, ints: anytype, mo: anytype, rspt: ?RsptSpace, gpa: Allocator) !CorrectionSlice(T, @TypeOf(ints[1])) {
+fn calculateCorrelationEnergies(comptime T: type, io: ?std.Io, ord: usize, ints: anytype, mo: anytype, rspt: ?RsptSpace, gpa: Allocator) !CorrectionSlice(T, @TypeOf(ints[1])) {
     const H, const g = ints;
 
     const C, const e, const nocc, const gen = mo;
@@ -444,7 +434,7 @@ pub fn calculateCorrelationEnergies(comptime T: type, io: ?std.Io, ord: usize, i
 }
 
 /// Evaluates the second-order Møller-Plesset correlation energy using resolution-of-the-identity density fitting.
-pub fn calculateRiMp2Energy(comptime T: type, B_ao: anytype, C: anytype, e: anytype, nocc: usize, gpa: Allocator) !if (isDualTensor(@TypeOf(B_ao))) ScalarDual(T) else T {
+fn calculateRiMp2Energy(comptime T: type, B_ao: anytype, C: anytype, e: anytype, nocc: usize, gpa: Allocator) !if (isDualTensor(@TypeOf(B_ao))) ScalarDual(T) else T {
     @setFloatMode(.optimized);
 
     const is_dual, const generalized = .{ comptime isDualTensor(@TypeOf(B_ao)), C.shape[0] != B_ao.shape[0] };
@@ -474,6 +464,16 @@ pub fn calculateRiMp2Energy(comptime T: type, B_ao: anytype, C: anytype, e: anyt
     };
 
     return e_corr.val;
+}
+
+/// Computes the nuclear gradient of Møller-Plesset correlation energies using dual number differentiation.
+fn calculateCorrelationGradients(comptime T: type, order: usize, hfres: HartreeFockResult(T), rspt: ?RsptSpace, gpa: Allocator) ![]Matrix(T) {
+    const grads = try initMatrices(T, order + 1, hfres.ints.sys.atoms.len, 3, gpa);
+    errdefer freeMatrices(T, grads, gpa);
+
+    try calculateMpGradient(T, grads, order, hfres, rspt, gpa);
+
+    return grads;
 }
 
 /// Returns the slice type of the MP energy corrections, dual if the two-electron tensor G carries nuclear derivatives.

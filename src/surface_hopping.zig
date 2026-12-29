@@ -146,7 +146,7 @@ pub fn SurfaceHopping(comptime T: type) type {
         /// Returns electronic wavefunction coefficients for nonadiabatic dynamics if active.
         pub fn coefs(self: @This()) ?Matrix(Complex(T)) {
             switch (self.method) {
-                .fewest_switches => |fs| return fs.prop.coefs(),
+                .fewest_switches => |fs| return fs.prop.coefics,
                 inline else => return null,
             }
         }

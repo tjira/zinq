@@ -38,7 +38,7 @@ pub const Options = struct {
 };
 
 /// Parameters for pseudorandom tensor sampling across arbitrary multi-dimensional shapes.
-pub const RandomOptions = struct {
+const RandomOptions = struct {
     distribution: RandomDistribution = .{ .normal = .{} },
     seed: u64 = 0,
     shape: []const usize,
@@ -51,12 +51,12 @@ pub const Direction = enum(i32) {
 };
 
 /// Flags specifying terminal logging verbosity for Fourier transformed tensors.
-pub const FftLog = struct {
+const FftLog = struct {
     tensor: bool = false,
 };
 
 /// Destination paths for persisting computed Fourier transformed tensors to disk.
-pub const FftWrite = struct {
+const FftWrite = struct {
     tensor: ?[]const u8 = null,
 };
 

@@ -40,49 +40,6 @@ pub const FittingRequest = struct {
     three_center_d1: bool = false,
 };
 
-/// Spectral decomposition and inverse square root of the auxiliary Coulomb metric.
-pub fn MetricDecomposition(comptime T: type) type {
-    return struct {
-        J_inv_half: Matrix(T),
-
-        U: Matrix(T),
-        W: Vector(T),
-
-        /// Decomposes the auxiliary Coulomb metric into eigenvectors, eigenvalues, and inverse square root.
-        pub fn init(J: Matrix(T), gpa: Allocator) !@This() {
-            const naux = J.nrow();
-
-            var W = try Vector(T).init(naux, gpa);
-            errdefer W.deinit(gpa);
-
-            var U = try Matrix(T).init(naux, naux, gpa);
-            errdefer U.deinit(gpa);
-
-            var J_inv_half = try Matrix(T).init(naux, naux, gpa);
-            errdefer J_inv_half.deinit(gpa);
-
-            try syevd(T, &W, &U, J);
-
-            try assembleMatrixFunction(T, &J_inv_half, U, W, truncatedInvSqrt(T), metricCutoff(T, W), gpa);
-
-            return .{ .J_inv_half = J_inv_half, .U = U, .W = W };
-        }
-
-        /// Deallocates the decomposed metric matrices and eigenvalue vector.
-        pub fn deinit(self: *@This(), gpa: Allocator) void {
-            self.J_inv_half.deinit(gpa);
-
-            self.U.deinit(gpa);
-            self.W.deinit(gpa);
-        }
-
-        /// Returns true if the spectral cutoff discards a linearly dependent auxiliary direction of the Coulomb metric.
-        pub fn truncated(self: @This()) bool {
-            return std.mem.min(T, self.W.data) <= metricCutoff(T, self.W);
-        }
-    };
-}
-
 /// Holds 3-center density fitting integrals and their nuclear derivative tensor.
 pub fn FittingDeriv(comptime T: type) type {
     return struct { B: Tensor(T, 3), dB: Tensor(T, 3) };
@@ -442,6 +399,49 @@ pub fn ReferenceFitting(comptime T: type) type {
     };
 }
 
+/// Spectral decomposition and inverse square root of the auxiliary Coulomb metric.
+fn MetricDecomposition(comptime T: type) type {
+    return struct {
+        J_inv_half: Matrix(T),
+
+        U: Matrix(T),
+        W: Vector(T),
+
+        /// Decomposes the auxiliary Coulomb metric into eigenvectors, eigenvalues, and inverse square root.
+        pub fn init(J: Matrix(T), gpa: Allocator) !@This() {
+            const naux = J.nrow();
+
+            var W = try Vector(T).init(naux, gpa);
+            errdefer W.deinit(gpa);
+
+            var U = try Matrix(T).init(naux, naux, gpa);
+            errdefer U.deinit(gpa);
+
+            var J_inv_half = try Matrix(T).init(naux, naux, gpa);
+            errdefer J_inv_half.deinit(gpa);
+
+            try syevd(T, &W, &U, J);
+
+            try assembleMatrixFunction(T, &J_inv_half, U, W, truncatedInvSqrt(T), metricCutoff(T, W), gpa);
+
+            return .{ .J_inv_half = J_inv_half, .U = U, .W = W };
+        }
+
+        /// Deallocates the decomposed metric matrices and eigenvalue vector.
+        pub fn deinit(self: *@This(), gpa: Allocator) void {
+            self.J_inv_half.deinit(gpa);
+
+            self.U.deinit(gpa);
+            self.W.deinit(gpa);
+        }
+
+        /// Returns true if the spectral cutoff discards a linearly dependent auxiliary direction of the Coulomb metric.
+        pub fn truncated(self: @This()) bool {
+            return std.mem.min(T, self.W.data) <= metricCutoff(T, self.W);
+        }
+    };
+}
+
 /// Evaluates the auxiliary Coulomb integrals of a correlated method, returning those of a reference fitted in another auxiliary basis.
 pub fn buildFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []const u8, ref_basis: ?[]const u8, derivs: bool, nthreads: usize, gpa: Allocator) !ReferenceFitting(T) {
     const req: FittingRequest = .{
@@ -490,7 +490,7 @@ pub fn ensureFittingIntegrals(comptime T: type, ints: anytype, aux_basis: []cons
 }
 
 /// Evaluates the Daleckii-Krein divided differences (f(w_p) - f(w_q))/(w_p - w_q) of the truncated inverse square root f.
-pub fn buildMetricDerivKernel(comptime T: type, W: Vector(T), gpa: Allocator) !Matrix(T) {
+fn buildMetricDerivKernel(comptime T: type, W: Vector(T), gpa: Allocator) !Matrix(T) {
     const naux, const cutoff, const f = .{ W.shape[0], metricCutoff(T, W), truncatedInvSqrt(T) };
 
     var M = try Matrix(T).init(naux, naux, gpa);
@@ -509,7 +509,7 @@ pub fn buildMetricDerivKernel(comptime T: type, W: Vector(T), gpa: Allocator) !M
 }
 
 /// Contracts 3-center Coulomb integrals with the inverse square root of the auxiliary metric using BLAS gemm.
-pub fn contractMetric(comptime T: type, B_ao: *Tensor(T, 3), I_3c: Tensor(T, 3), J_inv_half: Matrix(T)) void {
+fn contractMetric(comptime T: type, B_ao: *Tensor(T, 3), I_3c: Tensor(T, 3), J_inv_half: Matrix(T)) void {
     const I_mat = I_3c.asMatrix();
 
     var B_mat = B_ao.asMatrix();
@@ -518,7 +518,7 @@ pub fn contractMetric(comptime T: type, B_ao: *Tensor(T, 3), I_3c: Tensor(T, 3),
 }
 
 /// Contracts 3-center integral and metric derivatives to evaluate fitting tensor gradient.
-pub fn evaluateFittingTensorDeriv(comptime T: type, dB_ao: *Tensor(T, 3), dI_3c: Tensor(T, 3), I_3c: Tensor(T, 3), J_inv_half: Matrix(T), dJ_inv_half: Matrix(T)) void {
+fn evaluateFittingTensorDeriv(comptime T: type, dB_ao: *Tensor(T, 3), dI_3c: Tensor(T, 3), I_3c: Tensor(T, 3), J_inv_half: Matrix(T), dJ_inv_half: Matrix(T)) void {
     const I_mat, const dI_mat = .{ I_3c.asMatrix(), dI_3c.asMatrix() };
 
     var dB_mat = dB_ao.asMatrix();
@@ -528,7 +528,7 @@ pub fn evaluateFittingTensorDeriv(comptime T: type, dB_ao: *Tensor(T, 3), dI_3c:
 }
 
 /// Evaluates the nuclear derivative of the inverse square root metric via Daleckii-Krein.
-pub fn evaluateMetricDeriv(comptime T: type, dJ_inv_half: *Matrix(T), dJ: Matrix(T), U: Matrix(T), M: Matrix(T), gpa: Allocator) !void {
+fn evaluateMetricDeriv(comptime T: type, dJ_inv_half: *Matrix(T), dJ: Matrix(T), U: Matrix(T), M: Matrix(T), gpa: Allocator) !void {
     const naux = dJ.nrow();
 
     var tmp1 = try Matrix(T).init(naux, naux, gpa);
@@ -551,7 +551,7 @@ pub fn evaluateMetricDeriv(comptime T: type, dJ_inv_half: *Matrix(T), dJ: Matrix
 }
 
 /// Returns the symmetric inverse square root J^{-1/2} of the auxiliary Coulomb metric evaluated by diagonalization.
-pub fn inverseSqrtMetric(comptime T: type, J: Matrix(T), gpa: Allocator) !Matrix(T) {
+fn inverseSqrtMetric(comptime T: type, J: Matrix(T), gpa: Allocator) !Matrix(T) {
     var decomp = try MetricDecomposition(T).init(J, gpa);
 
     defer {

@@ -6,7 +6,7 @@ const Vector = @import("tensor.zig").Vector;
 const syevd = @import("linear_algebra.zig").syevd;
 
 /// Principal moment, relative to the largest, below which an axis carries no rotation, so I_min < INERTIA_RTOL I_max is linear.
-pub const INERTIA_RTOL = 1e-4;
+const INERTIA_RTOL = 1e-4;
 
 /// Principal moments of inertia in ascending order and the principal axes as the columns of a row-major 3x3 matrix.
 pub fn PrincipalAxes(comptime T: type) type {
