@@ -1636,7 +1636,9 @@ struct ViewerState {
 
             const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
 
-            if (monitor && mode) glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+            if (!mode) return;
+
+            glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
         }
 
         fullscreen = !fullscreen;

@@ -336,7 +336,7 @@ fn History(comptime T: type) type {
 
             if (opt.write.wavefunction) |path| {
                 if (grid.r) |r| {
-                    try writeMatrixHjoin(T, io, path, r, null, self.wfn.?, 2 * pot.nstate() * self.index);
+                    try writeMatrixHjoin(T, io, path, r, self.wfn.?, 2 * pot.nstate() * self.index);
                 }
 
                 if (grid.r == null) {
@@ -347,7 +347,7 @@ fn History(comptime T: type) type {
                         temp_r.ptr(i, j).* = grid.getR(i, j);
                     };
 
-                    try writeMatrixHjoin(T, io, path, temp_r, null, self.wfn.?, 2 * pot.nstate() * self.index);
+                    try writeMatrixHjoin(T, io, path, temp_r, self.wfn.?, 2 * pot.nstate() * self.index);
                 }
             }
 
@@ -814,7 +814,9 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
 
         const is_log_step = ctx.log and ((i % opt.log_interval == 0) or (i == opt.iterations));
 
-        if (ctx.sim.epoten.isTd()) {
+        const needs_ham = is_log_step or i == opt.iterations or observesPotential(opt);
+
+        if (i > 0 and needs_ham and ctx.sim.epoten.isTd()) {
             try ctx.sim.hams.update(ctx.sim.wfn_kpgrids, ctx.sim.epoten, obst, gpa);
         }
 
@@ -843,6 +845,10 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
             const norm = ctx.sim.wfn.norm(ctx.sim.wfn_kpgrids);
 
             if (norm < stop_norm) {
+                if (i > 0 and !needs_ham and ctx.sim.epoten.isTd()) {
+                    try ctx.sim.hams.update(ctx.sim.wfn_kpgrids, ctx.sim.epoten, obst, gpa);
+                }
+
                 var stop_o = try Observables(T).init(ctx.sim, wfn0, opt.write, opt.adiabatic, true, obst, gpa);
                 defer stop_o.deinit(gpa);
 
@@ -866,6 +872,13 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
     try result.observables.append(gpa, obs);
 
     return result;
+}
+
+/// Returns whether the written expectation values or wavefunctions need the potential V(t) or its eigenvectors at every step.
+fn observesPotential(opt: Options) bool {
+    if (opt.write.potential_energy != null or opt.write.total_energy != null) return true;
+
+    return opt.adiabatic and (opt.write.population != null or opt.write.wavefunction != null);
 }
 
 /// Adds reproducible noise to every channel and deflates the lower roots.

@@ -94,26 +94,10 @@ pub fn DualVector(comptime T: type) type {
             return .{ .val = val, .der = der };
         }
 
-        /// Allocates zero-initialized value and derivative storage for a dual vector.
-        pub fn initZero(len: usize, gpa: Allocator) !@This() {
-            var val = try Vector(T).initZero(len, gpa);
-            errdefer val.deinit(gpa);
-
-            var der = try Vector(T).initZero(len, gpa);
-            errdefer der.deinit(gpa);
-
-            return .{ .val = val, .der = der };
-        }
-
         /// Deallocates memory associated with value and derivative vectors.
         pub fn deinit(self: *@This(), gpa: Allocator) void {
             self.val.deinit(gpa);
             self.der.deinit(gpa);
-        }
-
-        /// Returns the number of elements in the vector.
-        pub fn length(self: @This()) usize {
-            return self.val.length();
         }
 
         /// Returns the dual scalar element at the given linear index.
@@ -125,12 +109,6 @@ pub fn DualVector(comptime T: type) type {
         pub fn set(self: *@This(), i: usize, val: ScalarDual(T)) void {
             self.val.ptr(i).* = val.val;
             self.der.ptr(i).* = val.der;
-        }
-
-        /// Zeros all value and derivative elements of the dual vector.
-        pub fn zero(self: *@This()) void {
-            self.val.zero();
-            self.der.zero();
         }
     };
 }
@@ -198,17 +176,6 @@ pub fn DualMatrix(comptime T: type) type {
         pub fn set(self: *@This(), i: usize, j: usize, val: ScalarDual(T)) void {
             self.val.ptr(i, j).* = val.val;
             self.der.ptr(i, j).* = val.der;
-        }
-
-        /// Zeros all value and derivative elements of the dual matrix.
-        pub fn zero(self: *@This()) void {
-            self.val.zero();
-            self.der.zero();
-        }
-
-        /// Reinterprets dual matrix as flat dual vector.
-        pub fn asVector(self: @This()) DualVector(T) {
-            return .{ .val = self.val.asVector(), .der = self.der.asVector() };
         }
     };
 }

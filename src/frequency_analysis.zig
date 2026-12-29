@@ -9,6 +9,8 @@ const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Vector = @import("tensor.zig").Vector;
 
 const centerOfMass = @import("rigid_body.zig").centerOfMass;
+const cross = @import("rigid_body.zig").cross;
+const dot = @import("rigid_body.zig").dot;
 const gemm = @import("linear_algebra.zig").gemm;
 const getMass = @import("constants.zig").getMass;
 const inertiaTensor = @import("rigid_body.zig").inertiaTensor;
@@ -373,16 +375,6 @@ fn orthonormalizeColumn(comptime T: type, U: *Matrix(T), k: usize) bool {
     for (0..U.nrow()) |r| U.ptr(r, k).* = if (norm > COLUMN_NORM_MIN) U.at(r, k) / norm else 0;
 
     return norm > COLUMN_NORM_MIN;
-}
-
-/// Returns the cross product u x v of two Cartesian vectors.
-fn cross(comptime T: type, u: @Vector(3, T), v: @Vector(3, T)) @Vector(3, T) {
-    return .{ u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0] };
-}
-
-/// Returns the dot product u . v of two Cartesian vectors.
-fn dot(comptime T: type, u: @Vector(3, T), v: @Vector(3, T)) T {
-    return @reduce(.Add, u * v);
 }
 
 /// Returns the right-handed orthonormal frame spanned by u and the part of v orthogonal to u, which fixes a proper rotation.

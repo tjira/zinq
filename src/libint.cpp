@@ -172,9 +172,7 @@ static std::vector<std::vector<Shell>> read_g94_basis_stream(std::istream& is, s
                 throw std::runtime_error("MALFORMED PRIMITIVE LINE IN GAUSSIAN 94 BASIS SET");
             }
 
-            if (!std::isfinite(e) || e <= 0 || !std::isfinite(ca) || (is_sp && !std::isfinite(cb))) {
-                throw std::runtime_error("INVALID EXPONENT OR COEFFICIENT IN GAUSSIAN 94 BASIS SET");
-            }
+            if (e <= 0) throw std::runtime_error("NONPOSITIVE EXPONENT IN GAUSSIAN 94 BASIS SET");
 
             exps.push_back(e * scale * scale); c1.push_back(ca);
 

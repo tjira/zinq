@@ -8,6 +8,9 @@ const Matrix = @import("tensor.zig").Matrix;
 const Vector = @import("tensor.zig").Vector;
 
 const assembleMatrixFunction = @import("linear_algebra.zig").assembleMatrixFunction;
+const cross = @import("rigid_body.zig").cross;
+const distance = @import("rigid_body.zig").distance;
+const dot = @import("rigid_body.zig").dot;
 const dotSlice = @import("linear_algebra.zig").dotSlice;
 const gemm = @import("linear_algebra.zig").gemm;
 const gemv = @import("linear_algebra.zig").gemv;
@@ -267,7 +270,7 @@ fn build(comptime T: type, atoms: []const i32, coors: []const T, gpa: Allocator)
     for (0..n) |i| for (0..n) |j| {
         const radii = getBraggSlaterRadius(T, @intCast(atoms[i])) + getBraggSlaterRadius(T, @intCast(atoms[j]));
 
-        adj[i * n + j] = i != j and distance(T, coors, i, j) < BOND_SCALE * radii;
+        adj[i * n + j] = i != j and distance(T, pos(T, coors, i), pos(T, coors, j)) < BOND_SCALE * radii;
     };
 
     while (labelFragments(adj, frag) > 1) linkFragments(T, coors, adj, frag);
@@ -487,8 +490,8 @@ fn linkFragments(comptime T: type, coors: []const T, adj: []bool, frag: []const 
 
     var rmin, var imin, var jmin = .{ std.math.inf(T), @as(usize, 0), @as(usize, 0) };
 
-    for (0..n) |i| for (0..n) |j| if (frag[i] != frag[j] and distance(T, coors, i, j) < rmin) {
-        rmin, imin, jmin = .{ distance(T, coors, i, j), i, j };
+    for (0..n) |i| for (0..n) |j| if (frag[i] != frag[j] and distance(T, pos(T, coors, i), pos(T, coors, j)) < rmin) {
+        rmin, imin, jmin = .{ distance(T, pos(T, coors, i), pos(T, coors, j)), i, j };
     };
 
     adj[imin * n + jmin], adj[jmin * n + imin] = .{ true, true };
@@ -503,7 +506,7 @@ fn projectRigid(comptime T: type, coors: []const T, B: Matrix(T), gpa: Allocator
 
     const count = rigidBasis(T, coors, basis);
 
-    for (0..B.nrow()) |i| for (0..count) |l| orthogonalize(T, B.rowSlice(i), basis[l * n .. (l + 1) * n]);
+    for (0..B.nrow()) |i| removeRigid(T, B.rowSlice(i), basis, count);
 
     return count;
 }
@@ -551,11 +554,6 @@ fn pos(comptime T: type, coors: []const T, i: usize) [3]T {
     return .{ coors[3 * i], coors[3 * i + 1], coors[3 * i + 2] };
 }
 
-/// Returns the distance between two atoms.
-fn distance(comptime T: type, coors: []const T, i: usize, j: usize) T {
-    return norm(T, sub(T, pos(T, coors, i), pos(T, coors, j)));
-}
-
 /// Returns the sum of two 3-vectors.
 fn add(comptime T: type, a: [3]T, b: [3]T) [3]T {
     return .{ a[0] + b[0], a[1] + b[1], a[2] + b[2] };
@@ -569,16 +567,6 @@ fn sub(comptime T: type, a: [3]T, b: [3]T) [3]T {
 /// Returns a 3-vector multiplied by a scalar.
 fn scale(comptime T: type, a: [3]T, s: T) [3]T {
     return .{ s * a[0], s * a[1], s * a[2] };
-}
-
-/// Returns the dot product of two 3-vectors.
-fn dot(comptime T: type, a: [3]T, b: [3]T) T {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-/// Returns the cross product of two 3-vectors.
-fn cross(comptime T: type, a: [3]T, b: [3]T) [3]T {
-    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
 }
 
 /// Returns the Euclidean norm of a 3-vector.

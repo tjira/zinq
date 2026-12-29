@@ -1,4 +1,4 @@
-//! Rigid-body properties of atomic point masses: total mass, center of mass, inertia tensor, and angular momentum.
+//! Rigid-body properties of atomic point masses: total mass, center of mass, inertia tensor, angular momentum, and vector products.
 
 /// Principal moment, relative to the largest, below which an axis carries no rotation, so I_min < INERTIA_RTOL I_max is linear.
 pub const INERTIA_RTOL = 1e-4;
@@ -44,6 +44,16 @@ pub fn inertiaTensor(comptime T: type, r: []const T, m: []const T, stride: usize
     }
 
     return inertia;
+}
+
+/// Returns the cross product u x v of two Cartesian vectors.
+pub fn cross(comptime T: type, u: [3]T, v: [3]T) [3]T {
+    return .{ u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0] };
+}
+
+/// Returns the dot product u . v of two Cartesian vectors.
+pub fn dot(comptime T: type, u: [3]T, v: [3]T) T {
+    return u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
 }
 
 /// Returns the Euclidean distance |a - b| between two Cartesian points.
