@@ -151,3 +151,4 @@
 - [ ] Detect the Abelian point group and use its irreps wherever possible, blocking SCF and CASSCF orbital rotations and labeling CI determinants so Davidson seeds every sector.
 - [x] Implement FFT-based squaring in the Lucas–Lehmer test with proven rounding error bounds to speed up Mersenne exponents above 3000.
 - [ ] Implement Pollard's rho factorization in Brent's variant and make it the default factorization algorithm for large factors.
+- [x] Test CASSCF solutions for being minima, leave saddle points, and reject finite differences whose reference converges to another solution.

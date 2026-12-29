@@ -1,7 +1,9 @@
+/// Tabulates the radii, colors, masses, and valences of the chemical elements.
 #include "viewer_ptable.hpp"
 
 #include <cctype>
 
+/// Properties of the elements ordered by their atomic number.
 const AtomInfo kPeriodicTable[118] = {
     { "H",    1, 0,  0,  53,  32, { 1.00f, 1.00f, 1.00f },   1.008, 1, 0 },
     { "He",   2, 0, 17,  31,  46, { 0.85f, 1.00f, 1.00f },   4.003 },
@@ -123,6 +125,7 @@ const AtomInfo kPeriodicTable[118] = {
     { "Og", 118, 6, 17, 157, 157, { 1.00f, 0.30f, 0.30f }, 294.000 }
 };
 
+/// Properties of atoms with an unknown symbol.
 static constexpr AtomInfo kDefaultAtom = { "X", 0, -1, -1, 60, 75, { 0.85f, 0.40f, 0.85f }, 12.000 };
 
 /// Retrieves element properties by chemical symbol or atomic number with a fallback for unknown elements.

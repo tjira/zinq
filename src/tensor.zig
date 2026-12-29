@@ -382,13 +382,6 @@ pub fn Tensor(comptime T: type, comptime N: usize) type {
             return self.data[self.offset(indx)];
         }
 
-        /// Wraps an existing memory buffer into an N-dimensional tensor view of the given shape.
-        pub fn fromSlice(shape: [N]usize, data: []T) @This() {
-            std.debug.assert(data.len == shapeSize(N, shape));
-
-            return .{ .data = data, .shape = shape };
-        }
-
         /// Allocates a tensor and initializes all elements to zero.
         pub fn initZero(shape: [N]usize, gpa: std.mem.Allocator) !@This() {
             var U = try @This().init(shape, gpa);
@@ -481,11 +474,6 @@ pub fn Vector(comptime T: type) type {
         /// Promotes the 1D vector to a 2D column matrix (N x 1).
         pub fn asMatrix(self: @This()) Matrix(T) {
             return .{ .data = self.data, .shape = .{ self.shape[0], 1 } };
-        }
-
-        /// Promotes the 1D vector to a rank-1 tensor representation.
-        pub fn asTensor(self: @This()) Tensor(T, 1) {
-            return .{ .data = self.data, .shape = self.shape };
         }
 
         /// Returns the vector element at index i.

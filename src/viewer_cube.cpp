@@ -1,4 +1,6 @@
+/// Streams Gaussian cube files into volumetric fields and estimates the contour levels that enclose most of their density.
 #include "viewer_cube.hpp"
+#include "viewer_path.hpp"
 #include "viewer_ptable.hpp"
 
 #include <algorithm>
@@ -9,6 +11,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string_view>
 #include <type_traits>
@@ -24,10 +27,19 @@ struct BufferedCubeStream {
     bool eof = false;
 
     /// Opens a cube file stream and allocates the fixed-size sliding read buffer.
-    BufferedCubeStream(const std::string& filepath) : file(filepath, std::ios::binary), buf(256 * 1024) {}
+    BufferedCubeStream(const std::string& filepath) : file(nativePath(filepath), std::ios::binary), buf(256 * 1024) {}
 
     /// Checks whether the underlying file stream opened successfully.
     bool isOpen() const { return file.is_open(); }
+
+    /// Returns the most numbers a file of this size can hold, each taking a digit and a separator, or no limit for an unseekable stream.
+    double maxNumbers() {
+        const std::streamoff start = file.tellg(), size = file.seekg(0, std::ios::end).tellg();
+
+        file.clear(); file.seekg(start);
+
+        return size < 0 ? std::numeric_limits<double>::infinity() : 0.5 * (static_cast<double>(size) + 1.0);
+    }
 
     /// Compacts unparsed tail bytes and refills the sliding read buffer from disk.
     bool refill() {
@@ -202,7 +214,7 @@ CubeData CubeData::load(const std::string& filepath) {
         return CubeData{};
     }
 
-    std::string comment1, comment2;
+    const double max_numbers = stream.maxNumbers(); std::string comment1, comment2;
 
     if (!stream.nextLine(comment1) || !stream.nextLine(comment2)) return CubeData{};
 
@@ -249,12 +261,14 @@ CubeData CubeData::load(const std::string& filepath) {
     int nfields = 1; std::vector<int> mo_ids;
 
     if (multi_mo) {
-        if (!stream.nextNum(nfields) || nfields <= 0) return CubeData{};
+        if (!stream.nextNum(nfields) || nfields <= 0 || nfields > max_numbers) return CubeData{};
 
         mo_ids.resize(nfields);
 
         for (int k = 0; k < nfields; ++k) if (!stream.nextNum(mo_ids[k])) return CubeData{};
     }
+
+    if (static_cast<double>(cube.nx) * cube.ny * cube.nz * nfields > max_numbers) return CubeData{};
 
     size_t npts = static_cast<size_t>(cube.nx) * static_cast<size_t>(cube.ny) * static_cast<size_t>(cube.nz);
 

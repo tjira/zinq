@@ -1,3 +1,4 @@
+/// Runs the window and event loop of the molecular viewer and routes the mouse, keyboard, and dropped files to its state.
 #include "viewer.h"
 #include "viewer_image.hpp"
 #include "viewer_math.hpp"
@@ -8,8 +9,6 @@
 #include "viewer_window.hpp"
 
 #include <glad/gl.h>
-
-#define GLFW_INCLUDE_NONE
 
 #include <GLFW/glfw3.h>
 
@@ -75,101 +74,81 @@ static void handleViewportClick(ViewerState* state, float x, float y, int mods) 
     }
 }
 
-/// Handles mouse button press and release events for camera interaction and atom selection.
-static void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods) {
-    auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window));
+/// Finishes an atom drag, a box selection, or a click when the left button is released.
+static void releaseLeftButton(ViewerState* state, float x, float y, int mods) {
+    MouseState& mouse = state->mouse; const bool moved = exceedsDragThreshold(x - mouse.press_x, y - mouse.press_y);
 
-    if (!state) return;
+    const bool clicked = mouse.press_valid && !mouse.box_selecting && !mouse.drag_moved && !moved;
 
-    if (action == GLFW_RELEASE) {
-        if (button == GLFW_MOUSE_BUTTON_LEFT) {
-            bool did_move_atoms = state->mouse.drag_moved, had_press = state->mouse.press_valid, boxing = state->mouse.box_selecting;
+    if (mouse.box_selecting && moved) state->boxSelect(mouse.press_x, mouse.press_y, x, y, (mods & GLFW_MOD_SHIFT) != 0);
 
-            state->mouse.press_valid = false;
+    if (mouse.drag_moved) state->endAtomDrag();
 
-            state->mouse.dragging_left  = false;
-            state->mouse.dragging_atoms = false;
-            state->mouse.drag_moved     = false;
-            state->mouse.box_selecting  = false;
+    mouse.press_valid    = false;
+    mouse.dragging_left  = false;
+    mouse.dragging_atoms = false;
+    mouse.drag_moved     = false;
+    mouse.box_selecting  = false;
 
-            double rx = 0, ry = 0;
+    if (clicked && !state->gui.wantsCaptureMouse()) handleViewportClick(state, x, y, mods);
+}
 
-            glfwGetCursorPos(window, &rx, &ry);
+/// Prepares dragging the atom under the cursor in the plane parallel to the screen, returning false when there is none.
+static bool pressAtom(ViewerState* state, float x, float y, bool fragment) {
+    const Geometry* geom = state->trajectory.currentGeometry(); const int picked = state->pickAtom(x, y); MouseState& mouse = state->mouse;
 
-            float fx = static_cast<float>(rx), fy = static_cast<float>(ry);
+    if (!geom || picked < 0) return false;
 
-            float dx = fx - state->mouse.press_x, dy = fy - state->mouse.press_y;
+    const vec3 point = geom->getAtoms()[picked].position, normal = state->camera.getForward();
 
-            bool moved = exceedsDragThreshold(dx, dy);
+    if (!state->castRay(x, y).intersectPlane(point, normal, mouse.drag_last_hit)) return false;
 
-            if (boxing && moved) {
-                state->boxSelect(state->mouse.press_x, state->mouse.press_y, fx, fy, (mods & GLFW_MOD_SHIFT) != 0);
-            }
+    mouse.dragging_atoms = true; mouse.drag_moved = false; mouse.drag_fragment = fragment; mouse.drag_pick = picked;
 
-            if (did_move_atoms) state->endAtomDrag();
+    mouse.drag_plane_point = point; mouse.drag_plane_normal = normal;
 
-            bool gui_free = !state->gui.isVisible(state) || !state->gui.wantsCaptureMouse();
+    return true;
+}
 
-            if (!boxing && had_press && !did_move_atoms && !moved && gui_free) handleViewportClick(state, fx, fy, mods);
-        }
+/// Starts a box selection, an atom drag in edit mode, or a camera orbit or pan when the left button is pressed.
+static void pressLeftButton(ViewerState* state, float x, float y, int mods) {
+    MouseState& mouse = state->mouse; const bool shift = (mods & GLFW_MOD_SHIFT) != 0;
 
-        if (button == GLFW_MOUSE_BUTTON_RIGHT) state->mouse.dragging_right = false;
+    mouse.press_valid = true;
 
-        if (button == GLFW_MOUSE_BUTTON_MIDDLE) state->mouse.dragging_middle = false;
-
-        return;
+    if ((mods & GLFW_MOD_CONTROL) != 0) {
+        mouse.box_selecting = true; return;
     }
 
-    if (state->gui.isVisible(state) && state->gui.wantsCaptureMouse()) return;
+    if (state->add_mode && !shift && pressAtom(state, x, y, (mods & GLFW_MOD_ALT) != 0)) return;
 
-    double x = 0, y = 0;
+    mouse.orbit_pivot = state->getOrbitPivot(); mouse.dragging_left = true; mouse.drag_pan = shift;
+}
 
-    glfwGetCursorPos(window, &x, &y);
+/// Handles mouse button press and release events for camera interaction and atom selection.
+static void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods) {
+    auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window)); double cursor_x = 0, cursor_y = 0;
 
-    state->mouse.last_x  = static_cast<float>(x);
-    state->mouse.last_y  = static_cast<float>(y);
-    state->mouse.press_x = static_cast<float>(x);
-    state->mouse.press_y = static_cast<float>(y);
+    if (!state || (action == GLFW_PRESS && state->gui.wantsCaptureMouse())) return;
 
-    if (button == GLFW_MOUSE_BUTTON_LEFT) state->mouse.press_valid = true;
+    glfwGetCursorPos(window, &cursor_x, &cursor_y); MouseState& mouse = state->mouse; const bool pressed = action == GLFW_PRESS;
 
-    if (button == GLFW_MOUSE_BUTTON_LEFT && (mods & GLFW_MOD_CONTROL) != 0) {
-        state->mouse.box_selecting = true; return;
+    const float x = static_cast<float>(cursor_x), y = static_cast<float>(cursor_y);
+
+    if (pressed) {
+        mouse.last_x = mouse.press_x = x; mouse.last_y = mouse.press_y = y;
     }
 
     if (button == GLFW_MOUSE_BUTTON_LEFT) {
-        const Geometry* geom = state->trajectory.currentGeometry();
-
-        if (state->add_mode && (mods & GLFW_MOD_SHIFT) == 0) {
-            int picked = state->pickAtom(static_cast<float>(x), static_cast<float>(y));
-
-            if (geom && picked >= 0 && picked < static_cast<int>(geom->getAtoms().size())) {
-                vec3 plane_point  = geom->getAtoms()[picked].position, plane_normal = state->camera.getForward(), hit;
-
-                if (state->castRay(static_cast<float>(x), static_cast<float>(y)).intersectPlane(plane_point, plane_normal, hit)) {
-                    state->mouse.dragging_atoms    =         true;
-                    state->mouse.drag_moved        =        false;
-                    state->mouse.drag_fragment     = (mods & GLFW_MOD_ALT) != 0;
-                    state->mouse.drag_pick         =       picked;
-                    state->mouse.drag_plane_point  =  plane_point;
-                    state->mouse.drag_plane_normal = plane_normal;
-                    state->mouse.drag_last_hit     =          hit;
-
-                    return;
-                }
-            }
-        }
-
-        state->mouse.orbit_pivot = state->getOrbitPivot();
-
-        state->mouse.dragging_left = true; state->mouse.drag_pan = (mods & GLFW_MOD_SHIFT) != 0;
+        if (pressed) pressLeftButton(state, x, y, mods); else releaseLeftButton(state, x, y, mods);
     }
 
     else if (button == GLFW_MOUSE_BUTTON_RIGHT || button == GLFW_MOUSE_BUTTON_MIDDLE) {
-        state->mouse.dragging_right  = state->mouse.dragging_right  || button ==  GLFW_MOUSE_BUTTON_RIGHT;
-        state->mouse.dragging_middle = state->mouse.dragging_middle || button == GLFW_MOUSE_BUTTON_MIDDLE;
+        (button == GLFW_MOUSE_BUTTON_RIGHT ? mouse.dragging_right : mouse.dragging_middle) = pressed;
 
-        state->mouse.drag_roll = (mods & GLFW_MOD_SHIFT) != 0; state->mouse.orbit_pivot = state->getOrbitPivot();
+        if (pressed) {
+            mouse.drag_roll = (mods & GLFW_MOD_SHIFT) != 0; mouse.orbit_pivot = state->getOrbitPivot();
+        }
     }
 }
 
@@ -186,12 +165,6 @@ static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
 
     state->mouse.last_x = fx;
     state->mouse.last_y = fy;
-
-    bool any_dragging = state->mouse.dragging_left || state->mouse.dragging_right || state->mouse.dragging_middle || state->mouse.dragging_atoms;
-
-    if (state->gui.isVisible(state) && state->gui.wantsCaptureMouse() && !any_dragging && !state->mouse.box_selecting) {
-        return;
-    }
 
     if (state->mouse.box_selecting) return;
 
@@ -239,7 +212,7 @@ static void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
 static void scrollCallback(GLFWwindow* window, double, double dy) {
     auto* state = static_cast<ViewerState*>(glfwGetWindowUserPointer(window));
 
-    if (!state || (state->gui.isVisible(state) && state->gui.wantsCaptureMouse())) return;
+    if (!state || state->gui.wantsCaptureMouse()) return;
 
     float delta = static_cast<float>(dy);
 
@@ -315,11 +288,11 @@ static void keyCallback(GLFWwindow* window, int key, int scancode, int action, i
 
     bool repeat = action == GLFW_REPEAT;
 
-    if (dispatchShortcut(*state, key, mods, repeat, KeyScope::Global) || state->gui.wantsTextInput(state)) return;
+    if (dispatchShortcut(*state, key, mods, repeat, KeyScope::Global) || state->gui.wantsTextInput()) return;
 
     bool letter = key >= GLFW_KEY_A && key <= GLFW_KEY_Z, plain = (mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT)) == 0;
 
-    if (state->add_mode && letter && plain && !repeat && !state->gui.wantsCaptureKeyboard(state)) {
+    if (state->add_mode && letter && plain && !repeat && !state->gui.wantsCaptureKeyboard()) {
         const char* name = glfwGetKeyName(key, scancode);
 
         bool ascii = name && name[0] != '\0' && name[1] == '\0' && std::isalpha(static_cast<unsigned char>(name[0]));
@@ -327,7 +300,7 @@ static void keyCallback(GLFWwindow* window, int key, int scancode, int action, i
         if (state->typeElementKey(ascii ? name[0] : static_cast<char>('a' + (key - GLFW_KEY_A)), (mods & GLFW_MOD_SHIFT) != 0)) return;
     }
 
-    if (dispatchShortcut(*state, key, mods, repeat, KeyScope::Command) || state->gui.wantsCaptureKeyboard(state)) return;
+    if (dispatchShortcut(*state, key, mods, repeat, KeyScope::Command) || state->gui.wantsCaptureKeyboard()) return;
 
     dispatchShortcut(*state, key, mods, repeat, KeyScope::Viewport);
 }
@@ -428,7 +401,7 @@ static bool runViewer(const ViewerView& view, const ViewerHost *host) {
 
         if (state.orbital_mesh_dirty) state.rebuildOrbitalMeshes();
 
-        state.trajectory.advancePlayback(); state.syncCubeFrame(); state.gui.calc.poll(state); state.updatePreview();
+        state.trajectory.advancePlayback(); state.syncCube(); state.gui.calc.poll(state); state.updatePreview();
 
         renderer.drawWindow(state);
 
@@ -442,9 +415,7 @@ static bool runViewer(const ViewerView& view, const ViewerHost *host) {
             state.pending_screenshot_path.clear();
         }
 
-        if (state.gui.isVisible(&state)) {
-            state.gui.newFrame(); state.gui.render(state, fps_smooth); state.gui.draw();
-        }
+        state.gui.newFrame(); state.gui.render(state, fps_smooth); state.gui.draw();
 
         state.updateTitle(ctx.window);
 

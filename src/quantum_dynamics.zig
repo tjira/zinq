@@ -336,7 +336,7 @@ fn History(comptime T: type) type {
 
             if (opt.write.wavefunction) |path| {
                 if (grid.r) |r| {
-                    try writeMatrixHjoin(T, io, path, r, null, self.wfn.?, 2 * pot.nstate() * self.index);
+                    try writeMatrixHjoin(T, io, path, r, self.wfn.?, 2 * pot.nstate() * self.index);
                 }
 
                 if (grid.r == null) {
@@ -347,7 +347,7 @@ fn History(comptime T: type) type {
                         temp_r.ptr(i, j).* = grid.getR(i, j);
                     };
 
-                    try writeMatrixHjoin(T, io, path, temp_r, null, self.wfn.?, 2 * pot.nstate() * self.index);
+                    try writeMatrixHjoin(T, io, path, temp_r, self.wfn.?, 2 * pot.nstate() * self.index);
                 }
             }
 
@@ -405,7 +405,7 @@ fn History(comptime T: type) type {
 fn PartialWaveWorker(comptime T: type) type {
     return struct {
         /// Executes partial wave propagation worker thread.
-        pub fn run(ctx: *PartialWaveContext(T), io: std.Io, opt: Options, log: bool, gpa: Allocator, thread_sigma: ?*Matrix(T)) void {
+        pub fn run(ctx: *PartialWaveContext(T), io: std.Io, opt: Options, log: bool, gpa: Allocator, thread_sigma: *Matrix(T)) void {
             ctx.worker(io, opt, log, gpa, thread_sigma, init, solve);
         }
     };
@@ -684,12 +684,6 @@ fn runPartialWaves(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: A
 
     const nthreads = @min(resolveThreads(pw.threads), j_max / pw.step + 1);
 
-    if (nthreads < 1) {
-        std.log.err("PARTIAL WAVES THREAD COUNT MUST BE GREATER THAN 0", .{});
-
-        return error.InvalidInput;
-    }
-
     if (log) {
         const params = .{ 0, j_max, pw.step, nthreads };
 
@@ -700,22 +694,20 @@ fn runPartialWaves(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: A
         try printf(io, "{s:6} {s:7} {s:12} {s:12} {s:12} {s}\n", cols);
     }
 
-    const thread_sigmas = if (opt.flux_analysis != null) try gpa.alloc(Matrix(T), nthreads) else null;
+    const thread_sigmas = try gpa.alloc(Matrix(T), nthreads);
 
-    defer if (thread_sigmas) |sigmas| {
-        for (sigmas) |*s| if (s.data.len > 0) s.deinit(gpa);
+    defer {
+        for (thread_sigmas) |*s| if (s.data.len > 0) s.deinit(gpa);
 
-        gpa.free(sigmas);
-    };
+        gpa.free(thread_sigmas);
+    }
 
-    if (thread_sigmas) |sigmas| for (sigmas) |*s| {
-        s.* = .{ .data = &.{}, .shape = .{ 0, 0 } };
-    };
+    @memset(thread_sigmas, .{ .data = &.{}, .shape = .{ 0, 0 } });
 
     var ctx = PartialWaveContext(T){ .j_max = j_max, .next_j = .init(0) };
 
     if (nthreads == 1) {
-        ctx.worker(io, opt, log, gpa, if (thread_sigmas) |sigmas| &sigmas[0] else null, init, solve);
+        ctx.worker(io, opt, log, gpa, &thread_sigmas[0], init, solve);
     }
 
     if (nthreads > 1) {
@@ -729,9 +721,7 @@ fn runPartialWaves(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: A
         errdefer ctx.next_j.store(j_max + 1, .monotonic);
 
         for (0..nthreads) |t| {
-            const sigma = if (thread_sigmas) |sigmas| &sigmas[t] else null;
-
-            threads[t] = try std.Thread.spawn(.{}, PartialWaveWorker(T).run, .{ &ctx, io, opt, log, gpa, sigma });
+            threads[t] = try std.Thread.spawn(.{}, PartialWaveWorker(T).run, .{ &ctx, io, opt, log, gpa, &thread_sigmas[t] });
 
             spawned += 1;
         }
@@ -746,7 +736,7 @@ fn runPartialWaves(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: A
     var total: ?Matrix(T) = null;
     errdefer if (total) |*t| t.deinit(gpa);
 
-    if (thread_sigmas) |sigmas| for (sigmas) |s| if (s.data.len > 0) {
+    for (thread_sigmas) |s| if (s.data.len > 0) {
         if (total == null) total = try Matrix(T).initZero(s.nrow(), s.ncol(), gpa);
 
         for (0..s.data.len) |i| total.?.data[i] += s.data[i];
@@ -824,7 +814,9 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
 
         const is_log_step = ctx.log and ((i % opt.log_interval == 0) or (i == opt.iterations));
 
-        if (ctx.sim.epoten.isTd()) {
+        const needs_ham = is_log_step or i == opt.iterations or observesPotential(opt);
+
+        if (i > 0 and needs_ham and ctx.sim.epoten.isTd()) {
             try ctx.sim.hams.update(ctx.sim.wfn_kpgrids, ctx.sim.epoten, obst, gpa);
         }
 
@@ -853,6 +845,10 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
             const norm = ctx.sim.wfn.norm(ctx.sim.wfn_kpgrids);
 
             if (norm < stop_norm) {
+                if (i > 0 and !needs_ham and ctx.sim.epoten.isTd()) {
+                    try ctx.sim.hams.update(ctx.sim.wfn_kpgrids, ctx.sim.epoten, obst, gpa);
+                }
+
                 var stop_o = try Observables(T).init(ctx.sim, wfn0, opt.write, opt.adiabatic, true, obst, gpa);
                 defer stop_o.deinit(gpa);
 
@@ -876,6 +872,13 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Re
     try result.observables.append(gpa, obs);
 
     return result;
+}
+
+/// Returns whether the written expectation values or wavefunctions need the potential V(t) or its eigenvectors at every step.
+fn observesPotential(opt: Options) bool {
+    if (opt.write.potential_energy != null or opt.write.total_energy != null) return true;
+
+    return opt.adiabatic and (opt.write.population != null or opt.write.wavefunction != null);
 }
 
 /// Adds reproducible noise to every channel and deflates the lower roots.
@@ -920,15 +923,11 @@ fn projectImaginaryState(comptime T: type, sim: *SimulationState(T)) void {
 
 /// Normalizes the projected state, rejecting a collapsed or nonfinite wavefunction.
 fn normalizeImaginaryState(comptime T: type, sim: *SimulationState(T)) !void {
-    const norm = sim.wfn.norm(sim.wfn_kpgrids);
-
-    if (!(norm > 0) or !std.math.isFinite(norm)) {
+    sim.wfn.normalize(sim.wfn_kpgrids) catch |err| {
         std.log.err("IMAGINARY-TIME WAVEFUNCTION NORM MUST BE FINITE AND POSITIVE AFTER PROJECTION", .{});
 
-        return error.InvalidWavefunctionNorm;
-    }
-
-    sim.wfn.W.divs(Complex(T).init(@sqrt(norm), 0));
+        return err;
+    };
 }
 
 /// Reports the norm of the Hamiltonian residual (H - <H>) psi on the grid and warns when it exceeds the tolerance.

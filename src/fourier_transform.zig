@@ -329,8 +329,6 @@ inline fn rotate(comptime T: type, comptime N: usize, a: @Vector(N, T)) @Vector(
 
 /// Samples random complex tensor values from Gaussian or uniform distributions across shape bounds.
 fn sampleComplexTensor(comptime T: type, comptime N: usize, io: std.Io, opt: RandomOptions, complex: bool, gpa: Allocator) !Tensor(Complex(primType(T)), N) {
-    if (opt.shape.len != N) return error.InvalidRank;
-
     var shape: [N]usize = undefined;
 
     inline for (0..N) |i| shape[i] = opt.shape[i];

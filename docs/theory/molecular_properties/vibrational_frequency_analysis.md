@@ -2,7 +2,7 @@
 
 ## Algorithmic Overview
 
-The Cartesian Hessian of the energy at a stationary geometry is mass-weighted, the infinitesimal rigid translations and rotations are projected out, and the resulting matrix is diagonalized. Its eigenvalues give the harmonic frequencies $\omega_k$ and its eigenvectors the normal modes. The frequencies then enter the ideal-gas, rigid-rotor, harmonic-oscillator partition function at temperature $T$ and pressure $P$. This yields the zero-point energy, the thermal corrections to the internal energy, enthalpy, and Gibbs free energy, and the entropy.
+The vibrational frequencies follow from the Hessian, the matrix of second derivatives of the energy, at a stationary geometry. The Hessian is mass-weighted, and the rigid translations and rotations are projected out. Diagonalizing the resulting matrix gives the harmonic frequencies $\omega_k$ and the normal modes. The frequencies then enter the partition function at temperature $T$ and pressure $P$, in which the molecule is an ideal-gas particle, a rigid rotor, and a set of harmonic oscillators. This yields the zero-point energy, the thermal corrections to the internal energy, enthalpy, and Gibbs free energy, and the entropy.
 
 ## Theoretical Derivation
 
@@ -24,7 +24,11 @@ $$
 H_{ab}=\frac{g_b(\mathbf{x}_0+h\mathbf{e}_a)-g_b(\mathbf{x}_0-h\mathbf{e}_a)}{2h},
 $$
 
-and symmetrizes the result as $\frac{1}{2}(\mathbf{H}+\mathbf{H}^T)$, which costs only $2\cdot3N$ gradients. Both variants default to the step 1e-3 bohr and balance two errors. The truncation error of the central differences grows as $h^2$ with the anharmonicity of the surface, while the convergence error of the displaced calculations is amplified as $1/h$ for gradients and $1/h^2$ for energies, which is compensated by tightening their convergence threshold in proportion to $h$ and $h^2$, respectively. Stiff or strongly anharmonic modes, as in excited states of multistate methods, deviate visibly already at 5e-3 bohr, so the frequencies of sensitive states should be checked by repeating the calculation with a smaller step.
+and symmetrizes the result as $\frac{1}{2}(\mathbf{H}+\mathbf{H}^T)$, which costs only $2\cdot3N$ gradients.
+
+The default step of both variants, 1e-3 bohr, is a compromise between two errors. The truncation error of the central differences grows as $h^2$. The convergence error of the displaced calculations is amplified as $1/h$ for gradients and $1/h^2$ for energies. To compensate for this, their convergence threshold is tightened in proportion to $h$ and $h^2$, respectively.
+
+For stiff or strongly anharmonic modes, as in excited states of multistate methods, the truncation error is visible already at 5e-3 bohr. The frequencies of such states should be checked by repeating the calculation with a smaller step.
 
 ### Harmonic Nuclear Motion
 
@@ -58,7 +62,7 @@ $$
 \mathbf{t}_\alpha=\left(\sqrt{M_A}\mathbf{e}_\alpha\right)_A,\quad\mathbf{r}_k=\left(\sqrt{M_A}\,\mathbf{a}_k\times\mathbf{r}_A\right)_A
 $$
 
-The translations are mutually orthogonal with $\|\mathbf{t}_\alpha\|^2=\sum_AM_A$, the rotations about different principal axes are mutually orthogonal with $\|\mathbf{r}_k\|^2=I_k$, and translations are orthogonal to rotations because the origin is the center of mass. A rotation is included only if its principal moment $I_k$ does not vanish, which removes the rotation about the axis of a linear molecule. With $\mathbf{U}$ the orthonormalized rigid vectors, the projector $\mathbf{P}=\mathbf{1}-\mathbf{U}\mathbf{U}^T$ yields the projected Hessian
+These vectors are all orthogonal to each other, the translations with $\|\mathbf{t}_\alpha\|^2=\sum_AM_A$ and the rotations about the principal axes with $\|\mathbf{r}_k\|^2=I_k$. Translations are orthogonal to rotations because the origin is the center of mass. A rotation is included only if its principal moment $I_k$ does not vanish, which removes the rotation about the axis of a linear molecule. With $\mathbf{U}$ the orthonormalized rigid vectors, the projector $\mathbf{P}=\mathbf{1}-\mathbf{U}\mathbf{U}^T$ yields the projected Hessian
 
 $$
 \tilde{\mathbf{H}}^{\text{proj}}=\mathbf{P}\tilde{\mathbf{H}}\mathbf{P}
@@ -68,7 +72,7 @@ whose rigid eigenvalues are exactly zero and whose remaining $3N-6$ or $3N-5$ ei
 
 ### Partition Function
 
-In the ideal-gas, rigid-rotor, harmonic-oscillator (RRHO) approximation, the molecular partition function factorizes as $q=q_{\text{trans}}q_{\text{rot}}q_{\text{vib}}q_{\text{elec}}$. Every thermodynamic quantity is then a sum of independent contributions, obtained per molecule from $U=k_BT^2\partial\ln q/\partial T$ and $S=k_B\ln q+U/T$, where the indistinguishability of the molecules adds $k_B(1-\ln\mathcal{N})$ for $\mathcal{N}$ molecules through Stirling's approximation and is absorbed in the translational entropy.
+In the ideal-gas, rigid-rotor, harmonic-oscillator (RRHO) approximation, the molecular partition function factorizes as $q=q_{\text{trans}}q_{\text{rot}}q_{\text{vib}}q_{\text{elec}}$. Every thermodynamic quantity is then a sum of independent contributions. Per molecule, they are obtained from $U=k_BT^2\partial\ln q/\partial T$ and $S=k_B\ln q+U/T$. The molecules of a gas are indistinguishable, which adds $k_B(1-\ln\mathcal{N})$ to the entropy for $\mathcal{N}$ molecules in Stirling's approximation. This term is included in the translational entropy.
 
 ### Translation
 
@@ -92,7 +96,9 @@ $$
 q_{\text{rot}}^{\text{lin}}=\frac{8\pi^2Ik_BT}{\sigma h^2},\quad q_{\text{rot}}^{\text{nl}}=\frac{\sqrt{\pi}}{\sigma}\left(\frac{8\pi^2k_BT}{h^2}\right)^{3/2}\sqrt{I_AI_BI_C}
 $$
 
-where the symmetry number $\sigma$ counts the indistinguishable orientations reached by proper rotations. Unless given explicitly, $\sigma$ is the order of the proper rotation group of the geometry, found by enumerating the rotations that take the farthest atom from the center of mass and a second atom off its axis onto atoms of the same elements and accepting those that map every atom onto an equivalent atom within 0.05 Bohr. A linear molecule has $\sigma=2$ if it is centrosymmetric and $\sigma=1$ otherwise. Since $q_{\text{rot}}\propto T$ or $T^{3/2}$, $U_{\text{rot}}=k_BT$ or $\frac{3}{2}k_BT$, and
+where the symmetry number $\sigma$ counts the orientations that look the same after a proper rotation. Unless given explicitly, it is detected from the geometry. The program tries the rotations that move the atom farthest from the center of mass, and a second atom off its axis, onto atoms of the same elements. It counts the rotations that map every atom onto an equivalent atom within 0.05 Bohr. A linear molecule has $\sigma=2$ if it is centrosymmetric and $\sigma=1$ otherwise.
+
+Since $q_{\text{rot}}\propto T$ or $T^{3/2}$, $U_{\text{rot}}=k_BT$ or $\frac{3}{2}k_BT$, and
 
 $$
 S_{\text{rot}}^{\text{lin}}=k_B\left(\ln q_{\text{rot}}+1\right),\quad S_{\text{rot}}^{\text{nl}}=k_B\left(\ln q_{\text{rot}}+\frac{3}{2}\right)

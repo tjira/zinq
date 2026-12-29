@@ -41,7 +41,7 @@ An input file is a JSON object with a single key `zinq` holding a list of target
 | `fourier_transform` | Multidimensional fast Fourier transform |
 | `prime_numbers` | Primality tests, prime factorization, and generation of primes |
 
-Keys that are omitted take their default values, and unknown keys are rejected. Before a target runs, its complete set of options, including all defaults, is printed to the output, which is the most reliable reference for the available keys. Options that select one of several alternatives, such as `{"optimize" : {"bfgs" : {}}}`, are written as an object with a single key, and an empty object accepts all defaults of that alternative.
+Keys that are omitted take their default values, and unknown keys are rejected. Before a target runs, Zinq prints all its options including the defaults. This printout is the most reliable list of the available keys. Some options select one of several alternatives, such as `{"optimize" : {"bfgs" : {}}}`. They are written as an object with a single key, and an empty object accepts all defaults of that alternative.
 
 ## Precision
 
@@ -57,11 +57,13 @@ Zinq works in atomic units ($\hbar=m_e=e=a_0=1$, energies in hartree, times in $
 
 ## Threads
 
-The key `nthreads` of the electronic structure, molecular integral, and tensor targets and the key `threads` of the partial wave summation set the number of threads of a target. A target without this key uses the first value of the environment variable `OMP_NUM_THREADS`, or a single thread when the variable is not set, and this default is printed at the start of every run. On Linux, the integrals and the linear algebra share one OpenMP thread pool, which is capped by `OMP_THREAD_LIMIT` and placed on cores according to variables such as `OMP_PROC_BIND` and `OMP_PLACES`, while the partial waves run on separate threads that only take their default from `OMP_NUM_THREADS`. On Windows and macOS, the threads accelerate the linear algebra and the partial waves, and the integrals are computed serially.
+The number of threads is set by the key `nthreads` of the electronic structure, molecular integral, and tensor targets, and by the key `threads` of the partial wave summation. Without this key, a target uses the first value of the environment variable `OMP_NUM_THREADS`, or a single thread when the variable is not set. This default is printed at the start of every run.
+
+On Linux, the integrals and the linear algebra share one OpenMP thread pool. It is limited by `OMP_THREAD_LIMIT` and placed on cores by variables such as `OMP_PROC_BIND` and `OMP_PLACES`. The partial waves run on separate threads and only take their default from `OMP_NUM_THREADS`. On Windows and macOS, the threads speed up the linear algebra and the partial waves, while the integrals are computed on a single thread.
 
 ## Molecules and Basis Sets
 
-Molecular geometries are read from `.xyz` files, whose first line holds the number of atoms, the second line a comment, and every following line an element symbol and three Cartesian coordinates in ångström. Instead of a path, the `system` key also accepts the atoms directly as an array of objects with the element symbol and the Cartesian coordinates in ångström, which makes the input self-contained.
+Molecular geometries are read from `.xyz` files. The first line holds the number of atoms, the second line a comment, and every following line an element symbol and three Cartesian coordinates in ångström. Instead of a path, the `system` key also accepts the atoms directly as an array, which makes the input self-contained.
 
 ```json
 "system" : [
@@ -73,7 +75,7 @@ Molecular geometries are read from `.xyz` files, whose first line holds the numb
 
 The total charge and the spin multiplicity $2S+1$ are set by the `charge` and `multiplicity` keys.
 
-The `basis` key accepts either the path to a basis set file in Gaussian 94 format or the name of a built-in basis set prefixed with `builtin:`. Built-in names are case-insensitive, and `+` and `*` may be written as `p` and `s`, so `builtin:6-31+G*` and `builtin:6-31pgs` are equivalent. The built-in library contains the following sets.
+The `basis` key accepts either the path to a basis set file in Gaussian 94 format or the name of a built-in basis set prefixed with `builtin:`. Built-in names are case-insensitive, and `+` and `*` may be written as `p` and `s`, so `builtin:6-31+G*` and `builtin:6-31pgs` are equivalent. Shells with $l\geq2$ always use the $2l+1$ spherical functions, so 6-31G* has five d functions per shell, and its energies differ from programs that use the six Cartesian ones by default, such as Gaussian. The built-in library contains the following sets.
 
 | Family | Basis Sets |
 | --- | --- |
@@ -103,7 +105,9 @@ The `hartree_fock` target holds the molecule and the reference calculation. Corr
 | `mulliken`, `lowdin`, `mayer`, `wiberg` | `false` | Population analyses and bond orders |
 | `response` | defaults | Iterations, threshold, and DIIS size of the coupled-perturbed equations |
 
-The `dft` object names the functional through the Libxc identifiers, either as a combined `exchange_correlation` functional such as `"hyb_gga_xc_b3lyp"` or as separate `exchange` and `correlation` functionals such as `"gga_x_pbe"` and `"gga_c_pbe"`. The integration grid is set by `{"grid" : {"radial" : 50, "angular" : 302}}`, where the angular value must be one of the Lebedev sizes 50, 74, 110, 302, 590, or 974, as for the `cosx` grid. Kohn–Sham DFT has no analytic gradient, so its `gradient`, including the one of the `bfgs` optimizer, must be `{"numeric" : {}}`. The `integral_direct` key cannot be combined with `aux_basis` and is not available in the reference of the correlated targets.
+The `dft` object names the functional by its Libxc identifier. It is given either as one combined `exchange_correlation` functional such as `"hyb_gga_xc_b3lyp"`, or as separate `exchange` and `correlation` functionals such as `"gga_x_pbe"` and `"gga_c_pbe"`. The integration grid is set by `{"grid" : {"radial" : 50, "angular" : 302}}`. The angular value must be one of the Lebedev sizes 50, 74, 110, 302, 590, or 974, and the same holds for the `cosx` grid.
+
+Kohn–Sham DFT has no analytic gradient, so its `gradient` must be `{"numeric" : {}}`, also inside the `bfgs` optimizer. The `integral_direct` key cannot be combined with `aux_basis` and is not available in the reference of the correlated targets.
 
 The method-specific keys of the correlated targets are listed below.
 
@@ -114,12 +118,15 @@ The method-specific keys of the correlated targets are listed below.
 | `configuration_interaction` | `nstate` | 1 | Number of roots |
 | `configuration_interaction` | `davidson` | none | Davidson solver with `subspace`, `iterations`, `threshold`, and `coupling` |
 | `casscf` | `active_electrons`, `active_orbitals` | required | Size of the active space |
-| `casscf` | `active_indices` | frontier orbitals | 1-based Hartree–Fock orbitals forming the active space, half as many occupied ones as active electrons, the rest virtual |
+| `casscf` | `active_indices` | frontier orbitals | Hartree–Fock orbitals that form the active space, counted from one. Half as many occupied orbitals as active electrons must be selected, and the rest must be virtual |
 | `casscf` | `nstate`, `weights` | 1, equal | Number of averaged states and their weights |
 | `casscf` | `multiplicity` | 1 | Spin multiplicity of the CI states |
 | `casscf` | `iterations`, `threshold`, `orbital_threshold` | 100, 1e-8, 1e-6 | Macroiteration limit, energy and orbital gradient thresholds |
+| `casscf` | `stability` | `true` | Check that the solution is a minimum and restart from saddle points. The check can be slow for large active spaces, and `false` turns it off |
 
-Both CI spaces and CASSCF accept `spin_penalty`, the shift $\lambda$ of the [spin penalty](../theory/electronic_structure/configuration_interaction.md) that moves states of the wrong spin up in energy, and the excitation space accepts an explicit `multiplicity`.
+CASSCF can converge to a saddle point, whose energy is too high. With `stability` turned on, Zinq detects this and continues to a minimum. The [stability analysis](../theory/electronic_structure/casscf.md#stability-analysis) explains how.
+
+Both CI spaces and CASSCF accept `spin_penalty`. This [spin penalty](../theory/electronic_structure/configuration_interaction.md) $\lambda$ raises the energy of states with the wrong spin. The excitation space also accepts an explicit `multiplicity`, which requires a `spin_penalty`.
 
 ## Derivatives, Optimization, and Frequencies
 
@@ -133,7 +140,20 @@ All electronic structure targets share the following keys.
 | `optimize` | `{"bfgs" : {}}` or `{"steepest_descent" : {}}` | Geometry optimization |
 | `frequency` | `{"temperature" : 298.15, "pressure" : 101325, "symmetry_number" : null}` | Harmonic frequencies and thermochemistry, requires `hessian`, with the symmetry number detected from the geometry when null |
 
-Multistate methods accept a `states` list in `gradient` and `hessian` and a `pairs` list in `nacv` to restrict the derivatives to selected states, which are counted from zero. The `bfgs` optimizer accepts `coordinates` (`"internal"` or `"cartesian"`), the initial `hessian` (`"lindh"` or `"identity"`), `trust_radius` (0.3 Bohr), `iterations` (100), the `gradient` method, and a `convergence` object with the limits `gradient_max` (3e-4), `gradient_rms` (1e-4), `step_max` (4e-3), and `step_rms` (2e-3) in atomic units.
+Methods with several states can restrict the derivatives to selected states, which are counted from zero. The `gradient` and `hessian` keys accept a `states` list, and `nacv` accepts a `pairs` list.
+
+Numerical and seminumerical derivatives repeat the calculation at slightly displaced geometries and tighten its convergence thresholds automatically. A `threshold` next to `step` sets them by hand, for example `{"numeric" : {"threshold" : 1e-11}}` for a more accurate gradient. Zinq first repeats the calculation at the original geometry. If this gives a different energy, the calculation has found another solution, and Zinq stops with an error because the derivative would be wrong.
+
+The `bfgs` optimizer accepts the following keys.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `coordinates` | `"internal"` | Optimization in `"internal"` or `"cartesian"` coordinates |
+| `hessian` | `"lindh"` | Initial Hessian, `"lindh"` or `"identity"` |
+| `trust_radius` | 0.3 | Largest step in Bohr |
+| `iterations` | 100 | Maximum number of steps |
+| `gradient` | analytic | Method of the gradient |
+| `convergence` | see right | Limits `gradient_max` (3e-4), `gradient_rms` (1e-4), `step_max` (4e-3), and `step_rms` (2e-3) in atomic units |
 
 ## Output Files
 
@@ -149,7 +169,9 @@ Results are always printed to the standard output. Files are produced only on re
 }
 ```
 
-Orbital indices in cube files start at one, all orbitals are exported when `indices` is omitted, and `"split" : true` writes one file per orbital. Numerical results are stored in a plain text matrix format, whose first line holds the dimensions and every following line one row of values. Complex matrices store the real and imaginary parts as adjacent columns. Time-dependent quantities and spectra prepend a column with the time or energy grid, so a population file of a two-state model starts as
+Orbital indices in cube files start at one. All orbitals are exported when `indices` is omitted, and `"split" : true` writes one file per orbital.
+
+Numerical results are stored in a plain text matrix format. The first line holds the dimensions, and every following line holds one row of values. Complex matrices store the real and imaginary parts in adjacent columns. Time-dependent quantities and spectra have the time or energy in the first column, so a population file of a two-state model starts as
 
 ```
 3001 3
@@ -157,7 +179,7 @@ Orbital indices in cube files start at one, all orbitals are exported when `indi
     1.00000000000000     1.00000000000000     0.00000000000000
 ```
 
-The dynamics targets distinguish `write`, which stores ensemble averages at the end of the run, from `stream`, which writes one file per trajectory as the simulation proceeds. For an ensemble, the trajectory number is inserted before the file extension, so `"position" : "trajectory.xyz"` with ten trajectories produces `trajectory_01.xyz` to `trajectory_10.xyz`. Positions and momenta of molecules are written as XYZ trajectories that the [molecular viewer](molecular_viewer.md) can play back.
+The dynamics targets have two output objects. The `write` object stores ensemble averages at the end of the run, while `stream` writes one file per trajectory as the simulation proceeds. The trajectory number is inserted before the file extension, so `"position" : "trajectory.xyz"` with ten trajectories produces `trajectory_01.xyz` to `trajectory_10.xyz`. Positions and momenta of molecules are written as XYZ trajectories that the [molecular viewer](molecular_viewer.md) can play back.
 
 ## Dynamics Options
 
@@ -175,7 +197,11 @@ The `classical_dynamics` target propagates an ensemble of trajectories on a mode
 | `log_interval` | 1 | Steps between printed lines |
 | `write`, `stream` | none | `position`, `momentum`, `population`, `state_coefficient`, `kinetic_energy`, `potential_energy`, `state_potential_energy`, `total_energy`, `temperature` |
 
-Model potentials require the initial `position`, while ab initio trajectories start from the geometry of the `system` key. The `distribution` samples the initial ensemble from `{"maxwell_boltzmann" : {"temperature" : 298.15}}` or from the harmonic `{"wigner" : {}}` distribution. For a molecule, the Wigner distribution is built from the normal modes of the ab initio Hessian at the reference geometry, optionally computed with a different `method` and at a finite `temperature`. For a model potential, it uses the Gaussian width parameters `gamma` of each coordinate. The `ehrenfest` and `fewest_switches` methods select the time-derivative coupling with `{"coupling" : {"nacv" : {}}}`, `{"hst" : {}}`, or `{"npi" : {}}` and the electronic integrator (`"rk4"` or `"rk1"`) with `nstep` substeps per nuclear step (10 by default), and they stop with an error when the squared norm of the electronic amplitudes deviates from one by more than `norm_tolerance` (0.05 by default, `null` disables the check). On ab initio potentials, only the `nacv` coupling is available. Fewest switches surface hopping adds the decoherence parameter `alpha` (in hartree, typically 0.1) of adiabatic simulations and `reflect_frustrated`, which requires the `nacv` coupling, and Landau–Zener hopping chooses its `multi_state` policy among `"normal"`, `"nearest"`, and `"maxdiff"`.
+Model potentials require the initial `position`, while ab initio trajectories start from the geometry of the `system` key. The `distribution` samples the initial ensemble either from `{"maxwell_boltzmann" : {"temperature" : 298.15}}` or from the harmonic `{"wigner" : {}}` distribution. For a molecule, the Wigner distribution is built from the normal modes at the reference geometry. These can be computed with a different `method` and sampled at a finite `temperature`. For a model potential, it uses the Gaussian width parameters `gamma` of each coordinate.
+
+The `ehrenfest` and `fewest_switches` methods need a time-derivative coupling, which is `{"coupling" : {"nacv" : {}}}`, `{"hst" : {}}`, or `{"npi" : {}}`. Only `nacv` is available on ab initio potentials. The electronic `integrator` is `"rk4"` or `"rk1"` with `nstep` substeps per nuclear step (10 by default). The squared norm of the electronic amplitudes should stay at one. If it deviates by more than `norm_tolerance` (0.05 by default), the run stops with an error, and `null` disables this check.
+
+Fewest switches surface hopping also accepts the decoherence parameter `alpha` for adiabatic simulations (in hartree, typically 0.1) and `reflect_frustrated`, which requires the `nacv` coupling. Landau–Zener hopping has the key `multi_state` with the values `"normal"`, `"nearest"`, and `"maxdiff"`.
 
 The model potentials are `harmonic` (force constants `k`), `morse` (`D`, `a`, `r0`), `henon_heiles` (`k`, `l`), the three Tully models `tully_1`, `tully_2`, and `tully_3`, the $E\otimes e$ `jahn_teller` model (`k`, `g`), the linear vibronic coupling model `lvc`, the time-dependent crossing `time_linear` (`a`, `g`), a `file` interpolated multilinearly from a grid, and a `custom` potential given as a matrix of expressions in the coordinates `r1`, `r2`, … and the time `t`.
 
@@ -227,7 +253,11 @@ The `prime_numbers` target holds a single key `operation`, which selects one of 
 | `generate` | `log_interval` | 1 | Primes between printed lines |
 | `generate` | `write` | none | `primes`, the path of the output file, and `interval`, the number of primes per file |
 
-An unset `algorithm` selects the Lucas–Lehmer test for Mersenne numbers and the Miller–Rabin test otherwise. The key `fft` of the Lucas–Lehmer test is `true` by default and squares large integers by a fast Fourier transform with proven rounding error bounds, while `false` selects slower big integer arithmetic. The integers can be arbitrarily large, with fast 64-bit arithmetic used below $2^{64}$, and decimal integers are written as strings because many JSON tools round large numbers. Above $3.2\times10^{23}$, the Miller–Rabin test reports probable primes and accepts the keys `rounds`, the number of random bases (40 by default), and `seed`, the seed of these bases, where the default 0 takes a random seed from the system. Trial division is practical for large integers only if all prime factors except the largest are small. Mersenne primes are printed and written as their exponents.
+Without `algorithm`, Mersenne numbers are tested by the Lucas–Lehmer test and all other numbers by the Miller–Rabin test. The Lucas–Lehmer test squares large integers by a fast Fourier transform with proven rounding error bounds. Setting its key `fft` to `false` selects slower big integer arithmetic instead.
+
+The integers can be arbitrarily large, and faster 64-bit arithmetic is used below $2^{64}$. Decimal integers are written as strings, because many JSON tools round large numbers. Mersenne primes are printed and written as their exponents.
+
+Above $3.2\times10^{23}$, the Miller–Rabin test can only report probable primes. It then uses the keys `rounds`, the number of random bases (40 by default), and `seed`, the seed of these bases. The default seed 0 takes a random seed from the system. Trial division is practical for large integers only if all prime factors except the largest are small.
 
 ```json
 {
@@ -243,4 +273,6 @@ An unset `algorithm` selects the Lucas–Lehmer test for Mersenne numbers and th
 }
 ```
 
-With an `interval`, every file is written as soon as it is complete, and the range of prime indices is inserted before the file extension, so this input produces `primes_1-1000000.mat`, `primes_1000001-2000000.mat`, and `primes_2000001-2500000.mat`. Without it, all primes are written to a single file at the end of the run. When the search for Mersenne primes exceeds the largest exponent $2^{32}-1$, the primes found up to that point are still written before the run stops with an error. The files contain exact integers, which are represented exactly in double precision only up to $2^{53}$.
+With an `interval`, every file is written as soon as it is complete, and the range of prime indices is inserted before the file extension. This input produces `primes_1-1000000.mat`, `primes_1000001-2000000.mat`, and `primes_2000001-2500000.mat`. Without it, all primes are written to a single file at the end of the run.
+
+The search for Mersenne primes stops with an error when it exceeds the largest exponent $2^{32}-1$, but the primes found up to that point are still written. The files contain exact integers. Programs that read them in double precision represent them exactly only up to $2^{53}$.

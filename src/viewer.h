@@ -1,3 +1,4 @@
+/// Declares the C interface through which zinq opens the molecular viewer and plots and the viewer runs calculations of zinq.
 #pragma once
 
 #include <stdbool.h>
@@ -119,17 +120,16 @@ typedef struct ViewerView {
     } write;
 } ViewerView;
 
-/// Callbacks of the hosting zinq executable that validate, size, run, and terminate electronic structure calculations.
+/// Services of the hosting zinq executable, whose 'run' and 'fetch' are called from worker threads and may outlive the window.
 typedef struct ViewerHost {
-    void *ctx;
+    void *ctx; const char *const *basis_names;
 
-    /// Retrieves the name of the builtin basis set at an index, returning false past the last one.
-    bool (*basis_name)(void *ctx, size_t index, const char **name, size_t *len);
+    size_t nbasis;
 
     /// Parses and validates a zinq JSON input, writing a null-terminated error message on failure.
     bool (*validate)(void *ctx, const char *json, char *err, size_t err_len);
 
-    /// Counts the basis functions of a charged JSON array of atoms in a basis, returning a negative value and an error message on failure.
+    /// Counts the basis functions of a JSON array of atoms, returning a negative value and an error message on failure.
     int64_t (*count_basis)(void *ctx, const char *atoms, const char *basis, int32_t charge, uint32_t multiplicity, char *err, size_t err_len);
 
     /// Runs zinq on an input file inside a working directory, blocking until the process exits and streaming its output.
@@ -147,17 +147,12 @@ typedef struct ViewerHost {
     /// Writes an input file that reproduces the given view, returning whether it succeeded.
     bool (*save_view)(void *ctx, const ViewerView *view, const char *path);
 
-    /// Default view without files, which is the only source of the default camera and graphics.
     const ViewerView *defaults;
 
-    /// Null-terminated version string of the hosting zinq executable, shown in the about window of the viewer.
     const char *version;
 } ViewerHost;
 
-/// Line of a plot whose coordinates are read from strided memory, where missing abscissas are replaced by the point index.
-/// The colors on the dark and on the white background are 0xRRGGBB and the marker is 0 for none or counted from 1 in the order of ImPlot.
-/// The style is 0 for a solid, 1 for a dashed, 2 for a dotted, and 3 for a dash-dotted line.
-/// The path and the column locate the plotted numbers in their matrix file, which only the host uses.
+/// Line of a plot with strides in numbers, 0xRRGGBB colors, a marker from 1 or 0 for none, a style from 0, and its matrix file and column.
 typedef struct ViewerLine {
     const char *label;
 
@@ -165,9 +160,9 @@ typedef struct ViewerLine {
     const double *y;
 
     int  count;
-    int stride;
     int nframe;
 
+    int       stride;
     int frame_stride;
 
     double  scale;

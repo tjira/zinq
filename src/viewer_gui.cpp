@@ -1,8 +1,11 @@
 /// Renders molecular editing controls, trajectory playback, and structure export dialogs.
+#define IMGUI_DEFINE_MATH_OPERATORS
+
 #include "viewer_gui.hpp"
 #include "viewer_ptable.hpp"
 #include "viewer_shortcuts.hpp"
 #include "viewer_state.hpp"
+#include "viewer_widgets.hpp"
 
 #include <ImGuiFileDialog.h>
 #include <imgui.h>
@@ -14,12 +17,15 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <numeric>
 #include <string>
+#include <system_error>
 #include <utility>
+#include <vector>
 
 /// Documentation URL for the molecular viewer, shown in the Help menu and About window.
 static constexpr const char* kDocumentationUrl = "https://tjira.github.io/zinq";
@@ -27,10 +33,10 @@ static constexpr const char* kDocumentationUrl = "https://tjira.github.io/zinq";
 /// Height of the interface text in unscaled pixels.
 static constexpr float kFontSize = 15.0f;
 
-/// Default view style and bond style names for the controls panel, used in the View tab and the File / View menu.
+/// Names of the view styles in the order of their enumeration, shown in the 'View' tab and menu.
 static constexpr const char* kViewStyles[] = { "Ball and Stick", "Space Filling", "Wireframe", "Licorice" };
 
-/// Default view style and bond style names for the controls panel, used in the View tab and the File / View menu.
+/// Names of the bond styles in the order of their enumeration, shown in the 'View' tab and menu.
 static constexpr const char* kBondStyles[] = { "Single", "Multiple (Inferred)", "Dashed" };
 
 /// Defines configuration parameters for each modal file browser dialog.
@@ -38,6 +44,7 @@ struct FileDialogSpec {
     const char* key; const char* title; const char* filter; const char* default_name; ImGuiFileDialogFlags flags;
 };
 
+/// File browser dialogs in the order of their enumeration.
 static constexpr FileDialogSpec kDialogs[] = {
     { "xyz",             "Open Molecule / Trajectory",         ".xyz,.cube,.*", nullptr,          ImGuiFileDialogFlags_None             },
     { "cube",            "Open Cube",                          ".cube,.xyz,.*", nullptr,          ImGuiFileDialogFlags_None             },
@@ -62,7 +69,7 @@ public:
         config.path = "."; config.countSelectionMax = 1; config.flags = spec.flags;
 
         if (side_pane) {
-            config.sidePaneWidth = std::min(300.0f * ImGui::GetStyle().FontScaleDpi, ImGui::GetIO().DisplaySize.x * 0.4f);
+            config.sidePaneWidth = std::min(px(300.0f), ImGui::GetIO().DisplaySize.x * 0.4f);
 
             config.sidePane = std::move(side_pane);
         }
@@ -81,18 +88,14 @@ public:
 
 /// Provides the file browser shared by the molecular viewer's open and save actions.
 static ViewerFileDialog& fileDialog() {
-    static ViewerFileDialog dialog;
-    return dialog;
+    static ViewerFileDialog dialog; return dialog;
 }
 
-/// Converts a layout length in unscaled pixels to physical pixels using the monitor DPI scale.
-static float px(float length) {
-    return length * ImGui::GetStyle().FontScaleDpi;
-}
+/// Returns a dark or light text color that is readable on a button in the color of an element.
+static ImVec4 contrastText(const vec3& c) {
+    const bool bright = 0.299f * c.x + 0.587f * c.y + 0.114f * c.z > 0.55f;
 
-/// Returns the warm amber accent color that marks edit-mode widgets and the viewport frame.
-static ImVec4 editAccent() {
-    return ImVec4(1.00f, 0.75f, 0.30f, 1.00f);
+    return bright ? ImVec4(0.08f, 0.08f, 0.08f, 1.0f) : ImVec4(0.96f, 0.96f, 0.96f, 1.0f);
 }
 
 /// Attaches a tooltip naming the keyboard shortcut of the preceding widget.
@@ -120,9 +123,24 @@ static bool beginOverlay(const char* id, const ImVec2& pivot, ImGuiWindowFlags e
     return ImGui::Begin(id, nullptr, flags);
 }
 
+/// Loads the first installed font of a list of files, returning null when none is installed.
+static ImFont* loadFirstFont(const std::vector<const char*>& paths, float size) {
+    std::error_code ec;
+
+    for (const char* path : paths) {
+        if (!std::filesystem::exists(path, ec)) continue;
+
+        if (ImFont* font = ImGui::GetIO().Fonts->AddFontFromFileTTF(path, size)) return font;
+    }
+
+    return nullptr;
+}
+
 /// Loads a proportional system UI font when one is installed, falling back to ImGui's embedded scalable vector font.
 static void loadUiFont(float size) {
-    static constexpr const char* kCandidates[] = {
+    ImFontConfig config; config.SizePixels = size;
+
+    const ImFont* font = loadFirstFont({
         "C:/Windows/Fonts/segoeui.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
@@ -130,28 +148,14 @@ static void loadUiFont(float size) {
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    };
+    }, size);
 
-    ImGuiIO& io = ImGui::GetIO();
-
-    for (const char* path : kCandidates) {
-        std::FILE* file = std::fopen(path, "rb");
-
-        if (!file) continue;
-
-        std::fclose(file);
-
-        if (io.Fonts->AddFontFromFileTTF(path, size)) return;
-    }
-
-    ImFontConfig config; config.SizePixels = size;
-
-    io.Fonts->AddFontDefaultVector(&config);
+    if (!font) ImGui::GetIO().Fonts->AddFontDefaultVector(&config);
 }
 
 /// Loads a monospaced system font for calculation output and input text, returning null when none is installed.
 static ImFont* loadMonoFont(float size) {
-    static constexpr const char* kCandidates[] = {
+    return loadFirstFont({
         "C:/Windows/Fonts/consola.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
         "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
@@ -159,19 +163,7 @@ static ImFont* loadMonoFont(float size) {
         "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
         "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
-    };
-
-    for (const char* path : kCandidates) {
-        std::FILE* file = std::fopen(path, "rb");
-
-        if (!file) continue;
-
-        std::fclose(file);
-
-        if (ImFont* font = ImGui::GetIO().Fonts->AddFontFromFileTTF(path, size)) return font;
-    }
-
-    return nullptr;
+    }, size);
 }
 
 /// Labels a cube field by its molecular orbital and its offset from the frontier orbitals, e.g. "MO 4 (HOMO-1)".
@@ -400,28 +392,6 @@ bool ViewerGui::isAnyDialogOpen() const {
     return initialized && fileDialog().IsOpened();
 }
 
-/// Returns whether any part of the graphical user interface overlay is currently displayed.
-bool ViewerGui::isVisible(const ViewerState* state) const {
-    bool has_sel = state && !state->selected_atoms.empty();
-
-    bool add_active    = state &&         state->add_mode;
-    bool labels_active = state && state->show_atom_labels;
-
-    const Geometry* geom = state ? state->trajectory.currentGeometry() : nullptr;
-
-    bool empty_scene = state && (!geom || geom->getAtoms().empty());
-
-    bool transient = state && (!state->last_error.empty() || state->mouse.box_selecting);
-
-    bool overlays = transient || has_sel || add_active || labels_active || empty_scene || isToastActive() || isAnyDialogOpen();
-
-    overlays = overlays || pubchem.isOpen();
-
-    bool calculation = calc.show_settings || calc.show_output;
-
-    return show_controls || show_ptable || show_fps || show_help || show_about || show_hud || calculation || overlays;
-}
-
 /// Shows a short-lived toast at the top of the viewport for the given seconds, e.g. after a file was saved.
 void ViewerGui::notify(const std::string& message, double seconds) {
     toast_text = message; toast_time = glfwGetTime(); toast_seconds = seconds;
@@ -434,8 +404,6 @@ bool ViewerGui::isToastActive() const {
 
 /// Constructs interactive control widgets, trajectory timelines, and rendering configuration panels.
 void ViewerGui::render(ViewerState& state, float fps) {
-    if (!isVisible(&state)) return;
-
     const Geometry* geom = state.trajectory.currentGeometry();
 
     if (geom && (!state.selected_atoms.empty() || state.show_atom_labels)) {
@@ -572,7 +540,7 @@ void ViewerGui::renderEditFrame(const ViewerState& state) {
 
     ImVec2 disp = ImGui::GetIO().DisplaySize; float half = px(1.5f);
 
-    ImU32 color = ImGui::GetColorU32(editAccent());
+    ImU32 color = ImGui::GetColorU32(kAmber);
 
     ImGui::GetBackgroundDrawList()->AddRect(ImVec2(half, half), ImVec2(disp.x - half, disp.y - half), color, 0.0f, 0, 2.0f * half);
 }
@@ -597,13 +565,13 @@ bool ViewerGui::wantsCaptureMouse() const {
 }
 
 /// Queries whether the Dear ImGui subsystem currently consumes keyboard text input.
-bool ViewerGui::wantsCaptureKeyboard(const ViewerState* state) const {
-    return initialized && isVisible(state) && ImGui::GetIO().WantCaptureKeyboard;
+bool ViewerGui::wantsCaptureKeyboard() const {
+    return initialized && ImGui::GetIO().WantCaptureKeyboard;
 }
 
 /// Queries whether an ImGui text input field is actively capturing keyboard characters.
-bool ViewerGui::wantsTextInput(const ViewerState* state) const {
-    return initialized && isVisible(state) && ImGui::GetIO().WantTextInput;
+bool ViewerGui::wantsTextInput() const {
+    return initialized && ImGui::GetIO().WantTextInput;
 }
 
 /// Pans an overflowing ImGui tab bar horizontally when the user drags or scrolls over it.
@@ -744,8 +712,10 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem("Delete Selected", key(Action::DeleteSelection), false, has_sel && state.add_mode  )) state.deleteSelectedAtoms();
-        if (ImGui::MenuItem("Add Hydrogens",   key(Action::AddHydrogens),    false, has_atoms && state.add_mode))        state.addHydrogens();
+        const bool can_delete = state.add_mode && has_sel, can_add = state.add_mode && has_atoms;
+
+        if (ImGui::MenuItem("Delete Selected", key(Action::DeleteSelection), false, can_delete)) state.deleteSelectedAtoms();
+        if (ImGui::MenuItem("Add Hydrogens",   key(Action::AddHydrogens),    false, can_add   ))        state.addHydrogens();
 
         if (ImGui::MenuItem("Clean Up Geometry", key(Action::CleanUp), false, has_atoms)) state.cleanUpGeometry();
 
@@ -811,9 +781,9 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem("Optimize Geometry", key(Action::OptimizeGeometry), false, calc.canRun(state))) calc.optimize(state);
+        if (ImGui::MenuItem("Optimize Geometry", key(Action::OptimizeGeometry), false, calc.canOptimize(state))) calc.optimize(state);
 
-        ImGui::SetItemTooltip("Optimizes the geometry with the method and basis of the setup, which 'Undo' reverts.");
+        calc.renderOptimizeHint();
 
         ImGui::EndMenu();
     }
@@ -844,7 +814,7 @@ void ViewerGui::renderMenuBar(ViewerState& state) {
 
     if (right_x > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(right_x);
 
-    ImGui::PushStyleColor(ImGuiCol_Text, state.add_mode ? editAccent() : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::PushStyleColor(ImGuiCol_Text, state.add_mode ? kAmber : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 
     if (ImGui::MenuItem(mode.c_str())) state.setEditMode(!state.add_mode);
 
@@ -888,7 +858,7 @@ void ViewerGui::renderStyleMenu(ViewerState& state) {
 
     for (int k = 0; k < static_cast<int>(ViewStyle::Count); ++k) {
         if (ImGui::MenuItem(kViewStyles[k], nullptr, state.style == static_cast<ViewStyle>(k))) {
-            state.style = static_cast<ViewStyle>(k); state.refreshAutomaticOrbitalIsovalue();
+            state.setViewStyle(static_cast<ViewStyle>(k));
         }
     }
 
@@ -896,7 +866,7 @@ void ViewerGui::renderStyleMenu(ViewerState& state) {
 
     for (int k = 0; k < static_cast<int>(BondStyle::Count); ++k) {
         if (ImGui::MenuItem(kBondStyles[k], nullptr, state.bonds.style == static_cast<BondStyle>(k))) {
-            state.bonds.style = static_cast<BondStyle>(k); state.trajectory.rebind(state.bonds);
+            state.setBondStyle(static_cast<BondStyle>(k));
         }
     }
 
@@ -950,29 +920,23 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
         int style_idx = static_cast<int>(state.style);
 
         if (ImGui::Combo("Style", &style_idx, kViewStyles, static_cast<int>(ViewStyle::Count))) {
-            state.style = static_cast<ViewStyle>(style_idx);
-
-            state.refreshAutomaticOrbitalIsovalue();
+            state.setViewStyle(static_cast<ViewStyle>(style_idx));
         }
 
         shortcutHint(Action::NextStyle, Action::PreviousStyle);
 
-        bool is_licorice = (state.style == ViewStyle::Licorice);
+        ImGui::BeginDisabled(state.style == ViewStyle::Licorice);
 
-        if (is_licorice) ImGui::BeginDisabled();
+        if (slider("Atom Scale", &state.atom_scale, 0.2f, 3.0f, "%.2f")) state.refreshAutomaticOrbitalIsovalue();
 
-        if (ImGui::SliderFloat("Atom Scale", &state.atom_scale, 0.2f, 3.0f, "%.2f")) state.refreshAutomaticOrbitalIsovalue();
+        hint("Scales the radii of the drawn atom spheres.");
 
-        ImGui::SetItemTooltip("Scales the radii of the drawn atom spheres.");
-
-        if (is_licorice) ImGui::EndDisabled();
+        ImGui::EndDisabled();
 
         int bstyle_idx = static_cast<int>(state.bonds.style);
 
         if (ImGui::Combo("Bond Style", &bstyle_idx, kBondStyles, static_cast<int>(BondStyle::Count))) {
-            state.bonds.style = static_cast<BondStyle>(bstyle_idx);
-
-            state.trajectory.rebind(state.bonds);
+            state.setBondStyle(static_cast<BondStyle>(bstyle_idx));
         }
 
         shortcutHint(Action::CycleBondStyle);
@@ -981,15 +945,15 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
 
         shortcutHint(Action::GradientBonds);
 
-        if (!state.bonds.gradient) ImGui::BeginDisabled();
+        ImGui::BeginDisabled(!state.bonds.gradient);
 
-        ImGui::SliderFloat("Bond Color Blend", &state.bonds.blend, 0.0f, 1.0f, "%.2f");
+        slider("Bond Color Blend", &state.bonds.blend, 0.0f, 1.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Blends between sharp half-bonds and a smooth gradient across each bond.");
+        hint("Blends between sharp half-bonds and a smooth gradient across each bond.");
 
-        if (!state.bonds.gradient) ImGui::EndDisabled();
+        ImGui::EndDisabled();
 
-        if (ImGui::SliderFloat("Bond Tolerance", &state.bonds.tolerance, 0.00f, 1.00f, "%.2f A")) {
+        if (slider("Bond Tolerance", &state.bonds.tolerance, 0.00f, 1.00f, "%.2f A")) {
             state.trajectory.rebind(state.bonds);
         }
 
@@ -999,7 +963,7 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
 
         ImGui::SetItemTooltip("Draws the bonds of the first frame in every frame, which stops bonds from flickering during playback.");
 
-        if (ImGui::SliderFloat("Bond Radius", &state.bonds.radius, 0.01f, 0.30f, "%.3f")) {
+        if (slider("Bond Radius", &state.bonds.radius, 0.01f, 0.30f, "%.3f")) {
             state.trajectory.rebind(state.bonds);
 
             if (state.style == ViewStyle::Licorice) state.refreshAutomaticOrbitalIsovalue();
@@ -1007,11 +971,11 @@ void ViewerGui::renderMoleculeSection(ViewerState& state) {
 
         ImGui::SetItemTooltip("Sets the cylinder radius of the drawn bonds.");
 
-        if (state.bonds.gradient) ImGui::BeginDisabled();
+        ImGui::BeginDisabled(state.bonds.gradient);
 
         ImGui::ColorEdit3("Bond Color", &state.bonds.color.x);
 
-        if (state.bonds.gradient) ImGui::EndDisabled();
+        ImGui::EndDisabled();
 
         if (ImGui::Button("Reset Bonds", ImVec2(w2, 0.0f))) state.resetBonds();
 
@@ -1034,19 +998,17 @@ void ViewerGui::renderMeshSection(ViewerState& state) {
 
         const bool meshes = state.geometry != AtomGeometry::RayCast || state.style == ViewStyle::Wireframe;
 
-        if (!meshes) ImGui::BeginDisabled();
+        ImGui::BeginDisabled(!meshes);
 
-        const ImGuiSliderFlags clamp = ImGuiSliderFlags_AlwaysClamp;
+        if (slider("Sphere Subdivisions", &state.sphere_subdivisions, 2, 4)) state.mesh_dirty = true;
 
-        if (ImGui::SliderInt("Sphere Subdivisions", &state.sphere_subdivisions, 2, 4, "%d", clamp)) state.mesh_dirty = true;
+        hint("Sets how often the icosahedron of mesh atoms is subdivided, where each step makes it rounder.");
 
-        ImGui::SetItemTooltip("Sets how often the icosahedron of mesh atoms is subdivided, where each step makes it rounder.");
+        if (slider("Cylinder Sectors", &state.cylinder_sectors, 4, 48)) state.mesh_dirty = true;
 
-        if (ImGui::SliderInt("Cylinder Sectors", &state.cylinder_sectors, 4, 48, "%d", clamp)) state.mesh_dirty = true;
+        hint("Sets the number of sides of bonds drawn as meshes.");
 
-        ImGui::SetItemTooltip("Sets the number of sides of bonds drawn as meshes.");
-
-        if (!meshes) ImGui::EndDisabled();
+        ImGui::EndDisabled();
     }
 }
 
@@ -1106,9 +1068,9 @@ void ViewerGui::renderBackgroundSection(ViewerState& state) {
 
         const float max_scale = BackgroundSettings::kMaxScreenshotScale; int shot_w = 0, shot_h = 0;
 
-        ImGui::SliderFloat("Screenshot Scale", &state.background.screenshot_scale, 1.0f, max_scale, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+        slider("Screenshot Scale", &state.background.screenshot_scale, 1.0f, max_scale, "%.2fx");
 
-        ImGui::SetItemTooltip("Renders screenshots at this multiple of the window size, up to the largest image the GPU supports.");
+        hint("Renders screenshots at this multiple of the window size, up to the largest image the GPU supports.");
 
         state.screenshotSize(shot_w, shot_h);
 
@@ -1126,6 +1088,31 @@ void ViewerGui::renderBackgroundSection(ViewerState& state) {
     }
 }
 
+/// Renders the buttons that go to the first, previous, next, and last frame and that play or pause the trajectory.
+void ViewerGui::renderPlaybackButtons(ViewerState& state) {
+    const int last = state.trajectory.frameCount() - 1;
+
+    if (ImGui::Button(" |< ")) state.trajectory.setFrame(0);
+
+    ImGui::SetItemTooltip("Goes to the first frame, also with '%s'.", shortcutLabel(Action::FirstFrame));
+
+    ImGui::SameLine(); if (ImGui::Button(" < ")) state.trajectory.stepFrame(-1);
+
+    ImGui::SetItemTooltip("Steps to the previous frame, also with '%s'.", shortcutLabel(Action::StepBackward));
+
+    ImGui::SameLine(); if (ImGui::Button(state.trajectory.isPaused() ? " Play " : " Pause ")) state.trajectory.togglePause();
+
+    ImGui::SetItemTooltip("Plays or pauses the trajectory, also with '%s'.", shortcutLabel(Action::PlayPause));
+
+    ImGui::SameLine(); if (ImGui::Button(" > ")) state.trajectory.stepFrame(1);
+
+    ImGui::SetItemTooltip("Steps to the next frame, also with '%s'.", shortcutLabel(Action::StepForward));
+
+    ImGui::SameLine(); if (ImGui::Button(" >| ")) state.trajectory.setFrame(last);
+
+    ImGui::SetItemTooltip("Goes to the last frame, also with '%s'.", shortcutLabel(Action::LastFrame));
+}
+
 /// Constructs the Trajectory Playback tab inside the controls panel.
 void ViewerGui::renderTrajectoryTab(ViewerState& state) {
     int total = state.trajectory.frameCount(), cur = state.trajectory.currentFrame();
@@ -1136,49 +1123,15 @@ void ViewerGui::renderTrajectoryTab(ViewerState& state) {
 
     int slider_frame = cur + 1; float wait_ms = state.trajectory.getWaitMs();
 
-    if (ImGui::SliderInt("Frame", &slider_frame, 1, total)) {
-        state.trajectory.setFrame(slider_frame - 1); state.trajectory.setPaused(true);
+    if (slider("Frame", &slider_frame, 1, total)) {
+        state.trajectory.setFrame(slider_frame - 1);
     }
 
-    if (ImGui::Button(" |< ")) {
-        state.trajectory.setFrame(0); state.trajectory.setPaused(true);
-    }
-
-    ImGui::SetItemTooltip("Goes to the first frame, also with '%s'.", shortcutLabel(Action::FirstFrame));
-
-    ImGui::SameLine();
-
-    if (ImGui::Button(" < ")) {
-        state.trajectory.stepFrame(-1); state.trajectory.setPaused(true);
-    }
-
-    ImGui::SetItemTooltip("Steps to the previous frame, also with '%s'.", shortcutLabel(Action::StepBackward));
-
-    ImGui::SameLine();
-
-    if (ImGui::Button(state.trajectory.isPaused() ? " Play " : " Pause ")) state.trajectory.togglePause();
-
-    ImGui::SetItemTooltip("Plays or pauses the trajectory, also with '%s'.", shortcutLabel(Action::PlayPause));
-
-    ImGui::SameLine();
-
-    if (ImGui::Button(" > ")) {
-        state.trajectory.stepFrame(1); state.trajectory.setPaused(true);
-    }
-
-    ImGui::SetItemTooltip("Steps to the next frame, also with '%s'.", shortcutLabel(Action::StepForward));
-
-    ImGui::SameLine();
-
-    if (ImGui::Button(" >| ")) {
-        state.trajectory.setFrame(total - 1); state.trajectory.setPaused(true);
-    }
-
-    ImGui::SetItemTooltip("Goes to the last frame, also with '%s'.", shortcutLabel(Action::LastFrame));
+    renderPlaybackButtons(state);
 
     int fps = static_cast<int>(std::round(1000.0f / wait_ms));
 
-    if (ImGui::SliderInt("Speed (FPS)", &fps, Trajectory::kMinFps, Trajectory::kMaxFps)) {
+    if (slider("Speed (FPS)", &fps, Trajectory::kMinFps, Trajectory::kMaxFps)) {
         state.trajectory.adjustSpeed((1000.0f / static_cast<float>(fps)) / wait_ms);
     }
 
@@ -1210,27 +1163,27 @@ void ViewerGui::renderLightingSection(ViewerState& state) {
 
         ImGui::SetItemTooltip("Sets a smooth, polished surface with small, bright highlights.");
 
-        ImGui::SliderFloat("Specular", &light.specular, 0.0f, 1.0f, "%.2f");
+        slider("Specular", &light.specular, 0.0f, 1.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Sets the reflectance at normal incidence, where 0.5 is 4%% like plastic or glass.");
+        hint("Sets the reflectance at normal incidence, where 0.5 is 4% like plastic or glass.");
 
-        ImGui::SliderFloat("Roughness", &light.roughness, 0.0f, 1.0f, "%.2f");
+        slider("Roughness", &light.roughness, 0.0f, 1.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Spreads highlights and reflections from a mirror-like 0 to a fully matte 1.");
+        hint("Spreads highlights and reflections from a mirror-like 0 to a fully matte 1.");
 
         ImGui::SeparatorText("Light");
 
-        ImGui::SliderFloat("Ambient", &light.ambient, 0.0f, 1.0f, "%.2f");
+        slider("Ambient", &light.ambient, 0.0f, 1.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Sets the brightness of the surrounding sky and ground light.");
+        hint("Sets the brightness of the surrounding sky and ground light.");
 
-        ImGui::SliderFloat("Hemisphere Fill", &light.hemi, 0.0f, 1.0f, "%.2f");
+        slider("Hemisphere Fill", &light.hemi, 0.0f, 1.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Tints the surrounding light from a bright sky above to a dark ground below.");
+        hint("Tints the surrounding light from a bright sky above to a dark ground below.");
 
-        ImGui::SliderFloat("Key Light", &light.key, 0.0f, 1.0f, "%.2f");
+        slider("Key Light", &light.key, 0.0f, 1.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Sets the brightness of the main light, whose direction the 'Light Offset' sets.");
+        hint("Sets the brightness of the main light, whose direction the 'Light Offset' sets.");
 
         ImGui::DragFloat3("Light Offset", &light.offset.x, 0.01f, -2.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 
@@ -1238,31 +1191,31 @@ void ViewerGui::renderLightingSection(ViewerState& state) {
 
         ImGui::SeparatorText("Shadows & Occlusion");
 
-        ImGui::SliderFloat("Shadows", &light.shadow, 0.0f, 1.0f, "%.2f");
+        slider("Shadows", &light.shadow, 0.0f, 1.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Blends in the soft shadows that atoms and bonds cast from the main light.");
+        hint("Blends in the soft shadows that atoms and bonds cast from the main light.");
 
-        ImGui::SliderFloat("Shadow Softness (deg)", &light.softness, 0.0f, 15.0f, "%.1f");
+        slider("Shadow Softness (deg)", &light.softness, 0.0f, 15.0f, "%.1f");
 
-        ImGui::SetItemTooltip("Sets the angular radius of the main light, which widens the penumbrae of the shadows and the highlights.");
+        hint("Sets the angular radius of the main light, which widens the penumbrae of the shadows and the highlights.");
 
-        ImGui::SliderFloat("Ambient Occlusion", &light.occlusion, 0.0f, 3.0f, "%.2f");
+        slider("Ambient Occlusion", &light.occlusion, 0.0f, 3.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Darkens crevices and contacts that surrounding atoms shield from the surrounding light.");
+        hint("Darkens crevices and contacts that surrounding atoms shield from the surrounding light.");
 
-        ImGui::SliderFloat("Occlusion Radius (A)", &light.occlusion_radius, 0.2f, 5.0f, "%.2f");
+        slider("Occlusion Radius (A)", &light.occlusion_radius, 0.2f, 5.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Sets the distance in angstrom up to which neighboring atoms and bonds occlude the surrounding light.");
+        hint("Sets the distance in angstrom up to which neighboring atoms and bonds occlude the surrounding light.");
 
         ImGui::SeparatorText("Effects");
 
-        ImGui::SliderFloat("Depth Cueing", &light.depth_cueing, 0.0f, 1.0f, "%.2f");
+        slider("Depth Cueing", &light.depth_cueing, 0.0f, 1.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Fades distant atoms toward the fog color, except in transparent exports whose fog matches the background.");
+        hint("Fades distant atoms toward the fog color, except in transparent exports whose fog matches the background.");
 
-        ImGui::SliderFloat("Contour Outline", &light.outline, 0.0f, 1.0f, "%.2f");
+        slider("Contour Outline", &light.outline, 0.0f, 1.0f, "%.2f");
 
-        ImGui::SetItemTooltip("Draws dark contour lines where nearer geometry overlaps more distant geometry.");
+        hint("Draws dark contour lines where nearer geometry overlaps more distant geometry.");
 
         if (ImGui::Button("Reset Lighting", ImVec2(-1.0f, 0.0f))) state.resetLighting();
     }
@@ -1317,9 +1270,15 @@ void ViewerGui::renderCameraSection(ViewerState& state) {
 
         ImGui::SetItemTooltip("Orbits about the vertical axis instead of a free trackball, toggled with '%s'.", turntable_key);
 
-        ImGui::SliderFloat("Field of View", &state.camera.fov_deg, 10.0f,   120.0f, "%.1f deg");
-        ImGui::SliderFloat("Near Plane",    &state.camera.z_near,   0.01f,   10.0f, "%.2f"    );
-        ImGui::SliderFloat("Far Plane",     &state.camera.z_far,  100.00f, 5000.0f, "%.0f"    );
+        slider("Field of View", &state.camera.fov_deg, 10.0f, 120.0f, "%.1f deg");
+
+        ImGui::BeginDisabled(state.camera.projection == ProjectionMode::Orthographic);
+
+        slider("Near Plane", &state.camera.z_near, 0.01f, 10.0f, "%.2f");
+
+        ImGui::EndDisabled();
+
+        slider("Far Plane", &state.camera.z_far, 100.0f, 5000.0f, "%.0f");
 
         if (ImGui::DragFloat("Distance", &state.camera.distance, 0.05f, 0.2f, state.camera.z_far, "%.2f")) {
             state.camera.distance = std::clamp(state.camera.distance, 0.2f, state.camera.z_far);
@@ -1344,6 +1303,14 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
     ImGui::Checkbox("Show Orbital", &state.show_orbital);
 
     shortcutHint(Action::Orbital);
+
+    if (!state.cube_matches) {
+        ImGui::PushTextWrapPos(0.0f);
+
+        ImGui::TextColored(kAmber, "The orbital is hidden because the atoms were changed, and undoing the edit shows it again.");
+
+        ImGui::PopTextWrapPos();
+    }
 
     int nfields = static_cast<int>(state.cube.fields.size());
 
@@ -1411,19 +1378,19 @@ void ViewerGui::renderOrbitalControls(ViewerState& state) {
         state.setManualOrbitalIsovalue(static_cast<float>(exact));
     }
 
-    ImGui::SliderFloat("Opacity", &state.orbital_style.opacity, 0.05f, 1.00f, "%.2f");
+    slider("Opacity", &state.orbital_style.opacity, 0.05f, 1.00f, "%.2f");
 
-    ImGui::SetItemTooltip("Sets the opacity of the lobes, which are drawn solid at 1.");
+    hint("Sets the opacity of the lobes, which are drawn solid at 1.");
 
     ImGui::BeginDisabled(state.orbital_style.opacity >= OrbitalStyle::kOpaque);
 
-    ImGui::SliderFloat("Edge Opacity", &state.orbital_style.edge_opacity, 0.0f, 1.0f, "%.2f");
+    slider("Edge Opacity", &state.orbital_style.edge_opacity, 0.0f, 1.0f, "%.2f");
 
-    ImGui::SetItemTooltip("Makes translucent lobes more opaque where the surface turns away from the view, outlining their shape.");
+    hint("Makes translucent lobes more opaque where the surface turns away from the view, outlining their shape.");
 
-    ImGui::SliderFloat("Absorption (1/A)", &state.orbital_style.absorption, 0.0f, 2.0f, "%.2f");
+    slider("Absorption (1/A)", &state.orbital_style.absorption, 0.0f, 2.0f, "%.2f");
 
-    ImGui::SetItemTooltip("Tints what is seen through translucent lobes by their color, more strongly where the lobes are thicker.");
+    hint("Tints what is seen through translucent lobes by their color, more strongly where the lobes are thicker.");
 
     ImGui::EndDisabled();
 
@@ -1592,9 +1559,11 @@ void ViewerGui::openXyzExport(FileDialogKind kind, const Trajectory& trajectory)
             return;
         }
 
-        const char* scope = single_frame ? "The frame is exported as it was when this dialog opened." : "Every frame uses the same atom order.";
+        if (single_frame) ImGui::TextUnformatted("The frame is exported as it was when this dialog opened.");
 
-        ImGui::TextUnformatted(scope);
+        else {
+            ImGui::TextUnformatted("Every frame uses the same atom order.");
+        }
 
         renderExportOrder();
     });
@@ -1779,13 +1748,7 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
 
     size_t count = state.selected_atoms.size();
 
-    bool valid = (count >= 2 && count <= 4);
-
-    for (size_t k = 0; k < count && valid; ++k) {
-        if (state.selected_atoms[k] < 0 || state.selected_atoms[k] >= static_cast<int>(atoms.size())) valid = false;
-    }
-
-    if (valid) {
+    if (count >= 2 && count <= 4 && state.selectedGeometry(count)) {
         const vec3& p1 = atoms[state.selected_atoms[0]].position;
         const vec3& p2 = atoms[state.selected_atoms[1]].position;
 
@@ -1797,7 +1760,7 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
             ImGui::BeginDisabled(!state.add_mode);
 
             if (ImGui::InputFloat("Set Distance (A)", &d, 0.0f, 0.0f, "%.4f", ImGuiInputTextFlags_EnterReturnsTrue)) {
-                state.setBondDistance(state.selected_atoms[0], state.selected_atoms[1], d);
+                state.setBondDistance(d);
             }
 
             ImGui::EndDisabled();
@@ -1811,7 +1774,7 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
             ImGui::BeginDisabled(!state.add_mode);
 
             if (ImGui::InputFloat("Set Angle (deg)", &th_deg, 0.0f, 0.0f, "%.2f", ImGuiInputTextFlags_EnterReturnsTrue)) {
-                state.setBondAngle(state.selected_atoms[0], state.selected_atoms[1], state.selected_atoms[2], th_deg);
+                state.setBondAngle(th_deg);
             }
 
             ImGui::EndDisabled();
@@ -1829,7 +1792,7 @@ void ViewerGui::renderSelectionInspector(ViewerState& state) {
                 ImGui::BeginDisabled(!state.add_mode);
 
                 if (ImGui::InputFloat("Set Dihedral (deg)", &dih_deg, 0.0f, 0.0f, "%.2f", ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    state.setDihedralAngle(state.selected_atoms[0], state.selected_atoms[1], state.selected_atoms[2], state.selected_atoms[3], dih_deg);
+                    state.setDihedralAngle(dih_deg);
                 }
 
                 ImGui::EndDisabled();
@@ -1990,16 +1953,12 @@ void ViewerGui::renderPeriodicTable(ViewerState& state) {
 
                 ImVec4 bg_act(info->color.x * 0.70f, info->color.y * 0.70f, info->color.z * 0.70f, 1.0f);
 
-                float lum = 0.299f * info->color.x + 0.587f * info->color.y + 0.114f * info->color.z;
-
-                ImVec4 txt = lum > 0.55f ? ImVec4(0.08f, 0.08f, 0.08f, 1.0f) : ImVec4(0.96f, 0.96f, 0.96f, 1.0f);
-
                 bool is_active = (state.active_element == info->symbol);
 
                 ImGui::PushStyleColor(ImGuiCol_Button,            bg);
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bg_hov);
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive,  bg_act);
-                ImGui::PushStyleColor(ImGuiCol_Text,             txt);
+                ImGui::PushStyleColor(ImGuiCol_Text, contrastText(info->color));
 
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, is_active ? 2.5f : 1.0f);
 
@@ -2189,9 +2148,9 @@ void ViewerGui::renderCornerHint(ViewerState& state) {
 
         ImGui::SameLine();
 
-        const std::string mode_label = state.add_mode ? ("Edit (" + (state.isPlacing() ? state.toolName() : std::string("-")) + ")") : "Select";
+        const std::string tool = state.isPlacing() ? state.toolName() : "-", mode_label = state.add_mode ? "Edit (" + tool + ")" : "Select";
 
-        ImGui::PushStyleColor(ImGuiCol_Text, state.add_mode ? editAccent() : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::PushStyleColor(ImGuiCol_Text, state.add_mode ? kAmber : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 
         if (ImGui::SmallButton(mode_label.c_str())) state.setEditMode(!state.add_mode);
 
@@ -2231,42 +2190,14 @@ void ViewerGui::renderTrajectoryBar(ViewerState& state) {
     if (!show_hud || show_controls || total <= 1) return;
 
     if (beginOverlay("##TrajectoryBar", ImVec2(0.5f, 1.0f))) {
-        if (ImGui::Button("|<")) {
-            state.trajectory.setFrame(0); state.trajectory.setPaused(true);
-        }
-
-        shortcutHint(Action::FirstFrame);
-
-        ImGui::SameLine();
-
-        if (ImGui::Button("<")) {
-            state.trajectory.stepFrame(-1); state.trajectory.setPaused(true);
-        }
-
-        shortcutHint(Action::StepBackward);
-
-        ImGui::SameLine();
-
-        if (ImGui::Button(state.trajectory.isPaused() ? "Play" : "Pause")) state.trajectory.togglePause();
-
-        shortcutHint(Action::PlayPause);
-
-        ImGui::SameLine();
-
-        if (ImGui::Button(">")) {
-            state.trajectory.stepFrame(1); state.trajectory.setPaused(true);
-        }
-
-        shortcutHint(Action::StepForward);
-
-        ImGui::SameLine();
+        renderPlaybackButtons(state); ImGui::SameLine();
 
         int slider_frame = state.trajectory.currentFrame() + 1;
 
         ImGui::SetNextItemWidth(px(180.0f));
 
-        if (ImGui::SliderInt("##TrajScrub", &slider_frame, 1, total, "%d")) {
-            state.trajectory.setFrame(slider_frame - 1); state.trajectory.setPaused(true);
+        if (slider("##TrajScrub", &slider_frame, 1, total, "%d")) {
+            state.trajectory.setFrame(slider_frame - 1);
         }
 
         ImGui::SameLine();
@@ -2306,13 +2237,13 @@ static std::string editHint(const ViewerState& state) {
 
 /// Renders a button tinted in the element color with contrasting text, highlighted with an accent border when active.
 static bool elementButton(const std::string& symbol, bool active) {
-    const vec3 c = get_atom_info(symbol).color; const float lum = 0.299f * c.x + 0.587f * c.y + 0.114f * c.z;
+    const vec3 c = get_atom_info(symbol).color;
 
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(c.x, c.y, c.z, active ? 1.0f : 0.55f));
 
-    ImGui::PushStyleColor(ImGuiCol_Text, lum > 0.55f ? ImVec4(0.08f, 0.08f, 0.08f, 1.0f) : ImVec4(0.96f, 0.96f, 0.96f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, contrastText(c));
 
-    ImGui::PushStyleColor(ImGuiCol_Border, editAccent());
+    ImGui::PushStyleColor(ImGuiCol_Border, kAmber);
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, active ? 2.0f : 0.0f);
 
@@ -2334,16 +2265,16 @@ void ViewerGui::renderAddModeBanner(ViewerState& state) {
 
         ImGui::SameLine(); ImGui::AlignTextToFramePadding();
 
-        ImGui::TextColored(editAccent(), "Edit Mode: %s", state.isPlacing() ? state.toolName().c_str() : "Select");
+        ImGui::TextColored(kAmber, "Edit Mode: %s", state.isPlacing() ? state.toolName().c_str() : "Select");
 
         if (state.element_prefix != 0) {
-            ImGui::SameLine(); ImGui::TextColored(editAccent(), "(Typing: %c_)", state.element_prefix);
+            ImGui::SameLine(); ImGui::TextColored(kAmber, "(Typing: %c_)", state.element_prefix);
         }
 
         if (has_atoms) {
             const int open = state.openValences();
 
-            const ImVec4 color = open > 0 ? editAccent() : ImVec4(0.45f, 0.85f, 0.55f, 1.0f); const auto& atoms = geom->getAtoms();
+            const ImVec4 color = open > 0 ? kAmber : kGreen; const auto& atoms = geom->getAtoms();
 
             ImGui::SameLine(); ImGui::TextDisabled("| %s, %zu Atoms", formatMolecularFormula(atoms).c_str(), atoms.size());
 
@@ -2374,7 +2305,7 @@ void ViewerGui::renderAddModeBanner(ViewerState& state) {
 void ViewerGui::renderEditTools(ViewerState& state) {
     const bool selecting = !state.isPlacing();
 
-    if (selecting) ImGui::PushStyleColor(ImGuiCol_Button, editAccent());
+    if (selecting) ImGui::PushStyleColor(ImGuiCol_Button, kAmber);
 
     if (ImGui::Button("Select")) state.dropTool();
 
@@ -2466,7 +2397,7 @@ void ViewerGui::renderEditSelection(ViewerState& state) {
     }
 }
 
-/// Renders the editing actions: hydrogens, automatic hydrogens, geometry clean-up or its progress, undo, redo, and leaving edit mode.
+/// Renders the editing actions: hydrogens, automatic hydrogens, geometry clean-up, undo, redo, and leaving edit mode.
 void ViewerGui::renderEditActions(ViewerState& state) {
     if (ImGui::Button("Add H")) state.addHydrogens();
 
@@ -2563,11 +2494,7 @@ void ViewerGui::renderMeasurementOverlays3D(const ViewerState& state, const Geom
 
     size_t count = state.selected_atoms.size();
 
-    if (count < 2 || count > 4) return;
-
-    for (size_t k = 0; k < count; ++k) {
-        if (state.selected_atoms[k] < 0 || state.selected_atoms[k] >= static_cast<int>(atoms.size())) return;
-    }
+    if (count < 2 || count > 4 || !state.selectedGeometry(count)) return;
 
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
 

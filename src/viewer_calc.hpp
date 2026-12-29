@@ -157,6 +157,12 @@ public:
     /// Returns whether the current input passed validation and a calculation can be started.
     bool canRun(const ViewerState& state) const { return blocker(state).empty(); }
 
+    /// Returns whether the geometry can be optimized with the settings of the form, which a manually edited input does not follow.
+    bool canOptimize(const ViewerState& state) const { return !manual_input && canRun(state); }
+
+    /// Shows a tooltip of the preceding widget that explains the geometry optimization or why an edited input prevents it.
+    void renderOptimizeHint() const;
+
     /// Renders a compact running indicator with the elapsed time and a stop button for the HUD and menu bars.
     void renderRunningChip();
 
@@ -175,7 +181,7 @@ private:
 
     std::vector<std::string> log_lines; char log_filter[128] = {}; bool auto_scroll = true; bool scroll_to_end = false;
 
-    std::string energy_line;
+    std::string energy_label; double energy = 0.0;
 
     JobStatus status = JobStatus::Idle; int exit_code = 0; double start_time = 0.0; double end_time = 0.0;
 

@@ -2,7 +2,11 @@
 
 ## Algorithmic Overview
 
-The Hartree–Fock orbitals, or the projected orbitals of a nearby geometry, are partitioned into doubly occupied core, partially occupied active, and empty virtual orbitals, either by orbital energy or, for the Hartree–Fock start, with user-selected orbitals in the active space, half as many occupied ones as active electrons, and the remaining occupied ones in the core. Each macroiteration transforms the integrals to the current orbitals, solves the CAS-CI problem for the requested states, builds the state-averaged one- and two-particle density matrices, and evaluates the generalized Fock matrix and the orbital gradient. A rotation is then computed from the augmented orbital Hessian, whose lowest eigenvector is approximated by a Davidson solver from Hessian–vector products without storing the Hessian, limited to a trust radius, and applied to the coefficients by a Cayley transform. The CAS-CI problem is solved again in the rotated orbitals, and the step is shortened until the state-averaged energy does not rise beyond a small tolerance set by rounding errors, as detailed in the trust-region section. The cycle stops when the state-averaged energy and the orbital gradient are converged, which establishes a stationary point rather than certifying a minimum, yielding the optimized orbitals $\mathbf{C}$, the CI vectors $\mathbf{c}_K$, and the state energies $E_K$, and optionally their nuclear gradients and nonadiabatic couplings.
+CASSCF optimizes the molecular orbitals and the CI coefficients together. The orbitals are divided into doubly occupied core orbitals, partially occupied active orbitals, and empty virtual orbitals. The calculation starts from the Hartree–Fock orbitals or, during optimizations and dynamics, from the orbitals of a nearby geometry. By default, the active orbitals are chosen by orbital energy. When starting from Hartree–Fock, the user can select them instead. The selection must contain half as many occupied orbitals as active electrons, and the remaining occupied orbitals form the core.
+
+The orbitals are improved in repeated cycles called macroiterations. Each macroiteration first transforms the integrals to the current orbitals and solves the CI problem in the active space (CAS-CI) for the requested states. It then builds the density matrices averaged over the states, the generalized Fock matrix, and the orbital gradient. From these, an augmented Hessian method predicts an orbital rotation that lowers the energy. The length of the rotation is limited by a trust radius, and the rotation is applied by a Cayley transform. If the energy rises, the step is shortened and tried again.
+
+The cycle stops when the state-averaged energy and the orbital gradient are converged. A stability analysis then tests whether the solution is a local minimum. The results are the optimized orbitals $\mathbf{C}$, the CI vectors $\mathbf{c}_K$, and the state energies $E_K$. Nuclear gradients and nonadiabatic couplings can be calculated as well.
 
 ## Theoretical Derivation
 
@@ -18,7 +22,7 @@ $$
 |\Psi_K\rangle=\sum_Ic_{IK}|\Phi_I\rangle
 $$
 
-and both the CI coefficients and the orbitals are optimized. Because the CAS is complete, the energy is invariant to rotations within the core, the active, and the virtual spaces: an active–active rotation is a linear transformation of the active orbitals and can be absorbed exactly into the CI coefficients. The non-redundant orbital parameters are therefore the core–active, core–virtual, and active–virtual rotations.
+and both the CI coefficients and the orbitals are optimized. Because the active space contains all possible determinants, the energy does not change when orbitals are mixed within the core, within the active, or within the virtual space. For example, a rotation between two active orbitals can be compensated exactly by the CI coefficients. Only the core–active, core–virtual, and active–virtual rotations therefore need to be optimized. They are called non-redundant.
 
 ### Reduced Density Matrices and Energy
 
@@ -82,13 +86,15 @@ $$
 E(\boldsymbol{\kappa})\approx E+\mathbf{g}^T\boldsymbol{\kappa}+\frac{1}{2}\boldsymbol{\kappa}^T\mathbf{A}\boldsymbol{\kappa}
 $$
 
-in which $\mathbf{A}$ is the orbital Hessian at fixed densities. The Newton step $\boldsymbol{\kappa}=-\mathbf{A}^{-1}\mathbf{g}$ is unreliable when $\mathbf{A}$ is not positive definite. The augmented Hessian method instead takes an eigenvector of
+in which $\mathbf{A}$ is the orbital Hessian at fixed densities. The Newton step $\boldsymbol{\kappa}=-\mathbf{A}^{-1}\mathbf{g}$ minimizes this model only if all eigenvalues of $\mathbf{A}$ are positive, which is often not the case far from the solution. The augmented Hessian method instead takes the eigenvector with the lowest eigenvalue of
 
 $$
 \begin{pmatrix}\mathbf{A}&\mathbf{g}\\\mathbf{g}^T&0\end{pmatrix}\begin{pmatrix}\mathbf{x}\\x_0\end{pmatrix}=\epsilon\begin{pmatrix}\mathbf{x}\\x_0\end{pmatrix}
 $$
 
-with the lowest eigenvalue that the iterative solver finds and sets $\boldsymbol{\kappa}=\mathbf{x}/x_0$, which yields $(\mathbf{A}-\epsilon\mathbf{I})\boldsymbol{\kappa}=-\mathbf{g}$ with $\epsilon\le0$, because the unit vector of the last component already gives the Rayleigh quotient $0$. The division is undefined for an eigenvector with $x_0=0$, a pure orbital direction orthogonal to $\mathbf{g}$, and the step then falls back to the diagonal step described below. An iterative solver can also miss a lower eigenvalue whose eigenvector has no overlap with its subspace, so the eigenvalue found is the lowest one reachable from the start vectors rather than a certified global minimum. For an exact eigenvector this is a level-shifted Newton step that points downhill, since $\mathbf{g}^T\boldsymbol{\kappa}=\epsilon$, and reduces to the Newton step as $\mathbf{g}\to\mathbf{0}$ when $\mathbf{A}$ is positive definite. The Davidson solver below may stop with an unconverged Ritz vector, for which these identities hold only up to its residual, so the step direction, its slope, and its curvature are checked with an explicit Hessian–vector product instead of being inferred from $\epsilon$. When $\mathbf{A}$ has a negative eigenvalue whose eigenvector is nearly orthogonal to $\mathbf{g}$, $x_0$ is tiny and its sign, inherited from the residual of the iterative solution, is unreliable, so $\boldsymbol{\kappa}$ is negated whenever the computed $\mathbf{g}^T\boldsymbol{\kappa}$ is positive, which keeps the step on the descending side of the negative curvature.
+and sets $\boldsymbol{\kappa}=\mathbf{x}/x_0$. The step then satisfies $(\mathbf{A}-\epsilon\mathbf{I})\boldsymbol{\kappa}=-\mathbf{g}$, which is a Newton step with the Hessian shifted by $-\epsilon$. The lowest eigenvalue is never positive, because the vector $\mathbf{x}=\mathbf{0}$, $x_0=1$ already gives the value $0$. Since $\mathbf{g}^T\boldsymbol{\kappa}=\epsilon$, the step points downhill. Close to a minimum the shift vanishes, and the ordinary Newton step is recovered.
+
+These relations hold only for an exact eigenvector, while the iterative solver gives an approximate one. The slope and the curvature of the step are therefore calculated explicitly with one more Hessian–vector product. If the slope $\mathbf{g}^T\boldsymbol{\kappa}$ is positive, the sign of the step is reversed so that it points downhill. If $x_0=0$, the step is undefined, and the simpler diagonal step described below is used. The solver can also miss the lowest eigenvalue if its eigenvector has no overlap with the start vectors.
 
 ### Orbital Hessian–Vector Product
 
@@ -108,17 +114,43 @@ in which $\mathbf{g}$ and $\boldsymbol{\kappa}$ are the full antisymmetric matri
 
 ### Davidson Solution
 
-The eigenpair of the augmented Hessian is found by the Davidson method from these products, started from the unit vector of the last component, which guarantees that the subspace contains a vector of Rayleigh quotient $0$, together with the unit vectors of the lowest diagonal elements. The residual is preconditioned by the diagonal approximation, in which the Hessian elements become differences of diagonal Fock elements weighted by occupations, $A_{ai,ai}\approx4(F_{aa}-F_{ii})$, $A_{au,au}\approx2D_{uu}(F_{aa}-F_{uu})$, and $A_{ui,ui}\approx2(2-D_{uu})(F_{uu}-F_{ii})$, where the diagonal Fock elements are those of $\mathbf{F}^{\text{I}}+\mathbf{F}^{\text{A}}$, with magnitudes raised to at least $0.1$ so that weakly occupied active orbitals do not produce near-singular corrections, and $0$ for the last component. The iterations stop when the residual norm falls below $\max(10^{-3}\|\mathbf{g}\|,10^{-10})$, a target that stays above floating-point resolution for a vanishing gradient, or after $50$ iterations, when the lowest Ritz vector is taken as it is, because the trust region below only needs a step that lowers the energy. One additional product gives the slope $\mathbf{g}^T\boldsymbol{\kappa}$ and the curvature $\boldsymbol{\kappa}^T\mathbf{A}\boldsymbol{\kappa}$ of the step directly, so that the predicted energy change of the step scaled by $s$,
+The lowest eigenvector of the augmented Hessian is found by the Davidson method, which needs only Hessian–vector products. The start vectors are the unit vector of the last component and the unit vectors of the lowest diagonal elements.
+
+The method also needs an approximate diagonal of the Hessian. It is estimated from the diagonal elements of $\mathbf{F}^{\text{I}}+\mathbf{F}^{\text{A}}$ and the occupations as $A_{ai,ai}\approx4(F_{aa}-F_{ii})$, $A_{au,au}\approx2D_{uu}(F_{aa}-F_{uu})$, and $A_{ui,ui}\approx2(2-D_{uu})(F_{uu}-F_{ii})$, and it is $0$ for the last component. The magnitudes of the Hessian elements are raised to at least $0.1$, because nearly empty or nearly full active orbitals would otherwise lead to divisions by almost zero.
+
+The iterations stop when the residual norm falls below $\max(10^{-3}\|\mathbf{g}\|,10^{-14})$. After $50$ iterations, the best vector found so far is used. It does not have to be exact, because the trust region below only needs a step that lowers the energy. The predicted energy change of the step scaled by $s$ is
 
 $$
 \Delta E_{\text{pred}}(s)=s\mathbf{g}^T\boldsymbol{\kappa}+\frac{1}{2}s^2\boldsymbol{\kappa}^T\mathbf{A}\boldsymbol{\kappa}
 $$
 
-does not rely on the eigenvalue relations, which hold only to the accuracy of the residual. If $x_0$ vanishes, or the step is zero or not finite, the step falls back to the diagonal Newton step $\kappa_{pq}=-g_{pq}/\max(0.1,|A_{pq,pq}|)$ with the approximate diagonal elements above and each element limited to $\pm0.2$, which is a descent direction because every denominator is positive.
+where $\mathbf{g}^T\boldsymbol{\kappa}$ is the slope and $\boldsymbol{\kappa}^T\mathbf{A}\boldsymbol{\kappa}$ the curvature. If $x_0$ vanishes, or the step is zero or not finite, the diagonal step $\kappa_{pq}=-g_{pq}/\max(0.1,|A_{pq,pq}|)$ is used instead, with the approximate diagonal elements above and each element limited to $\pm0.2$. It always points downhill, because every denominator is positive.
 
 ### Trust Region
 
-The augmented Hessian step is scaled by $s=\min(1,h/\|\boldsymbol{\kappa}\|)$ to lie within the trust radius $h$, which starts at $0.4$ and carries over between macroiterations, while the fallback diagonal step is taken unscaled. The rotated orbitals are formed by the Cayley transform, the CAS-CI problem is solved in them, and the actual change $\Delta E$ of the state-averaged energy is compared with the rounding tolerance $\tau=8\varepsilon_{\text{mach}}\max(1,|E|)$. A step is accepted if $\Delta E\le\tau$, except for an augmented Hessian step whose predicted change satisfies $\Delta E_{\text{pred}}(s)\ge-\tau$, which is accepted if $\Delta E\le10^3\tau$. Near convergence the energy change of order $\|\mathbf{g}\|^2$ falls below the resolution of the energy, and the CAS-CI energy carries rounding errors accumulated in the integral transformation and in building the CI matrix, which can exceed the single-operation estimate $\tau$, so the strict test would reject steps that the accurate quadratic model predicts to be harmless. The factor $10^3$ is an empirical allowance for this accumulated noise rather than a derived bound, which still limits the rise and leaves convergence to the orbital gradient. A rejected step is shortened by the factor $0.7$ and tried again, with at most $20$ trials in total, and a rejected augmented Hessian step also sets $h\to\max(0.7s\|\boldsymbol{\kappa}\|,10^{-3})$, where $s\|\boldsymbol{\kappa}\|$ is the length of the rejected step. If all trials of an augmented Hessian step are rejected, the diagonal step is tried in the same way, and the calculation stops with an error only if it is rejected as well. After an accepted augmented Hessian step with $\Delta E_{\text{pred}}(s)<-\tau$, the radius is updated from the ratio $r=\Delta E/\Delta E_{\text{pred}}(s)$ following Fletcher's rules, $h\to\max(0.7h,10^{-3})$ when $r<0.25$ and $h\to\min(1.2h,1)$ when $r>0.75$. A smaller predicted change makes $r$ a ratio of rounding errors, so $h$ is then left unchanged, as it is after a fallback diagonal step, and the floor of $10^{-3}$ keeps noise near convergence from freezing the orbitals. An accepted step therefore raises the energy by at most $\tau$, or by at most $10^3\tau$ when its predicted change is below the rounding tolerance, which prevents the oscillation between two orbital sets of clearly different energy that an unchecked step can fall into, although changes within these tolerances are not excluded. The CI vectors of the accepted orbitals are reused in the next macroiteration.
+The quadratic model is reliable only for small rotations. The length of the augmented Hessian step is therefore limited to the trust radius $h$ by the scaling factor $s=\min(1,h/\|\boldsymbol{\kappa}\|)$. The radius starts at $0.4$ and is carried over between macroiterations. The diagonal step is not scaled.
+
+The CAS-CI problem is solved in the rotated orbitals, which gives the actual change $\Delta E$ of the state-averaged energy. The step is accepted if the energy does not rise, $\Delta E\le\tau$, where $\tau=8\varepsilon_{\text{mach}}\max(1,|E|)$ allows for rounding errors. Close to convergence, the predicted change of an augmented Hessian step can be smaller than $\tau$. Rounding errors then dominate the calculated energy change, so the larger limit $\Delta E\le10^3\tau$ is used. The factor $10^3$ is an empirical choice.
+
+A rejected step is shortened by the factor $0.7$ and tried again, with at most $20$ trials in total. For an augmented Hessian step, the trust radius is also reduced to $0.7$ times the length of the rejected step. If all trials fail, the diagonal step is tried in the same way. If this fails too, the calculation stops with an error.
+
+After an accepted augmented Hessian step, the radius is updated from the ratio $r=\Delta E/\Delta E_{\text{pred}}(s)$ of the actual and the predicted energy change. It shrinks to $0.7h$ when the prediction was poor, $r<0.25$, and grows to $1.2h$ when it was good, $r>0.75$. The radius always stays between $10^{-3}$ and $1$. It is not changed when the predicted change is within the rounding tolerance or when the diagonal step was used. The CI vectors of the accepted orbitals are reused in the next macroiteration.
+
+### Stability Analysis
+
+The orbital gradient is zero at a minimum of the energy, but also at a saddle point, where the energy still falls in some direction. A calculation can stop at a saddle point by accident. Its energy is then too high, and numerical derivatives can fail, because a restarted calculation may move to another solution.
+
+The two cases differ in the curvature of the energy. At a minimum, the energy rises in every direction, so all eigenvalues of the Hessian are positive. At a saddle point, at least one eigenvalue is negative. The Hessian used here also accounts for the change of the CI vectors when the orbitals rotate,
+
+$$
+\mathbf{H}=\mathbf{A}-\sum_{I<J}\frac{2(w_I-w_J)}{E_J-E_I}\mathbf{g}^{IJ}\mathbf{g}^{IJT}
+$$
+
+where $\mathbf{g}^{IJ}$ is the coupling between the CI states $I$ and $J$ defined in the section on state-averaged gradients. The matrix is built in full and diagonalized, which can be slow for large active spaces.
+
+If the lowest eigenvalue is above $-10^{-5}\ \text{E}_{\text{h}}$, the solution is accepted as a local minimum. A lower minimum may still exist elsewhere. Otherwise, the orbitals are rotated along the eigenvector of the lowest eigenvalue, and the macroiterations start again from there. The rotation has the length $0.4$ and is shortened until the energy falls.
+
+The analysis restarts the calculation at most three times. If the solution is still a saddle point, it is kept and a warning is printed. The analysis is skipped with a warning if two CI states with different weights have the same energy and couple to the orbitals, because the denominator $E_J-E_I$ is then zero. It can be turned off by setting `stability` to `false`.
 
 ### Cayley Transform
 
@@ -132,16 +164,16 @@ which is exactly orthogonal for antisymmetric $\boldsymbol{\kappa}$, because $\m
 
 ### State-Averaged Gradients and CP-MCSCF
 
-For a single state the energy is stationary in all parameters, and its nuclear derivative is the derivative of the integrals contracted with the densities and the generalized Fock matrix. For state averaging, the gradient of an individual state $E_K$ requires the response of the parameters, because they make $E_{\text{SA}}$ stationary but not $E_K$. The Lagrangian
+For a single state, the energy is stationary in all parameters. Its nuclear gradient then needs only the derivatives of the integrals, contracted with the densities and the generalized Fock matrix. For state averaging, the parameters make the average $E_{\text{SA}}$ stationary, but not the energy $E_K$ of an individual state. The gradient of $E_K$ therefore also needs the response of the orbitals and CI vectors to the nuclear displacement. It is obtained from the Lagrangian
 
 $$
 \mathcal{L}_K=E_K+\sum_{pq}z_{pq}g_{pq}^{\text{SA}}+\sum_{I<J}z_{IJ}\langle\Psi_I|\hat{H}|\Psi_J\rangle
 $$
 
-is made stationary with respect to all orbital and CI parameters. In the basis of CI eigenvectors, the CI–CI block of the SA Hessian is diagonal, with elements $2(w_I-w_J)(E_J-E_I)$ for the rotation between eigenvectors $I$ and $J$, and the block coupling this rotation to the orbitals is $2(w_I-w_J)\mathbf{g}^{IJ}$, where $\mathbf{g}^{IJ}$ is the orbital gradient of $\langle\Psi_I|\hat{H}|\Psi_J\rangle$ evaluated with the symmetrized transition densities of $I$ and $J$. Eliminating the CI multipliers by a Schur complement yields the orbital equations
+which is made stationary with respect to all orbital and CI parameters. In the basis of the CI eigenvectors, the CI–CI block of the state-averaged Hessian is diagonal. Its element for the rotation between the eigenvectors $I$ and $J$ is $2(w_I-w_J)(E_J-E_I)$. The block that couples this rotation to the orbitals is $2(w_I-w_J)\mathbf{g}^{IJ}$, where $\mathbf{g}^{IJ}$ is the orbital gradient of $\langle\Psi_I|\hat{H}|\Psi_J\rangle$ calculated with the symmetrized transition densities. Eliminating the CI multipliers $z_{IJ}$ leaves equations for the orbital multipliers $\mathbf{z}$ alone,
 
 $$
 \left(\mathbf{A}-\sum_{I<J}\frac{2(w_I-w_J)}{E_J-E_I}\mathbf{g}^{IJ}\mathbf{g}^{IJT}\right)\mathbf{z}=-\mathbf{g}^K
 $$
 
-where $\mathbf{g}^K$ is the orbital gradient of state $K$. The subtracted term is the second-order change of the averaged eigenvalues when the CI vectors relax under the orbital rotation, which lowers the curvature of $E_{\text{SA}}$ when the weights do not increase with energy. The CI multipliers follow as $z_{IJ}=-2(w_I-w_J)\mathbf{g}^{IJT}\mathbf{z}/(E_J-E_I)$. They enter the gradient as the relaxed CI density $\mathbf{c}_K\mathbf{c}_K^T+\frac{1}{2}\sum_{I<J}z_{IJ}(\mathbf{c}_I\mathbf{c}_J^T+\mathbf{c}_J\mathbf{c}_I^T)$, while $\mathbf{z}$ enters through the orbital term $\mathbf{z}\cdot\partial\mathbf{g}^{\text{SA}}/\partial X$.
+where $\mathbf{g}^K$ is the orbital gradient of state $K$. The subtracted term describes how the CI vectors adapt to the orbital rotation. The CI multipliers follow as $z_{IJ}=-2(w_I-w_J)\mathbf{g}^{IJT}\mathbf{z}/(E_J-E_I)$. They enter the gradient through the relaxed CI density $\mathbf{c}_K\mathbf{c}_K^T+\frac{1}{2}\sum_{I<J}z_{IJ}(\mathbf{c}_I\mathbf{c}_J^T+\mathbf{c}_J\mathbf{c}_I^T)$. The orbital multipliers enter through the term $\mathbf{z}\cdot\partial\mathbf{g}^{\text{SA}}/\partial X$.

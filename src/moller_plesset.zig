@@ -33,6 +33,7 @@ const initMatrices = @import("tensor.zig").initMatrices;
 const isDual = @import("value.zig").isDual;
 const isDualMatrix = @import("value.zig").isDualMatrix;
 const isDualTensor = @import("value.zig").isDualTensor;
+const nextCombination = @import("determinant.zig").nextCombination;
 const occupiedCount = @import("hartree_fock.zig").occupiedCount;
 const primType = @import("value.zig").primType;
 const printf = @import("read_write.zig").printf;
@@ -344,7 +345,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, ref: HartreeFockResult(
 
     defer if (rspt) |*r| r.deinit(gpa);
 
-    if (opt.order == 2) try checkPairDenominators(T, hfres.e_mo, occupiedCount(opt.hartree_fock.generalized != null, hfres.ints.sys.nel), gpa);
+    const nocc = occupiedCount(opt.hartree_fock.generalized != null, hfres.ints.sys.nel);
+
+    if (opt.order == 2) try checkPairDenominators(T, hfres.e_mo, nocc, gpa);
 
     if (opt.aux_basis) |aux| {
         const nthreads = resolveThreads(opt.nthreads);
@@ -767,25 +770,6 @@ fn dot(comptime T: type, a: []const T, b: []const T) Value(T) {
     for (a[0..@min(a.len, b.len)], b[0..@min(a.len, b.len)]) |a_i, b_i| sum = sum.add(Value(T).init(a_i).mul(Value(T).init(b_i)));
 
     return sum;
-}
-
-/// Advances the ascending index combination idx to the next one with entries below hi, returning false after the last one.
-fn nextCombination(idx: []usize, hi: usize) bool {
-    var i = idx.len;
-
-    while (i > 0) {
-        i -= 1;
-
-        if (idx[i] + idx.len - i < hi) {
-            idx[i] += 1;
-
-            for (i + 1..idx.len) |k| idx[k] = idx[k - 1] + 1;
-
-            return true;
-        }
-    }
-
-    return false;
 }
 
 /// Returns the labels 2 m_s of the spin orbitals, or null if a generalized orbital, derivative, or degenerate rotation mixes spin.

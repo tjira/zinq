@@ -1,8 +1,10 @@
 /// Builds zinq electronic structure inputs from the calculation panel, runs them as child processes, and streams their output.
 #include "viewer_calc.hpp"
+#include "viewer_path.hpp"
 #include "viewer_ptable.hpp"
 #include "viewer_shortcuts.hpp"
 #include "viewer_state.hpp"
+#include "viewer_widgets.hpp"
 
 #include <imgui.h>
 
@@ -28,6 +30,97 @@ struct FunctionalPreset {
 /// Geometry optimization convergence preset scaling the gradient limits (Eh/Bohr) and step limits (Bohr) together, as in ORCA.
 struct ConvergencePreset {
     const char* label; double gradient_max; double gradient_rms; double step_max; double step_rms;
+};
+
+/// Method preset of the quick setup pairing a method family with an optional density functional from the functional table.
+struct MethodPreset {
+    const char* label; const char* note; CalcMethod method; int functional;
+};
+
+/// Recommended basis set listed first in the basis selector with a short note on its cost and accuracy.
+struct BasisHint {
+    const char* name; const char* note;
+};
+
+/// One-click repair of a setting combination rejected by the zinq input validation.
+struct InputFix {
+    const char* label; void (*apply)(CalcSettings&);
+};
+
+/// Names of the method families in the order of their enumeration.
+static constexpr const char* kMethodLabels[] = { "Hartree-Fock / DFT", "Moller-Plesset (MPn)", "Configuration Interaction", "CASSCF" };
+
+/// JSON keys of the method families in the order of their enumeration.
+static constexpr const char* kMethodKeys[] = { "hartree_fock", "moller_plesset", "configuration_interaction", "casscf" };
+
+/// Density functionals offered by the panel, ending with the custom one.
+static constexpr FunctionalPreset kFunctionals[] = {
+    { "SVWN (LDA)", nullptr,             "lda_x",       "lda_c_vwn"   },
+    { "BLYP",       nullptr,             "gga_x_b88",   "gga_c_lyp"   },
+    { "PBE",        nullptr,             "gga_x_pbe",   "gga_c_pbe"   },
+    { "TPSS",       nullptr,             "mgga_x_tpss", "mgga_c_tpss" },
+    { "SCAN",       nullptr,             "mgga_x_scan", "mgga_c_scan" },
+    { "B3LYP",      "hyb_gga_xc_b3lyp",  nullptr,       nullptr       },
+    { "PBE0",       "hyb_gga_xc_pbeh",   nullptr,       nullptr       },
+    { "TPSSh",      "hyb_mgga_xc_tpssh", nullptr,       nullptr       },
+    { "Custom",     nullptr,             nullptr,       nullptr       },
+};
+
+/// Numbers of angular quadrature points offered by the panel.
+static constexpr int kLebedevOrders[] = { 50, 74, 110, 302, 590, 974 };
+
+/// Convergence limits of the geometry optimization from loose to very tight.
+static constexpr ConvergencePreset kConvergencePresets[] = {
+    { "Loose",      2e-3, 5e-4, 1e-2, 7e-3 },
+    { "Normal",     3e-4, 1e-4, 4e-3, 2e-3 },
+    { "Tight",      1e-4, 3e-5, 1e-3, 6e-4 },
+    { "Very Tight", 3e-5, 8e-6, 2e-4, 1e-4 },
+};
+
+/// Index of the convergence preset that equals the defaults of zinq.
+static constexpr int kNormalConvergence = 1;
+
+/// Index of the functional given by libxc names.
+static constexpr int kCustomFunctional = static_cast<int>(std::size(kFunctionals)) - 1;
+
+/// Name of the input file in a run directory.
+static constexpr const char* kInputName = "input.json";
+
+/// Name of the cube file with the exported orbitals.
+static constexpr const char* kOrbitalsName = "orbitals.cube";
+
+/// Name of the cube file with the electron density.
+static constexpr const char* kDensityName = "density.cube";
+
+/// Name of the file with the optimized geometry.
+static constexpr const char* kOptimizedName = "optimized.xyz";
+
+/// Largest orbital index accepted while the number of basis functions is unknown.
+static constexpr int kMaxOrbitals = 1000000;
+
+/// Most output lines kept in the log, beyond which the oldest ones are dropped.
+static constexpr size_t kMaxLogLines = 200000;
+
+/// Explains why the geometry optimization is not available while the input is edited manually.
+static constexpr const char* kManualOptimize = "The optimization uses the form, so turn off 'Edit Manually' or run the edited input.";
+
+/// Method presets of the quick setup.
+static constexpr MethodPreset kPresets[] = {
+    { "Hartree-Fock", "mean-field reference, fast",          CalcMethod::HartreeFock,   -1 },
+    { "B3LYP",        "hybrid DFT, good general choice",     CalcMethod::HartreeFock,    5 },
+    { "PBE0",         "hybrid DFT",                          CalcMethod::HartreeFock,    6 },
+    { "PBE",          "GGA DFT, fastest functional",         CalcMethod::HartreeFock,    2 },
+    { "MP2",          "correlated energy, Hartree-Fock MOs", CalcMethod::MollerPlesset, -1 },
+};
+
+/// Basis sets listed first in the basis selector.
+static constexpr BasisHint kRecommendedBases[] = {
+    { "sto-3g",    "minimal, fastest"     },
+    { "3-21g",     "split valence, small" },
+    { "6-31gs",    "6-31G*, polarized"    },
+    { "def2-svp",  "balanced, compact"    },
+    { "cc-pvdz",   "default, correlated"  },
+    { "def2-tzvp", "accurate, slower"     },
 };
 
 /// Accumulates a pretty-printed JSON document with the four-space indentation of the zinq example inputs.
@@ -142,46 +235,6 @@ private:
     }
 };
 
-static constexpr const char* kMethodLabels[] = { "Hartree-Fock / DFT", "Moller-Plesset (MPn)", "Configuration Interaction", "CASSCF" };
-static constexpr const char* kMethodKeys[]   = { "hartree_fock",       "moller_plesset",       "configuration_interaction", "casscf" };
-
-static constexpr FunctionalPreset kFunctionals[] = {
-    { "SVWN (LDA)", nullptr,             "lda_x",       "lda_c_vwn"   },
-    { "BLYP",       nullptr,             "gga_x_b88",   "gga_c_lyp"   },
-    { "PBE",        nullptr,             "gga_x_pbe",   "gga_c_pbe"   },
-    { "TPSS",       nullptr,             "mgga_x_tpss", "mgga_c_tpss" },
-    { "SCAN",       nullptr,             "mgga_x_scan", "mgga_c_scan" },
-    { "B3LYP",      "hyb_gga_xc_b3lyp",  nullptr,       nullptr       },
-    { "PBE0",       "hyb_gga_xc_pbeh",   nullptr,       nullptr       },
-    { "TPSSh",      "hyb_mgga_xc_tpssh", nullptr,       nullptr       },
-    { "Custom",     nullptr,             nullptr,       nullptr       },
-};
-
-static constexpr int kLebedevOrders[] = { 50, 74, 110, 302, 590, 974 };
-
-static constexpr ConvergencePreset kConvergencePresets[] = {
-    { "Loose",      2e-3, 5e-4, 1e-2, 7e-3 },
-    { "Normal",     3e-4, 1e-4, 4e-3, 2e-3 },
-    { "Tight",      1e-4, 3e-5, 1e-3, 6e-4 },
-    { "Very Tight", 3e-5, 8e-6, 2e-4, 1e-4 },
-};
-
-static constexpr int kNormalConvergence = 1;
-
-static constexpr int kCustomFunctional = static_cast<int>(std::size(kFunctionals)) - 1;
-
-static constexpr const char* kInputName    =      "input.json";
-static constexpr const char* kOrbitalsName =   "orbitals.cube";
-static constexpr const char* kDensityName  =    "density.cube";
-static constexpr const char* kOptimizedName = "optimized.xyz";
-
-static constexpr size_t kMaxLogLines = 200000;
-
-/// Converts a layout length in unscaled pixels to physical pixels using the monitor DPI scale.
-static float px(float length) {
-    return length * ImGui::GetStyle().FontScaleDpi;
-}
-
 /// Grows a std::string backing an ImGui text field whenever the edited text outgrows its capacity.
 static int resizeStringCallback(ImGuiInputTextCallbackData* data) {
     if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
@@ -207,11 +260,6 @@ static bool inputMultiline(const char* label, std::string& text, const ImVec2& s
     return ImGui::InputTextMultiline(label, text.data(), text.capacity() + 1, size, flags, resizeStringCallback, &text);
 }
 
-/// Shows a hover tooltip with a physical explanation of the preceding widget.
-static void hint(const char* text) {
-    ImGui::SetItemTooltip("%s", text);
-}
-
 /// Renders a fitting basis selector whose empty choice falls back to the automatic set shown in the preview.
 static void auxBasisCombo(const char* label, std::string& choice, const std::string& automatic, const std::vector<std::string>& names) {
     const std::string preview = choice.empty() ? "Auto (" + automatic + ")" : choice;
@@ -232,7 +280,7 @@ static void clampInt(int& value, int lo, int hi) {
 
 /// Writes a text to a file in binary mode, returning whether the file was written completely.
 static bool writeText(const std::string& path, const std::string& text) {
-    std::ofstream file(path, std::ios::binary);
+    std::ofstream file(nativePath(path), std::ios::binary);
 
     file << text;
 
@@ -248,7 +296,7 @@ static std::string zinqError(const char* err, const std::string& consequence, co
 static std::string defaultWorkingDirectory() {
     std::error_code ec; fs::path tmp = fs::temp_directory_path(ec);
 
-    return ((ec ? fs::path(".") : tmp) / "zinq").string();
+    return utf8Path((ec ? fs::path(".") : tmp) / "zinq");
 }
 
 /// Formats the local wall-clock time as a sortable run directory name.
@@ -282,8 +330,8 @@ static const Geometry* currentAtoms(const ViewerState& state) {
     return geom && !geom->getAtoms().empty() ? geom : nullptr;
 }
 
-/// Parses a comma or space separated list of 1-based indices and inclusive ranges such as "1-5, 9".
-static bool parseIndexList(const std::string& text, std::vector<int>& indices, std::string& bad) {
+/// Parses a list of 1-based indices and inclusive ranges such as "1-5, 9", keeping only the end of a range that exceeds the limit.
+static bool parseIndexList(const std::string& text, int limit, std::vector<int>& indices, std::string& bad) {
     std::string normalized = text; std::replace(normalized.begin(), normalized.end(), ',', ' ');
 
     std::istringstream stream(normalized); std::string token;
@@ -299,7 +347,9 @@ static bool parseIndexList(const std::string& text, std::vector<int>& indices, s
             bad = token; return false;
         }
 
-        for (int i = lo; i <= hi; ++i) indices.push_back(i);
+        if (hi > limit) indices.push_back(hi);
+
+        else for (int i = lo; i <= hi; ++i) indices.push_back(i);
     }
 
     std::sort(indices.begin(), indices.end()); indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
@@ -397,7 +447,9 @@ static std::string replaceSystem(const std::string& text, const std::vector<std:
 
         const size_t end = value == std::string::npos ? value : jsonValueEnd(text, value); if (end == std::string::npos) break;
 
-        const size_t line = text.rfind('\n', key) + 1; const std::string pad = text.substr(line, text.find_first_not_of(" \t", line) - line);
+        const size_t line = text.rfind('\n', key) + 1;
+
+        const std::string pad = text.substr(line, text.find_first_not_of(" \t", line) - line);
 
         out.append(text, copied, value - copied); out += '[';
 
@@ -565,20 +617,19 @@ static void writeOutputs(JsonWriter& w, const CalcSettings& s, const std::vector
 
 /// Estimates the size of the written cube files from the padded molecular bounding box, grid spacing, and field count.
 static double estimateCubeBytes(const Geometry& geom, const CalcSettings& s, size_t nfields) {
-    constexpr float kAngstromToBohr = 1.8897261f; constexpr double kBytesPerValue = 13.7;
+    constexpr double kBytesPerValue = 13.7;
 
     vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
 
     for (const Geometry::Atom& atom : geom.getAtoms()) {
-        lo = vec3(std::min(lo.x, atom.position.x), std::min(lo.y, atom.position.y), std::min(lo.z, atom.position.z));
-        hi = vec3(std::max(hi.x, atom.position.x), std::max(hi.y, atom.position.y), std::max(hi.z, atom.position.z));
+        lo = min(lo, atom.position); hi = max(hi, atom.position);
     }
 
-    vec3 extent = (hi - lo) * kAngstromToBohr + vec3(2.0f * s.padding);
+    vec3 extent = (hi - lo) / kBohr2Ang + vec3(2.0f * s.padding);
 
     double points = 1.0;
 
-    for (float length : { extent.x, extent.y, extent.z }) points *= std::floor(length / s.spacing) + 1.0;
+    for (float length : { extent.x, extent.y, extent.z }) points *= std::max(2.0, std::ceil(length / s.spacing) + 1.0);
 
     return points * kBytesPerValue * static_cast<double>(nfields);
 }
@@ -601,15 +652,15 @@ static std::string formatBytes(double bytes) {
 /// Picks a highlight color for an output line: red for errors, amber for warnings, and accent for target banners.
 static bool lineColor(const std::string& line, ImVec4& color) {
     if (line.find("ERROR") != std::string::npos || line.find("error") != std::string::npos || line.find("FAILED") != std::string::npos) {
-        color = ImVec4(1.00f, 0.42f, 0.42f, 1.0f); return true;
+        color = kRed; return true;
     }
 
     if (line.find("WARNING") != std::string::npos || line.find("warning") != std::string::npos) {
-        color = ImVec4(1.00f, 0.75f, 0.30f, 1.0f); return true;
+        color = kAmber; return true;
     }
 
     if (line.rfind("RUNNING TARGET", 0) == 0 || line.rfind("TOTAL EXECUTION TIME", 0) == 0 || line.rfind("$ ", 0) == 0) {
-        color = ImVec4(0.45f, 0.78f, 1.00f, 1.0f); return true;
+        color = kBlue; return true;
     }
 
     return false;
@@ -625,43 +676,6 @@ static void renderLogLine(const std::string& line) {
         ImGui::TextUnformatted(line.c_str(), line.c_str() + line.size());
     }
 }
-
-/// Method preset of the quick setup pairing a method family with an optional density functional from the functional table.
-struct MethodPreset {
-    const char* label; const char* note; CalcMethod method; int functional;
-};
-
-/// Recommended basis set listed first in the basis selector with a short note on its cost and accuracy.
-struct BasisHint {
-    const char* name; const char* note;
-};
-
-/// One-click repair of a setting combination rejected by the zinq input validation.
-struct InputFix {
-    const char* label; void (*apply)(CalcSettings&);
-};
-
-static constexpr MethodPreset kPresets[] = {
-    { "Hartree-Fock", "mean-field reference, fast",          CalcMethod::HartreeFock,   -1 },
-    { "B3LYP",        "hybrid DFT, good general choice",     CalcMethod::HartreeFock,    5 },
-    { "PBE0",         "hybrid DFT",                          CalcMethod::HartreeFock,    6 },
-    { "PBE",          "GGA DFT, fastest functional",         CalcMethod::HartreeFock,    2 },
-    { "MP2",          "correlated energy, Hartree-Fock MOs", CalcMethod::MollerPlesset, -1 },
-};
-
-static constexpr BasisHint kRecommendedBases[] = {
-    { "sto-3g",    "minimal, fastest"     },
-    { "3-21g",     "split valence, small" },
-    { "6-31gs",    "6-31G*, polarized"    },
-    { "def2-svp",  "balanced, compact"    },
-    { "cc-pvdz",   "default, correlated"  },
-    { "def2-tzvp", "accurate, slower"     },
-};
-
-static const ImVec4 kRed  (1.00f, 0.42f, 0.42f, 1.0f);
-static const ImVec4 kAmber(1.00f, 0.75f, 0.30f, 1.0f);
-static const ImVec4 kGreen(0.45f, 0.85f, 0.55f, 1.0f);
-static const ImVec4 kBlue (0.45f, 0.78f, 1.00f, 1.0f);
 
 /// Returns the index of the quick setup preset matching the method, functional, and perturbation order, or -1 for a custom setup.
 static int presetIndex(const CalcSettings& s) {
@@ -738,8 +752,8 @@ static std::string truncated(const std::string& line, size_t width) {
     return line.size() <= width ? line : line.substr(0, width - 3) + "...";
 }
 
-/// Stores "LABEL: VALUE Eh" of a final or total energy line, skipping excited states so that the ground or averaged energy remains.
-static void parseEnergy(const std::string& line, std::string& energy) {
+/// Stores the label and value of a final or total energy line, skipping excited states so that the ground or averaged energy remains.
+static void parseEnergy(const std::string& line, std::string& label, double& energy) {
     if (line.size() < 3 || line.compare(line.size() - 3, 3, " Eh") != 0) return;
 
     if (line.find("FINAL") == std::string::npos && line.find("TOTAL ENERGY") == std::string::npos) return;
@@ -750,20 +764,14 @@ static void parseEnergy(const std::string& line, std::string& energy) {
 
     if (colon == std::string::npos || first >= colon) return;
 
-    char buffer[48]; std::snprintf(buffer, sizeof(buffer), "%.8f Eh", std::strtod(line.c_str() + colon + 1, nullptr));
-
-    energy = line.substr(first, colon - first) + ": " + buffer;
+    label = line.substr(first, colon - first); energy = std::strtod(line.c_str() + colon + 1, nullptr);
 }
 
-/// Formats the numeric energy from a parsed energy line to three decimal places, e.g. "-75.123 Eh".
-static std::string roundedEnergy(const std::string& energy_line) {
-    const size_t colon = energy_line.rfind(':');
+/// Formats an energy phrase that ends a notification, or returns an empty string when the output reported no energy.
+static std::string energyPhrase(const std::string& label, double energy) {
+    char buffer[64]; std::snprintf(buffer, sizeof(buffer), " with an energy of %.3f Eh", energy);
 
-    if (colon == std::string::npos) return "";
-
-    char buffer[48]; std::snprintf(buffer, sizeof(buffer), "%.3f Eh", std::strtod(energy_line.c_str() + colon + 1, nullptr));
-
-    return buffer;
+    return label.empty() ? "" : buffer;
 }
 
 /// Terminates a still running process and joins the worker thread.
@@ -889,11 +897,11 @@ void CalculationPanel::poll(ViewerState& state) {
 
     bool done = job.drain(log_lines, code);
 
-    for (size_t i = before; i < log_lines.size(); ++i) parseEnergy(log_lines[i], energy_line);
-
-    if (log_lines.size() > kMaxLogLines) log_lines.erase(log_lines.begin(), log_lines.begin() + (log_lines.size() - kMaxLogLines));
+    for (size_t i = before; i < log_lines.size(); ++i) parseEnergy(log_lines[i], energy_label, energy);
 
     if (log_lines.size() != before && auto_scroll) scroll_to_end = true;
+
+    if (log_lines.size() > kMaxLogLines) log_lines.erase(log_lines.begin(), log_lines.begin() + (log_lines.size() - kMaxLogLines));
 
     if (done) finish(state, code);
 }
@@ -918,6 +926,10 @@ void CalculationPanel::run(ViewerState& state) {
 
 /// Optimizes the geometry with the selected method and basis, then moves the atoms to the result as one undo step.
 void CalculationPanel::optimize(ViewerState& state) {
+    if (manual_input) {
+        state.gui.notify(kManualOptimize); return;
+    }
+
     refresh(state); CalcSettings opt = settings; char err[1024] = {};
 
     if (const std::string reason = blocker(state); !reason.empty()) {
@@ -943,15 +955,15 @@ void CalculationPanel::launch(ViewerState& state, const std::string& text, bool 
 
     if (!geometry || !prepareRunDirectory(state)) return;
 
-    const fs::path dir(run_dir); std::error_code ec;
+    const fs::path dir = nativePath(run_dir); std::error_code ec;
 
     for (const char* stale : { kOrbitalsName, kDensityName, kOptimizedName }) fs::remove(dir / stale, ec);
 
-    if (!writeText((dir / kInputName).string(), text)) {
-        state.last_error = "The input file '" + (dir / kInputName).string() + "' could not be written for the calculation."; return;
+    if (const std::string input = utf8Path(dir / kInputName); !writeText(input, text)) {
+        state.last_error = "The input file '" + input + "' could not be written for the calculation."; return;
     }
 
-    log_lines.clear(); log_lines.push_back("$ zinq " + std::string(kInputName) + "    # in " + run_dir); energy_line.clear();
+    log_lines.clear(); log_lines.push_back("$ zinq " + std::string(kInputName) + "    # in " + run_dir); energy_label.clear();
 
     if (!job.start(state.host, run_dir, kInputName)) {
         state.last_error = "The calculation could not be started in the '" + run_dir + "' directory."; return;
@@ -975,6 +987,17 @@ void CalculationPanel::stop() {
     stopping = true; job.stop();
 }
 
+/// Shows a tooltip of the preceding widget that explains the geometry optimization or why an edited input prevents it.
+void CalculationPanel::renderOptimizeHint() const {
+    const char* key = shortcutLabel(Action::OptimizeGeometry);
+
+    if (manual_input) hint(kManualOptimize);
+
+    else {
+        ImGui::SetItemTooltip("Optimizes the geometry with the method and basis of the setup, which 'Undo' reverts, also with '%s'.", key);
+    }
+}
+
 /// Renders a compact running indicator with the elapsed time and a stop button for the HUD and menu bars.
 void CalculationPanel::renderRunningChip() {
     ImGui::TextColored(kBlue, "Calculating %.0f s", glfwGetTime() - start_time);
@@ -993,14 +1016,10 @@ void CalculationPanel::refresh(const ViewerState& state) {
 
 /// Loads the builtin basis set names from the host, separating auxiliary fitting sets from orbital sets.
 void CalculationPanel::loadBasisNames(const ViewerState& state) {
-    if (!bases.empty() || !state.host || !state.host->basis_name) return;
+    if (!bases.empty() || !state.host) return;
 
-    const char* name = nullptr; size_t len = 0;
-
-    for (size_t i = 0; state.host->basis_name(state.host->ctx, i, &name, &len); ++i) {
-        std::string entry(name, len);
-
-        const std::string suffix = entry.size() > 6 ? entry.substr(entry.size() - 6) : "";
+    for (size_t i = 0; i < state.host->nbasis; ++i) {
+        std::string entry = state.host->basis_names[i]; const std::string suffix = entry.size() > 6 ? entry.substr(entry.size() - 6) : "";
 
         const bool fitting = suffix == "-rifit" || suffix == "-jkfit";
 
@@ -1047,12 +1066,12 @@ void CalculationPanel::refreshIndices(const ViewerState& state) {
 
     if (!settings.export_orbitals || settings.selection == OrbitalSelection::All || !geom) return;
 
-    const int64_t nmo = nbf > 0 ? orbitalCount() : std::numeric_limits<int>::max();
+    const int nmo = nbf > 0 ? static_cast<int>(orbitalCount()) : kMaxOrbitals;
 
     if (settings.selection == OrbitalSelection::Custom) {
         std::string bad;
 
-        if (!parseIndexList(settings.custom_orbitals, indices, bad)) {
+        if (!parseIndexList(settings.custom_orbitals, nmo, indices, bad)) {
             orbital_error = "The custom orbital list contains an invalid entry (" + bad + ").";
         }
 
@@ -1069,7 +1088,7 @@ void CalculationPanel::refreshIndices(const ViewerState& state) {
 
     const int lo = std::max(1, homo - settings.frontier_window);
 
-    const int hi = static_cast<int>(std::min<int64_t>(nmo, homo + 1 + settings.frontier_window));
+    const int hi = std::min(nmo, homo + 1 + settings.frontier_window);
 
     for (int i = lo; i <= hi; ++i) indices.push_back(i);
 
@@ -1124,9 +1143,9 @@ std::string CalculationPanel::basisSpec() const {
 
     if (settings.custom_basis.empty() || settings.custom_basis.rfind("builtin:", 0) == 0) return settings.custom_basis;
 
-    std::error_code ec; fs::path path = fs::absolute(settings.custom_basis, ec);
+    std::error_code ec; fs::path path = fs::absolute(nativePath(settings.custom_basis), ec);
 
-    return ec ? settings.custom_basis : path.string();
+    return ec ? settings.custom_basis : utf8Path(path);
 }
 
 /// Returns the auxiliary basis of the reference (default JK fitting set) or of the correlation terms (default matching -rifit set).
@@ -1191,23 +1210,23 @@ int CalculationPanel::advancedChanges() const {
 
 /// Creates the directory of the next run, unique per launch when requested.
 bool CalculationPanel::prepareRunDirectory(ViewerState& state) {
-    fs::path dir = cwd.empty() ? fs::path(defaultWorkingDirectory()) : fs::path(cwd);
+    fs::path dir = nativePath(cwd.empty() ? defaultWorkingDirectory() : cwd); std::error_code ec;
 
     if (unique_subfolder) {
         const std::string name = runDirectoryName(); fs::path base = dir;
 
         dir = base / name;
 
-        for (int k = 2; fs::exists(dir); ++k) dir = base / (name + "-" + std::to_string(k));
+        for (int k = 2; fs::exists(dir, ec); ++k) dir = base / (name + "-" + std::to_string(k));
     }
 
-    std::error_code ec; fs::create_directories(dir, ec);
+    fs::create_directories(dir, ec);
 
-    if (ec || !fs::is_directory(dir)) {
-        state.last_error = "The working directory '" + dir.string() + "' could not be created for the calculation."; return false;
+    if (ec || !fs::is_directory(dir, ec)) {
+        state.last_error = "The working directory '" + utf8Path(dir) + "' could not be created for the calculation."; return false;
     }
 
-    run_dir = fs::absolute(dir, ec).string();
+    run_dir = utf8Path(fs::absolute(dir, ec));
 
     return true;
 }
@@ -1228,11 +1247,9 @@ void CalculationPanel::finish(ViewerState& state, int code) {
         show_output = status == JobStatus::Failed || show_output; return;
     }
 
-    const fs::path orbitals = fs::path(run_dir) / kOrbitalsName, optimized = fs::path(run_dir) / kOptimizedName;
+    const fs::path orbitals = nativePath(run_dir) / kOrbitalsName, optimized = nativePath(run_dir) / kOptimizedName; std::error_code ec;
 
-    const std::string short_energy = roundedEnergy(energy_line);
-
-    const std::string energy = short_energy.empty() ? "" : " with an energy of " + short_energy;
+    const std::string with_energy = energyPhrase(energy_label, energy);
 
     const Geometry* geometry = currentAtoms(state);
 
@@ -1249,29 +1266,29 @@ void CalculationPanel::finish(ViewerState& state, int code) {
     }
 
     if (optimize_job) {
-        const bool applied = state.applyOptimizedGeometry(optimized.string());
+        const bool applied = state.applyOptimizedGeometry(utf8Path(optimized));
 
-        const std::string done = "The geometry was optimized" + energy + ", which 'Undo' reverts.";
+        const std::string done = "The geometry was optimized" + with_energy + ", which 'Undo' reverts.";
 
         state.gui.notify(applied ? done : "The optimized geometry does not match the molecule.");
 
         return;
     }
 
-    if (pending_load && fs::exists(orbitals)) {
-        if (!state.loadCube(orbitals.string(), true)) return;
+    if (pending_load && fs::exists(orbitals, ec)) {
+        if (!state.loadCube(utf8Path(orbitals), true)) return;
 
         state.cube_charge = run_charge; state.cube_generalized = run_generalized; state.selectHomoField();
 
-        state.gui.notify("The orbitals were loaded" + energy + ".");
+        state.gui.notify("The orbitals were loaded" + with_energy + ".");
     }
 
-    else if (pending_load && fs::exists(optimized)) {
-        if (state.loadTrajectory(optimized.string())) state.gui.notify("The optimized geometry was loaded" + energy + ".");
+    else if (pending_load && fs::exists(optimized, ec)) {
+        if (state.loadTrajectory(utf8Path(optimized))) state.gui.notify("The optimized geometry was loaded" + with_energy + ".");
     }
 
     else {
-        state.gui.notify("The calculation finished" + energy + ".");
+        state.gui.notify("The calculation finished" + with_energy + ".");
     }
 }
 
@@ -1396,7 +1413,7 @@ void CalculationPanel::renderOrbitalSummary(const ViewerState& state) {
     else if (settings.selection == OrbitalSelection::Frontier) {
         const std::string format = "HOMO-%d ... LUMO+" + std::to_string(settings.frontier_window);
 
-        ImGui::SliderInt("Orbitals", &settings.frontier_window, 0, 20, format.c_str());
+        slider("Orbitals", &settings.frontier_window, 0, 20, format.c_str());
 
         hint("Number n of orbitals exported below the HOMO and above the LUMO.");
 
@@ -1469,13 +1486,11 @@ void CalculationPanel::renderRunButton(ViewerState& state) {
 
         ImGui::SetItemTooltip("The shortcut is '%s'.", shortcutLabel(Action::RunCalculation));
 
-        ImGui::SameLine();
+        ImGui::EndDisabled(); ImGui::SameLine(); ImGui::BeginDisabled(!canOptimize(state));
 
         if (ImGui::Button("Optimize Geometry", half)) optimize(state);
 
-        const char* optimize_key = shortcutLabel(Action::OptimizeGeometry);
-
-        ImGui::SetItemTooltip("Optimizes the geometry with this method and basis, which 'Undo' reverts, also with '%s'.", optimize_key);
+        renderOptimizeHint();
 
         ImGui::EndDisabled();
     }
@@ -1492,7 +1507,7 @@ void CalculationPanel::renderRunButton(ViewerState& state) {
 
     if (running && last != log_lines.rend()) ImGui::TextDisabled("%s", truncated(*last, 64).c_str());
 
-    else if (status == JobStatus::Succeeded && !energy_line.empty()) ImGui::TextDisabled("%s", energy_line.c_str());
+    else if (status == JobStatus::Succeeded && !energy_label.empty()) ImGui::TextDisabled("%s: %.8f Eh", energy_label.c_str(), energy);
 }
 
 /// Renders the advanced sections inside a scrolling child region.
@@ -1553,7 +1568,7 @@ void CalculationPanel::renderScfSection() {
 
     ImGui::Combo("Initial Guess", &settings.guess, kGuesses, IM_ARRAYSIZE(kGuesses));
 
-    ImGui::SliderInt("Convergence", &settings.threshold_exp, 4, 12, "1e-%d");
+    slider("Convergence", &settings.threshold_exp, 4, 12, "1e-%d");
 
     hint("Threshold on the SCF energy and density change between iterations.");
 
@@ -1564,7 +1579,7 @@ void CalculationPanel::renderScfSection() {
     hint("Direct inversion in the iterative subspace extrapolation of the Fock matrix.");
 
     if (settings.use_diis) {
-        ImGui::SameLine(); ImGui::SetNextItemWidth(-px(90.0f)); ImGui::SliderInt("Subspace", &settings.diis, 2, 20);
+        ImGui::SameLine(); ImGui::SetNextItemWidth(-px(90.0f)); slider("Subspace", &settings.diis, 2, 20);
     }
 
     if (ImGui::Checkbox("Integral Direct", &settings.integral_direct) && settings.integral_direct) settings.density_fitting = false;
@@ -1572,7 +1587,7 @@ void CalculationPanel::renderScfSection() {
     hint("Recompute screened two-electron integrals every iteration instead of storing the N^4 tensor, turning off 'Density Fitting'.");
 
     if (settings.integral_direct) {
-        ImGui::SameLine(); ImGui::SetNextItemWidth(-px(90.0f)); ImGui::SliderInt("Screening", &settings.screening_exp, 8, 14, "1e-%d");
+        ImGui::SameLine(); ImGui::SetNextItemWidth(-px(90.0f)); slider("Screening", &settings.screening_exp, 8, 14, "1e-%d");
 
         hint("Cauchy-Schwarz screening threshold, which has to stay a few orders of magnitude below the 'Convergence' threshold.");
     }
@@ -1628,7 +1643,7 @@ void CalculationPanel::renderCorrelationSection() {
     if (!ImGui::CollapsingHeader("Correlation", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
     if (settings.method == CalcMethod::MollerPlesset) {
-        ImGui::SliderInt("Perturbation Order", &settings.mp_order, 2, 8);
+        slider("Perturbation Order", &settings.mp_order, 2, 8);
 
         return;
     }
@@ -1668,7 +1683,7 @@ void CalculationPanel::renderCorrelationSection() {
     if (settings.use_spin_penalty) {
         ImGui::SameLine(); ImGui::SetNextItemWidth(-px(90.0f));
 
-        ImGui::SliderFloat("Shift", &settings.spin_penalty, 0.1f, 10.0f, "%.2f");
+        slider("Shift", &settings.spin_penalty, 0.1f, 10.0f, "%.2f");
     }
 
     if (ImGui::InputInt("Electronic States", &settings.nstate)) clampInt(settings.nstate, 1, 64);
@@ -1758,8 +1773,8 @@ void CalculationPanel::renderOrbitalSection() {
     ImGui::Checkbox("Export Electron Density", &settings.export_density);
 
     if (settings.export_orbitals || settings.export_density) {
-        ImGui::SliderFloat("Grid Spacing (Bohr)", &settings.spacing, 0.05f, 0.50f, "%.2f");
-        ImGui::SliderFloat("Padding (Bohr)",      &settings.padding, 1.00f, 10.0f, "%.1f");
+        slider("Grid Spacing (Bohr)", &settings.spacing, 0.05f, 0.50f, "%.2f");
+        slider("Padding (Bohr)",      &settings.padding, 1.00f, 10.0f, "%.1f");
     }
 
     ImGui::Checkbox("Load Results Automatically", &settings.auto_load);
@@ -1791,13 +1806,7 @@ void CalculationPanel::renderRunSection(ViewerState& state) {
 
     ImGui::SliderInt("Threads", &settings.nthreads, 1, std::max(1, static_cast<int>(std::thread::hardware_concurrency())));
 
-    if (!run_dir.empty()) {
-        ImGui::TextDisabled("Last Run: %s", run_dir.c_str());
-
-        ImGui::SameLine();
-
-        if (ImGui::SmallButton("Copy Path")) ImGui::SetClipboardText(run_dir.c_str());
-    }
+    if (!run_dir.empty()) copyablePath("Last Run: %s", run_dir.c_str());
 }
 
 /// Renders the read-only or editable JSON preview of the calculation input with copy and save buttons.
@@ -1861,13 +1870,7 @@ void CalculationPanel::renderOutput(ViewerState& state) {
 
     ImGui::InputTextWithHint("##LogFilter", "Filter Lines", log_filter, sizeof(log_filter));
 
-    if (!run_dir.empty()) {
-        ImGui::TextDisabled("%s", run_dir.c_str());
-
-        ImGui::SameLine();
-
-        if (ImGui::SmallButton("Copy Path")) ImGui::SetClipboardText(run_dir.c_str());
-    }
+    if (!run_dir.empty()) copyablePath("%s", run_dir.c_str());
 
     if (ImGui::BeginChild("##CalcLog", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
         if (state.gui.mono_font) ImGui::PushFont(state.gui.mono_font, 0.0f);

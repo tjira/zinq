@@ -169,18 +169,6 @@ pub fn b2ms(comptime T: type, g_ms: anytype, B_mo: anytype, gpa: Allocator) !voi
     scatterSpatialToSpin(g_ms, PairMatrixView(@TypeOf(G)){ .G = G, .n = n }, n);
 }
 
-/// Computes the rotated AO coefficients C U of the molecular orbital rotation or derivative matrix U using BLAS.
-pub fn rotateCoefficients(comptime T: type, A_ao: *Matrix(T), A_mo: Matrix(T), C: Matrix(T)) !void {
-    const N = C.shape[0];
-
-    std.debug.assert(A_mo.nrow() == N);
-    std.debug.assert(A_mo.ncol() == N);
-    std.debug.assert(A_ao.nrow() == N);
-    std.debug.assert(A_ao.ncol() == N);
-
-    gemm(T, A_ao, C, A_mo, 1, 0, false, false);
-}
-
 /// Expands spatial molecular orbital expansion coefficients into a molecular spin-orbital block matrix.
 pub fn mo2msCoef(comptime T: type, C_ms: *Matrix(T), C_mo: Matrix(T)) void {
     const nbf = C_mo.shape[0];

@@ -8,8 +8,10 @@ struct UffType {
     const char* symbol; const char* label; float r1; float theta0; float x1; float D1; float Z1; float V1; float U1; float chi;
 };
 
+/// Number of the UFF atom types.
 inline constexpr int kUffTypeCount = 125;
 
+/// Parameters of the UFF atom types.
 extern const UffType kUffTypes[kUffTypeCount];
 
 /// Returns the index of the UFF type with the given label, or -1 when no type carries it.

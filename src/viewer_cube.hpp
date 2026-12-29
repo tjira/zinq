@@ -1,3 +1,4 @@
+/// Declares volumetric orbital and density fields read from Gaussian cube files.
 #pragma once
 
 #include "viewer_math.hpp"

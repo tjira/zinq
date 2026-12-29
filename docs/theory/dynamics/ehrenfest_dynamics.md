@@ -2,7 +2,7 @@
 
 ## Algorithmic Overview
 
-Each trajectory carries classical nuclear positions and momenta together with a vector of complex electronic amplitudes, initially localized on one state. In every nuclear step, the electronic structure or model potential supplies the state energies, gradients, and couplings at the current geometry. The amplitudes are propagated through the time-dependent Schrödinger equation over electronic substeps, and the nuclei are advanced by velocity Verlet with the mean-field force, the expectation value of the force operator in the current electronic state. The output is the nuclear trajectory, the electronic populations $|c_k(t)|^2$, and the conserved total energy.
+In Ehrenfest dynamics, the nuclei move on the average potential of several electronic states. Each trajectory has classical positions and momenta and a vector of complex electronic amplitudes, which start in one state. In every nuclear step, the electronic structure or model potential gives the state energies, gradients, and couplings at the current geometry. The amplitudes are propagated by the time-dependent Schrödinger equation in smaller electronic substeps. The nuclei are moved by velocity Verlet with the mean-field force, which is the average force over the electronic state. The output is the nuclear trajectory, the electronic populations $|c_k(t)|^2$, and the total energy, which is conserved.
 
 ## Theoretical Derivation
 
@@ -12,7 +12,7 @@ The notation follows [classical molecular dynamics](classical_molecular_dynamics
 
 ### Mixed Quantum–Classical Ansatz
 
-The total wavefunction is approximated by a product of a nuclear and an electronic factor, $\Psi(\mathbf{r},\mathbf{R},t)\approx\chi(\mathbf{R},t)\psi(\mathbf{r},t;\mathbf{R})$, a time-dependent self-consistent field. Inserting it into the full Schrödinger equation, taking the classical limit of the nuclear factor along a trajectory $\mathbf{R}(t)$, and expanding the electronic factor in an orthonormal basis $\{\phi_k(\mathbf{r};\mathbf{R})\}$,
+The total wavefunction is approximated by a product of a nuclear and an electronic factor, $\Psi(\mathbf{r},\mathbf{R},t)\approx\chi(\mathbf{R},t)\psi(\mathbf{r},t;\mathbf{R})$, where each factor moves in the average field of the other. The product is inserted into the full Schrödinger equation, and the nuclear factor is replaced by a classical trajectory $\mathbf{R}(t)$. Expanding the electronic factor in an orthonormal basis $\{\phi_k(\mathbf{r};\mathbf{R})\}$,
 
 $$
 \psi(\mathbf{r},t)=\sum_kc_k(t)\phi_k(\mathbf{r};\mathbf{R}(t))
@@ -62,4 +62,4 @@ With $\dot{\mathbf{P}}=\mathbf{F}$ and the electronic equation of motion, $\frac
 
 ### Populations
 
-Starting from a single state $a$, $c_k(0)=\delta_{ka}$, the population of state $k$ is $P_k(t)=|c_k(t)|^2$ in the basis of the propagation. Because the nuclei follow a single averaged path, Ehrenfest dynamics cannot describe the branching of the nuclear wavepacket into channels on different surfaces, which is the limitation addressed by [surface hopping](fewest_switches_surface_hopping.md).
+Starting from a single state $a$, $c_k(0)=\delta_{ka}$, the population of state $k$ is $P_k(t)=|c_k(t)|^2$ in the basis of the propagation. The nuclei follow a single averaged path. Ehrenfest dynamics therefore cannot describe a wavepacket that splits into parts on different surfaces. [Surface hopping](fewest_switches_surface_hopping.md) addresses this limitation.

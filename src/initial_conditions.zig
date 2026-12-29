@@ -6,9 +6,9 @@ const Allocator = std.mem.Allocator;
 
 const electronic_structure = @import("electronic_structure.zig");
 
+const AbInitioOptions = @import("potential.zig").AbInitioOptions;
 const Ensemble = @import("ensemble.zig").Ensemble;
 const Matrix = @import("tensor.zig").Matrix;
-const MethodOptions = @import("potential.zig").MethodOptions;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
 const Vector = @import("tensor.zig").Vector;
 
@@ -37,7 +37,7 @@ pub const MaxwellBoltzmannOptions = struct {
 /// Parameters for quantum harmonic oscillator Wigner phase space distribution sampling.
 pub const WignerOptions = struct {
     gamma: ?[]const f64 = null,
-    method: ?MethodOptions = null,
+    method: ?AbInitioOptions = null,
     temperature: ?f64 = null,
 };
 
@@ -51,7 +51,7 @@ pub const InitialConditions = struct {
 };
 
 /// Extracts or configures electronic structure method options for ab initio Wigner Hessian calculations.
-pub fn getWignerMethod(opt: anytype) MethodOptions {
+pub fn getWignerMethod(opt: anytype) AbInitioOptions {
     if (opt.initial_conditions.distribution.?.wigner.method) |m| {
         return stripSecondaryOptions(m, .{ .hessian = true });
     }

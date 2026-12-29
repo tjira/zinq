@@ -1,6 +1,6 @@
 # Prime Number Tools
 
-The `isprime`, `factor`, and `primes` subcommands test the primality of an integer, split it into its prime factors, and generate consecutive primes. They correspond to the operations `check`, `factorize`, and `generate` of the `prime_numbers` [input target](../guide/running_zinq.md), and the algorithms are described in [Prime Numbers](../theory/numerical_methods/prime_numbers.md).
+The `isprime`, `factor`, and `primes` subcommands test the primality of an integer, split it into its prime factors, and generate consecutive primes. They correspond to the operations `check`, `factorize`, and `generate` of the `prime_numbers` [input target](../guide/running_zinq.md). The algorithms are described in [Prime Numbers](../theory/numerical_methods/prime_numbers.md).
 
 ## Algorithms
 
@@ -11,7 +11,9 @@ Every subcommand accepts the option `-a`, `--algorithm`, and the algorithm in us
 | `isprime`, `primes` | `miller-rabin` | `lucas-lehmer` | `miller-rabin`, `trial-division`, `lucas-lehmer` |
 | `factor` | `trial-division` | `trial-division` | `trial-division` |
 
-The Lucas–Lehmer test applies only to Mersenne numbers $2^p-1$ and requires `--mersenne`. The integers can be arbitrarily large. Above $3.2\times10^{23}$, the Miller–Rabin test uses 40 additional random bases and reports probable primes, while trial division is practical for large integers only if all prime factors except the largest are small. The number and the seed of the random bases can be changed only in the [input file](../guide/running_zinq.md).
+The Lucas–Lehmer test applies only to Mersenne numbers $2^p-1$ and requires `--mersenne`.
+
+The integers can be arbitrarily large. Trial division is practical for large integers only if all prime factors except the largest are small. Above $3.2\times10^{23}$, the Miller–Rabin test uses 40 additional random bases and can only report probable primes. The number and the seed of the random bases can be changed only in the [input file](../guide/running_zinq.md).
 
 ## Primality Test
 
@@ -30,7 +32,7 @@ zinq isprime 170141183460469231731687303715884105727
 
 ## Prime Factorization
 
-The `factor` subcommand prints the distinct prime factors of an integer and their multiplicities as soon as they are found, which the output file stores in two columns.
+The `factor` subcommand prints the distinct prime factors of an integer and their multiplicities as soon as they are found. The output file stores them in two columns.
 
 ```bash
 zinq factor 600851475143 -o factors.mat

@@ -41,12 +41,19 @@ struct History {
     std::vector<std::vector<vec3>> s; std::vector<std::vector<vec3>> y; std::vector<float> rho;
 };
 
-static constexpr float kG = 332.06f, kLambda = 0.1332f, kDeg2Rad = kPi / 180.0f, kVdwCutoff = 4.0f;
+/// Coulomb constant of the UFF force constants in kcal A / mol, and proportionality constant of the bond order correction.
+static constexpr float kG = 332.06f, kLambda = 0.1332f;
 
+/// Multiple of the van der Waals distance x_ij beyond which the van der Waals interaction is neglected.
+static constexpr float kVdwCutoff = 4.0f;
+
+/// Largest gradient of a relaxed geometry, largest displacement of an atom per step, and displacement off saddle points.
 static constexpr float kGradientTolerance = 0.01f, kMaxDisplacement = 0.3f, kSaddleKick = 0.02f;
 
+/// Energy change in kcal/mol below which the relaxation stops.
 static constexpr double kEnergyTolerance = 1e-7;
 
+/// Most relaxation steps, and number of steps remembered by the L-BFGS inverse Hessian.
 static constexpr int kMaxSteps = 2000, kMemory = 8;
 
 /// Returns the UFF rest length from the radii, the Pauling bond order correction, and the O'Keefe-Breese electronegativity correction.
@@ -58,7 +65,7 @@ static float restLength(const UffType& a, const UffType& b, float order) {
 
 /// Returns the UFF angle force constant from the generalized Badger rule for the 1-3 distance at the natural angle of the center.
 static float angleForceConstant(const UffType& a, const UffType& c, const UffType& b, float order_a, float order_b) {
-    const float r12 = restLength(a, c, order_a), r23 = restLength(c, b, order_b), cos0 = std::cos(c.theta0 * kDeg2Rad);
+    const float r12 = restLength(a, c, order_a), r23 = restLength(c, b, order_b), cos0 = std::cos(radians(c.theta0));
 
     const float r13sq = r12 * r12 + r23 * r23 - 2.0f * r12 * r23 * cos0, r13 = std::sqrt(r13sq);
 
@@ -97,7 +104,7 @@ static void addBends(ForceField& ff, const UffTyping& typing) {
 
             const float k = angleForceConstant(kUffTypes[typing.types[a]], tc, kUffTypes[typing.types[b]], nb[p].order, nb[q].order);
 
-            const float cos0 = std::cos(tc.theta0 * kDeg2Rad), c2 = 1.0f / (4.0f * std::max(1.0f - cos0 * cos0, 1e-8f));
+            const float cos0 = std::cos(radians(tc.theta0)), c2 = 1.0f / (4.0f * std::max(1.0f - cos0 * cos0, 1e-8f));
 
             BendTerm term = { c, a, b, { k * (c2 * (2.0f * cos0 * cos0 + 1.0f) - c2), -4.0f * k * c2 * cos0, 2.0f * k * c2, 0.0f, 0.0f } };
 
@@ -189,7 +196,7 @@ static void addInversions(ForceField& ff, const UffTyping& typing, const std::ve
 
         const bool carbonyl = el == "C" && std::any_of(nb.begin(), nb.end(), [&](const UffBond& b) { return typing.types[b.atom] == o2; });
 
-        const float w0 = organic ? 0.0f : kOmega[p] * kDeg2Rad, c1 = organic ? -1.0f : -4.0f * std::cos(w0), c2 = organic ? 0.0f : 1.0f;
+        const float w0 = organic ? 0.0f : radians(kOmega[p]), c1 = organic ? -1.0f : -4.0f * std::cos(w0), c2 = organic ? 0.0f : 1.0f;
 
         const float c0 = organic ? 1.0f : -(c1 * std::cos(w0) + c2 * std::cos(2.0f * w0));
 

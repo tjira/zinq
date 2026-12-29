@@ -2,7 +2,7 @@
 
 ## Algorithmic Overview
 
-A converged Hartree–Fock reference supplies the orbitals $\mathbf{C}$, and the one- and two-electron integrals are transformed to the spin-orbital basis. A determinant space is generated, either from the excitations of selected levels relative to the reference or as a complete active space. The Hamiltonian is represented in this space through the Slater–Condon rules and its lowest eigenpairs are found, by dense diagonalization or by the Davidson method with sigma vectors evaluated directly from the integrals. An optional penalty on $\hat{S}^2$ selects a target multiplicity. The output is the set of state energies $E_K$ and CI vectors $\mathbf{c}_K$, and optionally their nuclear gradients and nonadiabatic couplings.
+Configuration interaction (CI) expands the wavefunction in many determinants instead of one. A converged Hartree–Fock reference supplies the orbitals $\mathbf{C}$, and the integrals are transformed to the spin-orbital basis. The determinants are generated either by excitations of selected levels from the reference or as a complete active space. The Slater–Condon rules give the Hamiltonian matrix in this space. Its lowest eigenpairs are found by diagonalizing the full matrix or by the Davidson method, which computes matrix–vector products directly from the integrals. An optional penalty on $\hat{S}^2$ selects a target multiplicity. The output is the state energies $E_K$, the CI vectors $\mathbf{c}_K$, and optionally their nuclear gradients and nonadiabatic couplings.
 
 ## Theoretical Derivation
 
@@ -34,7 +34,9 @@ $$
 |\Phi_{ij\cdots}^{ab\cdots}\rangle=a_a^\dagger a_b^\dagger\cdots a_j\cdots a_i|\Phi_0\rangle
 $$
 
-and a truncated CI space is the reference together with all excitations of selected levels, for example levels 1 and 2 in CISD. Because $N$ electrons in $M$ spin orbitals admit $\binom{N}{k}\binom{M-N}{k}$ excitations of level $k$, full CI is reached when all levels up to $\min(N,M-N)$ are included. A complete active space (CAS) keeps the lowest $n_{\text{core}}$ spatial orbitals doubly occupied, leaves the virtual orbitals above the active space empty, and distributes $N_{\text{act}}$ electrons over $n_{\text{act}}$ active spatial orbitals in all ways compatible with a fixed $M_S$. It is the direct product of $\binom{n_{\text{act}}}{N_\alpha^{\text{act}}}$ $\alpha$ strings and $\binom{n_{\text{act}}}{N_\beta^{\text{act}}}$ $\beta$ strings of the active electrons with $N_\alpha^{\text{act}}-N_\beta^{\text{act}}=2M_S$.
+and a truncated CI space is the reference together with all excitations of selected levels, for example levels 1 and 2 in CISD. Because $N$ electrons in $M$ spin orbitals admit $\binom{N}{k}\binom{M-N}{k}$ excitations of level $k$, full CI is reached when all levels up to $\min(N,M-N)$ are included.
+
+A complete active space (CAS) keeps the lowest $n_{\text{core}}$ spatial orbitals doubly occupied and leaves the virtual orbitals above the active space empty. The $N_{\text{act}}$ active electrons are distributed over $n_{\text{act}}$ active spatial orbitals in all ways compatible with a fixed $M_S$. The space is the direct product of $\binom{n_{\text{act}}}{N_\alpha^{\text{act}}}$ $\alpha$ strings and $\binom{n_{\text{act}}}{N_\beta^{\text{act}}}$ $\beta$ strings of the active electrons with $N_\alpha^{\text{act}}-N_\beta^{\text{act}}=2M_S$.
 
 ### Slater–Condon Rules
 
@@ -60,7 +62,7 @@ while all higher differences vanish because $\hat{H}$ is a two-body operator. Th
 
 ### Direct Sigma Vectors
 
-Iterative eigensolvers require only the product $\boldsymbol{\sigma}=\mathbf{H}\mathbf{c}$. Writing $\hat{H}=\sum_{pq}h_{pq}a_p^\dagger a_q+\frac{1}{4}\sum_{pqrs}\langle pq||rs\rangle a_p^\dagger a_q^\dagger a_sa_r$ and acting on each determinant, $\sigma_I=\sum_JH_{IJ}c_J$ is accumulated over the singles and doubles connected to $|\Phi_J\rangle$ that are members of the space, without storing $\mathbf{H}$. The single-replacement element factorizes into $h_{pr}$ and the sum $\sum_{q\in I}\langle pq||rq\rangle$, which depends only on the occupied orbitals.
+Iterative eigensolvers require only the product $\boldsymbol{\sigma}=\mathbf{H}\mathbf{c}$. It is computed without storing $\mathbf{H}$. The Hamiltonian $\hat{H}=\sum_{pq}h_{pq}a_p^\dagger a_q+\frac{1}{4}\sum_{pqrs}\langle pq||rs\rangle a_p^\dagger a_q^\dagger a_sa_r$ connects each determinant $|\Phi_J\rangle$ only to its single and double excitations. The sum $\sigma_I=\sum_JH_{IJ}c_J$ is accumulated over those that belong to the space. The single-replacement element factorizes into $h_{pr}$ and the sum $\sum_{q\in I}\langle pq||rq\rangle$, which depends only on the occupied orbitals.
 
 ### Davidson Method
 
@@ -80,7 +82,7 @@ where the second term removes the component along $\mathbf{x}_k$ that would othe
 
 ### Spin Penalty
 
-$\hat{H}$ commutes with $\hat{S}^2$ and $\hat{S}_z$, but a determinant space need not be closed under $\hat{S}^2$ and solutions of unwanted multiplicity can be lower in energy. The penalized operator
+The lowest solutions in a determinant space can have an unwanted multiplicity. In addition, a truncated space may contain only some of the determinants that form a pure spin state. The penalized operator
 
 $$
 \hat{H}_\lambda=\hat{H}+\lambda\left(\hat{S}^2-S(S+1)\right)
@@ -92,4 +94,4 @@ $$
 \langle\Phi_I|\hat{S}^2|\Phi_I\rangle=M_S(M_S+1)+N_\beta-N_{\text{pair}}
 $$
 
-where $N_{\text{pair}}$ counts doubly occupied spatial orbitals. The only off-diagonal elements connect determinants that differ by exchanging the spins of two singly occupied spatial orbitals, $\langle\Phi_J|\hat{S}^2|\Phi_I\rangle=\Gamma$, where $\Gamma$ is the Slater–Condon phase of the double replacement in which each annihilated spin orbital is paired with the created spin orbital of the same spatial orbital. The physical energy of each root is then reported as the penalty-free expectation value $\mathbf{c}_K^T\mathbf{H}\mathbf{c}_K$.
+where $N_{\text{pair}}$ counts doubly occupied spatial orbitals. The only off-diagonal elements connect determinants that differ by exchanging the spins of two singly occupied spatial orbitals, $\langle\Phi_J|\hat{S}^2|\Phi_I\rangle=\Gamma$, where $\Gamma$ is the Slater–Condon phase of this double replacement. Its spin orbitals are paired so that each electron stays in its spatial orbital and only changes its spin. The reported energy of each state is $\mathbf{c}_K^T\mathbf{H}\mathbf{c}_K$, which does not contain the penalty.

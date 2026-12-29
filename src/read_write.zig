@@ -125,6 +125,20 @@ pub fn formatElapsed(buf: []u8, elapsed: anytype) []const u8 {
     return std.fmt.bufPrint(buf, "{f}", .{elapsed}) catch buf[0..0];
 }
 
+/// Parses a JSON text whose strings the result may reference, storing the line and column reached when the text is invalid.
+pub fn parseJson(comptime T: type, gpa: std.mem.Allocator, text: []const u8, position: *[2]u64) !std.json.Parsed(T) {
+    var scanner = std.json.Scanner.initCompleteInput(gpa, text);
+    defer scanner.deinit();
+
+    var diagnostics: std.json.Diagnostics = .{};
+
+    scanner.enableDiagnostics(&diagnostics);
+
+    errdefer position.* = .{ diagnostics.getLine(), diagnostics.getColumn() };
+
+    return try std.json.parseFromTokenSource(T, gpa, &scanner, .{});
+}
+
 /// Holds a logged error in the thread-local writer when one is installed and prints all other messages immediately.
 pub fn logMessage(comptime level: std.log.Level, comptime scope: @EnumLiteral(), comptime format: []const u8, args: anytype) void {
     if (level != .err) return std.log.defaultLog(level, scope, format, args);
@@ -158,12 +172,12 @@ pub fn printBracketed(comptime T: type, io: std.Io, values: []const T, width: us
 }
 
 /// Formats and prints atomic symbols and 3D nuclear coordinates in angstroms to standard output.
-pub fn printGeometry(comptime T: type, io: std.Io, atoms: []const i32, coors: []const T, title: ?[]const u8) !void {
+pub fn printGeometry(comptime T: type, io: std.Io, atoms: []const i32, coors: []const T, title: []const u8) !void {
     var buffer: [4096]u8 = undefined;
 
     var writer = std.Io.File.stdout().writerStreaming(io, &buffer);
 
-    try writer.interface.print("\n{s}\n", .{title orelse "MOLECULAR GEOMETRY (Å)"});
+    try writer.interface.print("\n{s}\n", .{title});
 
     try writeXyzAtoms(T, &writer.interface, atoms, coors, .position);
 
@@ -325,13 +339,12 @@ pub fn writeMatrixGrid(comptime T: type, io: std.Io, fname: []const u8, A: Matri
     try out.writer.interface.flush();
 }
 
-/// Horizontally concatenates two matrices, truncating each to whole elements within an optional file-column count, and writes the result.
-pub fn writeMatrixHjoin(comptime T: type, io: std.Io, fname: []const u8, A: Matrix(T), nca: ?usize, B: Matrix(T), ncb: ?usize) !void {
+/// Writes A and B side by side, truncating B to whole elements within an optional file-column count.
+pub fn writeMatrixHjoin(comptime T: type, io: std.Io, fname: []const u8, A: Matrix(T), B: Matrix(T), ncb: ?usize) !void {
     std.debug.assert(A.nrow() == B.nrow());
 
     const per: usize = if (comptime isComplex(T)) 2 else 1;
 
-    const elems_A = @min(nca orelse per * A.ncol(), per * A.ncol()) / per;
     const elems_B = @min(ncb orelse per * B.ncol(), per * B.ncol()) / per;
 
     var out: FileOutput = undefined;
@@ -339,10 +352,10 @@ pub fn writeMatrixHjoin(comptime T: type, io: std.Io, fname: []const u8, A: Matr
     try out.open(io, fname);
     defer out.close();
 
-    try out.writer.interface.print("{d} {d}\n", .{ A.nrow(), per * (elems_A + elems_B) });
+    try out.writer.interface.print("{d} {d}\n", .{ A.nrow(), per * (A.ncol() + elems_B) });
 
     for (0..A.nrow()) |i| {
-        for (A.rowSlice(i)[0..elems_A]) |val| {
+        for (A.rowSlice(i)) |val| {
             try writeElement(&out.writer.interface, val);
 
             try out.writer.interface.writeByte(' ');

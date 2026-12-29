@@ -54,6 +54,28 @@ pub fn checkSystem(system: System) !void {
     }
 }
 
+/// Constructs the Hartree-Fock options of the reference of a post-SCF method, adding the derivatives its analytic gradient needs.
+pub fn effectiveHartreeFock(opt: anytype) hartree_fock.Options {
+    var hf_opt = opt.hartree_fock;
+
+    hf_opt.optimize, hf_opt.hessian, hf_opt.frequency, hf_opt.write.hessian = .{ null, null, null, null };
+
+    if (@TypeOf(opt) == moller_plesset.Options and hasAnalyticGradient(opt)) hf_opt.gradient = .{ .analytic = .{} };
+
+    if (needsResponse(opt) and hf_opt.response == null) hf_opt.response = .{};
+
+    return hf_opt;
+}
+
+/// Returns true if the analytic gradient of a post-SCF method requires the Coupled-Perturbed Hartree-Fock equations of its reference.
+pub fn needsResponse(opt: anytype) bool {
+    return hasAnalyticGradient(opt) and switch (@TypeOf(opt)) {
+        moller_plesset.Options => true,
+        configuration_interaction.Options => opt.space == .cas,
+        else => false,
+    };
+}
+
 /// Validates complete active space orbital ranges, electron counts, and multi-state coupling constraints.
 fn checkCasscf(opt: casscf.Options) !void {
     try checkHartreeFock(effectiveHartreeFock(opt));
@@ -492,7 +514,9 @@ fn checkHartreeFock(opt: hartree_fock.Options) !void {
 
     if (opt.multiplicity == 0) return fail("MULTIPLICITY MUST BE GREATER THAN 0");
 
-    if (opt.multiplicity > 1 and opt.generalized == null) return fail("OPEN SHELL IS NOT SUPPORTED UNLESS GENERALIZED HARTREE-FOCK IS ENABLED");
+    const is_open_shell = opt.multiplicity > 1;
+
+    if (is_open_shell and opt.generalized == null) return fail("OPEN SHELL IS NOT SUPPORTED UNLESS GENERALIZED HARTREE-FOCK IS ENABLED");
 
     try checkSystem(opt.system);
 
@@ -601,21 +625,9 @@ fn checkMollerPlesset(opt: moller_plesset.Options) !void {
         return fail("MØLLER-PLESSET ORDER ABOVE 2 IS NOT SUPPORTED WITH COSX");
     }
 
-    var same_aux: bool = false;
+    const hf_aux, const mp_aux = .{ opt.hartree_fock.aux_basis, opt.aux_basis };
 
-    if (opt.hartree_fock.aux_basis) |a| {
-        if (opt.aux_basis) |b| {
-            same_aux = std.mem.eql(u8, a, b);
-        }
-
-        if (opt.aux_basis == null) {
-            same_aux = false;
-        }
-    }
-
-    if (opt.hartree_fock.aux_basis == null) {
-        same_aux = opt.aux_basis == null;
-    }
+    const same_aux = if (hf_aux != null and mp_aux != null) std.mem.eql(u8, hf_aux.?, mp_aux.?) else hf_aux == null and mp_aux == null;
 
     if (opt.order > 2 and !same_aux) {
         return fail("MØLLER-PLESSET ORDER ABOVE 2 REQUIRES THE SAME AUXILIARY BASIS AS HARTREE-FOCK");
@@ -883,6 +895,8 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
 
         if (pw.log_interval == 0) return fail("PARTIAL WAVES LOG INTERVAL MUST BE GREATER THAN 0");
 
+        if ((pw.threads orelse 1) == 0) return fail("PARTIAL WAVES THREAD COUNT MUST BE GREATER THAN 0");
+
         if (opt.flux_analysis == null) return fail("PARTIAL WAVES REQUIRE FLUX ANALYSIS TO BE CONFIGURED");
 
         if (opt.flux_analysis) |fa| if (fa.flux_bounds.len > 0 and fa.flux_bounds[0][1] <= 0) {
@@ -1095,6 +1109,11 @@ fn checkThermochemistry(freq: anytype) !void {
     if ((freq.symmetry_number orelse 1) == 0) return fail("ROTATIONAL SYMMETRY NUMBER MUST BE GREATER THAN 0");
 }
 
+/// Returns true if the options request an analytic nuclear gradient.
+fn hasAnalyticGradient(opt: anytype) bool {
+    return if (opt.gradient) |g| g == .analytic else false;
+}
+
 /// Returns true if the model potential depends explicitly on time, so its couplings are not captured by the velocity-NACV product.
 fn isTimeDependent(potential: anytype) bool {
     return switch (potential) {
@@ -1110,27 +1129,6 @@ fn isLebedevSize(points: usize) bool {
         50, 74, 110, 302, 590, 974 => true,
         else => false,
     };
-}
-
-/// Constructs the effective Hartree-Fock options applied when generating post-SCF references.
-fn effectiveHartreeFock(opt: anytype) hartree_fock.Options {
-    var hf_opt = opt.hartree_fock;
-
-    hf_opt.optimize, hf_opt.hessian, hf_opt.frequency, hf_opt.write.hessian = .{ null, null, null, null };
-
-    if (opt.gradient) |g| if (g == .analytic) {
-        if (@TypeOf(opt) == moller_plesset.Options) hf_opt.gradient = .{ .analytic = .{} };
-
-        const needs_cphf = switch (@TypeOf(opt)) {
-            moller_plesset.Options => true,
-            configuration_interaction.Options => opt.space == .cas,
-            else => false,
-        };
-
-        if (needs_cphf and hf_opt.response == null) hf_opt.response = .{};
-    };
-
-    return hf_opt;
 }
 
 /// Validates complete active space orbital counts, Pauli capacities, and spin multiplicity bounds.

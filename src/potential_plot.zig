@@ -96,7 +96,7 @@ pub fn run(comptime T: type, io: std.Io, opt: Options, log: bool, gpa: Allocator
     }
 
     if (opt.write.potential) |path| {
-        try writeMatrixHjoin(T, io, path, grid.r.?, null, U, null);
+        try writeMatrixHjoin(T, io, path, grid.r.?, U, null);
 
         try sw.lap("POTENTIAL WRITTEN: ");
     }

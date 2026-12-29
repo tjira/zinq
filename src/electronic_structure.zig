@@ -202,11 +202,7 @@ pub fn isMultiState(comptime Opt: type) bool {
 
 /// Indicates whether the specified electronic structure method builds upon an SCF reference.
 pub fn isPostScf(comptime Opt: type) bool {
-    return switch (Opt) {
-        casscf.Options, configuration_interaction.Options, moller_plesset.Options => true,
-        hartree_fock.Options => false,
-        else => @compileError("OPTIONS TYPE '" ++ @typeName(Opt) ++ "' IS NOT SUPPORTED"),
-    };
+    return getMethodKind(Opt) != .hartree_fock;
 }
 
 /// Runs an electronic structure method on a molecular system specified by file paths and basis set.
@@ -306,21 +302,9 @@ pub fn stripSecondaryOptions(opt: anytype, preserve: anytype) @TypeOf(opt) {
 
 /// Evaluates the Hartree-Fock reference of a correlated method, solving the CPHF equations only when its analytic gradient needs them.
 fn computeHfReference(comptime T: type, io: std.Io, opt: anytype, sys: *MolecularSystem(T), Pg: ?Matrix(T), log: bool, gpa: Allocator) !hartree_fock.Result(T) {
-    var hf_opt = opt.hartree_fock;
+    var hf_opt = validation.effectiveHartreeFock(opt);
 
-    hf_opt.optimize, hf_opt.hessian, hf_opt.frequency, hf_opt.write.hessian = .{ null, null, null, null };
-
-    const analytic = if (opt.gradient) |g| g == .analytic else false;
-
-    if (analytic and comptime getMethodKind(@TypeOf(opt)) == .moller_plesset) hf_opt.gradient = .{ .analytic = .{} };
-
-    const needs_cphf = analytic and switch (comptime getMethodKind(@TypeOf(opt))) {
-        .casscf => false,
-        .configuration_interaction => opt.space == .cas,
-        else => true,
-    };
-
-    hf_opt.response = if (needs_cphf) hf_opt.response orelse .{} else null;
+    if (!validation.needsResponse(opt)) hf_opt.response = null;
 
     const hfres = try runFromSystem(T, io, hf_opt, sys, .{ .Pg = Pg }, log, gpa);
 
@@ -329,9 +313,9 @@ fn computeHfReference(comptime T: type, io: std.Io, opt: anytype, sys: *Molecula
     return hfres;
 }
 
-/// Bundles the system, IO, and the converged density, orbitals, and CI roots of a result into a finite-difference derivative context.
+/// Bundles the system, IO, and the converged energies, density, orbitals, and CI roots of a result into a finite-difference context.
 fn derivativeContext(comptime T: type, io: std.Io, sys: *MolecularSystem(T), result: anytype, log: bool, gpa: Allocator) DerivativeContext(T) {
-    return .{ .gpa = gpa, .io = io, .log = log, .sys = sys, .guess = getGuess(T, result) };
+    return .{ .gpa = gpa, .io = io, .log = log, .sys = sys, .guess = getGuess(T, result), .energy = result.energy };
 }
 
 /// Strips pointer indirection from a result type to access its fields.
@@ -564,12 +548,11 @@ fn getHessianStates(opt: anytype) []const u32 {
 
 /// Determines the electronic structure method module corresponding to an options configuration type.
 fn getMethod(comptime OptType: type) type {
-    return switch (OptType) {
-        casscf.Options => casscf,
-        configuration_interaction.Options => configuration_interaction,
-        hartree_fock.Options => hartree_fock,
-        moller_plesset.Options => moller_plesset,
-        else => @compileError("OPTIONS TYPE '" ++ @typeName(OptType) ++ "' IS NOT SUPPORTED"),
+    return switch (getMethodKind(OptType)) {
+        .casscf => casscf,
+        .configuration_interaction => configuration_interaction,
+        .hartree_fock => hartree_fock,
+        .moller_plesset => moller_plesset,
     };
 }
 

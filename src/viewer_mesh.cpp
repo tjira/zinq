@@ -1,3 +1,4 @@
+/// Uploads instanced triangle meshes to the GPU and generates the spheres, cylinders, and boxes of atoms and bonds.
 #include "viewer_mesh.hpp"
 
 #include <glad/gl.h>
@@ -56,17 +57,12 @@ void Mesh::upload(const std::vector<Vertex>& vertices, const std::vector<unsigne
         glVertexAttribDivisor(loc, 1);
     }
 
-    glEnableVertexAttribArray(6);
-
-    glVertexAttribPointer(6, 3, GL_FLOAT, GL_FALSE, sizeof(InstanceData), (void*)offsetof(InstanceData, color));
-
-    glVertexAttribDivisor(6, 1);
-
-    glEnableVertexAttribArray(7);
-
+    glVertexAttribPointer(6, 3, GL_FLOAT, GL_FALSE, sizeof(InstanceData), (void*)offsetof(InstanceData, color    ));
     glVertexAttribPointer(7, 3, GL_FLOAT, GL_FALSE, sizeof(InstanceData), (void*)offsetof(InstanceData, color_end));
 
-    glVertexAttribDivisor(7, 1);
+    for (unsigned int loc : { 6, 7 }) {
+        glEnableVertexAttribArray(loc); glVertexAttribDivisor(loc, 1);
+    }
 }
 
 /// Move constructor transferring GPU vertex array and buffer ownership.
@@ -79,32 +75,13 @@ Mesh::~Mesh() {
     destroy();
 }
 
-/// Move assignment transferring GPU buffer resource handles.
+/// Move assignment exchanging the GPU buffer handles, which releases the replaced ones with the other mesh.
 Mesh& Mesh::operator=(Mesh&& other) noexcept {
-    if (this != &other) {
-        destroy();
+    std::swap(vao, other.vao); std::swap(vbo, other.vbo); std::swap(ebo, other.ebo); std::swap(instance_vbo, other.instance_vbo);
 
-        vao          = other.vao;
-        vbo          = other.vbo;
-        ebo          = other.ebo;
+    std::swap(count, other.count); std::swap(last_instances, other.last_instances);
 
-        instance_vbo = other.instance_vbo;
-
-        count = other.count;
-
-        last_instances      =      other.last_instances;
-        last_instance_count = other.last_instance_count;
-
-        other.vao          = 0;
-        other.vbo          = 0;
-        other.ebo          = 0;
-        other.instance_vbo = 0;
-
-        other.last_instances      = nullptr;
-        other.last_instance_count =       0;
-
-        other.count = 0;
-    }
+    std::swap(last_instance_count, other.last_instance_count);
 
     return *this;
 }

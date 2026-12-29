@@ -2,7 +2,7 @@
 
 ## Algorithmic Overview
 
-A system of ordinary differential equations $\dot{\mathbf{y}}=\mathbf{f}(\mathbf{y})$, such as the equations of motion of electronic amplitudes along a trajectory, is advanced from $\mathbf{y}_n$ to $\mathbf{y}_{n+1}$ over a step $h$. Within the step, the right-hand side is evaluated at intermediate states built from the previous stage derivatives, and the new state is a weighted combination of these derivatives. The coefficients of the Butcher tableau define the method, here the first-order Euler method and the classical fourth-order Runge–Kutta method.
+Runge–Kutta methods solve ordinary differential equations $\dot{\mathbf{y}}=\mathbf{f}(\mathbf{y})$ step by step. Zinq uses them for the electronic amplitudes along a trajectory. To advance from $\mathbf{y}_n$ to $\mathbf{y}_{n+1}$ over a step $h$, the right-hand side is evaluated at several intermediate states. Each of them is built from the derivatives computed before it. The new state is a weighted combination of all these derivatives. The coefficients, collected in the Butcher tableau, define the method. Two methods are available, the first-order Euler method and the classical fourth-order Runge–Kutta method.
 
 ## Theoretical Derivation
 
@@ -78,4 +78,6 @@ $$
 |R(iy)|^2=1-\frac{y^6}{72}+\frac{y^8}{576},\quad y=\omega h
 $$
 
-which is below one for $0<|y|<2\sqrt{2}$, so the norm decays by $\mathcal{O}((\omega h)^6)$ per step and the method is stable on the imaginary axis up to $|\omega h|=2\sqrt{2}$. Because neither method conserves the norm exactly, the deviation of $\|\mathbf{y}\|^2$ from one measures the integration error, the propagation stops with an error once it exceeds the `norm_tolerance` of the dynamics (0.05 by default), and subdividing the nuclear step into electronic substeps reduces $\omega h$ for the fastest electronic phases.
+which is below one for $0<|y|<2\sqrt{2}$, so the norm decays by $\mathcal{O}((\omega h)^6)$ per step and the method is stable on the imaginary axis up to $|\omega h|=2\sqrt{2}$.
+
+Neither method conserves the norm exactly, so the deviation of $\|\mathbf{y}\|^2$ from one measures the integration error. The propagation stops with an error once the deviation exceeds the `norm_tolerance` of the dynamics (0.05 by default). Dividing the nuclear step into more electronic substeps reduces $\omega h$ and with it the error.

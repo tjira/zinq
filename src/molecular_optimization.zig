@@ -531,7 +531,7 @@ fn SteepestDescent(comptime T: type) type {
 }
 
 /// Runs the shared loop over the calculation (runFn, opt, algo): evaluate, log, reject or accept, reuse the guess, test convergence, step.
-fn optimizeLoop(comptime T: type, io: std.Io, calc: anytype, stepper: anytype, sys: *MolecularSystem(T), guess: InitialGuess(T), log: bool, gpa: Allocator) anyerror!InitialGuess(T) {
+fn optimizeLoop(comptime T: type, io: std.Io, calc: anytype, stepper: anytype, sys: *MolecularSystem(T), g0: InitialGuess(T), log: bool, gpa: Allocator) anyerror!InitialGuess(T) {
     const runFn, const opt, const algo = calc;
 
     var run_opt = stripSecondaryOptions(opt, .{});
@@ -544,7 +544,7 @@ fn optimizeLoop(comptime T: type, io: std.Io, calc: anytype, stepper: anytype, s
 
     if (algo.iterations > 0 and log) try printHeader(io, @TypeOf(stepper.*).title, if (retries) attempt else null);
 
-    var accepted = try guess.clone(gpa);
+    var accepted = try g0.clone(gpa);
     errdefer accepted.deinit(gpa);
 
     const x_accepted = try gpa.dupe(T, sys.coors);

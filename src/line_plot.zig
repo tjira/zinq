@@ -324,7 +324,7 @@ fn appendLines(lines: *ArrayList(viewer.ViewerLine), path: []const u8, columns: 
 
         var line = createLine(A, j);
 
-        if (step > 0) line.nframe, line.frame_stride = .{ @intCast((ncol - 1 - j) / step + 1), @intCast(step * @sizeOf(f64)) };
+        if (step > 0) line.nframe, line.frame_stride = .{ @intCast((ncol - 1 - j) / step + 1), @intCast(step) };
 
         line.label = (try std.fmt.allocPrintSentinel(arena, "{s}:{d}", .{ std.fs.path.basename(path), j }, 0)).ptr;
 
@@ -469,7 +469,7 @@ fn createLine(A: Matrix(f64), column: usize) viewer.ViewerLine {
         .x = if (has_x) A.data.ptr else null,
         .y = A.data.ptr + column + @intFromBool(has_x),
         .count = @intCast(A.nrow()),
-        .stride = @intCast(A.ncol() * @sizeOf(f64)),
+        .stride = @intCast(A.ncol()),
         .nframe = 1,
         .column = @intCast(column),
     };

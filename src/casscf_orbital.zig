@@ -4,6 +4,8 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
+const cblas = @import("cimport.zig").cblas;
+
 const Matrix = @import("tensor.zig").Matrix;
 const Tensor = @import("tensor.zig").Tensor;
 const DavidsonGuess = @import("davidson.zig").Guess;
@@ -17,6 +19,7 @@ const ao2mo3c = @import("integral_transform.zig").ao2mo3c;
 const copyBlock = @import("tensor.zig").copyBlock;
 const davidsonSolveBest = @import("davidson.zig").solveBest;
 const gemm = @import("linear_algebra.zig").gemm;
+const gemv = @import("linear_algebra.zig").gemv;
 const getrf = @import("linear_algebra.zig").getrf;
 const getrs = @import("linear_algebra.zig").getrs;
 const syevd = @import("linear_algebra.zig").syevd;
@@ -160,7 +163,7 @@ pub fn GeneralizedFockRiWorkspace(comptime T: type) type {
 
             accumulateActiveAux(T, &v_act, B_mo, D_act, space);
 
-            var W = try Tensor(T, 3).initZero(.{ nact, space.ncore, naux }, gpa);
+            var W = try Tensor(T, 3).initZero(.{ space.ncore, nact, naux }, gpa);
             errdefer W.deinit(gpa);
 
             accumulateExchangeAux(T, &W, B_mo, D_act, space);
@@ -378,7 +381,7 @@ fn AugmentedHessian(comptime T: type) type {
 
         /// Builds the generalized Fock matrix at fixed densities from the integrals one-index transformed by kappa.
         fn fockDerivative(self: @This(), dF: *Matrix(T), kappa: Matrix(T), gpa: Allocator) !void {
-            const nmo = self.space.nmo;
+            const nmo, const nocc = .{ self.space.nmo, self.space.nocc() };
 
             var dh = try Matrix(T).init(nmo, nmo, gpa);
             defer dh.deinit(gpa);
@@ -389,14 +392,16 @@ fn AugmentedHessian(comptime T: type) type {
 
             switch (self.two_e) {
                 .ri => |B| {
-                    var dB = try Tensor(T, 3).init(B.shape, gpa);
+                    const naux = B.shape[2];
+
+                    var dB = try Tensor(T, 3).initZero(.{ nmo, nocc, naux }, gpa);
                     defer dB.deinit(gpa);
 
-                    var dB_mat = Matrix(T).fromSlice(nmo, nmo * B.shape[2], dB.data);
+                    addProduct(T, dB.data, kappa.data, B.data, .{ nmo, nocc * naux, nmo }, .{ nocc * naux, nmo, nmo * naux }, 1, true);
 
-                    gemm(T, &dB_mat, kappa, Matrix(T).fromSlice(nmo, nmo * B.shape[2], B.data), 1, 0, true, false);
-
-                    addTransposed(T, dB.data, nmo, B.shape[2]);
+                    for (0..nmo) |p| {
+                        addProduct(T, dB.slice(p).data, kappa.data, B.slice(p).data, .{ nocc, naux, nmo }, .{ naux, nmo, naux }, 1, true);
+                    }
 
                     var ws = try GeneralizedFockRiWorkspace(T).init(B, self.rdm[0], self.rdm[1], self.space, gpa);
                     defer ws.deinit(gpa);
@@ -471,19 +476,11 @@ pub fn buildCoreFock(comptime T: type, F_core: *Matrix(T), h_mo: Matrix(T), two_
 
     accumulateCoreAux(T, &v_core, two_e, space.ncore);
 
-    for (0..nmo) |p| for (0..nmo) |q| {
-        var sum = h_mo.at(p, q);
+    F_core.copyFrom(h_mo);
 
-        for (0..naux) |P| {
-            sum += two_e.at(.{ p, q, P }) * v_core.at(P);
-        }
+    addCoulomb(T, F_core, two_e, v_core);
 
-        for (0..space.ncore) |i| for (0..naux) |P| {
-            sum -= two_e.at(.{ p, i, P }) * two_e.at(.{ q, i, P });
-        };
-
-        F_core.ptr(p, q).* = sum;
-    };
+    contractExchange(T, F_core, .{ 0, -1 }, two_e, 0, two_e, space.ncore);
 }
 
 /// Constructs generalized Fock matrix from active RDMs and 4-center or 3-center integrals.
@@ -510,18 +507,16 @@ pub fn buildGeneralizedFock(comptime T: type, F_gen: *Matrix(T), h_mo: Matrix(T)
     }
 }
 
-/// Evaluates the generalized Fock matrix derivative using density fitting and precomputed intermediate contractions.
+/// Evaluates the generalized Fock matrix derivative from fitting derivatives dB_pqP, of which only the occupied columns q are read.
 pub fn buildGeneralizedFockDerivRi(comptime T: type, dF: *Matrix(T), dh: Matrix(T), b: FittingDeriv(T), rdm: anytype, sp: CasSpace, ws: anytype, gpa: Allocator) !void {
-    const nmo, const D_act = .{ sp.nmo, rdm[0] };
-
-    var dF_core = try Matrix(T).init(nmo, nmo, gpa);
+    var dF_core = try Matrix(T).init(sp.nmo, sp.nocc(), gpa);
     defer dF_core.deinit(gpa);
 
     try buildCoreFockDerivRi(T, &dF_core, dh, b, ws.v_core, sp, gpa);
 
     dF.zero();
 
-    try buildCoreColumnsDerivRi(T, dF, dF_core, b, D_act, ws, sp, gpa);
+    try buildCoreColumnsDerivRi(T, dF, dF_core, b, rdm[0], ws, sp, gpa);
 
     try buildActColumnsDerivRi(T, dF, dF_core, b, rdm, ws.Q, sp, gpa);
 }
@@ -741,17 +736,7 @@ fn buildDiagonalFock(comptime T: type, F_diag: *Vector(T), F_core: Matrix(T), tw
     var v_act = try Vector(T).initZero(naux, gpa);
     defer v_act.deinit(gpa);
 
-    for (0..nact) |u| for (0..nact) |v| {
-        const val_D = D_act.at(u, v);
-
-        if (val_D == 0) continue;
-
-        const U, const V = .{ space.ncore + u, space.ncore + v };
-
-        for (0..naux) |P| {
-            v_act.ptr(P).* += val_D * two_e.at(.{ U, V, P });
-        }
-    };
+    accumulateActiveAux(T, &v_act, two_e, D_act, space);
 
     for (0..nmo) |p| {
         var sum_diag = F_core.at(p, p);
@@ -835,28 +820,16 @@ fn buildActColumns(comptime T: type, F_gen: *Matrix(T), F_core: Matrix(T), g_mo:
 
 /// Constructs active subspace columns of generalized Fock matrix from active RDMs and fitting integrals.
 fn buildActColumnsRi(comptime T: type, F_gen: *Matrix(T), F_core: Matrix(T), B_mo: Tensor(T, 3), D_act: Matrix(T), d_act: Tensor(T, 4), space: CasSpace, gpa: Allocator) !void {
-    const nmo, const nact = .{ space.nmo, space.nact };
-
-    const naux = B_mo.shape[2];
+    const nact, const naux = .{ space.nact, B_mo.shape[2] };
 
     var Q_aux = try Tensor(T, 3).initZero(.{ nact, nact, naux }, gpa);
     defer Q_aux.deinit(gpa);
 
     accumulateRdmAux(T, &Q_aux, B_mo, d_act, space);
 
-    for (0..nmo) |p| for (0..nact) |u| {
-        const U, var sum: T = .{ space.ncore + u, 0 };
+    contractActiveColumns(T, F_gen, F_core, D_act, space);
 
-        for (0..nact) |v| {
-            sum += F_core.at(p, space.ncore + v) * D_act.at(v, u);
-        }
-
-        for (0..nact) |v| for (0..naux) |P| {
-            sum += B_mo.at(.{ p, space.ncore + v, P }) * Q_aux.at(.{ u, v, P });
-        };
-
-        F_gen.ptr(p, U).* = sum;
-    };
+    contractExchange(T, F_gen, .{ space.ncore, 1 }, B_mo, space.ncore, Q_aux, nact);
 }
 
 /// Constructs core subspace columns of the generalized Fock matrix from active 1-RDM contractions.
@@ -878,33 +851,26 @@ fn buildCoreColumns(comptime T: type, F_gen: *Matrix(T), F_core: Matrix(T), g_mo
 
 /// Constructs core subspace columns of generalized Fock matrix from active 1-RDM and fitting integrals.
 fn buildCoreColumnsRi(comptime T: type, F_gen: *Matrix(T), F_core: Matrix(T), B_mo: Tensor(T, 3), D_act: Matrix(T), space: CasSpace, gpa: Allocator) !void {
-    const nmo, const nact = .{ space.nmo, space.nact };
-
-    const naux = B_mo.shape[2];
+    const nact, const naux = .{ space.nact, B_mo.shape[2] };
 
     var v_act = try Vector(T).initZero(naux, gpa);
     defer v_act.deinit(gpa);
 
     accumulateActiveAux(T, &v_act, B_mo, D_act, space);
 
-    var W = try Tensor(T, 3).initZero(.{ nact, space.ncore, naux }, gpa);
+    var W = try Tensor(T, 3).initZero(.{ space.ncore, nact, naux }, gpa);
     defer W.deinit(gpa);
 
     accumulateExchangeAux(T, &W, B_mo, D_act, space);
 
-    for (0..nmo) |p| for (0..space.ncore) |j| {
-        var sum = F_core.at(p, j);
+    var F_inact = try F_core.clone(gpa);
+    defer F_inact.deinit(gpa);
 
-        for (0..naux) |P| {
-            sum += B_mo.at(.{ p, j, P }) * v_act.at(P);
-        }
+    addCoulomb(T, &F_inact, B_mo, v_act);
 
-        for (0..nact) |v| for (0..naux) |P| {
-            sum -= 0.5 * B_mo.at(.{ p, space.ncore + v, P }) * W.at(.{ v, j, P });
-        };
+    for (0..space.nmo) |p| for (0..space.ncore) |j| F_gen.set(p, j, 2 * F_inact.at(p, j));
 
-        F_gen.ptr(p, j).* = 2 * sum;
-    };
+    contractExchange(T, F_gen, .{ 0, -1 }, B_mo, space.ncore, W, nact);
 }
 
 /// Canonicalizes a contiguous orbital block of C by diagonalizing the matching diagonal block of the core Fock matrix.
@@ -943,33 +909,27 @@ fn canonicalizeBlock(comptime T: type, C: *Matrix(T), F_core: Matrix(T), start: 
 fn buildCoreFockDerivRi(comptime T: type, dF_core: *Matrix(T), dh: Matrix(T), b: FittingDeriv(T), v_core: Vector(T), space: CasSpace, gpa: Allocator) !void {
     const B_mo, const dB_mo = .{ b.B, b.dB };
 
-    const nmo, const naux = .{ space.nmo, B_mo.shape[2] };
-
-    var dv_core = try Vector(T).initZero(naux, gpa);
+    var dv_core = try Vector(T).initZero(B_mo.shape[2], gpa);
     defer dv_core.deinit(gpa);
 
     accumulateCoreAux(T, &dv_core, dB_mo, space.ncore);
 
-    for (0..nmo) |p| for (0..nmo) |q| {
-        var sum = dh.at(p, q);
+    copyBlock(dF_core, dh, 0, 0);
 
-        for (0..naux) |P| {
-            sum += dB_mo.at(.{ p, q, P }) * v_core.at(P) + B_mo.at(.{ p, q, P }) * dv_core.at(P);
-        }
+    contractExchange(T, dF_core, .{ 0, -1 }, dB_mo, 0, B_mo, space.ncore);
 
-        for (0..space.ncore) |i| for (0..naux) |P| {
-            sum -= dB_mo.at(.{ p, i, P }) * B_mo.at(.{ q, i, P }) + B_mo.at(.{ p, i, P }) * dB_mo.at(.{ q, i, P });
-        };
+    contractExchange(T, dF_core, .{ 0, -1 }, B_mo, 0, dB_mo, space.ncore);
 
-        dF_core.ptr(p, q).* = sum;
-    };
+    addCoulomb(T, dF_core, dB_mo, v_core);
+
+    addCoulomb(T, dF_core, B_mo, dv_core);
 }
 
 /// Constructs derivative of core subspace columns of generalized Fock matrix from 3-center fitting derivatives.
 fn buildCoreColumnsDerivRi(comptime T: type, dF: *Matrix(T), dF_core: Matrix(T), b: FittingDeriv(T), D_act: Matrix(T), ws: anytype, sp: CasSpace, gpa: Allocator) !void {
     const B_mo, const dB_mo = .{ b.B, b.dB };
 
-    const nmo, const nact, const naux = .{ sp.nmo, sp.nact, B_mo.shape[2] };
+    const nact, const naux = .{ sp.nact, B_mo.shape[2] };
 
     const v_act, const W = .{ ws.v_act, ws.W };
 
@@ -978,24 +938,23 @@ fn buildCoreColumnsDerivRi(comptime T: type, dF: *Matrix(T), dF_core: Matrix(T),
 
     accumulateActiveAux(T, &dv_act, dB_mo, D_act, sp);
 
-    var dW = try Tensor(T, 3).initZero(.{ nact, sp.ncore, naux }, gpa);
+    var dW = try Tensor(T, 3).initZero(.{ sp.ncore, nact, naux }, gpa);
     defer dW.deinit(gpa);
 
     accumulateExchangeAux(T, &dW, dB_mo, D_act, sp);
 
-    for (0..nmo) |p| for (0..sp.ncore) |j| {
-        var sum = dF_core.at(p, j);
+    var dF_inact = try dF_core.clone(gpa);
+    defer dF_inact.deinit(gpa);
 
-        for (0..naux) |P| {
-            sum += dB_mo.at(.{ p, j, P }) * v_act.at(P) + B_mo.at(.{ p, j, P }) * dv_act.at(P);
-        }
+    addCoulomb(T, &dF_inact, dB_mo, v_act);
 
-        for (0..nact) |v| for (0..naux) |P| {
-            sum -= 0.5 * (dB_mo.at(.{ p, sp.ncore + v, P }) * W.at(.{ v, j, P }) + B_mo.at(.{ p, sp.ncore + v, P }) * dW.at(.{ v, j, P }));
-        };
+    addCoulomb(T, &dF_inact, B_mo, dv_act);
 
-        dF.ptr(p, j).* = 2 * sum;
-    };
+    for (0..sp.nmo) |p| for (0..sp.ncore) |j| dF.set(p, j, 2 * dF_inact.at(p, j));
+
+    contractExchange(T, dF, .{ 0, -1 }, dB_mo, sp.ncore, W, nact);
+
+    contractExchange(T, dF, .{ 0, -1 }, B_mo, sp.ncore, dW, nact);
 }
 
 /// Constructs derivative of active subspace columns of generalized Fock matrix from 3-center fitting derivatives.
@@ -1004,28 +963,64 @@ fn buildActColumnsDerivRi(comptime T: type, dF: *Matrix(T), dF_core: Matrix(T), 
 
     const D_act, const d_act = rdm;
 
-    const nmo, const nact, const naux = .{ space.nmo, space.nact, B_mo.shape[2] };
+    const nact, const naux = .{ space.nact, B_mo.shape[2] };
 
     var dQ_aux = try Tensor(T, 3).initZero(.{ nact, nact, naux }, gpa);
     defer dQ_aux.deinit(gpa);
 
     accumulateRdmAux(T, &dQ_aux, dB_mo, d_act, space);
 
-    for (0..nmo) |p| for (0..nact) |u| {
-        const U, var sum: T = .{ space.ncore + u, 0 };
+    contractActiveColumns(T, dF, dF_core, D_act, space);
 
-        for (0..nact) |v| {
-            sum += dF_core.at(p, space.ncore + v) * D_act.at(v, u);
-        }
+    contractExchange(T, dF, .{ space.ncore, 1 }, dB_mo, space.ncore, Q_aux, nact);
 
-        for (0..nact) |v| for (0..naux) |P| {
-            const q = space.ncore + v;
+    contractExchange(T, dF, .{ space.ncore, 1 }, B_mo, space.ncore, dQ_aux, nact);
+}
 
-            sum += dB_mo.at(.{ p, q, P }) * Q_aux.at(.{ u, v, P }) + B_mo.at(.{ p, q, P }) * dQ_aux.at(.{ u, v, P });
-        };
+/// Writes the one-particle part of the active generalized Fock columns, F_pu = sum_v F^core_pv D_vu.
+fn contractActiveColumns(comptime T: type, F: *Matrix(T), F_core: Matrix(T), D_act: Matrix(T), space: CasSpace) void {
+    for (0..space.nmo) |p| for (0..space.nact) |u| {
+        var sum: T = 0;
 
-        dF.ptr(p, U).* = sum;
+        for (0..space.nact) |v| sum += F_core.at(p, space.ncore + v) * D_act.at(v, u);
+
+        F.set(p, space.ncore + u, sum);
     };
+}
+
+/// Adds the Coulomb potential of a fitted density to the leading columns q of an MO matrix, F_pq += sum_P B_pqP v_P.
+fn addCoulomb(comptime T: type, F: *Matrix(T), B: Tensor(T, 3), v: Vector(T)) void {
+    for (0..F.nrow()) |p| {
+        var f = F.row(p);
+
+        gemv(T, &f, B.slice(p).asMatrix().sliceRows(0, F.ncol()), v, 1, 1, false);
+    }
+}
+
+/// Adds F_p,col+q += scale sum_kP A_p,start+k,P B_qkP over count orbitals k as one matrix product with out = (col, scale).
+fn contractExchange(comptime T: type, F: *Matrix(T), out: struct { usize, T }, A: Tensor(T, 3), start: usize, B: Tensor(T, 3), count: usize) void {
+    const col, const scale = out;
+
+    const naux = B.shape[2];
+
+    const dims = .{ F.nrow(), @min(B.shape[0], F.ncol() - col), count * naux };
+
+    addProduct(T, F.data[col..], A.data[start * naux ..], B.data, dims, .{ F.ncol(), A.shape[1] * naux, B.shape[1] * naux }, scale, false);
+}
+
+/// Adds the (m, n) product over k elements C += scale A^T B if left and C += scale A B^T otherwise, with row strides ld of C, A, and B.
+fn addProduct(comptime T: type, C: []T, A: []const T, B: []const T, dims: [3]usize, ld: [3]usize, scale: T, left: bool) void {
+    if (dims[0] == 0 or dims[1] == 0 or dims[2] == 0) return;
+
+    const m: i32, const n: i32, const k: i32 = .{ @intCast(dims[0]), @intCast(dims[1]), @intCast(dims[2]) };
+
+    const ldc: i32, const lda: i32, const ldb: i32 = .{ @intCast(ld[0]), @intCast(ld[1]), @intCast(ld[2]) };
+
+    const no: c_uint, const tr: c_uint = .{ @intCast(cblas.CblasNoTrans), @intCast(cblas.CblasTrans) };
+
+    const ta, const tb = if (left) .{ tr, no } else .{ no, tr };
+
+    cblas.cblas_dgemm(cblas.CblasRowMajor, ta, tb, m, n, k, scale, A.ptr, lda, B.ptr, ldb, 1, C.ptr, ldc);
 }
 
 /// Differentiates an (n, n, inner) MO tensor by the rotation of pair (p, q) in both orbital indices: phi_p gains phi_q, phi_q loses phi_p.
@@ -1060,7 +1055,7 @@ fn accumulateActiveAux(comptime T: type, v: *Vector(T), B: Tensor(T, 3), D_act: 
     };
 }
 
-/// Accumulates the active-core exchange intermediate, W_vjP += sum_u D_uv B_UjP.
+/// Accumulates the active-core exchange intermediate, W_jvP += sum_u D_uv B_UjP.
 fn accumulateExchangeAux(comptime T: type, W: *Tensor(T, 3), B: Tensor(T, 3), D_act: Matrix(T), space: CasSpace) void {
     for (0..space.nact) |u| for (0..space.nact) |v| {
         const val_D = D_act.at(u, v);
@@ -1068,7 +1063,7 @@ fn accumulateExchangeAux(comptime T: type, W: *Tensor(T, 3), B: Tensor(T, 3), D_
         if (val_D == 0) continue;
 
         for (0..space.ncore) |j| for (0..W.shape[2]) |P| {
-            W.ptr(.{ v, j, P }).* += val_D * B.at(.{ space.ncore + u, j, P });
+            W.ptr(.{ j, v, P }).* += val_D * B.at(.{ space.ncore + u, j, P });
         };
     };
 }

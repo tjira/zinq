@@ -1,6 +1,6 @@
 # Electronic Structure Tools
 
-The `hf`, `mp`, and `molint` subcommands run electronic structure tasks on a molecule given as an `.xyz` file, with geometries in ångström and all results in atomic units.
+The `hf`, `mp`, and `molint` subcommands run electronic structure tasks on a molecule given as an `.xyz` file. The geometry is read in ångström, and all results are in atomic units.
 
 ## Hartree–Fock
 
@@ -20,7 +20,7 @@ zinq hf water.xyz -b cc-pvdz
 | `--generalized` | off | Generalized spin orbitals |
 | `--optimize` | off | BFGS geometry optimization with analytic gradients |
 
-With `--optimize`, the optimized geometry is written next to the input file with the extension `.opt` appended, for example `water.xyz.opt`. The output lists the geometry, the integral timings, the SCF iterations with the energy change and the root-mean-square change of the density matrix, and the final energy.
+With `--optimize`, the optimized geometry is written next to the input file with the extension `.opt` appended, for example `water.xyz.opt`. The output lists the geometry, the integral timings, the SCF iterations, and the final energy. Each SCF iteration shows the change of the energy and the root-mean-square change of the density matrix.
 
 ## Møller–Plesset Perturbation Theory
 
@@ -30,7 +30,7 @@ The `mp` subcommand runs [Møller–Plesset perturbation theory](../theory/elect
 zinq mp water.xyz -b cc-pvdz -a cc-pvdz-rifit
 ```
 
-It accepts all options of `hf` except `--direct`, because the correlated methods do not support integral-direct references, and adds the perturbation order `-o`, `--order` (default 2). With an auxiliary basis set, both the Hartree–Fock reference and the second-order energy are evaluated with the resolution of the identity.
+It adds the option `-o`, `--order` for the perturbation order (default 2) and accepts all options of `hf` except `--direct`, which the correlated methods do not support. With an auxiliary basis set, both the Hartree–Fock reference and the second-order energy use density fitting.
 
 ## Molecular Integrals
 
@@ -40,7 +40,7 @@ The `molint` subcommand computes integrals over the basis functions of a molecul
 zinq molint water.xyz --overlap --coulomb --output
 ```
 
-Each integral is requested by its own flag, and `--print` prints the selected integrals while `--output` writes them to the files in the table, with the derivative files carrying the prefix `d`. The options `-b`, `-a`, `-c`, `-s`, and `--generalized` have the same meaning as for `hf`, and `-n`, `--nthreads` sets the number of threads.
+Each integral is requested by its own flag. The option `--print` prints the selected integrals, and `--output` writes them to the files in the table. Files with derivatives have the prefix `d`. The options `-b`, `-a`, `-c`, `-s`, and `--generalized` have the same meaning as for `hf`, and `-n`, `--nthreads` sets the number of threads.
 
 | Flag | Integral | File |
 | --- | --- | --- |
@@ -53,4 +53,6 @@ Each integral is requested by its own flag, and `--print` prints the selected in
 | `--coulomb-3c` | Three-center integrals $(\mu\nu\vert P)$ | `I.mat` |
 | `--coulomb-ri` | Density fitting tensor | `B.mat` |
 
-Every flag has a counterpart with the suffix `-d1`, such as `--overlap-d1`, which computes the first derivatives with respect to the nuclear coordinates. The auxiliary integrals require `--aux-basis`. Integrals are stored in the [matrix format](matrix_tools.md#file-format), with the two-electron integrals in chemists' notation and the AO indices in the order of the basis set file. A derivative tensor carries the $3N_{\text{atom}}$ nuclear coordinates, ordered as $x$, $y$, and $z$ of the first atom and so on, as its leading index, so the overlap derivative of water in the STO-3G basis has the shape $9\times7\times7$.
+Every flag has a counterpart with the suffix `-d1`, such as `--overlap-d1`, which computes the first derivatives with respect to the nuclear coordinates. The auxiliary integrals require `--aux-basis`.
+
+Integrals are stored in the [matrix format](matrix_tools.md#file-format). The two-electron integrals use chemists' notation, and the basis functions follow the order of the basis set file. The first index of a derivative runs over the $3N_{\text{atom}}$ nuclear coordinates, starting with $x$, $y$, and $z$ of the first atom. The overlap derivative of water in the STO-3G basis therefore has the shape $9\times7\times7$.

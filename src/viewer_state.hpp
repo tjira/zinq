@@ -1,3 +1,4 @@
+/// Defines the camera, mouse, lighting, and molecule state of the viewer together with the editing and loading actions on it.
 #pragma once
 
 #include "viewer_build.hpp"
@@ -6,6 +7,7 @@
 #include "viewer_gui.hpp"
 #include "viewer_isosurface.hpp"
 #include "viewer_math.hpp"
+#include "viewer_path.hpp"
 #include "viewer_ptable.hpp"
 #include "viewer_trajectory.hpp"
 
@@ -74,14 +76,14 @@ struct OrbitCamera {
 
     static constexpr float kOrbitRadiansPerHeight = 5.76f;
 
-    /// Evaluates the perspective or orthographic projection matrix for the given viewport aspect ratio.
+    /// Evaluates the projection matrix of an aspect ratio, whose orthographic depth range also covers the atoms behind the camera.
     mat4 getProjMatrix(float aspect) const {
         if (projection == ProjectionMode::Orthographic) {
             float half_h = distance * std::tan(radians(fov_deg) * 0.5f);
 
             float half_w = half_h * aspect;
 
-            return ortho(-half_w, half_w, -half_h, half_h, z_near, z_far);
+            return ortho(-half_w, half_w, -half_h, half_h, -z_far, z_far);
         }
 
         return perspective(radians(fov_deg), aspect, z_near, z_far);
@@ -332,6 +334,7 @@ struct ViewerState {
     int cube_charge       =  0;
     int cube_frame        = -1;
 
+    bool cube_matches     =  true;
     bool cube_generalized = false;
 
     float automatic_orbital_isovalue = 0.00f;
@@ -438,15 +441,19 @@ struct ViewerState {
     bool loadCube(const std::string& cube_path, bool replace_mismatched = false) {
         CubeData loaded = CubeData::load(cube_path);
 
-        if (loaded.empty()) return false;
+        if (loaded.empty()) {
+            last_error = "The cube file '" + cube_path + "' could not be read because it is missing, incomplete, or malformed.";
 
-        if (trajectory.empty() || (replace_mismatched && !cubeMatchesGeometry(loaded))) {
+            return false;
+        }
+
+        if (trajectory.empty() || (replace_mismatched && !matchesGeometry(loaded.geometry, trajectory.getCenterOffset()))) {
             trajectory = Trajectory::fromGeometry(std::move(loaded.geometry), bonds);
 
             resetViewportForTrajectory(cube_path);
         }
 
-        else if (!cubeMatchesGeometry(loaded)) {
+        else if (!matchesGeometry(loaded.geometry, trajectory.getCenterOffset())) {
             last_error = "The cube geometry in '" + cube_path + "' does not match the opened molecule.";
 
             return false;
@@ -456,7 +463,9 @@ struct ViewerState {
 
         cube = std::move(loaded); cube_filename = cube_path; show_orbital = true; cube_charge = 0; cube_generalized = false;
 
-        cube_frame = trajectory.currentFrame();
+        trajectory.setPaused(true); cube_frame = trajectory.currentFrame();
+
+        cube.geometry = *trajectory.currentGeometry(); cube_matches = true;
 
         selectHomoField();
 
@@ -626,9 +635,20 @@ struct ViewerState {
         active_cube_field = 0; cube_charge = 0; cube_generalized = false; cube_frame = -1; orbital_mesh_dirty = false;
     }
 
-    /// Clears loaded orbital cube data when trajectory playback or scrubbing moves to a different frame.
-    void syncCubeFrame() {
-        if (!cube.empty() && cube_frame >= 0 && trajectory.currentFrame() != cube_frame) clearCube();
+    /// Checks whether the orbital is shown, which requires that the atoms are where the loaded cube was computed.
+    bool orbitalVisible() const { return show_orbital && !cube.empty() && cube_matches; }
+
+    /// Clears the cube when the trajectory moves to another frame, and hides it while the atoms differ from those it was computed for.
+    void syncCube() {
+        if (cube.empty()) return;
+
+        if (trajectory.currentFrame() != cube_frame) {
+            clearCube(); return;
+        }
+
+        const bool matched = cube_matches; cube_matches = matchesGeometry(cube.geometry, vec3(0.0f));
+
+        if (cube_matches && !matched) refreshAutomaticOrbitalIsovalue();
     }
 
     /// Rebuilds positive and negative lobe isosurface meshes for the active cube field and isovalue.
@@ -675,6 +695,8 @@ struct ViewerState {
 
         if (new_traj.empty()) {
             std::cerr << "NO MOLECULAR COORDINATES FOUND IN '" << new_path << "' STRUCTURE FILE" << std::endl;
+
+            last_error = "No molecular coordinates were found in the structure file '" + new_path + "'.";
 
             return false;
         }
@@ -889,15 +911,13 @@ struct ViewerState {
         }
     }
 
-    /// Translates a group of atoms in the active frame by a rigid Cartesian offset and updates covalent bonds.
+    /// Translates a group of atoms in the active frame by a rigid offset and moves their bonds, keeping a topology frozen by a drag.
     void moveAtomGroup(const std::vector<int>& group, const vec3& offset) {
         Geometry* geom = trajectory.currentGeometry();
 
         if (!geom || group.empty()) return;
 
-        geom->moveAtoms(group, offset);
-
-        geom->rebind(bonds);
+        geom->moveAtoms(group, offset); geom->rebind(bonds);
     }
 
     /// Records undo history, resolves the dragged atom group (selection, or its whole fragment), and freezes the bond topology.
@@ -925,6 +945,13 @@ struct ViewerState {
         geom->thawBonds();
 
         if (trajectory.bondsLocked()) trajectory.rebind(bonds); else geom->rebind(bonds);
+    }
+
+    /// Replaces the atoms of the active frame in one undo step and updates covalent bonds.
+    void commitAtoms(std::vector<Geometry::Atom> atoms) {
+        Geometry* geom = trajectory.currentGeometry();
+
+        pushUndoState(); geom->setAtoms(std::move(atoms)); refreshBonds(geom);
     }
 
     /// Aborts an atom drag, restoring the positions recorded when it started without leaving a redo entry.
@@ -996,152 +1023,106 @@ struct ViewerState {
 
         if (!geom || index < 0 || index >= static_cast<int>(geom->getAtoms().size())) return;
 
-        pushUndoState();
+        std::vector<Geometry::Atom> atoms = geom->getAtoms(); atoms[index].position = position;
 
-        std::vector<Geometry::Atom> atoms = geom->getAtoms();
-
-        atoms[index].position = position;
-
-        geom->setAtoms(std::move(atoms)); geom->rebind(bonds);
+        commitAtoms(std::move(atoms));
     }
 
-    /// Rotates a group of atoms in place around a pivot point using the supplied rotation matrix.
-    static void rotateAtomGroup(std::vector<Geometry::Atom>& atoms, const std::vector<int>& group, const vec3& pivot, const mat4& rot) {
-        for (int idx : group) {
-            atoms[idx].position = pivot + (rot * vec4(atoms[idx].position - pivot, 0.0f)).xyz();
+    /// Returns the active frame when exactly the given number of distinct and existing atoms is selected, otherwise null.
+    const Geometry* selectedGeometry(size_t count) const {
+        const Geometry* geom = trajectory.currentGeometry();
+
+        if (!geom || selected_atoms.size() != count) return nullptr;
+
+        const int natoms = static_cast<int>(geom->getAtoms().size()); const auto begin = selected_atoms.begin();
+
+        for (auto it = begin; it != selected_atoms.end(); ++it) {
+            if (*it < 0 || *it >= natoms || std::find(begin, it, *it) != it) return nullptr;
         }
+
+        return geom;
     }
 
-    /// Adjusts the interatomic distance between two atoms by translating the second atom (and optionally its subtree) along the bond vector.
-    void setBondDistance(int idx_a, int idx_b, float target_dist) {
-        Geometry* geom = trajectory.currentGeometry();
+    /// Returns the last seed atom, or every atom connected to the seeds without passing the blocked atoms when fragments move along.
+    std::vector<int> movedGroup(const std::vector<int>& seeds, const std::vector<int>& blocked) const {
+        if (!move_connected) return { seeds.back() };
+
+        return trajectory.currentGeometry()->getConnectedSubtree(seeds, blocked, bonds.tolerance);
+    }
+
+    /// Rotates a group of atoms in the active frame about an axis through a pivot point in one undo step.
+    void rotateAtomGroup(const std::vector<int>& group, const vec3& pivot, const vec3& axis, float angle) {
+        std::vector<Geometry::Atom> atoms = trajectory.currentGeometry()->getAtoms(); const mat4 rot = rotate(mat4(1.0f), angle, axis);
+
+        for (int idx : group) atoms[idx].position = pivot + (rot * vec4(atoms[idx].position - pivot, 0.0f)).xyz();
+
+        commitAtoms(std::move(atoms));
+    }
+
+    /// Adjusts the distance (1-2) of two selected atoms by translating the second one, optionally with its subtree, along the bond.
+    void setBondDistance(float target_dist) {
+        const Geometry* geom = selectedGeometry(2);
 
         if (!geom || target_dist <= 0.05f) return;
 
-        const auto& cur = geom->getAtoms(); int n = static_cast<int>(cur.size());
+        std::vector<Geometry::Atom> atoms = geom->getAtoms(); const int a = selected_atoms[0], b = selected_atoms[1];
 
-        if (idx_a < 0 || idx_a >= n || idx_b < 0 || idx_b >= n || idx_a == idx_b) return;
-
-        vec3 delta = cur[idx_b].position - cur[idx_a].position; float len = length(delta);
+        const vec3 delta = atoms[b].position - atoms[a].position; const float len = length(delta);
 
         if (len <= 1e-5f) return;
 
-        vec3 shift = (cur[idx_a].position + (delta / len) * target_dist) - cur[idx_b].position;
+        for (int idx : movedGroup({ b }, { a })) atoms[idx].position += delta * (target_dist / len - 1.0f);
 
-        std::vector<int> group = move_connected ? geom->getConnectedSubtree({ idx_b }, { idx_a }, bonds.tolerance) : std::vector<int>{ idx_b };
-
-        pushUndoState();
-
-        std::vector<Geometry::Atom> atoms = cur;
-
-        for (int idx : group) atoms[idx].position += shift;
-
-        geom->setAtoms(std::move(atoms)); geom->rebind(bonds);
+        commitAtoms(std::move(atoms));
     }
 
-    /// Adjusts the bond angle (1-2-3) in degrees by rotating the third atom (and optionally its subtree) about the vertex normal.
-    void setBondAngle(int idx_a, int idx_b, int idx_c, float target_deg) {
-        Geometry* geom = trajectory.currentGeometry();
+    /// Adjusts the angle (1-2-3) of three selected atoms in degrees by rotating the third one, optionally with its subtree.
+    void setBondAngle(float target_deg) {
+        const Geometry* geom = selectedGeometry(3);
 
         if (!geom) return;
 
-        const auto& cur = geom->getAtoms(); int n = static_cast<int>(cur.size());
+        const int a = selected_atoms[0], b = selected_atoms[1], c = selected_atoms[2]; const auto& atoms = geom->getAtoms();
 
-        if (idx_a < 0 || idx_a >= n || idx_b < 0 || idx_b >= n || idx_c < 0 || idx_c >= n) return;
+        const vec3 pivot = atoms[b].position, u = atoms[a].position - pivot, v = atoms[c].position - pivot, normal = cross(u, v);
 
-        if (idx_a == idx_b || idx_b == idx_c || idx_a == idx_c) return;
+        if (length(u) <= 1e-5f || length(v) <= 1e-5f || length(normal) <= 1e-5f) return;
 
-        vec3 u = cur[idx_a].position - cur[idx_b].position;
-        vec3 v = cur[idx_c].position - cur[idx_b].position;
+        const float current = computeAngle(atoms[a].position, pivot, atoms[c].position);
 
-        vec3 cr = cross(u, v);
-
-        if (length(u) <= 1e-5f || length(v) <= 1e-5f || length(cr) <= 1e-5f) return;
-
-        float current_rad = computeAngle(cur[idx_a].position, cur[idx_b].position, cur[idx_c].position);
-
-        float delta_rad = radians(std::clamp(target_deg, 1.0f, 179.0f)) - current_rad;
-
-        mat4 rot = rotate(mat4(1.0f), delta_rad, normalize(cr));
-
-        std::vector<int> group = move_connected ? geom->getConnectedSubtree({ idx_c }, { idx_a, idx_b }, bonds.tolerance) : std::vector<int>{ idx_c };
-
-        pushUndoState();
-
-        std::vector<Geometry::Atom> atoms = cur;
-
-        rotateAtomGroup(atoms, group, cur[idx_b].position, rot);
-
-        geom->setAtoms(std::move(atoms)); geom->rebind(bonds);
+        rotateAtomGroup(movedGroup({ c }, { a, b }), pivot, normal, radians(std::clamp(target_deg, 1.0f, 179.0f)) - current);
     }
 
-    /// Adjusts the dihedral angle (1-2-3-4) in degrees by rotating the fourth atom (and optionally the 3-side moiety) about the 2-3 bond axis.
-    void setDihedralAngle(int idx_a, int idx_b, int idx_c, int idx_d, float target_deg) {
-        Geometry* geom = trajectory.currentGeometry();
+    /// Adjusts the dihedral (1-2-3-4) of four selected atoms in degrees by rotating the fourth one, optionally with the side of the third.
+    void setDihedralAngle(float target_deg) {
+        const Geometry* geom = selectedGeometry(4);
 
         if (!geom) return;
 
-        const auto& cur = geom->getAtoms(); int n = static_cast<int>(cur.size());
+        const int a = selected_atoms[0], b = selected_atoms[1], c = selected_atoms[2], d = selected_atoms[3];
 
-        if (idx_a < 0 || idx_a >= n || idx_b < 0 || idx_b >= n || idx_c < 0 || idx_c >= n || idx_d < 0 || idx_d >= n) return;
+        const auto& atoms = geom->getAtoms(); const vec3 pivot = atoms[c].position;
 
-        if (idx_a == idx_b || idx_a == idx_c || idx_a == idx_d || idx_b == idx_c || idx_b == idx_d || idx_c == idx_d) return;
+        const auto torsion = computeDihedral(atoms[a].position, atoms[b].position, pivot, atoms[d].position);
 
-        const auto torsion = computeDihedral(cur[idx_a].position, cur[idx_b].position, cur[idx_c].position, cur[idx_d].position);
-
-        if (!torsion) return;
-
-        float delta_rad = radians(target_deg) - torsion->angle;
-
-        mat4 rot = rotate(mat4(1.0f), delta_rad, torsion->axis);
-
-        std::vector<int> group = move_connected ? geom->getConnectedSubtree({ idx_c, idx_d }, { idx_a, idx_b }, bonds.tolerance) : std::vector<int>{ idx_d };
-
-        pushUndoState();
-
-        std::vector<Geometry::Atom> atoms = cur;
-
-        rotateAtomGroup(atoms, group, cur[idx_c].position, rot);
-
-        geom->setAtoms(std::move(atoms)); geom->rebind(bonds);
+        if (torsion) rotateAtomGroup(movedGroup({ c, d }, { a, b }), pivot, torsion->axis, radians(target_deg) - torsion->angle);
     }
 
-    /// Adjusts the selected bond distance, angle, or dihedral by a scroll step, returning false if no 2-4 atom selection is active.
-    bool adjustSelectedInternalCoord(float delta) {
-        const Geometry* geom = trajectory.currentGeometry();
+    /// Adjusts the distance, angle, or dihedral of 2 to 4 selected atoms by a scroll step.
+    void adjustSelectedInternalCoord(float delta) {
+        const size_t count = selected_atoms.size(); const Geometry* geom = count >= 2 && count <= 4 ? selectedGeometry(count) : nullptr;
 
-        size_t count = selected_atoms.size();
+        if (!geom) return;
 
-        if (!geom || count < 2 || count > 4) return false;
+        const auto pos = [&](size_t k) { return geom->getAtoms()[selected_atoms[k]].position; };
 
-        const auto& atoms = geom->getAtoms(); int n = static_cast<int>(atoms.size());
+        if (count == 2) setBondDistance(std::max(0.10f, length(pos(1) - pos(0)) + delta * 0.05f));
 
-        for (int idx : selected_atoms) if (idx < 0 || idx >= n) return false;
+        else if (count == 3) setBondAngle(degrees(computeAngle(pos(0), pos(1), pos(2))) + delta * 2.0f);
 
-        if (count == 2) {
-            float d = length(atoms[selected_atoms[1]].position - atoms[selected_atoms[0]].position);
-
-            setBondDistance(selected_atoms[0], selected_atoms[1], std::max(0.10f, d + delta * 0.05f));
-
-            return true;
+        else if (const auto torsion = computeDihedral(pos(0), pos(1), pos(2), pos(3))) {
+            setDihedralAngle(degrees(torsion->angle) + delta * 5.0f);
         }
-
-        if (count == 3) {
-            float th = computeAngle(atoms[selected_atoms[0]].position, atoms[selected_atoms[1]].position, atoms[selected_atoms[2]].position);
-
-            setBondAngle(selected_atoms[0], selected_atoms[1], selected_atoms[2], degrees(th) + delta * 2.0f);
-
-            return true;
-        }
-
-        const auto torsion = computeDihedral(atoms[selected_atoms[0]].position, atoms[selected_atoms[1]].position,
-                                             atoms[selected_atoms[2]].position, atoms[selected_atoms[3]].position);
-
-        if (!torsion) return false;
-
-        setDihedralAngle(selected_atoms[0], selected_atoms[1], selected_atoms[2], selected_atoms[3], degrees(torsion->angle) + delta * 5.0f);
-
-        return true;
     }
 
     /// Translates the selected atoms by a 0.05 A step along screen-aligned axes, recording undo only on the first key press.
@@ -1153,14 +1134,14 @@ struct ViewerState {
         moveAtomGroup(selected_atoms, (camera.getRight() * right + camera.getUp() * up) * 0.05f);
     }
 
-    /// Steps the molecular drawing style cyclically and refreshes the automatic isovalue that depends on atom sizes.
-    void cycleViewStyle(int step) {
-        style = cycleEnum(style, step); refreshAutomaticOrbitalIsovalue();
+    /// Selects the molecular drawing style and refreshes the automatic isovalue that depends on atom sizes.
+    void setViewStyle(ViewStyle new_style) {
+        style = new_style; refreshAutomaticOrbitalIsovalue();
     }
 
-    /// Steps the covalent bond topology cyclically and rebuilds the bond cylinders of all frames.
-    void cycleBondStyle() {
-        bonds.style = cycleEnum(bonds.style, 1); trajectory.rebind(bonds);
+    /// Selects the covalent bond style and rebuilds the bond cylinders of all frames.
+    void setBondStyle(BondStyle new_style) {
+        bonds.style = new_style; trajectory.rebind(bonds);
     }
 
     /// Checks whether any reversible geometry edits exist on the undo stack.
@@ -1245,7 +1226,7 @@ struct ViewerState {
             }
         }
 
-        geom->rebind(bonds);
+        refreshBonds(geom);
 
         if (auto_hydrogens && active_fragment < 0) saturateAtoms(placed);
     }
@@ -1384,7 +1365,7 @@ struct ViewerState {
 
         for (int idx : selected_atoms) geom->setElement(idx, symbol);
 
-        geom->rebind(bonds);
+        refreshBonds(geom);
 
         const std::string count = std::to_string(selected_atoms.size());
 
@@ -1417,7 +1398,7 @@ struct ViewerState {
             }
         }
 
-        if (added > 0) geom->rebind(bonds);
+        if (added > 0) refreshBonds(geom);
 
         return added;
     }
@@ -1458,7 +1439,7 @@ struct ViewerState {
 
     /// Relaxes every atom with the building force field in one undo step, then reports and selects what the force field cannot fix.
     void cleanUpGeometry() {
-        Geometry* geom = trajectory.currentGeometry();
+        const Geometry* geom = trajectory.currentGeometry();
 
         if (!geom || geom->getAtoms().empty()) return;
 
@@ -1468,9 +1449,7 @@ struct ViewerState {
 
         std::vector<Geometry::Atom> atoms = geom->getAtoms(); const int steps = relaxGeometry(atoms, valence);
 
-        if (steps > 0) {
-            pushUndoState(); geom->setAtoms(std::move(atoms)); geom->rebind(bonds);
-        }
+        if (steps > 0) commitAtoms(std::move(atoms));
 
         const std::string done = "The geometry was cleaned up in " + std::to_string(steps) + " steps";
 
@@ -1546,20 +1525,20 @@ struct ViewerState {
     bool setSelectedBondOrder(int order) {
         static constexpr float kLengthFactor[] = { 1.00f, 0.88f, 0.79f };
 
-        const Geometry* geom = trajectory.currentGeometry();
+        const Geometry* geom = selectedGeometry(2);
 
-        if (!add_mode || !geom || selected_atoms.size() != 2) return false;
+        if (!add_mode || !geom) return false;
 
-        const Geometry::Atom& a = geom->getAtoms()[selected_atoms[0]]; const Geometry::Atom& b = geom->getAtoms()[selected_atoms[1]];
+        const auto covalent = [&](size_t k) { return geom->getAtoms()[selected_atoms[k]].covalent; };
 
-        setBondDistance(selected_atoms[0], selected_atoms[1], 0.01f * (a.covalent + b.covalent) * kLengthFactor[order - 1]);
+        setBondDistance(0.01f * (covalent(0) + covalent(1)) * kLengthFactor[order - 1]);
 
         return true;
     }
 
     /// Moves the atoms of the active frame to the positions of an optimized XYZ file written from it, returning false on a mismatch.
     bool applyOptimizedGeometry(const std::string& path) {
-        Geometry* geom = trajectory.currentGeometry(); std::ifstream file(path); std::string line; int natoms = 0;
+        const Geometry* geom = trajectory.currentGeometry(); std::ifstream file(nativePath(path)); std::string line; int natoms = 0;
 
         if (!geom || !(file >> natoms) || !std::getline(file, line) || !std::getline(file, line)) return false;
 
@@ -1573,7 +1552,7 @@ struct ViewerState {
             atoms[i].position = optimized.getAtoms()[i].position + trajectory.getCenterOffset();
         }
 
-        pushUndoState(); geom->setAtoms(std::move(atoms)); geom->rebind(bonds);
+        commitAtoms(std::move(atoms));
 
         return true;
     }
@@ -1596,11 +1575,7 @@ struct ViewerState {
             for (int j : valence.neighbors[doomed[k]]) if (geom->getAtoms()[j].symbol == "H") doomed.push_back(j);
         }
 
-        pushUndoState();
-
-        geom->removeAtoms(doomed);
-
-        geom->rebind(bonds);
+        pushUndoState(); geom->removeAtoms(doomed); refreshBonds(geom);
 
         clearSelection(); focus_atoms.clear();
     }
@@ -1611,13 +1586,7 @@ struct ViewerState {
 
         if (!geom || !geom->canReset()) return;
 
-        pushUndoState();
-
-        geom->resetPositions();
-
-        geom->rebind(bonds);
-
-        clearSelection();
+        pushUndoState(); geom->resetPositions(); refreshBonds(geom); clearSelection();
     }
 
     /// Clears the collection of currently selected atom indices.
@@ -1705,11 +1674,7 @@ struct ViewerState {
 
         changeView([](ViewerView& view, const ViewerView& defaults) { view.orbital = defaults.orbital; });
 
-        show_orbital = visible;
-
-        refreshAutomaticOrbitalIsovalue();
-
-        orbital_mesh_dirty = true;
+        show_orbital = visible; orbital_mesh_dirty = true;
     }
 
     /// Centers the camera on the active molecular centroid and adjusts orbit distance to fill the viewport.
@@ -1820,7 +1785,9 @@ struct ViewerState {
 
             const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
 
-            if (monitor && mode) glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+            if (!mode) return;
+
+            glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
         }
 
         fullscreen = !fullscreen;
@@ -1892,11 +1859,6 @@ private:
         return std::clamp(kExposedFraction * exposed_peak, range.minimum, range.automatic);
     }
 
-    /// Verifies that the atomic composition and coordinates in a cube file match the active geometry frame.
-    bool cubeMatchesGeometry(const CubeData& loaded) const {
-        return matchesGeometry(loaded.geometry, trajectory.getCenterOffset());
-    }
-
     /// Checks whether opening the displayed file again would show the active geometry frame, which fails for edited or pasted molecules.
     bool matchesFile() const {
         const bool is_cube = hasExtension(filename, ".cube");
@@ -1908,27 +1870,15 @@ private:
         return geom && saved.frameCount() == trajectory.frameCount() && matchesGeometry(*geom, vec3(0.0f));
     }
 
-    /// Verifies that the elements and shifted coordinates of a geometry match the active geometry frame.
-    bool matchesGeometry(const Geometry& other, const vec3& offset) const {
-        const Geometry* geom = trajectory.currentGeometry();
+    /// Verifies that the elements and, after a shift, the positions of a geometry match the active geometry frame within 0.01 A.
+    bool matchesGeometry(const Geometry& other, const vec3& shift) const {
+        const Geometry* geom = trajectory.currentGeometry(); if (!geom) return true;
 
-        if (!geom) return true;
+        const auto& a = other.getAtoms(); const auto& b = geom->getAtoms();
 
-        const auto& cur_atoms = geom->getAtoms(); const auto& other_atoms = other.getAtoms();
-
-        if (cur_atoms.size() != other_atoms.size()) return false;
-
-        constexpr float kPosTolSq = 1e-2f * 1e-2f;
-
-        for (size_t i = 0; i < cur_atoms.size(); ++i) {
-            if (cur_atoms[i].symbol != other_atoms[i].symbol) return false;
-
-            vec3 delta = (other_atoms[i].position + offset) - cur_atoms[i].position;
-
-            if (dot(delta, delta) > kPosTolSq) return false;
-        }
-
-        return true;
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(), [&shift](const Geometry::Atom& p, const Geometry::Atom& q) {
+            return p.symbol == q.symbol && length(p.position + shift - q.position) <= 1e-2f;
+        });
     }
 
     /// Computes the camera distance from a target point so the active molecular geometry fills most of the viewport.
@@ -1956,14 +1906,11 @@ private:
 
             float r = getAtomRenderRadius(atom);
 
-            float z_off = (camera.projection == ProjectionMode::Perspective) ? z : 0.0f;
+            const float req_x = (x + r) / (kFillFraction * tan_x), req_y = (y + r) / (kFillFraction * tan_y);
 
-            float req_x = z_off + (x + r) / (kFillFraction * tan_x);
-            float req_y = z_off + (y + r) / (kFillFraction * tan_y);
+            if (camera.projection == ProjectionMode::Orthographic) dist = std::max({ dist, req_x, req_y });
 
-            float req_z = z + r + camera.z_near * 2.0f;
-
-            dist = std::max({ dist, req_x, req_y, req_z });
+            else dist = std::max({ dist, z + req_x, z + req_y, z + r + camera.z_near * 2.0f });
         }
 
         return std::max(0.5f, dist);
@@ -2017,15 +1964,9 @@ private:
         }
 
         else {
-            if (!trajectory.empty()) {
-                trajectory.setPaused(true); trajectory.setFrame(snap.frame_index);
-            }
+            trajectory.setFrame(snap.frame_index); Geometry* geom = trajectory.ensureCurrentGeometry();
 
-            Geometry* geom = trajectory.ensureCurrentGeometry();
-
-            geom->setAtoms(snap.atoms);
-
-            refreshBonds(geom);
+            geom->setAtoms(snap.atoms); refreshBonds(geom);
         }
 
         selected_atoms = snap.selected_atoms;

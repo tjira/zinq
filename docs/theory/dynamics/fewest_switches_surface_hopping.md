@@ -2,7 +2,7 @@
 
 ## Algorithmic Overview
 
-Each trajectory moves on a single active electronic state while carrying a vector of complex electronic amplitudes. In every nuclear step, the trajectory is advanced by velocity Verlet on the active surface, and the time-derivative couplings are obtained from coupling vectors, wavefunction overlaps, or the logarithm of the overlap matrix. The amplitudes are propagated through the electronic Schrödinger equation, and hopping probabilities to all other states are computed from the population flux. A stochastic hop is attempted and, if accepted, the momentum is adjusted to conserve energy. An optional decoherence correction damps the inactive amplitudes. The output is the active state history and the fraction of trajectories in each state over time.
+In surface hopping, each trajectory moves on a single active electronic state but can jump to another one. It also carries a vector of complex electronic amplitudes. In every nuclear step, velocity Verlet moves the trajectory on the active surface. The time-derivative couplings are obtained from coupling vectors or from the overlaps of the electronic states at consecutive steps. The amplitudes are propagated by the electronic Schrödinger equation, and the change of the populations gives the probabilities of hopping to the other states. A random number decides whether a hop is attempted. If it is accepted, the momentum is adjusted to conserve the energy. An optional decoherence correction damps the inactive amplitudes. The output is the active state of every trajectory and the fraction of trajectories in each state over time.
 
 ## Theoretical Derivation
 
@@ -12,7 +12,7 @@ The notation follows [Ehrenfest dynamics](ehrenfest_dynamics.md). The active sta
 
 ### Electronic Propagation
 
-The amplitudes obey the same equations as in Ehrenfest dynamics, $\dot{c}_j=-iE_jc_j-\sum_k\sigma_{jk}c_k$ in the adiabatic and $\dot{\mathbf{c}}=-i\mathbf{H}\mathbf{c}$ in the diabatic representation, but the nuclei feel only the force of the active state, $\mathbf{F}=-\nabla_\mathbf{R}E_c$ or $-\nabla_\mathbf{R}H_{cc}$.
+The amplitudes obey the same equations as in Ehrenfest dynamics, $\dot{c}_j=-iE_jc_j-\sum_k\sigma_{jk}c_k$ in the adiabatic and $\dot{\mathbf{c}}=-i\mathbf{H}\mathbf{c}$ in the diabatic representation. The nuclei, however, feel only the force of the active state, $\mathbf{F}=-\nabla_\mathbf{R}E_c$ or $-\nabla_\mathbf{R}H_{cc}$.
 
 ### Time-Derivative Couplings
 
@@ -28,13 +28,13 @@ $$
 \sigma_{jk}\approx\frac{S_{kj}-S_{jk}}{2\Delta t}
 $$
 
-If instead the states are assumed to evolve over the step with a constant antisymmetric generator, $\boldsymbol{\phi}(t)=\boldsymbol{\phi}(t-\Delta t)\exp(\Delta t\boldsymbol{\sigma})$, the overlap matrix $\mathbf{O}=\mathbf{S}^T$ with $O_{jk}=\langle\phi_j(t-\Delta t)|\phi_k(t)\rangle$ equals this exponential. This gives the norm-preserving interpolation
+If instead the states are assumed to evolve over the step with a constant antisymmetric generator, $\boldsymbol{\phi}(t)=\boldsymbol{\phi}(t-\Delta t)\exp(\Delta t\boldsymbol{\sigma})$, the overlap matrix $\mathbf{O}=\mathbf{S}^T$ with $O_{jk}=\langle\phi_j(t-\Delta t)|\phi_k(t)\rangle$ equals this exponential. The coupling is then its logarithm. For two states, this is the average coupling of the norm-preserving interpolation of Meek and Levine, and the logarithm extends it to any number of states,
 
 $$
 \boldsymbol{\sigma}=\frac{1}{\Delta t}\ln\mathbf{O}
 $$
 
-which is exact for this model and remains accurate at trivial and narrow avoided crossings, where the finite difference fails. $\ln\mathbf{O}$ is real and antisymmetric when $\mathbf{O}$ is a proper rotation, $\det\mathbf{O}=+1$, so the arbitrary signs of the eigenvectors at time $t$ are chosen to make the diagonal overlaps positive and, if necessary, the weakest diagonal overlap is flipped to obtain a positive determinant.
+which is exact for this model. It remains accurate at narrow avoided crossings, where the finite difference fails. The logarithm $\ln\mathbf{O}$ is real and antisymmetric only if $\mathbf{O}$ is a proper rotation, $\det\mathbf{O}=+1$. The signs of the eigenvectors at time $t$ are arbitrary, so they are chosen to make the diagonal overlaps positive. If the determinant is still negative, the sign of the state with the weakest diagonal overlap is flipped.
 
 ### Fewest Switches Probabilities
 
@@ -44,7 +44,7 @@ $$
 \dot{\rho}_{cc}=2\text{Re}(c_c^*\dot{c}_c)=-\sum_{j\neq c}2\,\text{Re}(\rho_{cj})\sigma_{cj}
 $$
 
-in the adiabatic representation, where the energy term drops out because it is imaginary. Tully's fewest switches criterion requires the ensemble to reproduce the electronic populations with the minimum number of hops. Hops therefore occur only out of a decreasing state, and in proportion to each pairwise flux, which gives the probability of a hop from $c$ to $j$ during $\Delta t$,
+in the adiabatic representation, where the energy term drops out because it is imaginary. Tully's fewest switches criterion requires the ensemble to reproduce the electronic populations with as few hops as possible. A hop from the active state is therefore possible only to states that gain population from it, in proportion to the flux between the two. The probability of a hop from $c$ to $j$ during $\Delta t$ is
 
 $$
 P_{c\to j}=\max\left(0,\frac{2\Delta t\,\text{Re}(\rho_{cj})\sigma_{cj}}{\rho_{cc}}\right)
@@ -56,7 +56,7 @@ $$
 P_{c\to j}=\max\left(0,\frac{2\Delta t\,\text{Im}(c_cH_{cj}c_j^*)}{\rho_{cc}}\right)
 $$
 
-A uniform random number $\zeta\in[0,1)$ selects the target state $j$ for which $\sum_{k<j}P_{c\to k}\le\zeta<\sum_{k\le j}P_{c\to k}$, and no hop occurs if $\zeta$ exceeds the total probability. If the total probability exceeds one, which happens only for time steps too large for the linearized flux, the probabilities are normalized to unit sum.
+A uniform random number $\zeta\in[0,1)$ selects the target state $j$ for which $\sum_{k<j}P_{c\to k}\le\zeta<\sum_{k\le j}P_{c\to k}$, and no hop occurs if $\zeta$ exceeds the total probability. If the time step is too large, the total probability can exceed one, and the probabilities are then normalized to unit sum.
 
 ### Momentum Adjustment
 
@@ -72,7 +72,9 @@ $$
 a\gamma^2+b\gamma+\Delta E=0,\quad a=\frac{1}{2}\mathbf{d}_{cj}^T\mathbf{M}^{-1}\mathbf{d}_{cj},\quad b=\mathbf{P}^T\mathbf{M}^{-1}\mathbf{d}_{cj}
 $$
 
-whose root of smaller magnitude is the minimal adjustment, written in the cancellation-free form $\gamma=-2\Delta E/(b+\text{sgn}(b)\sqrt{b^2-4a\Delta E})$. If $b^2<4a\Delta E$ (or $E_{\text{kin}}<\Delta E$ for isotropic rescaling), the hop is frustrated and rejected. A frustrated hop may optionally reverse the momentum component along $\mathbf{d}_{cj}$, which corresponds to $\gamma=-b/a$ and leaves the kinetic energy unchanged. In the diabatic representation $\Delta E=H_{jj}-H_{cc}$ and rescaling is isotropic. For a Hamiltonian with explicit time dependence, the energy is supplied by the external field rather than the nuclei, and hops are accepted without momentum adjustment.
+whose root of smaller magnitude is the smallest adjustment. It is written in a form that avoids the loss of digits by cancellation, $\gamma=-2\Delta E/(b+\text{sgn}(b)\sqrt{b^2-4a\Delta E})$. If $b^2<4a\Delta E$ (or $E_{\text{kin}}<\Delta E$ for isotropic rescaling), the kinetic energy is not sufficient. The hop is then called frustrated and is rejected. Optionally, a frustrated hop reverses the momentum component along $\mathbf{d}_{cj}$, which corresponds to $\gamma=-b/a$ and leaves the kinetic energy unchanged.
+
+In the diabatic representation $\Delta E=H_{jj}-H_{cc}$ and rescaling is isotropic. For a Hamiltonian with explicit time dependence, the energy comes from the external field, and hops are accepted without momentum adjustment.
 
 ### Energy-Based Decoherence
 
@@ -88,4 +90,4 @@ $$
 c_j'=c_je^{-\Delta t/(2\tau_j)},\quad c_c'=c_c\sqrt{\frac{N-\sum_{j\neq c}|c_j'|^2}{|c_c|^2}}
 $$
 
-where $N=\sum_k|c_k|^2$ is the total population before damping. The populations $|c_j|^2$ then decay with time constant $\tau_j$, the norm is preserved, and the phase of the active amplitude is kept. The damping factor $e^{-\Delta t/\tau_j}$ printed in the original paper of Granucci and Persico is a mistake, because damping the amplitudes by it makes the populations decay with the time constant $\tau_j/2$ instead of the decoherence time $\tau_j$, so implementations that follow the paper literally decohere twice as fast for the same $\alpha$.
+where $N=\sum_k|c_k|^2$ is the total population before damping. The populations $|c_j|^2$ then decay with time constant $\tau_j$, the norm is preserved, and the phase of the active amplitude is kept. The original paper of Granucci and Persico prints the damping factor $e^{-\Delta t/\tau_j}$ for the amplitudes, which is a mistake. The populations would then decay with the time constant $\tau_j/2$ instead of $\tau_j$. Programs that follow the paper literally therefore decohere twice as fast for the same $\alpha$.

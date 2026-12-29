@@ -150,19 +150,8 @@ pub fn ElectronicPropagator(comptime T: type) type {
             }
         }
 
-        /// Checks whether eigenvector history is available for overlap-based coupling methods.
-        pub fn hasHistory(self: @This()) bool {
-            if (self.coupling == null) return true;
-
-            if ((self.coupling.? == .hst or self.coupling.? == .npi) and std.math.isNan(self.uhist[0].at(0, 0))) return false;
-
-            return true;
-        }
-
         /// Evaluates time-derivative nonadiabatic couplings for all trajectories.
         pub fn computeCouplings(self: *@This(), ensemble: *Ensemble(T), nacv: Matrix(T), dt: T) !void {
-            if (!self.hasHistory()) return;
-
             for (0..ensemble.s.length()) |i| {
                 try self.computeCoupling(i, nacv.rowSlice(i), ensemble.p.rowSlice(i), ensemble.m, dt);
             }
@@ -188,8 +177,6 @@ pub fn ElectronicPropagator(comptime T: type) type {
 
         /// Integrates electronic coefficients in the adiabatic basis using time-derivative couplings.
         pub fn stepAdiabatic(self: *@This(), ensemble: *Ensemble(T), nacv: Matrix(T), is_td: bool, dt: T) !void {
-            if (!self.hasHistory()) return;
-
             try self.computeCouplings(ensemble, nacv, dt);
 
             const subdt = dt / @as(T, @floatFromInt(self.nosteps));

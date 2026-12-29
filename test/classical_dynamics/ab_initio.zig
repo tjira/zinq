@@ -84,7 +84,7 @@ test "Trajectories of Water on Hartree-Fock, MP2, CASCI, and CASSCF Surfaces Con
         .gradient = .{ .analytic = .{} },
     };
 
-    const surfaces = [_]zinq.potential.MethodOptions{
+    const surfaces = [_]zinq.potential.AbInitioOptions{
         .{ .hartree_fock = withGradient(hartree_fock) },
         .{ .moller_plesset = mp2 },
         .{ .configuration_interaction = ci },

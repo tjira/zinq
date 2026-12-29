@@ -47,7 +47,7 @@ pub fn PartialWaveContext(comptime T: type) type {
         j_max: u32,
 
         /// Propagates partial wavepackets concurrently and accumulates state-resolved reaction cross sections.
-        pub fn worker(self: *@This(), io: std.Io, opt: anytype, log: bool, gpa: Allocator, thread_sigma: ?*Matrix(T), comptime initFn: anytype, comptime solveFn: anytype) void {
+        pub fn worker(self: *@This(), io: std.Io, opt: anytype, log: bool, gpa: Allocator, thread_sigma: *Matrix(T), comptime initFn: anytype, comptime solveFn: anytype) void {
             const pw = opt.partial_waves.?;
 
             var arena = std.heap.ArenaAllocator.init(gpa);
@@ -116,11 +116,9 @@ pub fn PartialWaveContext(comptime T: type) type {
 
                     p_peak, p_integ = .{ flux_res.peak, flux_res.integ };
 
-                    if (thread_sigma) |sigma| {
-                        self.accumulatePartialCrossSection(sigma, s_j, fa, j, pw.step, opt.mass[0], gpa) catch {
-                            self.failed.store(true, .monotonic);
-                        };
-                    }
+                    self.accumulatePartialCrossSection(thread_sigma, s_j, fa, j, pw.step, opt.mass[0], gpa) catch {
+                        self.failed.store(true, .monotonic);
+                    };
                 }
 
                 const r_0 = opt.initial_conditions.position[0];

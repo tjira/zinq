@@ -31,8 +31,8 @@ const Vector = @import("tensor.zig").Vector;
 
 const resolveThreads = @import("threading.zig").resolveThreads;
 const spinSquaredFromDensity = @import("spin_analysis.zig").spinSquaredFromDensity;
-const contractFock = @import("two_electron_contraction.zig").contractFock;
 const contractGradient = @import("two_electron_contraction.zig").contractGradient;
+const contractResponseHessian = @import("two_electron_contraction.zig").contractResponseHessian;
 const copyBlock = @import("tensor.zig").copyBlock;
 const dot = @import("linear_algebra.zig").dot;
 const formatElapsed = @import("read_write.zig").formatElapsed;
@@ -592,7 +592,9 @@ pub fn solve(comptime T: type, io: std.Io, opt: Options, sys: *MolecularSystem(T
     try exportMatrices(T, io, opt.write, C, P, F);
 
     if (analytic_grad) {
-        var g0 = try calculateNuclearGradient(T, ints, ws, opt.generalized != null, if (dft) |*d| d else null, resolveThreads(opt.nthreads), gpa);
+        const nthreads = resolveThreads(opt.nthreads);
+
+        var g0 = try calculateNuclearGradient(T, ints, ws, opt.generalized != null, if (dft) |*d| d else null, nthreads, gpa);
         errdefer g0.deinit(gpa);
 
         grad = try gpa.alloc(Matrix(T), 1);
@@ -694,11 +696,13 @@ fn buildFockMatrix(comptime T: type, ints: Integrals(T), ws: ScfWorkspace(T), op
     if (ints.g) |g| {
         const in_core_exch = if (ws.cosx != null) 0 else exch_factor;
 
-        contractFock(T, ws.F, g, ws.P.*, in_core_exch);
+        contractResponseHessian(T, ws.F, g, ws.P.*, in_core_exch);
     }
 
     if (ws.direct) |direct| {
-        direct.addTo(ws.F, ws.P.*, ints.sys, if (ws.cosx != null) 0 else exch_factor, opt.generalized != null, resolveThreads(opt.nthreads));
+        const direct_exch = if (ws.cosx != null) 0 else exch_factor;
+
+        direct.addTo(ws.F, ws.P.*, ints.sys, direct_exch, opt.generalized != null, resolveThreads(opt.nthreads));
     }
 
     if (ws.cosx) |cosx| {
@@ -1058,15 +1062,7 @@ fn scf(comptime T: type, io: std.Io, opt: Options, ints: Integrals(T), ws_in: Sc
         e_old = e_new;
 
         if (i > 0 and delta_energy < opt.threshold and p_rm < opt.threshold) {
-            if (ws.direct) |direct_fock| {
-                if (direct_fock.builds % FOCK_REBUILD_PERIOD != 1) {
-                    direct_fock.builds = 0;
-
-                    continue;
-                }
-
-                direct_fock.builds = 0;
-            }
+            if (ws.direct) |direct_fock| direct_fock.builds = 0;
 
             try buildFockMatrix(T, ints, ws, opt, dft, gpa);
 

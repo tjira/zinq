@@ -442,13 +442,7 @@ struct LineFrame {
     ImPlotPoint point(int index) const {
         const size_t row = static_cast<size_t>(index) * line.stride, column = static_cast<size_t>(frame) * line.frame_stride;
 
-        return ImPlotPoint(line.x ? read(line.x, row) : index, line.scale * read(line.y, row + column) + line.offset);
-    }
-
-private:
-    /// Reads the number at a distance in bytes from the first one.
-    static double read(const double* values, size_t shift) {
-        return *reinterpret_cast<const double*>(reinterpret_cast<const char*>(values) + shift);
+        return ImPlotPoint(line.x ? line.x[row] : index, line.scale * line.y[row + column] + line.offset);
     }
 };
 
@@ -1136,12 +1130,12 @@ static size_t plotUnderCursor(GLFWwindow* window, const FigureView& view) {
 
 /// Waits for an event, shortly if timed, unless the plot is animated or still settles, and returns the redraws left without waiting.
 static int pollEvents(int redraws, bool playing, bool timed) {
-    if (playing || redraws > 0) {
-        glfwPollEvents(); return std::max(redraws - 1, 0);
+    if (redraws > 0 || playing) {
+        glfwPollEvents(); return playing ? kRedraws : redraws - 1;
     }
 
     if (timed) {
-        glfwWaitEventsTimeout(0.03); return 0;
+        glfwWaitEventsTimeout(0.03); return kRedraws;
     }
 
     glfwWaitEvents();

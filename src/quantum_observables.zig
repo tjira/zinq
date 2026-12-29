@@ -62,13 +62,9 @@ pub fn Observables(comptime T: type) type {
             }
 
             if (calc.pop) {
-                if (adia == true) {
-                    obs.pop = try sim.wfn.popAdiabatic(sim.hams, sim.wfn_kpgrids, sim.epoten, t, gpa);
-                }
+                if (adia) obs.pop = try sim.wfn.popAdiabatic(sim.hams, sim.wfn_kpgrids, sim.epoten, t, gpa);
 
-                if (adia != true) {
-                    obs.pop = try sim.wfn.pop(sim.wfn_kpgrids, gpa);
-                }
+                if (!adia) obs.pop = try sim.wfn.pop(sim.wfn_kpgrids, gpa);
 
                 if (obs.pop) |*pop| for (0..pop.length()) |j| {
                     pop.ptr(j).* += sim.pop_apabs.at(j);

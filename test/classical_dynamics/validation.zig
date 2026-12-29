@@ -104,7 +104,7 @@ test "Invalid Steps, Counts, Masses, and Initial Vectors Are Rejected" {
 
 // The widths of a packet have no temperature, and a model potential has no molecule with vibrations.
 test "Invalid Thermal and Wigner Distributions in Model Potentials Are Rejected" {
-    const hf = zinq.potential.MethodOptions{ .hartree_fock = hartree_fock };
+    const hf = zinq.potential.AbInitioOptions{ .hartree_fock = hartree_fock };
 
     try expectRejections(valid, .{
         .{ "MAXWELL-BOLTZMANN TEMPERAT", .{ .initial_conditions = .{ .distribution = .{ .maxwell_boltzmann = .{ .temperature = -1 } } } } },
@@ -142,7 +142,7 @@ test "Invalid Wigner Distributions of Molecules Are Rejected" {
 
     try zinq.validation.checkInvalidInput(sampledWith(vibrating(.{})));
 
-    const rows = [_]struct { []const u8, zinq.potential.MethodOptions }{
+    const rows = [_]struct { []const u8, zinq.potential.AbInitioOptions }{
         .{ "HESSIAN MUST BE CONFIGURED IN ELECTRONIC STRUCTURE METHOD FO", vibrating(.{ .hessian = null }) },
         .{ "WIGNER SAMPLING REQUIRE", vibrating(.{ .hessian = .{ .numeric = .{ .states = &.{ 0, 1 } } } }) },
         .{ "GRADIENT MUST NOT BE SPECIFIED IN ELECTRONI", vibrating(.{ .gradient = .{ .analytic = .{} } }) },
@@ -258,7 +258,7 @@ test "Invalid Thermostats and Missing Electronic Coefficients Are Rejected" {
 }
 
 /// Returns the ab initio input with a Wigner distribution of the vibrations calculated by the method.
-fn sampledWith(method: zinq.potential.MethodOptions) zinq.classical_dynamics.Options {
+fn sampledWith(method: zinq.potential.AbInitioOptions) zinq.classical_dynamics.Options {
     return changed(molecular, .{ .initial_conditions = .{ .distribution = .{ .wigner = .{ .method = method } } } });
 }
 
@@ -280,7 +280,7 @@ inline fn surface(comptime change: anytype) zinq.potential.Options {
 }
 
 /// Returns the calculation of the vibrations on the lowest configuration interaction surface after the change.
-inline fn vibrating(comptime change: anytype) zinq.potential.MethodOptions {
+inline fn vibrating(comptime change: anytype) zinq.potential.AbInitioOptions {
     const valid_vibrations = changed(ci, .{ .gradient = null, .nacv = null, .hessian = .{ .numeric = .{} } });
 
     return .{ .configuration_interaction = changed(valid_vibrations, change) };

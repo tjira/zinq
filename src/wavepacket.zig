@@ -391,9 +391,13 @@ pub fn Wavefunction(comptime T: type) type {
             return value * grid.dr;
         }
 
-        /// Normalizes the wavefunction to unit norm.
-        pub fn normalize(self: *@This(), grid: Grid(T)) void {
-            self.W.divs(Complex(T).init(std.math.sqrt(self.norm(grid)), 0));
+        /// Normalizes the wavefunction to unit norm, failing if its norm on the grid is zero or not finite.
+        pub fn normalize(self: *@This(), grid: Grid(T)) !void {
+            const nrm = self.norm(grid);
+
+            if (!std.math.isFinite(nrm) or !(nrm > 0)) return error.InvalidWavefunctionNorm;
+
+            self.W.divs(Complex(T).init(std.math.sqrt(nrm), 0));
         }
 
         /// Computes quantum mechanical overlap integral between two wavefunctions.
@@ -497,15 +501,11 @@ pub fn Wavefunction(comptime T: type) type {
                 self.W.ptr(ic.state, i).* = val;
             }
 
-            const nrm = self.norm(grid);
-
-            if (!std.math.isFinite(nrm) or !(nrm > 0)) {
-                std.log.err("INITIAL WAVEPACKET WITH GRID NORM {e} CANNOT BE NORMALIZED", .{nrm});
+            self.normalize(grid) catch {
+                std.log.err("INITIAL WAVEPACKET WITH GRID NORM {e} CANNOT BE NORMALIZED", .{self.norm(grid)});
 
                 return error.InvalidInput;
-            }
-
-            self.normalize(grid);
+            };
         }
 
         /// Transforms the wavepacket from diabatic to adiabatic representation.

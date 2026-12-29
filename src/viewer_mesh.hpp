@@ -1,3 +1,4 @@
+/// Declares GPU triangle meshes drawn with instanced transforms and colors.
 #pragma once
 
 #include "viewer_math.hpp"

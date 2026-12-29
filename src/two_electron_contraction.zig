@@ -5,74 +5,6 @@ const std = @import("std");
 const Matrix = @import("tensor.zig").Matrix;
 const Tensor = @import("tensor.zig").Tensor;
 
-/// Contracts two-electron repulsion integrals with density using 8-fold permutational symmetry and contiguous traversal.
-pub fn contractFock(comptime T: type, F: *Matrix(T), g: Tensor(T, 4), P: Matrix(T), exch_factor: T) void {
-    @setFloatMode(.optimized);
-
-    const nbf = F.nrow();
-
-    std.debug.assert(g.shape[0] == nbf and g.shape[1] == nbf and g.shape[2] == nbf and g.shape[3] == nbf);
-
-    std.debug.assert(P.shape[0] == nbf and P.shape[1] == nbf);
-
-    const g_data = g.data;
-    const P_data = P.data;
-    const F_data = F.data;
-
-    for (0..nbf) |i| {
-        for (0..i + 1) |k| {
-            for (0..i + 1) |j| {
-                const max_l, const base_idx = .{ if (k == i) j else k, ((i * nbf + k) * nbf + j) * nbf };
-
-                for (0..max_l + 1) |l| {
-                    const v = g_data[base_idx + l];
-
-                    const ex_v, var perms: [8][4]usize = .{ exch_factor * v, undefined };
-
-                    perms[0] = .{ i, j, k, l };
-
-                    var n_perms: usize = 1;
-
-                    if (i != j) {
-                        perms[1] = .{ j, i, k, l };
-
-                        n_perms = 2;
-                    }
-
-                    if (k != l) {
-                        for (0..n_perms) |idx| {
-                            perms[n_perms + idx] = .{ perms[idx][0], perms[idx][1], l, k };
-                        }
-
-                        n_perms *= 2;
-                    }
-
-                    if (k != i or l != j) {
-                        for (0..n_perms) |idx| {
-                            perms[n_perms + idx] = .{ perms[idx][2], perms[idx][3], perms[idx][0], perms[idx][1] };
-                        }
-
-                        n_perms *= 2;
-                    }
-
-                    for (0..n_perms) |idx| {
-                        const p0 = perms[idx][0];
-                        const p1 = perms[idx][1];
-                        const p2 = perms[idx][2];
-                        const p3 = perms[idx][3];
-
-                        F_data[p0 * nbf + p1] += P_data[p2 * nbf + p3] * v;
-
-                        if (exch_factor != 0) {
-                            F_data[p0 * nbf + p3] -= ex_v * P_data[p2 * nbf + p1];
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// Contracts integral derivatives with densities for the gradient, sum dg_{mlns}(P_mn P_ls - x P_ms P_ln), streaming dg contiguously.
 pub fn contractGradient(comptime T: type, dg: Tensor(T, 5), coord: usize, P: Matrix(T), exch_factor: T) T {
     @setFloatMode(.optimized);
@@ -119,7 +51,7 @@ pub fn contractFockDerivative(comptime T: type, F_x: *Matrix(T), dg: Tensor(T, 5
     };
 }
 
-/// Contracts integrals with the response density into V_ls += P_mn(g_mlns - x g_mnls), streaming g contiguously.
+/// Contracts integrals with a ground state or response density into V_ls += P_mn(g_mlns - x g_mnls), streaming g contiguously.
 pub fn contractResponseHessian(comptime T: type, V_x: *Matrix(T), g: Tensor(T, 4), P_x: Matrix(T), exch_factor: T) void {
     @setFloatMode(.optimized);
 

@@ -1,10 +1,12 @@
 # Molecular Viewer
 
-The molecular viewer is an interactive OpenGL application built into the Zinq executable. It displays molecules, plays back trajectories, draws isosurfaces of volumetric data, measures and edits geometries, and sets up and runs electronic structure calculations in the background. It is available in the Windows and x86_64 glibc-based Linux builds.
+The molecular viewer is an interactive OpenGL application built into the Zinq executable. It displays, measures, and edits molecules, plays back trajectories, and draws isosurfaces of volumetric data. It can also set up electronic structure calculations and run them in the background. It is available in the Windows and x86_64 glibc-based Linux builds.
 
 ## Opening Files
 
-The viewer starts with `zinq view`, optionally followed by an `.xyz` or `.cube` file. On Windows, it also opens when the executable is started without arguments, for example by a double click, or when an `.xyz` or `.cube` file is opened with it. Within the viewer, files are opened with `Ctrl+O` or by dropping them onto the window. `Ctrl+C` copies the selected atoms, or the whole molecule without a selection, as XYZ text, and `Ctrl+V` opens XYZ text from the clipboard, including bare atom lines without the atom count and comment, as a new molecule. `Ctrl+W` or 'Close' in the 'File' menu closes the molecule and returns to the start screen.
+The viewer starts with `zinq view`, optionally followed by an `.xyz` or `.cube` file. On Windows, it also opens when the executable is started by a double click, or when an `.xyz` or `.cube` file is opened with it. Within the viewer, open files with `Ctrl+O` or drop them onto the window. `Ctrl+W` or 'Close' in the 'File' menu closes the molecule and returns to the start screen.
+
+`Ctrl+C` copies the selected atoms as XYZ text, or the whole molecule if nothing is selected. `Ctrl+V` opens XYZ text from the clipboard as a new molecule. The text may also contain only the atom lines, without the atom count and the comment.
 
 | Format | Content |
 | --- | --- |
@@ -13,17 +15,25 @@ The viewer starts with `zinq view`, optionally followed by an `.xyz` or `.cube` 
 
 Trajectories written by the [dynamics targets](running_zinq.md#output-files) and cube files written by the electronic structure targets can be opened directly.
 
-The search box of the start screen, also opened over a loaded molecule with `Ctrl+F` or 'Search PubChem...' in the 'File' menu, looks up compounds in [PubChem](https://pubchem.ncbi.nlm.nih.gov) by name. Name suggestions appear after a short pause in typing, the arrow keys and `Enter` or a click load the 3D structure of a suggestion, `Enter` alone loads the typed name, which also accepts CAS numbers, and `Esc` cancels a running download, clears the box, and then closes the search. The search needs an internet connection, and compounds without a 3D structure in PubChem, such as salts and large biomolecules, cannot be loaded. The 'Surprise Me' button of the start screen, `Ctrl+Shift+F`, or 'Random PubChem Compound' in the 'File' menu loads a randomly drawn compound from the first 200000 PubChem records, which are mostly well-known small molecules with common names, and `Esc` cancels its download.
+Compounds can be loaded by name from [PubChem](https://pubchem.ncbi.nlm.nih.gov), which needs an internet connection. The search box is on the start screen. Over a loaded molecule, it opens with `Ctrl+F` or 'Search PubChem...' in the 'File' menu. Suggestions appear after a short pause in typing and are chosen with the arrow keys and `Enter` or with a click. `Enter` alone loads the typed name, which can also be a CAS number. `Esc` cancels a running download, clears the box, and then closes the search. Compounds without a 3D structure in PubChem, such as salts and large biomolecules, cannot be loaded.
+
+The 'Surprise Me' button of the start screen loads a random compound. `Ctrl+Shift+F` and 'Random PubChem Compound' in the 'File' menu do the same. The compound is drawn from the first 200000 PubChem records, which are mostly well-known small molecules with common names. `Esc` cancels the download.
 
 ## Navigation and Display
 
-The left mouse button orbits the camera, `Shift` with the left button or the right button pans it, and the wheel zooms toward the cursor. A double click focuses the camera on an atom, or fits the molecule into the view when it lands on empty space. The orbit follows the trackball or turntable model, toggled with `T`, and `P` switches between perspective and orthographic projection.
+Drag with the left mouse button to rotate the view. Drag with the right button, or with `Shift` and the left button, to move it. The wheel zooms toward the cursor. A double click on an atom centers the view on it, and a double click on empty space fits the whole molecule into the view. The orbit follows the trackball or turntable model, toggled with `T`, and `P` switches between perspective and orthographic projection.
 
-The molecule is drawn in one of four styles (Ball and Stick, Space Filling, Wireframe, and Licorice), cycled with `Tab`, with single, inferred multiple, or dashed bonds, cycled with `K`. Bonds are perceived from interatomic distances, and the 'Controls' panel (`F2`) adjusts the bond detection, colors, lighting, fog, background, and labels. Atoms and bonds are ray-cast as exact spheres and cylinders, or drawn as smooth or flat meshes with the 'Geometry' option of the 'Mesh & Quality' section, and lit by a soft key light, whose analytic penumbra shadows they cast on each other and on the orbital surfaces, and by a sky and ground environment, which analytic ambient occlusion darkens at the contacts between atoms. The 'Lighting & Shading' section groups the 'Specular' reflectance and 'Roughness' of the surface material with 'Matte' and 'Glossy' presets under 'Material', the light strengths and the 'Light Offset' of the key light under 'Light', the shadows and ambient occlusion under 'Shadows & Occlusion', and the depth cueing and the dark contour outlines, which are off by default, under 'Effects'.
+The molecule is drawn in one of four styles, Ball and Stick, Space Filling, Wireframe, or Licorice, which `Tab` cycles through. `K` switches between single, multiple, and dashed bonds. Bonds are detected from the distances between the atoms. The 'Controls' panel (`F2`) adjusts the bond detection, colors, lighting, fog, background, and labels.
+
+Atoms and bonds are drawn as exact spheres and cylinders by default. The 'Geometry' option of the 'Mesh & Quality' section switches to smooth or flat meshes. The scene is lit by one main light, called the key light, and by soft light from the surroundings. The key light casts shadows on the atoms and orbitals, and the places where atoms touch are darkened.
+
+The 'Lighting & Shading' section has four groups. 'Material' sets the 'Specular' reflectance and the 'Roughness' of the surface and has the presets 'Matte' and 'Glossy'. 'Light' sets the light strengths and the 'Light Offset' of the key light. 'Shadows & Occlusion' controls the shadows and the darkening between atoms, and 'Effects' controls the depth cueing and the dark outlines, which are off by default.
 
 ## Selection and Measurement
 
-The 'Selection' tab shows the formula, the number of atoms and bonds, the molecular mass, and the centroid of the molecule, and a click on an atom inspects it. With `Shift+Click`, two, three, or four atoms are selected, which displays their distance, angle, or dihedral angle. In the edit mode these values can also be typed in exactly, and `M` shows these measurements in the 3D view. `Ctrl+Drag` selects all atoms in a rectangle, `Ctrl+A` selects all atoms, `Ctrl+I` inverts the selection, and `Ctrl+Shift+A` extends it to the whole molecules or fragments bonded to it. 'Select Element' in the 'Edit' menu selects every atom of one element.
+The 'Selection' tab shows the formula, the number of atoms and bonds, the molecular mass, and the centroid of the molecule. A click on an atom shows its details. Select two, three, or four atoms with `Shift+Click` to see their distance, angle, or dihedral angle. In the edit mode, these values can also be typed in exactly. `M` shows the measurements in the 3D view.
+
+`Ctrl+Drag` selects all atoms in a rectangle, `Ctrl+A` selects all atoms, `Ctrl+I` inverts the selection, and `Ctrl+Shift+A` extends it to the whole molecules or fragments bonded to it. 'Select Element' in the 'Edit' menu selects every atom of one element.
 
 ## Trajectories
 
@@ -31,23 +41,33 @@ A file with several frames is played back as an animation. `Space` starts and pa
 
 ## Volumetric Data
 
-For a cube file, `O` toggles the isosurface of the active field, whose positive and negative lobes are drawn in different colors, and `[` and `]` step through the fields of the file. The 'Orbitals' tab sets the isovalue, chosen automatically unless 'Auto Isovalue' is cleared, the opacity, the 'Edge Opacity' that makes translucent lobes more opaque where their surface turns away from the view, the 'Absorption' that tints whatever is seen through a lobe by its color in proportion to the traversed thickness, and, from the charge and spin of the molecule, labels each molecular orbital relative to the frontier orbitals, for example 'MO 4 (HOMO-1)', with buttons that jump to the HOMO and LUMO.
+For a cube file, `O` shows or hides the isosurface of the active field. Its positive and negative lobes have different colors. `[` and `]` step through the fields of the file. The isosurface is hidden while the atoms differ from those of the cube file and returns when the edit is undone.
+
+The 'Orbitals' tab sets the appearance of the isosurface. The isovalue is chosen automatically unless 'Auto Isovalue' is cleared. Besides the opacity, 'Edge Opacity' makes translucent lobes more opaque where their surface turns away from the view. 'Absorption' tints whatever is seen through a lobe, and a thicker lobe tints it more.
+
+The tab also labels each molecular orbital relative to the frontier orbitals, for example 'MO 4 (HOMO-1)'. The labels follow from the charge and spin of the molecule, and two buttons jump to the HOMO and the LUMO.
 
 ## Building Molecules
 
-The edit mode, entered and left with `E`, turns the viewer into a molecule builder. An element or fragment (phenyl, carboxyl, aldehyde, amide, nitrile, and others) is chosen in the edit panel or in the periodic table, and a click on an atom bonds a new atom to it at a chemically sensible angle, while a click on a hydrogen replaces that hydrogen. Atoms are moved by dragging, a selected distance, angle, or dihedral is changed with `Ctrl+Wheel`, and with two atoms selected the keys `1`, `2`, and `3` set a single, double, or triple bond length.
+The edit mode turns the viewer into a molecule builder. `E` enters and leaves it. Choose an element or a fragment, such as phenyl, carboxyl, aldehyde, amide, or nitrile, in the edit panel or in the periodic table. A click on an atom then bonds the new atom to it at a chemically sensible angle, and a click on a hydrogen replaces it.
 
-The 'Add H' button (`Ctrl+H`) fills the open valences with hydrogens, and 'Clean Up' (`Ctrl+L`) relaxes the structure with the [Universal Force Field](../theory/universal_force_field.md), which makes it a reasonable starting point for a quantum chemical optimization. Every change can be undone with `Ctrl+Z` and redone with `Ctrl+Y`, and `Ctrl+S` saves the geometry as an `.xyz` file.
+Atoms are moved by dragging. `Ctrl+Wheel` changes a selected distance, angle, or dihedral. With two atoms selected, the keys `1`, `2`, and `3` set the length of a single, double, or triple bond.
+
+The 'Add H' button (`Ctrl+H`) fills the open valences with hydrogens. 'Clean Up' (`Ctrl+L`) relaxes the structure with the [Universal Force Field](../theory/universal_force_field.md), which gives a reasonable starting point for a quantum chemical optimization. `Ctrl+Z` undoes and `Ctrl+Y` redoes every change, and `Ctrl+S` saves the geometry as an `.xyz` file.
 
 ## Calculations
 
-The calculation panel (`F3`) sets up an electronic structure calculation for the displayed molecule. It offers Hartree–Fock and Kohn–Sham DFT, Møller–Plesset perturbation theory, configuration interaction, and CASSCF with the basis set, charge, multiplicity, and method options, together with gradients, geometry optimization, harmonic frequencies, population analyses, and the export of orbitals and the electron density. The panel shows the generated JSON input with the displayed geometry written inline, so it can be edited by hand, copied, or saved as an input file for the command line that needs no separate geometry file. When an edited input runs, the displayed geometry replaces the values of its `system` keys.
+The calculation panel (`F3`) sets up an electronic structure calculation for the displayed molecule. It offers Hartree–Fock, Kohn–Sham DFT, Møller–Plesset perturbation theory, configuration interaction, and CASSCF. The basis set, charge, multiplicity, and method options are set there as well. The panel can also request gradients, geometry optimization, harmonic frequencies, population analyses, and the export of orbitals and the electron density.
 
-`F5` starts the calculation in a background process in the chosen output directory, `Shift+F5` stops it, and `F4` shows its output while it runs. `Ctrl+Shift+L` or 'Optimize Geometry' optimizes the geometry with the chosen method and basis, the electronic structure counterpart of the force field clean-up with `Ctrl+L`. When the calculation finishes, the optimized geometry and the exported orbitals are loaded into the viewer automatically. An input that fails validation is reported with the error message of Zinq.
+The panel shows the generated JSON input, which can be edited by hand, copied, or saved. It contains the displayed geometry, so the saved file runs on the command line without a separate geometry file. When an edited input runs, the displayed geometry replaces the values of its `system` keys.
+
+`F5` starts the calculation in the background in the chosen output directory, `Shift+F5` stops it, and `F4` shows its output while it runs. When it finishes, the optimized geometry and the exported orbitals are loaded automatically. If the input is not valid, the viewer shows the error message of Zinq.
+
+`Ctrl+Shift+L` or 'Optimize Geometry' optimizes the geometry with the method and basis chosen in the panel. This is more accurate but slower than the force field clean-up with `Ctrl+L`. It uses the options of the panel, so it is not available while the input is edited by hand.
 
 ## Screenshots
 
-`F12` saves a PNG screenshot of the current view, and `Shift+S` opens a dialog to choose the file name. The 'Render' tab sets the 'Screenshot Scale' of up to eight times the window resolution, limited by the largest image the graphics card renders, and a transparent background, for which depth cueing is skipped while the fog matches the background, so that the atoms stay opaque.
+`F12` saves a PNG screenshot of the current view, and `Shift+S` opens a dialog to choose the file name. In the 'Render' tab, 'Screenshot Scale' enlarges the image up to eight times the window resolution, as far as the graphics card allows. The background can also be made transparent. Depth cueing is then skipped if the fog has the color of the background, so the atoms stay opaque.
 
 ## Views as Input Files
 
@@ -77,7 +97,7 @@ Molecules that were edited, pasted, or downloaded have to be saved as a file and
 
 ## Shortcuts
 
-`F1` shows the complete list of keyboard and mouse shortcuts, of which the most common are listed below. The 'Help' menu also opens this documentation and shows the version of Zinq.
+`F1` shows all keyboard and mouse shortcuts. The most common ones are listed below. The 'Help' menu also opens this documentation and shows the version of Zinq.
 
 | Key | Action |
 | --- | --- |

@@ -55,7 +55,7 @@ pub fn buildSpinOrbitalRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), s: 
 }
 
 /// Accumulates active 1- and 2-RDMs over determinant pairs weighted by the symmetrized or state-averaged CI coefficient products.
-fn accumulateActRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), states: [2]usize, w: ?[]const T, ncore: usize, nact: usize, gpa: Allocator) !struct { Matrix(T), Tensor(T, 4) } {
+fn accumulateActRdm(comptime T: type, dets: anytype, C: Matrix(T), states: [2]usize, w: ?[]const T, ncore: usize, nact: usize, gpa: Allocator) !struct { Matrix(T), Tensor(T, 4) } {
     var D_act = try Matrix(T).initZero(nact, nact, gpa);
     errdefer D_act.deinit(gpa);
 
@@ -63,7 +63,7 @@ fn accumulateActRdm(comptime T: type, dets: anytype, C_ci: Matrix(T), states: [2
     errdefer d_act.deinit(gpa);
 
     for (0..dets.len) |i| for (0..dets.len) |j| {
-        const c_prod = coefficientProduct(T, C_ci, i, j, states, w);
+        const c_prod = coefficientProduct(T, C, i, j, states, w);
 
         if (@abs(c_prod) < 1e-15) continue;
 

@@ -2,7 +2,7 @@
 
 ## Algorithmic Overview
 
-A converged Hartree–Fock reference supplies the canonical orbitals $\mathbf{C}$ and orbital energies $\boldsymbol{\epsilon}$. The Hamiltonian is partitioned into the sum of Fock operators and a fluctuation potential, and the correlation energy is expanded in powers of the fluctuation potential. At second order the energy is a closed-form contraction of the occupied–virtual two-electron integrals. At higher orders the Rayleigh–Schrödinger recursion is solved exactly in the space of determinants excited from the reference, and the energies beyond the computed wavefunction order follow from Wigner's $2n+1$ rule. The output is the sequence of total energies $E_{\text{MP}n}=E_{\text{HF}}+\sum_{k=2}^nE^{(k)}$ and, optionally, their nuclear gradients.
+Møller–Plesset perturbation theory adds electron correlation to a converged Hartree–Fock reference, which supplies the canonical orbitals $\mathbf{C}$ and orbital energies $\boldsymbol{\epsilon}$. The Hamiltonian is split into the sum of Fock operators and a remaining perturbation, called the fluctuation potential. The correlation energy is expanded in powers of this perturbation. The second-order energy is a simple sum over the occupied–virtual two-electron integrals. Higher orders are obtained by the Rayleigh–Schrödinger recursion, which is solved exactly in the space of excited determinants. Wigner's $2n+1$ rule gives additional energies without computing further wavefunctions. The output is the sequence of total energies $E_{\text{MP}n}=E_{\text{HF}}+\sum_{k=2}^nE^{(k)}$ and, optionally, their nuclear gradients.
 
 ## Theoretical Derivation
 
