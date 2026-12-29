@@ -2,7 +2,7 @@
 
 ## Algorithmic Overview
 
-Every input of a computation that depends on a parameter $x$ is replaced by a dual number that pairs its value with its derivative with respect to $x$. Arithmetic on dual numbers propagates both components by the rules of differentiation, so evaluating the unchanged algorithm in dual arithmetic yields the result and its exact first derivative in a single pass. For vectors, matrices, and tensors, the value and derivative parts are stored as two arrays of the same shape, and linear algebra operations act on them by the product rule. The output is $f(x)$ together with $df/dx$, accurate to floating-point roundoff, without finite-difference truncation error.
+A dual number pairs a value with its derivative with respect to a parameter $x$. Every input of a computation that depends on $x$ is replaced by such a pair. Arithmetic on dual numbers follows the rules of differentiation. Running the unchanged algorithm with dual numbers therefore gives the result $f(x)$ and its derivative $df/dx$ in a single pass. The derivative is accurate to floating-point roundoff, without the error of a finite difference. For vectors, matrices, and tensors, the values and the derivatives are stored as two arrays of the same shape.
 
 ## Theoretical Derivation
 
@@ -44,7 +44,7 @@ $$
 f(x+\varepsilon)=f(x)+f'(x)\varepsilon,\quad\frac{df}{dx}=\left[f(x+\varepsilon)\right]_\varepsilon
 $$
 
-exactly, for every function composed of the extended operations. For $f:\mathbb{R}^n\to\mathbb{R}$, seeding $\mathbf{x}+\varepsilon\mathbf{e}_k$ gives the partial derivative $\partial f/\partial x_k$. More generally, seeding $\mathbf{x}+\varepsilon\mathbf{v}$ gives the directional derivative $\nabla f\cdot\mathbf{v}$, so the full gradient requires $n$ passes, one per direction. This is the natural choice for nuclear gradients, where each pass corresponds to one Cartesian coordinate and every input already carries its known derivative with respect to it.
+exactly, for every function composed of the extended operations. For $f:\mathbb{R}^n\to\mathbb{R}$, seeding $\mathbf{x}+\varepsilon\mathbf{e}_k$ gives the partial derivative $\partial f/\partial x_k$. More generally, seeding $\mathbf{x}+\varepsilon\mathbf{v}$ gives the directional derivative $\nabla f\cdot\mathbf{v}$, so the full gradient requires $n$ passes, one per direction. For nuclear gradients, each pass corresponds to one Cartesian coordinate, and the derivatives of all inputs with respect to this coordinate are known.
 
 ### Dual Linear Algebra
 

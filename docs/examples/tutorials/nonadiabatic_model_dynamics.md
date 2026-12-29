@@ -1,6 +1,6 @@
 # Nonadiabatic Dynamics on Model Potentials
 
-This example compares the three trajectory methods for nonadiabatic dynamics on Tully's simple avoided crossing, a one-dimensional two-state model whose exact solution is available from [wavepacket propagation](wavepacket_dynamics_and_spectra.md). The methods are described in [Ehrenfest dynamics](../../theory/dynamics/ehrenfest_dynamics.md), [fewest switches surface hopping](../../theory/dynamics/fewest_switches_surface_hopping.md), and [Landau–Zener surface hopping](../../theory/dynamics/landau_zener_surface_hopping.md).
+This example compares the three trajectory methods for nonadiabatic dynamics on Tully's simple avoided crossing. This is a one-dimensional model with two states, whose exact solution is available from [wavepacket propagation](wavepacket_dynamics_and_spectra.md). The methods are described in [Ehrenfest dynamics](../../theory/dynamics/ehrenfest_dynamics.md), [fewest switches surface hopping](../../theory/dynamics/fewest_switches_surface_hopping.md), and [Landau–Zener surface hopping](../../theory/dynamics/landau_zener_surface_hopping.md).
 
 ## Model
 
@@ -10,7 +10,7 @@ $$
 V_{11}(x)=\text{sgn}(x)A\left(1-e^{-B|x|}\right),\quad V_{22}=-V_{11},\quad V_{12}=Ce^{-Dx^2}
 $$
 
-with $A=0.01$, $B=1.6$, $C=0.005$, and $D=1$. The two adiabatic surfaces approach each other to a gap of $2C$ at $x=0$, where the coupling between them is strong. The `potential_plot` target writes both representations on a grid, as in `potential_plot_tully-1.json`.
+with $A=0.01$, $B=1.6$, $C=0.005$, and $D=1$. At $x=0$, the gap between the two adiabatic surfaces shrinks to $2C$, and the coupling between them is strong. The `potential_plot` target writes both representations on a grid, as in `potential_plot_tully-1.json`.
 
 ## Fewest Switches Surface Hopping
 
@@ -63,13 +63,13 @@ The time-derivative coupling is computed from the overlaps of the adiabatic stat
 ```
     ITER    EKIN (Eh)    EPOT (Eh)    ETOT (Eh)     POS (a0)  MOM (hb/a0)                POP (-)
        0     0.056390    -0.010000     0.046390 [   -9.9805] [   14.9807] [   1.0000,    0.0000]
-    1000     0.056038    -0.009647     0.046390 [   -2.4919] [   14.9357] [   0.9990,    0.0010]
-    1500     0.048486    -0.002095     0.046390 [    1.1059] [   13.8339] [   0.6260,    0.3740]
-    2000     0.049828    -0.003437     0.046390 [    4.5967] [   14.0085] [   0.6720,    0.3280]
-    3000     0.049830    -0.003440     0.046390 [   11.6008] [   14.0081] [   0.6720,    0.3280]
+    1000     0.056040    -0.009650     0.046390 [   -2.4919] [   14.9359] [   0.9990,    0.0010]
+    1500     0.048745    -0.002355     0.046390 [    1.1057] [   13.8757] [   0.6440,    0.3560]
+    2000     0.050149    -0.003758     0.046390 [    4.6072] [   14.0592] [   0.6880,    0.3120]
+    3000     0.050170    -0.003780     0.046390 [   11.6383] [   14.0626] [   0.6890,    0.3110]
 ```
 
-The population columns are the fractions of trajectories on each active state, which a hop changes while the total energy is conserved by rescaling the momentum. The file `POP_FS.mat` holds these fractions at every step, with the time in the first column, and is plotted by [`zinq plot POP_FS.mat`](../../cli/plot.md).
+The population columns show the fraction of trajectories in each state. A hop changes these fractions, and the momentum is rescaled to conserve the total energy. The file `POP_FS.mat` holds the fractions at every step, with the time in the first column. It is plotted by [`zinq plot POP_FS.mat`](../../cli/plot.md).
 
 ## Comparison of the Methods
 
@@ -78,15 +78,17 @@ The inputs `landau-zener_tully-1.json` and `ehrenfest_tully-1.json` replace the 
 | Method | Upper State Population |
 | --- | --- |
 | Exact wavepacket | 0.323 |
-| Fewest switches surface hopping | 0.328 |
+| Fewest switches surface hopping | 0.311 |
 | Ehrenfest dynamics | 0.334 |
-| Landau–Zener surface hopping | 0.484 |
+| Landau–Zener surface hopping | 0.477 |
 
-Fewest switches surface hopping and Ehrenfest dynamics reproduce the exact transmission, because the two branches of the wavepacket move with nearly equal momenta after a single passage. The Landau–Zener formula assumes linearly varying diabatic energies and a constant coupling, which describes this crossing poorly at the given momentum. In models where the branches separate, such as the extended coupling of `tully_3`, the mean-field force of Ehrenfest dynamics fails, while surface hopping keeps the branches apart. Decoherence corrections are switched on by `"alpha" : 0.1` in the `fewest_switches` object.
+With 1000 trajectories, the surface hopping populations have a statistical error of about 0.015. Within this error, fewest switches surface hopping agrees with the exact result, and Ehrenfest dynamics is close to it as well. This works because the two parts of the wavepacket move with nearly equal momenta after a single passage. The Landau–Zener formula assumes that the diabatic energies vary linearly and that the coupling is constant. This describes the crossing poorly at the given momentum.
+
+In other models, such as the extended coupling of `tully_3`, the two parts of the wavepacket separate. The averaged force of Ehrenfest dynamics then fails, while surface hopping keeps the two parts apart. Decoherence corrections are switched on by `"alpha" : 0.1` in the `fewest_switches` object.
 
 ## Custom Potentials
 
-The input `fewest-switches_custom.json` defines the same model through a matrix of expressions in the coordinate `r1`, which allows any analytic potential without changing the code.
+The input `fewest-switches_custom.json` defines the same potential through a matrix of expressions in the coordinate `r1`, but its trajectories start on the upper adiabatic state. In this way, any analytic potential can be used without changing the code.
 
 ```json
 "potential" : {
@@ -100,4 +102,4 @@ The input `fewest-switches_custom.json` defines the same model through a matrix 
 }
 ```
 
-The derivatives of custom potentials are obtained by numerical differentiation of the expressions, so all coupling schemes, including `nacv`, are available as well.
+The expressions are differentiated numerically, so all coupling schemes, including `nacv`, are available as well.

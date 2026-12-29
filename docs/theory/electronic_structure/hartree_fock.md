@@ -2,13 +2,13 @@
 
 ## Algorithmic Overview
 
-The molecular geometry, basis set, charge, and multiplicity define the overlap matrix $\mathbf{S}$, the core Hamiltonian $\mathbf{H}$, and the two-electron integrals $(\mu\nu|\lambda\sigma)$. An initial density matrix $\mathbf{P}$ is constructed, the Fock matrix $\mathbf{F}[\mathbf{P}]$ is assembled, and the generalized eigenvalue problem $\mathbf{F}\mathbf{C}=\mathbf{S}\mathbf{C}\boldsymbol{\epsilon}$ is solved for new orbitals, from which a new density follows. The cycle is repeated until the energy and density are stationary, yielding the canonical molecular orbital coefficients $\mathbf{C}$, the orbital energies $\boldsymbol{\epsilon}$, the density $\mathbf{P}$, and the total energy $E_{\text{HF}}$.
+The Hartree–Fock method approximates the wavefunction by a single determinant and finds the orbitals with the lowest energy. The geometry, basis set, charge, and multiplicity define the overlap matrix $\mathbf{S}$, the core Hamiltonian $\mathbf{H}$, and the two-electron integrals $(\mu\nu|\lambda\sigma)$. The calculation starts from an initial density matrix $\mathbf{P}$. In every iteration, the Fock matrix $\mathbf{F}[\mathbf{P}]$ is built, and the eigenvalue problem $\mathbf{F}\mathbf{C}=\mathbf{S}\mathbf{C}\boldsymbol{\epsilon}$ is solved for new orbitals, which give a new density. The cycle is repeated until the energy and the density no longer change. The result is the molecular orbital coefficients $\mathbf{C}$, the orbital energies $\boldsymbol{\epsilon}$, the density $\mathbf{P}$, and the total energy $E_{\text{HF}}$.
 
 ## Theoretical Derivation
 
 ### Notation
 
-Atomic basis functions $\chi_\mu(\mathbf{r})$ are labelled by $\mu,\nu,\lambda,\sigma$ and their number is $n$. Molecular spin orbitals $\phi_p(\mathbf{x})$ with $\mathbf{x}=(\mathbf{r},\omega)$ are labelled by $p,q,r,s$ in general, by $i,j,k,l$ when occupied, and by $a,b,c,d$ when virtual. $N$ is the number of electrons. All orbitals are real. This is a restriction of the variational space, but the non-relativistic Hamiltonian without magnetic fields commutes with complex conjugation, so real stationary solutions always exist. Atomic two-electron integrals are written in chemists' notation,
+Atomic basis functions $\chi_\mu(\mathbf{r})$ are labelled by $\mu,\nu,\lambda,\sigma$ and their number is $n$. Molecular spin orbitals $\phi_p(\mathbf{x})$ with $\mathbf{x}=(\mathbf{r},\omega)$ are labelled by $p,q,r,s$ in general, by $i,j,k,l$ when occupied, and by $a,b,c,d$ when virtual. $N$ is the number of electrons. All orbitals are real. Without magnetic fields, real stationary solutions always exist, although complex orbitals could in principle give a lower energy. Atomic two-electron integrals are written in chemists' notation,
 
 $$
 (\mu\nu|\lambda\sigma)=\iint\chi_\mu(\mathbf{r}_1)\chi_\nu(\mathbf{r}_1)\frac{1}{r_{12}}\chi_\lambda(\mathbf{r}_2)\chi_\sigma(\mathbf{r}_2)d\mathbf{r}_1d\mathbf{r}_2
@@ -34,7 +34,7 @@ where $h_{pq}=\langle\phi_p|\hat{h}|\phi_q\rangle$. The factor $\frac{1}{4}$ fol
 
 ### Energy of a Single Determinant
 
-The Hartree–Fock ansatz is the determinant $|\Phi_0\rangle=a_1^\dagger a_2^\dagger\cdots a_N^\dagger|0\rangle$. Its one-particle reduced density matrix in the spin-orbital basis is $\gamma_{qp}=\langle\Phi_0|a_p^\dagger a_q|\Phi_0\rangle=\delta_{pq}n_p$ with $n_p\in\{0,1\}$, and because $|\Phi_0\rangle$ is a quasiparticle vacuum, Wick's theorem factorizes the two-particle density matrix into antisymmetrized products of one-particle contractions,
+The Hartree–Fock ansatz is the determinant $|\Phi_0\rangle=a_1^\dagger a_2^\dagger\cdots a_N^\dagger|0\rangle$. Its one-particle reduced density matrix in the spin-orbital basis is $\gamma_{qp}=\langle\Phi_0|a_p^\dagger a_q|\Phi_0\rangle=\delta_{pq}n_p$ with $n_p\in\{0,1\}$. For a single determinant, Wick's theorem expresses the two-particle density matrix by antisymmetrized products of the one-particle one,
 
 $$
 \langle\Phi_0|a_p^\dagger a_q^\dagger a_sa_r|\Phi_0\rangle=\gamma_{rp}\gamma_{sq}-\gamma_{sp}\gamma_{rq}
@@ -48,7 +48,7 @@ $$
 
 ### Algebraic Approximation
 
-The spin orbitals are expanded in a finite set of $2n$ spin-blocked basis functions $\chi_\mu(\mathbf{r})\alpha(\omega)$ and $\chi_\mu(\mathbf{r})\beta(\omega)$, $\phi_p(\mathbf{x})=\sum_\mu C_{\mu p}\chi_\mu(\mathbf{x})$, so that the coefficient matrix $\mathbf{C}$ has dimension $2n\times2n$ with rows ordered as all $\alpha$ functions followed by all $\beta$ functions. The orthonormality constraint $\langle\phi_p|\phi_q\rangle=\delta_{pq}$ becomes
+The spin orbitals are expanded in a finite set of $2n$ spin-blocked basis functions $\chi_\mu(\mathbf{r})\alpha(\omega)$ and $\chi_\mu(\mathbf{r})\beta(\omega)$, $\phi_p(\mathbf{x})=\sum_\mu C_{\mu p}\chi_\mu(\mathbf{x})$. The coefficient matrix $\mathbf{C}$ has dimension $2n\times2n$, and its rows hold all $\alpha$ functions followed by all $\beta$ functions. The orthonormality constraint $\langle\phi_p|\phi_q\rangle=\delta_{pq}$ becomes
 
 $$
 \mathbf{C}^T\mathbf{S}\mathbf{C}=\mathbf{I},\quad S_{\mu\nu}=\langle\chi_\mu|\chi_\nu\rangle
@@ -148,4 +148,4 @@ $$
 N_\alpha=\frac{N+M-1}{2},\quad N_\beta=N-N_\alpha
 $$
 
-and by default the lowest $N_\alpha$ orbitals of the $\alpha$ block and the lowest $N_\beta$ orbitals of the $\beta$ block of the Fock matrix are occupied in every iteration, which conserves $\hat{S}_z$. With `fix_spin` disabled the $N$ lowest spin orbitals are occupied instead and $\hat{S}_z$ is free to change. In both cases $\hat{S}^2$ is not constrained, so the converged determinant may break spin symmetry.
+and by default the lowest $N_\alpha$ orbitals of the $\alpha$ block and the lowest $N_\beta$ orbitals of the $\beta$ block of the Fock matrix are occupied in every iteration, which conserves $\hat{S}_z$. With `fix_spin` disabled, the $N$ lowest spin orbitals are occupied instead, and $\hat{S}_z$ can change. In both cases $\hat{S}^2$ is not constrained, so the converged determinant need not have a definite total spin.

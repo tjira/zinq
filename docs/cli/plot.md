@@ -8,7 +8,7 @@ zinq plot A.mat:0,2 B.mat:1
 zinq plot CROSS.mat:1,2 --ylog --xlabel "Collision Energy (Eₕ)" --ylabel "Cross Section (a₀²)" -l "³Π→¹Δ,³Π→¹Σ⁺"
 ```
 
-The first column of a file is the $x$ axis, and the comma-separated numbers after the colon select the remaining columns, counted from zero. Without a selection, all columns are plotted, but only the first eight lines are visible at first, and the others are enabled by a click in the legend. A file with a single column is plotted over its row index. Complex matrices written by zinq with a grid, such as wavefunctions, hold the real and imaginary parts in neighboring columns.
+The first column of a file is the $x$ axis. The comma-separated numbers after the colon select the remaining columns, counted from zero. Without a selection, all columns are plotted. Only the first eight lines are visible at first, and a click in the legend shows the others. A file with a single column is plotted over its row index. Complex matrices written by zinq with a grid, such as wavefunctions, hold the real and imaginary parts in neighboring columns.
 
 | Option | Meaning |
 | --- | --- |
@@ -34,22 +34,28 @@ The first column of a file is the $x$ axis, and the comma-separated numbers afte
 | `--xlog` | Logarithmic $x$ axis |
 | `--ylog` | Logarithmic $y$ axis |
 
-A color is one of `blue`, `orange`, `teal`, `yellow`, `pink`, `green`, `violet`, `red`, `gray`, `cyan`, `magenta`, `lime`, `gold`, `brown`, `olive`, `navy`, `maroon`, and `black` or six hexadecimal digits such as `ff8800`. The named colors are slightly darker in plots saved with a white background, and `black` or its synonym `white` always contrasts with the background, while the hexadecimal digits are used as they are. A marker is one of `circle`, `square`, `diamond`, `up`, `down`, `left`, `right`, `cross`, `plus`, `asterisk`, and `none`, where the directions are triangles. Markers suit lines with few points, since they merge into a thick line otherwise.
+A color is one of `blue`, `orange`, `teal`, `yellow`, `pink`, `green`, `violet`, `red`, `gray`, `cyan`, `magenta`, `lime`, `gold`, `brown`, `olive`, `navy`, `maroon`, and `black`, or six hexadecimal digits such as `ff8800`. The named colors are slightly darker in plots saved with a white background, while hexadecimal colors are used as they are. The color `black`, also called `white`, always contrasts with the background.
 
-The elements of lists are separated by commas or spaces, so `--offsets -1,1` and `--offsets -1 1` are equivalent. For this reason, a file whose name is only a number, a color, or a marker must be given with a path after a list, e.g. `./1`. The legends are separated only by commas and must be quoted in PowerShell, e.g. `-l "A,B"`.
+A marker is one of `circle`, `square`, `diamond`, `up`, `down`, `left`, `right`, `cross`, `plus`, `asterisk`, and `none`, where the directions are triangles. Markers suit lines with few points. On lines with many points, they merge into a thick line.
 
-The legends, offsets, scales, and styles belong to the lines in the order of their selection, and lines without a value keep the default. An empty legend also keeps the default, so `-l ",B"` names only the second line, and the same holds for colors and markers, while a skipped number is given as its default, e.g. a scale of 1. For example, `zinq plot U.mat:0 WFN.mat:0 --scales 1,0.1 --offsets 0,2` draws a wavefunction reduced to a tenth and raised by 2 over its potential.
+The elements of lists are separated by commas or spaces, so `--offsets -1,1` and `--offsets -1 1` are equivalent. If a file name is only a number, a color, or a marker, it could be mistaken for an element of the preceding list, so it must be given with a path, e.g. `./1`. The legends are separated only by commas and must be quoted in PowerShell, e.g. `-l "A,B"`.
+
+The values of the legends, offsets, scales, and styles are assigned to the lines in the order of their selection. For example, `zinq plot U.mat:0 WFN.mat:0 --scales 1,0.1 --offsets 0,2` draws a potential and a wavefunction, which is reduced to a tenth and raised by 2.
+
+Lines without a value keep the default. To skip a line, leave its legend, color, or marker empty, so `-l ",B"` names only the second line. A number cannot be left empty, so give its default instead, e.g. a scale of 1.
 
 ## Animation
 
-The option `-a` animates a file that holds a sequence of steps in its columns by advancing the plotted columns by the given number per frame. The wavefunction of two states occupies four columns per step, the real and imaginary parts of both states, and is animated by
+The option `-a` animates a file that holds a sequence of steps in its columns. In every frame, the plotted columns move forward by the given number. For example, the wavefunction of two states occupies four columns per step, the real and imaginary parts of both states, and is animated by
 
 ```bash
 zinq plot WFN.mat -a 4
 zinq plot WFN.mat:0,1 U.mat:0 -a 4 --scales 1,1,10 --fps 120
 ```
 
-where the first command shows all four columns and the second one the first state over a potential, which stays still because it has no number of columns per frame. The animation starts at once and repeats. The `Pause` button or the space bar stops it, the slider selects a frame, and the arrow keys step by one frame. The $y$ axis is fitted to all frames, so it does not move during the animation.
+The first command shows all four columns. The second one shows the first state over a potential, which stays still because it has no number of columns per frame.
+
+The animation starts at once and repeats. The `Pause` button or the space bar stops it, the slider selects a frame, and the arrow keys step by one frame. The $y$ axis is fitted to all frames, so it does not move during the animation.
 
 ## Several Plots
 
@@ -60,9 +66,11 @@ zinq plot WFN.mat:0,1 -a 4 + POP.mat --xlabel "Time (a.u.)" --ylabel "Population
 zinq plot A.mat + B.mat + C.mat + D.mat --layout 2,2 -o figure.png
 ```
 
-where the first command shows an animated wavefunction next to the populations and the second one saves four plots in two rows and two columns. The plots fill the grid by rows, and all of them are in one row without the option `--layout`. The options `--dpi`, `--fps`, `--layout`, `-o`, `--size`, and `--theme` hold for all plots, so each of them is given only once, after any plot. All other options belong only to the plot between two `+` arguments.
+The first command shows an animated wavefunction next to the populations. The second one saves four plots in two rows and two columns. The plots fill the grid row by row, and without the option `--layout` all of them are in one row.
 
-All animations are played together and controlled by the same slider, and those with fewer frames stay at their last one. The edges between the plots are moved by dragging them with the left mouse button.
+The options `--dpi`, `--fps`, `--layout`, `-o`, `--size`, and `--theme` hold for all plots. They are given only once, after any plot. All other options belong only to the plot between two `+` arguments.
+
+All animations are played together and controlled by the same slider. Those with fewer frames stay at their last one. Drag the edges between the plots with the left mouse button to resize them.
 
 ## Saving Images
 
@@ -73,9 +81,13 @@ zinq plot POP.mat -o population.png --xlabel "Time (a.u.)" --ylabel "Population"
 zinq plot POP.mat -o population.png --size 17,8 --dpi 300
 ```
 
-The image is drawn for print, with black axes on a white background. The default size of 8.5 × 6.4 cm fits a column of a typical journal, several plots enlarge it by this size for every row and column, and the resolution is stored in the file, so that other programs insert the image in this size. The text is 8 points high, and a line width of 1 pixel in the window corresponds to 0.53 points on paper, independently of the size and the resolution. An animation is saved at its first frame.
+The image is drawn for print, with black axes on a white background. The default size of 8.5 × 6.4 cm fits a column of a typical journal. With several plots, the image grows by this size for every row and column. The file also stores the resolution, so other programs insert the image in the right size.
 
-In the window, the `Ctrl+S` shortcut or the `Save PNG...` item of the menu opened by a right click saves the plot as it is shown, with the same limits, visible lines, sizes of the plots, and frame of the animation, and with the settings changed in the menu, such as the position of the legend. The options `--size`, `--dpi`, and `--theme` also apply to images saved from the window. An existing file is overwritten without a question by `-o` and after a confirmation in the window. Saving needs a graphical session even without the window, so it does not work on a computer without a display.
+The text is 8 points high, and a line width of 1 pixel in the window corresponds to 0.53 points on paper. Neither depends on the size or the resolution. An animation is saved at its first frame.
+
+In the window, press `Ctrl+S` or choose `Save PNG...` in the menu opened by a right click. This saves the plot as it is shown, with the same limits, visible lines, plot sizes, frame of the animation, and settings changed in the menu. The options `--size`, `--dpi`, and `--theme` also apply to images saved from the window.
+
+The option `-o` overwrites an existing file without a question, while the window asks first. Saving needs a graphical session even without the window, so it does not work on a computer without a display.
 
 ## Labels and Navigation
 
@@ -117,8 +129,12 @@ The `line_plot` target shows the same plots from an [input file](../guide/runnin
 }
 ```
 
-Only `plots` with the `files` of every plot are required, and a single plot is also given in the array. The key `columns` holds one array of column numbers per file, where `null` in place of an array selects all columns of that file. The keys `alphas`, `colors`, `markers`, and `widths` are arrays like `scales`, and the value `null` in any of these arrays keeps the default of that line, e.g. `"scales" : [null, 0.1]`. The key `animate` holds the number of columns per frame of every file, and the keys `layout`, `fps`, and `write` hold for all plots. The key `write` describes the saved image, e.g. `"write" : {"image" : "plot.png", "size" : [8.5, 6.4], "dpi" : 600, "theme" : "light"}`, and the window is shown when the `image` is missing. The targets that follow in the input wait until the window is closed.
+Only `plots` with the `files` of every plot are required. A single plot is also given in the array. The key `columns` holds one array of column numbers per file, and `null` in place of an array selects all columns of that file.
+
+The keys `alphas`, `colors`, `markers`, and `widths` are arrays like `scales`. The value `null` in any of these arrays keeps the default of that line, e.g. `"scales" : [null, 0.1]`. The key `animate` holds the number of columns per frame of every file.
+
+The keys `layout`, `fps`, and `write` hold for all plots. The key `write` describes the saved image, e.g. `"write" : {"image" : "plot.png", "size" : [8.5, 6.4], "dpi" : 600, "theme" : "light"}`. If the `image` is missing, the window is shown instead, and the next targets of the input wait until it is closed.
 
 ## Availability
 
-The plot is available in the same builds as the [viewer](viewer.md), and the others print `PLOT WINDOW IS NOT AVAILABLE OR FAILED TO OPEN` or that the plot could not be saved.
+The plot is available in the same builds as the [viewer](viewer.md). Other builds print `PLOT WINDOW IS NOT AVAILABLE OR FAILED TO OPEN` or a message that the plot could not be saved.

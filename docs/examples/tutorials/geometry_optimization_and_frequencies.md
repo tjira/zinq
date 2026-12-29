@@ -1,6 +1,6 @@
 # Geometry Optimization and Frequencies
 
-This example optimizes the geometry of water at the MP2/STO-3G level, computes its harmonic vibrational frequencies, and evaluates the thermochemical corrections of the rigid-rotor harmonic-oscillator model. The methods are described in [geometry optimization](../../theory/molecular_properties/geometry_optimization.md), [analytic gradients](../../theory/molecular_properties/analytic_gradient.md), and [vibrational frequency analysis](../../theory/molecular_properties/vibrational_frequency_analysis.md).
+This example optimizes the geometry of water at the MP2/STO-3G level and computes its harmonic vibrational frequencies. It then evaluates the thermochemical corrections, treating the molecule as a rigid rotor with harmonic vibrations. The methods are described in [geometry optimization](../../theory/molecular_properties/geometry_optimization.md), [analytic gradients](../../theory/molecular_properties/analytic_gradient.md), and [vibrational frequency analysis](../../theory/molecular_properties/vibrational_frequency_analysis.md).
 
 ## Input
 
@@ -46,11 +46,13 @@ ITER         TOTAL ENERGY      |DE|    RMS(G)    MAX(G)    RMS(D)    MAX(D)
    4   -75.00613633702660  1.804e-7  4.692e-6  8.138e-6  2.296e-4  4.409e-4
 ```
 
-The starting geometry is the Hartree–Fock minimum, and in three steps the optimizer finds the MP2 minimum, where the correlation lengthens the O–H bonds from 0.989 Å to 1.013 Å and closes the bond angle from 100.0° to 97.3°. The optimization is converged when the gradient and the displacement fall below the limits of the `convergence` object, or when the largest gradient component alone falls below one hundredth of its limit, and the optimized geometry is printed and, with `"write" : {"geometry" : "water_opt.xyz"}`, saved to a file. Optimizations in Cartesian coordinates are requested with `"bfgs" : {"coordinates" : "cartesian"}`.
+The starting geometry is the Hartree–Fock minimum. In three steps, the optimizer finds the MP2 minimum. The correlation lengthens the O–H bonds from 0.989 Å to 1.013 Å and closes the bond angle from 100.0° to 97.3°.
+
+The optimization is converged when the gradient and the displacement fall below the limits of the `convergence` object. It also stops when the largest gradient component alone falls below one hundredth of its limit. The optimized geometry is printed and, with `"write" : {"geometry" : "water_opt.xyz"}`, saved to a file. Optimizations in Cartesian coordinates are requested with `"bfgs" : {"coordinates" : "cartesian"}`.
 
 ## Frequencies
 
-The Hessian is obtained by finite differences of analytic gradients, or with `{"numeric" : {}}` by much more expensive finite differences of energies, and transformed to mass-weighted coordinates. Its eigenvalues give the harmonic frequencies, of which the six translations and rotations are zero to numerical precision at a stationary point and the remaining three are the bending and the two stretching modes.
+The Hessian is obtained by finite differences of analytic gradients. With `{"numeric" : {}}`, it uses finite differences of energies, which are much more expensive. The Hessian is transformed to mass-weighted coordinates, and its eigenvalues give the harmonic frequencies. At a stationary point, the six translations and rotations have zero frequency to numerical precision. The remaining three frequencies are the bending and the two stretching modes.
 
 ```
 MP2 HARMONIC VIBRATIONAL FREQUENCIES (cm^-1)
@@ -83,4 +85,6 @@ S_ELEC:     0.00000000000000
 S_TOTL:    45.28149327293147
 ```
 
-where `E_ZPVE` is the zero-point vibrational energy, `E_THRM` the thermal correction to the energy, and `H_CORR` and `G_CORR` the corrections to the enthalpy and the Gibbs free energy. The final block adds them to the electronic energy. The rotational entropy depends on the symmetry number, printed as `N_SYMM`, which is detected from the geometry as 2 for water and can be set explicitly by `"frequency" : {"symmetry_number" : 2}`.
+where `E_ZPVE` is the zero-point vibrational energy and `E_THRM` the thermal correction to the energy. `H_CORR` and `G_CORR` are the corrections to the enthalpy and the Gibbs free energy. The final block adds them to the electronic energy.
+
+The rotational entropy depends on the symmetry number, printed as `N_SYMM`. It is detected from the geometry as 2 for water and can be set explicitly by `"frequency" : {"symmetry_number" : 2}`.

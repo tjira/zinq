@@ -2,7 +2,7 @@
 
 ## Algorithmic Overview
 
-Each trajectory moves on a single active state, as in [fewest switches surface hopping](fewest_switches_surface_hopping.md), but carries no electronic amplitudes. Along the trajectory, the energy gaps between the active state and all other states are monitored over the last three steps. When a gap passes through a local minimum (adiabatic representation) or changes sign (diabatic representation), the Landau–Zener formula converts the gap and its time derivatives into a transition probability. A stochastic hop is then attempted with the same momentum adjustment as in fewest switches surface hopping. The output is the active state history and the state populations of the ensemble.
+Each trajectory moves on a single active state, as in [fewest switches surface hopping](fewest_switches_surface_hopping.md), but it carries no electronic amplitudes. The energy gaps between the active state and all other states are monitored over the last three steps. A hop is considered when a gap passes through a local minimum (adiabatic representation) or changes sign (diabatic representation). The Landau–Zener formula then gives the transition probability from the gap and its time derivatives. A random number decides whether a hop is attempted, and the momentum is adjusted as in fewest switches surface hopping. The output is the active state of every trajectory and the state populations of the ensemble.
 
 ## Theoretical Derivation
 
@@ -48,7 +48,7 @@ $$
 
 ### Diabatic Formulation
 
-In a diabatic representation, a crossing is a sign change of $G$ between two consecutive steps. With the linearized rate $|\dot{G}|\approx|G_2-G_1|/\Delta t$ and the coupling $H_{cj}$ interpolated linearly to the crossing point at the fraction $|G_1|/(|G_1|+|G_2|)$ of the step, following the adiabatic state through the crossing requires a change of the diabatic state with probability
+In a diabatic representation, a crossing is a sign change of $G$ between two consecutive steps. The rate of change is $|\dot{G}|\approx|G_2-G_1|/\Delta t$. The crossing point lies at the fraction $|G_1|/(|G_1|+|G_2|)$ of the step, and the coupling $H_{cj}$ is interpolated linearly to it. A trajectory that follows the adiabatic state through the crossing changes its diabatic state. This happens with the probability
 
 $$
 P=1-\exp\left(-\frac{2\pi H_{cj}^2}{|\dot{G}|}\right)
@@ -56,4 +56,4 @@ $$
 
 ### Multiple Crossings
 
-When the active state passes minima of the gaps to several states within the same step, the two-state probabilities can be combined in different ways. They can be kept independently and normalized if their sum exceeds one. Alternatively, only the state with the smallest $Z_{\min}$ can be retained, the nearest crossing, or only the state with the largest curvature $\ddot{Z}$. A hop is then selected stochastically from the resulting probabilities, and energy is conserved by the momentum adjustment derived for [fewest switches surface hopping](fewest_switches_surface_hopping.md).
+The active state can pass minima of the gaps to several states within the same step. The two-state probabilities can then be combined in three ways. The first keeps all of them and normalizes them if their sum exceeds one. The second keeps only the nearest crossing, the state with the smallest $Z_{\min}$. The third keeps only the state with the largest curvature $\ddot{Z}$. A hop is then selected randomly from the resulting probabilities, and the momentum adjustment derived for [fewest switches surface hopping](fewest_switches_surface_hopping.md) conserves the energy.

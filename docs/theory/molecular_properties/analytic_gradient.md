@@ -2,7 +2,9 @@
 
 ## Algorithmic Overview
 
-For every nuclear coordinate $x$, the derivatives of the overlap, core Hamiltonian, and two-electron (or fitted three-index) integrals are evaluated. The Hartree–Fock gradient contracts them directly with the converged density and the energy-weighted density. For correlated methods, the integrals and orbital coefficients are promoted to dual numbers carrying their first derivative, and the energy of the method is re-evaluated in dual arithmetic. The orbital relaxation is supplied either by CPHF orbital derivatives for each coordinate or by a single Z-vector solution per state. The output is the Cartesian gradient $dE/d\mathbf{R}$ of each requested state. When analytic derivatives are unavailable, gradients, Hessians, and nonadiabatic coupling vectors are obtained by central finite differences.
+The gradient $dE/d\mathbf{R}$ is the derivative of the energy with respect to the nuclear coordinates. For every coordinate $x$, the derivatives of the overlap, core Hamiltonian, and two-electron (or fitted three-index) integrals are evaluated. The Hartree–Fock gradient follows directly from these derivatives, the converged density, and the energy-weighted density.
+
+For correlated methods, the integrals and orbital coefficients are replaced by dual numbers, which carry a value and its derivative. Evaluating the energy with these numbers gives its derivative as well. The change of the orbitals comes either from the CPHF equations, solved for each coordinate, or from a single Z-vector equation per state. When analytic derivatives are unavailable, gradients, Hessians, and nonadiabatic coupling vectors are obtained by central finite differences.
 
 ## Theoretical Derivation
 
@@ -12,7 +14,7 @@ The notation follows the [Hartree–Fock method](../electronic_structure/hartree
 
 ### Hartree–Fock Gradient
 
-The Hartree–Fock energy $E[\mathbf{P}]$ is stationary with respect to orbital rotations but depends on $x$ through the integrals and, via the basis functions that move with the nuclei, through the orthonormality constraint. Differentiating the Lagrangian of the [Hartree–Fock derivation](../electronic_structure/hartree_fock.md) at its stationary point gives
+The Hartree–Fock energy $E[\mathbf{P}]$ is stationary with respect to orbital rotations. It depends on $x$ through the integrals and through the orthonormality constraint, because the basis functions move with the nuclei. Differentiating the Lagrangian of the [Hartree–Fock derivation](../electronic_structure/hartree_fock.md) at its stationary point gives
 
 $$
 \frac{dE}{dx}=\frac{\partial V_{\text{NN}}}{\partial x}+\text{Tr}\left(\mathbf{P}\mathbf{H}^{(x)}\right)+\frac{1}{2}\sum_{\mu\nu\lambda\sigma}(\mu\nu|\lambda\sigma)^{(x)}\left(P_{\mu\nu}P_{\lambda\sigma}-c_{\text{x}}P_{\mu\sigma}P_{\lambda\nu}\right)-\text{Tr}\left(\mathbf{W}\mathbf{S}^{(x)}\right)
@@ -82,7 +84,9 @@ where $[\cdot]_\varepsilon$ extracts the $\varepsilon$ component and $\Delta_{\t
 
 ### Orbital Connections
 
-The symmetric constraint admits the unrelaxed connection $\mathbf{U}^{0,x}=-\frac{1}{2}\mathbf{S}^x$, which requires no linear equations. It is exact for energies stationary in all orbital rotations, for which $\Delta_{\text{rel}}^x=0$. The relaxed connection from CPHF follows the canonical Hartree–Fock orbitals exactly, including the occupied–occupied and virtual–virtual blocks, so every energy built from Hartree–Fock orbitals and orbital energies is differentiated completely with $\Delta_{\text{rel}}^x=0$, at the cost of one CPHF solution per coordinate.
+The constraint on the symmetric part allows different choices of $\mathbf{U}^x$, called connections. The unrelaxed connection $\mathbf{U}^{0,x}=-\frac{1}{2}\mathbf{S}^x$ requires no linear equations. It is exact for energies stationary in all orbital rotations, for which $\Delta_{\text{rel}}^x=0$.
+
+The relaxed connection from CPHF follows the canonical Hartree–Fock orbitals exactly, including the occupied–occupied and virtual–virtual blocks. Every energy built from Hartree–Fock orbitals and orbital energies is then differentiated completely, also with $\Delta_{\text{rel}}^x=0$. The cost is one CPHF solution per coordinate.
 
 ### Z-Vector Relaxation
 

@@ -2,7 +2,7 @@
 
 ## Algorithmic Overview
 
-The converged atomic density matrix $\mathbf{P}$ and the overlap matrix $\mathbf{S}$ of a calculation are partitioned among the atoms. Mulliken and Löwdin analyses assign the electrons of every basis function to the atom on which the function is centered and subtract the result from the nuclear charge, yielding net atomic charges $q_A$. Mayer and Wiberg analyses measure the shared electron density between two atoms, yielding bond orders $B_{AB}$. Each analysis reduces to a trace or a sum of products of the elements of $\mathbf{P}\mathbf{S}$ or $\mathbf{S}^{1/2}\mathbf{P}\mathbf{S}^{1/2}$ over the basis functions of the atoms involved.
+Population analysis divides the electrons of a molecule among its atoms. It uses the converged density matrix $\mathbf{P}$ and the overlap matrix $\mathbf{S}$. Mulliken and Löwdin analyses assign the electrons of every basis function to the atom on which the function is centered. Subtracting them from the nuclear charge gives the net atomic charges $q_A$. Mayer and Wiberg analyses measure the electrons shared between two atoms, which gives the bond orders $B_{AB}$. Each analysis is a simple sum over the elements of $\mathbf{P}\mathbf{S}$ or $\mathbf{S}^{1/2}\mathbf{P}\mathbf{S}^{1/2}$ that belong to the atoms involved.
 
 ## Theoretical Derivation
 

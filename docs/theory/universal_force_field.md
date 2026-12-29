@@ -2,7 +2,9 @@
 
 ## Algorithmic Overview
 
-The Universal Force Field (UFF) of Rappé, Casewit, Colwell, Goddard, and Skiff assigns every atom a type from its element, hybridization, and environment, and builds all force constants and reference geometries from a small set of atomic parameters by combination rules. To determine the types, covalent bonds and bond orders are inferred from the geometry, along with the steric numbers, aromatic rings, and resonant centers. The energy is a sum of bond stretching, angle bending, torsion, inversion, and van der Waals terms, and limited-memory BFGS minimizes it with respect to the Cartesian coordinates. The output is a chemically sensible structure for any element of the periodic table, suitable as the starting point of an electronic structure geometry optimization.
+The Universal Force Field (UFF) of Rappé, Casewit, Colwell, Goddard, and Skiff quickly gives a chemically sensible structure for any element of the periodic table. The structure is a good starting point for an optimization with an electronic structure method. Every atom gets a type from its element, hybridization, and environment. All force constants and reference geometries are then built from a small set of atomic parameters by combination rules.
+
+To determine the types, the covalent bonds and bond orders, the steric numbers, the aromatic rings, and the resonant centers are inferred from the geometry. The energy is a sum of bond stretching, angle bending, torsion, inversion, and van der Waals terms. It is minimized with respect to the Cartesian coordinates by the limited-memory BFGS method.
 
 ## Theoretical Derivation
 
@@ -70,7 +72,7 @@ $$
 E_\theta=\frac{K_{ijk}}{n^2}\left[1-\cos(n\theta)\right]
 $$
 
-with $n=3$ and $n=4$, respectively, whose minima at all multiples of $2\pi/n$ admit both the cis (90°) and trans (180°) arrangements of square planar and octahedral centers.
+with $n=3$ and $n=4$, respectively. The minima lie at all multiples of $2\pi/n$. Square planar and octahedral centers can therefore have both cis (90°) and trans (180°) arrangements.
 
 ### Torsions
 
@@ -110,7 +112,7 @@ $$
 E_{\text{vdW}}=D_{ij}\left[\left(\frac{x_{ij}}{r}\right)^{12}-2\left(\frac{x_{ij}}{r}\right)^6\right],\quad x_{ij}=\sqrt{x_ix_j},\quad D_{ij}=\sqrt{D_iD_j}
 $$
 
-with its minimum $-D_{ij}$ at $r=x_{ij}$. Pairs beyond $4x_{ij}$ are neglected, and each pair energy is shifted by its value at $r=4x_{ij}$ so that it vanishes continuously at the cutoff without changing the forces inside it.
+with its minimum $-D_{ij}$ at $r=x_{ij}$. Pairs beyond $4x_{ij}$ are neglected. To avoid a jump of the energy at this cutoff, each pair energy is shifted by its value at $r=4x_{ij}$, which does not change the forces.
 
 ### Minimization
 

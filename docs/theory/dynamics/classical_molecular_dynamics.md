@@ -2,7 +2,7 @@
 
 ## Algorithmic Overview
 
-An ensemble of initial nuclear positions and momenta is sampled from a Maxwell–Boltzmann or Wigner distribution around a reference geometry. Each trajectory is propagated by the velocity Verlet integrator with forces from the gradient of an electronic potential energy surface, either an ab initio method or an analytic model. A thermostat optionally couples the trajectories to a heat bath. Nonadiabatic variants exchange the single-surface force for the mean-field or surface-hopping prescriptions of the following pages. The output is the time series of positions, momenta, energies, and state populations of every trajectory and their ensemble averages.
+Classical molecular dynamics moves the nuclei as classical particles. The initial positions and momenta of an ensemble of trajectories are drawn from a Maxwell–Boltzmann or Wigner distribution around a reference geometry. Each trajectory is then propagated by the velocity Verlet integrator. The forces are the gradient of a potential energy surface, which comes from an ab initio method or an analytic model. A thermostat can couple the trajectories to a heat bath. The nonadiabatic methods of the following pages use the same scheme with different forces. The output contains the positions, momenta, energies, and state populations of every trajectory over time and their averages over the ensemble.
 
 ## Theoretical Derivation
 
@@ -12,7 +12,7 @@ Nuclei $A$ have masses $M_A$, positions $\mathbf{R}_A$, and momenta $\mathbf{P}_
 
 ### Classical Nuclear Equations of Motion
 
-Within the Born–Oppenheimer approximation, the nuclei move on the potential $V(\mathbf{R})=E_{\text{el}}(\mathbf{R})$ of one electronic state. In the classical limit of the nuclear Schrödinger equation, the nuclear motion follows Hamilton's equations of the Hamiltonian $H=\frac{1}{2}\mathbf{P}^T\mathbf{M}^{-1}\mathbf{P}+V(\mathbf{R})$,
+Within the Born–Oppenheimer approximation, the nuclei move on the potential $V(\mathbf{R})=E_{\text{el}}(\mathbf{R})$ of one electronic state. In the classical limit, the nuclei follow Hamilton's equations for the Hamiltonian $H=\frac{1}{2}\mathbf{P}^T\mathbf{M}^{-1}\mathbf{P}+V(\mathbf{R})$,
 
 $$
 \dot{\mathbf{R}}=\mathbf{M}^{-1}\mathbf{P},\quad\dot{\mathbf{P}}=-\nabla_\mathbf{R}V(\mathbf{R})=\mathbf{F}(\mathbf{R})
@@ -34,7 +34,7 @@ $$
 \mathbf{P}_{n+\frac{1}{2}}=\mathbf{P}_n+\frac{\Delta t}{2}\mathbf{F}(\mathbf{R}_n),\quad\mathbf{R}_{n+1}=\mathbf{R}_n+\Delta t\mathbf{M}^{-1}\mathbf{P}_{n+\frac{1}{2}},\quad\mathbf{P}_{n+1}=\mathbf{P}_{n+\frac{1}{2}}+\frac{\Delta t}{2}\mathbf{F}(\mathbf{R}_{n+1})
 $$
 
-As a composition of exact flows of Hamiltonians, the map is symplectic and time-reversible. It therefore exactly conserves a shadow Hamiltonian that differs from $H$ by $\mathcal{O}(\Delta t^2)$, so the energy error stays bounded without secular drift.
+Each part is the exact solution for a part of the Hamiltonian, so the scheme is symplectic and time-reversible. It conserves a slightly different Hamiltonian, which deviates from $H$ by $\mathcal{O}(\Delta t^2)$. The energy error therefore stays bounded and does not grow with time.
 
 ### Maxwell–Boltzmann Sampling
 
@@ -44,7 +44,9 @@ $$
 \rho(\mathbf{P}_A)=\left(2\pi M_Ak_BT\right)^{-3/2}\exp\left(-\frac{\mathbf{P}_A^2}{2M_Ak_BT}\right)
 $$
 
-so every Cartesian component is drawn with zero mean and variance $M_Ak_BT$, and the positions start at the reference geometry. For molecules, the center-of-mass momentum and the rigid rotation $M_A\boldsymbol{\omega}\times(\mathbf{R}_A-\mathbf{R}_{\text{CM}})$ with $\boldsymbol{\omega}=\mathbf{I}^{-1}\mathbf{L}$ are projected out. In the mass-weighted metric $\mathbf{M}^{-1/2}\mathbf{P}$, in which the sampled distribution is isotropic, this projection is orthogonal, so the remaining $N_{\text{dof}}=3N-6$ components ($3N-5$ for a linear molecule) remain Maxwell–Boltzmann distributed with $\langle E_{\text{kin}}\rangle=\frac{1}{2}N_{\text{dof}}k_BT$. For molecules, the finite-sample deviation of the ensemble mean is also removed by one common factor for all trajectories,
+so every Cartesian component is drawn with zero mean and variance $M_Ak_BT$. The positions start at the reference geometry.
+
+For molecules, the center-of-mass momentum and the rigid rotation $M_A\boldsymbol{\omega}\times(\mathbf{R}_A-\mathbf{R}_{\text{CM}})$ with $\boldsymbol{\omega}=\mathbf{I}^{-1}\mathbf{L}$ are projected out. In the mass-weighted momenta $\mathbf{M}^{-1/2}\mathbf{P}$, the sampled distribution is the same in all directions and the projection is orthogonal. The remaining $N_{\text{dof}}=3N-6$ components ($3N-5$ for a linear molecule) are therefore still Maxwell–Boltzmann distributed with $\langle E_{\text{kin}}\rangle=\frac{1}{2}N_{\text{dof}}k_BT$. A finite ensemble does not have exactly this mean energy. This is corrected by one common factor for all trajectories,
 
 $$
 \lambda=\sqrt{\frac{N_{\text{dof}}k_BT}{2\bar{E}_{\text{kin}}}},\quad\bar{E}_{\text{kin}}=\frac{1}{N_{\text{traj}}}\sum_{k=1}^{N_{\text{traj}}}E_{\text{kin},k}
@@ -104,4 +106,4 @@ $$
 \mathbf{P}_A(t+h)=c\,\mathbf{P}_A(t)+\sqrt{(1-c^2)M_Ak_BT}\,\boldsymbol{\zeta},\quad c=e^{-\gamma h}
 $$
 
-with $\boldsymbol{\zeta}$ a vector of standard normal variates. Splitting the Langevin generator symmetrically into Ornstein–Uhlenbeck half steps of $h=\Delta t/2$ around the velocity Verlet step gives a second-order, time-symmetric integrator that samples the canonical distribution up to discretization error. For molecules, the rigid translation and rotation reintroduced by the noise are projected out after each half step, which leaves the canonical distribution of the $N_{\text{dof}}$ internal degrees of freedom unchanged because the projection is orthogonal in the mass-weighted metric.
+with $\boldsymbol{\zeta}$ a vector of standard normal variates. Splitting the Langevin generator symmetrically into Ornstein–Uhlenbeck half steps of $h=\Delta t/2$ around the velocity Verlet step gives a second-order, time-symmetric integrator that samples the canonical distribution up to discretization error. For molecules, the noise also creates rigid translation and rotation, which are projected out after each half step. The projection is orthogonal in the mass-weighted momenta, so the canonical distribution of the $N_{\text{dof}}$ internal degrees of freedom does not change.

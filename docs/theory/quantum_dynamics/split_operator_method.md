@@ -2,7 +2,9 @@
 
 ## Algorithmic Overview
 
-A nuclear wavepacket, one grid function per electronic state, is defined on a uniform grid in $N$ coordinates and propagated under a possibly multistate Hamiltonian. In each time step, half a potential step is applied pointwise in position space, the packet is Fourier transformed, a full kinetic step is applied pointwise in momentum space, the packet is transformed back, and the second half of the potential step is applied. Absorbing potentials remove outgoing flux at the grid edges. Propagation in imaginary time instead relaxes the packet to the lowest eigenstates. From the time-dependent wavepacket follow its expectation values and populations, the autocorrelation function and its spectrum, and, by a time-to-energy transform of the flux through a dividing surface, energy-resolved reaction probabilities and cross sections.
+The split-operator method propagates a nuclear wavepacket on a grid. The wavepacket has one function per electronic state, defined on a uniform grid in $N$ coordinates. Each time step has three parts. The first half of the potential step multiplies the packet in position space. The packet is then Fourier transformed, multiplied by the full kinetic step in momentum space, and transformed back. The second half of the potential step completes the time step. Absorbing potentials remove the parts of the packet that reach the grid edges. Propagation in imaginary time relaxes the packet to the lowest eigenstates instead.
+
+The wavepacket gives expectation values, populations, and the autocorrelation function with its spectrum. The flux through a dividing surface, transformed from time to energy, gives reaction probabilities and cross sections at every energy.
 
 ## Theoretical Derivation
 
@@ -28,7 +30,7 @@ $$
 e^{-i\mathbf{V}\Delta t/2}e^{-i\hat{T}\Delta t}e^{-i\mathbf{V}\Delta t/2}=e^{-i\hat{H}\Delta t+\Delta t^3\hat{C}_3+\mathcal{O}(\Delta t^5)}
 $$
 
-where $\hat{C}_3$ is a linear combination of the double commutators $[\hat{T},[\hat{T},\mathbf{V}]]$ and $[\mathbf{V},[\mathbf{V},\hat{T}]]$ and the even orders vanish by symmetry, so the local error is $\mathcal{O}(\Delta t^3)$ and the global error $\mathcal{O}(\Delta t^2)$. Every factor is unitary, so the norm is conserved exactly, and the scheme is time-reversible. For a Hamiltonian with explicit time dependence, the potential factors are evaluated at the times of the corresponding half steps.
+where $\hat{C}_3$ is a linear combination of the double commutators $[\hat{T},[\hat{T},\mathbf{V}]]$ and $[\mathbf{V},[\mathbf{V},\hat{T}]]$. The even orders vanish by symmetry. The local error is therefore $\mathcal{O}(\Delta t^3)$ and the global error $\mathcal{O}(\Delta t^2)$. Every factor is unitary, so the norm is conserved exactly, and the scheme is time-reversible. For a Hamiltonian with explicit time dependence, the potential factors are evaluated at the times of the corresponding half steps.
 
 ### Potential Propagator
 
@@ -84,7 +86,7 @@ $$
 I(E)=\frac{1}{2\pi}\int_{-\infty}^{\infty}C(t)e^{iEt}dt=\sum_n|b_n|^2\delta(E-E_n)
 $$
 
-is the spectrum weighted by the populations $|b_n|^2$ of the initial packet. For a Hermitian Hamiltonian, $C(-t)=C(t)^*$, so the integral over negative times follows from the propagation forward in time. Truncating the integral at a finite time $T$ is smoothed by the Gaussian window $w(t)=e^{-\beta(t/T)^2}$, which broadens every line to a Gaussian.
+is the spectrum weighted by the populations $|b_n|^2$ of the initial packet. For a Hermitian Hamiltonian, $C(-t)=C(t)^*$, so the integral over negative times follows from the propagation forward in time. The propagation ends at a finite time $T$, which would cut off the integral abruptly. This is smoothed by the Gaussian window $w(t)=e^{-\beta(t/T)^2}$, which broadens every line to a Gaussian.
 
 ### Energy-Resolved Flux
 
@@ -100,7 +102,11 @@ $$
 P(E)=\sum_d\frac{2\pi k_{\text{inc}}}{\mu_0\mu_d\,a(E)}\left(\int_{x_d=b_{d,1}}-\int_{x_d=b_{d,0}}\right)\text{Im}\left[\boldsymbol{\psi}^*(E,\mathbf{x})\partial_d\boldsymbol{\psi}(E,\mathbf{x})\right]dS_d
 $$
 
-For an initial Gaussian $\psi_0\propto e^{-\gamma_0(x_0-x_{0,0})^2/2+ik_0x_0}$ along the scattering coordinate $x_0$, the momentum density is normalized such that $a(k)=2\pi|\tilde{\psi}_0(k)|^2=\sqrt{4\pi/\gamma_0}\,e^{-(k-k_0)^2/\gamma_0}$, evaluated at the incident wavenumber $k_{\text{inc}}=\sqrt{2\mu_0(E-\Delta-V_J(x_{0,0}))}$, which is the local wavenumber of the packet at its initial position $x_{0,0}$. The factor $k_{\text{inc}}/\mu_0$ is the Jacobian $dk/dE$ inverted. The collision energy $E$ is measured from the reactant threshold $E_{\text{thr}}=V_i(\mathbf{x}_0)-\Delta$, where $V_i(\mathbf{x}_0)$ is the potential of the initial state at the center of the packet, $V_J$ is the centrifugal barrier of the partial wave below, and $\Delta$ is the `asymptotic_offset`, to which the threshold adds the mean transverse kinetic energy $\sum_{d>0}\gamma_d/(4\mu_d)$ of the Gaussian, where the two-dimensional radial Gaussian of cylindrical coordinates contributes $\gamma_d/(2\mu_d)$. The threshold equals the asymptotic potential of the initial state, and $E$ the true collision energy, only when $\Delta=V_i(\mathbf{x}_0)-V_i(\infty)$, which is nonzero for long-range interactions such as the Coulomb repulsion $q/r$ of two ions. State-resolved probabilities replace $\boldsymbol{\psi}$ by the component of the desired state, and adiabatic components $(\mathbf{U}^T\boldsymbol{\psi})_k$ are formed pointwise. This neglects the derivative of $\mathbf{U}$, which vanishes on a dividing surface in the asymptotic region.
+where $a(E)$ is the momentum density of the initial packet. For an initial Gaussian $\psi_0\propto e^{-\gamma_0(x_0-x_{0,0})^2/2+ik_0x_0}$ along the scattering coordinate $x_0$, it is $a(k)=2\pi|\tilde{\psi}_0(k)|^2=\sqrt{4\pi/\gamma_0}\,e^{-(k-k_0)^2/\gamma_0}$, evaluated at the incident wavenumber $k_{\text{inc}}=\sqrt{2\mu_0(E-\Delta-V_J(x_{0,0}))}$. This is the local wavenumber of the packet at its initial position $x_{0,0}$. The factor $k_{\text{inc}}/\mu_0$ converts the momentum density to an energy density, because it is the inverse of $dk/dE$. $V_J$ is the centrifugal barrier of the partial wave below, and $\Delta$ is the `asymptotic_offset`.
+
+The collision energy $E$ is measured from the reactant threshold $E_{\text{thr}}=V_i(\mathbf{x}_0)-\Delta$, where $V_i(\mathbf{x}_0)$ is the potential of the initial state at the center of the packet. The mean transverse kinetic energy $\sum_{d>0}\gamma_d/(4\mu_d)$ of the Gaussian is added to the threshold. In cylindrical coordinates, the two-dimensional radial Gaussian contributes $\gamma_d/(2\mu_d)$ instead. The energy $E$ is the true collision energy only if the threshold equals the asymptotic potential of the initial state, which requires $\Delta=V_i(\mathbf{x}_0)-V_i(\infty)$. This offset is nonzero for long-range interactions, such as the Coulomb repulsion $q/r$ of two ions.
+
+For state-resolved probabilities, $\boldsymbol{\psi}$ is replaced by the component of the desired state. Adiabatic components $(\mathbf{U}^T\boldsymbol{\psi})_k$ are formed at every grid point. This neglects the derivative of $\mathbf{U}$, which vanishes on a dividing surface in the asymptotic region.
 
 ### Cylindrical Coordinates
 
@@ -116,13 +122,19 @@ $$
 V_{\text{eff}}(z,r)=V(z,r)-\frac{1}{8\mu_rr^2}
 $$
 
-The regularity of $\Psi$ on the axis requires $\psi\propto\sqrt{r}$ for small $r$. The radial grid is extended to $[-R,R]$ with the odd initial function $\psi=\text{sgn}(r)\sqrt{|r|}\Psi$, and the Fourier kinetic propagator preserves this parity, so $\psi$ vanishes on the axis at all times. This condition alone does not select the regular solution, because the irregular one $\sqrt{r}\ln r$ vanishes on the axis as well. Moreover, the Fourier representation of the second derivative is inaccurate for $\sqrt{r}$, so its error does not cancel the singular potential, and the energies would converge only logarithmically with the number of grid points. The effective potential is therefore matched to the grid. The lowest state of a free particle in a cylinder of radius $R$ is $\phi=\text{sgn}(r)\sqrt{|r|}J_0(\kappa r)$, where $\kappa=j_{0,1}/R$ and $j_{0,1}$ is the first zero of the Bessel function $J_0$. It has the kinetic energy $\kappa^2/(2\mu_r)$, and requiring the same energy from the kinetic energy operator $\hat{T}_r$ of the grid replaces the effective potential at every grid point $r_j$ by
+The function $\Psi$ must be regular on the axis, which requires $\psi\propto\sqrt{r}$ for small $r$. The radial grid is therefore extended to $[-R,R]$ with the odd initial function $\psi=\text{sgn}(r)\sqrt{|r|}\Psi$. The Fourier kinetic propagator keeps the function odd, so $\psi$ vanishes on the axis at all times.
+
+This alone is not sufficient for two reasons. The irregular solution $\sqrt{r}\ln r$ also vanishes on the axis. In addition, the Fourier representation of the second derivative is inaccurate for $\sqrt{r}$, so its error does not cancel the singular potential. The energies would then converge only logarithmically with the number of grid points.
+
+The effective potential is therefore adjusted to the grid. The lowest state of a free particle in a cylinder of radius $R$ is known exactly, $\phi=\text{sgn}(r)\sqrt{|r|}J_0(\kappa r)$, where $\kappa=j_{0,1}/R$ and $j_{0,1}$ is the first zero of the Bessel function $J_0$. Its kinetic energy is $\kappa^2/(2\mu_r)$. The potential is chosen so that the kinetic energy operator $\hat{T}_r$ of the grid gives the same energy for this state, which replaces it at every grid point $r_j$ by
 
 $$
 -\frac{1}{8\mu_rr_j^2}\rightarrow\frac{\kappa^2}{2\mu_r}-\frac{(\hat{T}_r\phi)_j}{\phi_j}
 $$
 
-without any adjustable parameter. All regular functions have the same form near the axis, so the errors decrease with the square of the grid spacing. The matched potential is a part of the kinetic energy, to which its expectation value is added. The time step must resolve the largest radial kinetic energy $\pi^2/(2\mu_r\Delta r^2)$ of the grid, which requires approximately $\Delta t<2\mu_r\Delta r^2/\pi$. The matched potential grows as $1/\Delta r^2$ next to the axis, so the error of the splitting depends on the ratio $\Delta t/(\mu_r\Delta r^2)$ and decreases with its square in real time. It does not vanish when only the grid is refined, and a converged result requires that this ratio is decreased together with the grid spacing.
+This contains no adjustable parameter. All regular functions have the same form near the axis, so the errors decrease with the square of the grid spacing. The matched potential is a part of the kinetic energy, and its expectation value is added to it.
+
+The time step must resolve the largest radial kinetic energy $\pi^2/(2\mu_r\Delta r^2)$ of the grid, which requires approximately $\Delta t<2\mu_r\Delta r^2/\pi$. The matched potential grows as $1/\Delta r^2$ next to the axis. In real time, the error of the splitting decreases with the square of the ratio $\Delta t/(\mu_r\Delta r^2)$. Refining only the grid increases this ratio. For a converged result, the time step must therefore be reduced faster than the square of the grid spacing.
 
 Transverse Gaussian normalization along $r$ is two-dimensional, which replaces the factor $\sqrt{\gamma/\pi}$ of a Cartesian transverse coordinate by $\gamma/\pi$.
 
@@ -146,10 +158,16 @@ $$
 V_{ab}^J(r)=\sqrt{J(J+1)}V_{ab}(r),\quad a\neq b
 $$
 
-where $V_{ab}(r)$ already contains the factor $1/(\mu r^2)$, the sign, and the parity factors of the electronic matrix elements $\langle a|\hat{L}_\pm|b\rangle$, so that the potential stays real and symmetric. The factor $\sqrt{J(J+1)-\Omega(\Omega\pm1)}$ reduces to this form only for couplings between states with $\Omega=0$ and $\Omega=1$, such as $\Sigma$ and $\Pi$, and the diagonal barrier neglects the $-\Omega^2$ term of states with nonzero $\Omega$. All off-diagonal elements are scaled, so the potential cannot combine rotational with other couplings, and for $J=0$ the states decouple. The partial-wave expansion of the integral cross section then reads
+where $V_{ab}(r)$ already contains the factor $1/(\mu r^2)$, the sign, and the parity factors of the electronic matrix elements $\langle a|\hat{L}_\pm|b\rangle$, so that the potential stays real and symmetric.
+
+This form has limits. The exact factor is $\sqrt{J(J+1)-\Omega(\Omega\pm1)}$, which reduces to $\sqrt{J(J+1)}$ only for couplings between states with $\Omega=0$ and $\Omega=1$, such as $\Sigma$ and $\Pi$. The diagonal barrier neglects the $-\Omega^2$ term of states with nonzero $\Omega$. All off-diagonal elements are scaled, so the potential cannot contain other couplings besides the rotational ones. For $J=0$, the states decouple.
+
+The partial-wave expansion of the integral cross section then reads
 
 $$
 \sigma(E)=\frac{\pi}{k^2}\sum_{J=0}^{J_{\max}}(2J+1)P_J(E),\quad k^2=2\mu E
 $$
 
-with the collision energy $E$ measured from the reactant threshold. When only every $\Delta J$-th partial wave is propagated, the sum over $J$ is evaluated by the trapezoidal rule. The series converges once the centrifugal barrier at the barrier position $r_{\text{peak}}$ exceeds the largest available energy, which gives the classical estimate $J_{\max}\approx k_{\max}r_{\text{peak}}$ for the maximum relevant wavenumber $k_{\max}$ above the barrier. zinq locates $r_{\text{peak}}$ by following the potential of the initial state from the initial position toward the interaction region up to the classical turning point at the largest energy and takes the most restrictive barrier passed on the way. Without a barrier, as for purely repulsive potentials, the initial position $r_0$ replaces $r_{\text{peak}}$, since every partial wave whose centrifugal barrier at $r_0$ lies below the energy can enter the interaction region.
+with the collision energy $E$ measured from the reactant threshold. When only every $\Delta J$-th partial wave is propagated, the sum over $J$ is evaluated by the trapezoidal rule.
+
+The series can be stopped once the centrifugal barrier keeps the particles out of the interaction region. This happens when the centrifugal barrier at the position $r_{\text{peak}}$ of the potential barrier exceeds the largest available energy. The classical estimate is $J_{\max}\approx k_{\max}r_{\text{peak}}$, where $k_{\max}$ is the largest relevant wavenumber above the barrier. To find $r_{\text{peak}}$, zinq follows the potential of the initial state from the initial position toward the interaction region up to the classical turning point at the largest energy. It takes the most restrictive barrier passed on the way. Purely repulsive potentials have no barrier, and the initial position $r_0$ is used instead of $r_{\text{peak}}$. Every partial wave whose centrifugal barrier at $r_0$ lies below the energy can then enter the interaction region.

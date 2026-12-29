@@ -1,6 +1,6 @@
 # Command-Line Tools
 
-Besides JSON input files, the Zinq executable provides subcommands that run common tasks directly from the command line. Each subcommand builds the same options as the corresponding [input target](../guide/running_zinq.md) with default values, so its results are identical to those of an equivalent input file.
+Besides JSON input files, the Zinq executable provides subcommands that run common tasks directly from the command line. Each subcommand corresponds to an [input target](../guide/running_zinq.md) and gives the same results as an equivalent input file.
 
 ```bash
 zinq <subcommand> [arguments] [options]
@@ -22,6 +22,6 @@ zinq <subcommand> [arguments] [options]
 | `plot` | Interactive line plot of matrix columns | [Line Plots](plot.md) |
 | `view` | Interactive molecular viewer | [Viewer](viewer.md) |
 
-`zinq --help` lists the subcommands, and `zinq <subcommand> --help` prints the arguments and options of a subcommand. Most options with a value accept both a short and a long form, e.g. `-b def2-svp` or `--basis def2-svp`, and an unknown option stops the program with an error.
+`zinq --help` lists the subcommands, and `zinq <subcommand> --help` prints the arguments and options of a subcommand. Most options with a value accept both a short and a long form, e.g. `-b def2-svp` or `--basis def2-svp`. An unknown option stops the program with an error.
 
-Basis set options accept the same names as the input files. A bare name such as `def2-svp` refers to the built-in library, so the `builtin:` prefix is optional, while a value that contains a path separator or ends with `.g94` is read as a file.
+Basis set options accept the same names as the input files. A bare name such as `def2-svp` refers to the built-in library, so the `builtin:` prefix is optional. A value that contains a path separator or ends with `.g94` is read as a file.
