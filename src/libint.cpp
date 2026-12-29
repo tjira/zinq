@@ -844,9 +844,11 @@ extern "C" {
                         std::fill_n(A, n * n, 0);
 
                         for (size_t s = 0; s < obs.size(); s++) {
-                            for_pair_row(obs, obs, true, s, offsets, offsets, eng, [&](const auto &res, size_t, size_t, size_t p, size_t q, size_t i) {
+                            const auto add = [&](const auto &res, size_t, size_t, size_t p, size_t q, size_t i) {
                                 A[p * n + q] = A[q * n + p] = res[0][i];
-                            });
+                            };
+
+                            for_pair_row(obs, obs, true, s, offsets, offsets, eng, add);
                         }
                     } catch (...) { abort_on_exception(__func__); }
                 }
@@ -887,7 +889,7 @@ extern "C" {
                         eng.set_params(charge); std::fill_n(Vg, nvec * nx * n, 0);
 
                         for (size_t s = 0; s < obs.size(); s++) {
-                            for_pair_row(obs, obs, true, s, offsets, offsets, eng, [&](const auto &res, size_t s1, size_t s2, size_t p, size_t q, size_t i) {
+                            const auto add = [&](const auto &res, size_t s1, size_t s2, size_t p, size_t q, size_t i) {
                                 const size_t at[3] = { sh2at[s1], sh2at[s2], nx / 3 - 1 };
 
                                 for (size_t k = 0; k < 3; k++) for (size_t d = 0; d < 3; d++) for (size_t v = 0; v < nvec; v++) {
@@ -895,7 +897,9 @@ extern "C" {
 
                                     Vx[q] += Qg[v * n + p] * val; if (s1 != s2) Vx[p] += Qg[v * n + q] * val;
                                 }
-                            });
+                            };
+
+                            for_pair_row(obs, obs, true, s, offsets, offsets, eng, add);
                         }
                     } catch (...) { abort_on_exception(__func__); }
                 }

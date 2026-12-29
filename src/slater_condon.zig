@@ -5,7 +5,6 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const Matrix = @import("tensor.zig").Matrix;
-const ScalarDual = @import("dual.zig").ScalarDual;
 const Tensor = @import("tensor.zig").Tensor;
 const Value = @import("value.zig").Value;
 
@@ -13,7 +12,6 @@ const determinantSpinSquared = @import("determinant.zig").determinantSpinSquared
 const dotSlice = @import("linear_algebra.zig").dotSlice;
 const findDeterminantDifferences = @import("determinant.zig").findDeterminantDifferences;
 const isDual = @import("value.zig").isDual;
-const isDualMatrix = @import("value.zig").isDualMatrix;
 const primType = @import("value.zig").primType;
 const signOfExcitations = @import("determinant.zig").signOfExcitations;
 const spinFlipPhase = @import("determinant.zig").spinFlipPhase;
@@ -463,31 +461,23 @@ pub fn SigmaKernel(comptime Out: type, comptime H: type, comptime G: type) type 
 
 /// Adds an S^2 penalty operator to the CI Hamiltonian to shift non-target spin states to higher energies.
 pub fn applySpinPenalty(comptime T: type, H: *Matrix(T), dets: []const []const usize, lambda: f64, s2_target: f64) void {
-    const val_lambda = Value(T).fromFloat(lambda);
-
     for (0..dets.len) |i| {
-        const shift_diag = val_lambda.mul(Value(T).fromFloat(determinantSpinSquared(dets[i]) - s2_target));
-
-        H.ptr(i, i).* = Value(T).init(H.at(i, i)).add(shift_diag).val;
+        H.ptr(i, i).* += @floatCast(lambda * (determinantSpinSquared(dets[i]) - s2_target));
 
         for (i + 1..dets.len) |j| if (spinFlipPhase(dets[i], dets[j])) |phase| {
-            const shift_off = val_lambda.mul(Value(T).fromFloat(phase));
-
-            H.ptr(i, j).* = Value(T).init(H.at(i, j)).add(shift_off).val;
-            H.ptr(j, i).* = Value(T).init(H.at(j, i)).add(shift_off).val;
+            H.ptr(i, j).* += @floatCast(lambda * phase);
+            H.ptr(j, i).* += @floatCast(lambda * phase);
         };
     }
 }
 
 /// Assembles the electronic Hamiltonian matrix across Slater determinants via the Slater-Condon rules.
-pub fn buildHamiltonianMatrix(comptime T: type, dets: anytype, h: anytype, g: anytype, gpa: Allocator) !if (isDualMatrix(@TypeOf(h))) Matrix(ScalarDual(T)) else Matrix(T) {
-    const OutType = if (comptime isDualMatrix(@TypeOf(h))) ScalarDual(T) else T;
-
-    var H = try Matrix(OutType).init(dets.len, dets.len, gpa);
+pub fn buildHamiltonianMatrix(comptime T: type, dets: []const []const usize, h: Matrix(T), g: Tensor(T, 4), gpa: Allocator) !Matrix(T) {
+    var H = try Matrix(T).init(dets.len, dets.len, gpa);
     errdefer H.deinit(gpa);
 
     for (0..dets.len) |i| for (i..dets.len) |j| {
-        const val = element(T, dets[i], dets[j], h, g);
+        const val = slater(T, dets[i], dets[j], h, g);
 
         H.set(i, j, val);
         H.set(j, i, val);
@@ -604,15 +594,6 @@ pub fn quadraticForm(C: anytype, space: DeterminantSpace, kernel: anytype, gpa: 
     for (S, C) |S_k, C_k| form = form.add(Value(Out).init(S_k).mul(Value(Out).init(C_k)));
 
     return if (sweeps) form.muls(2) else form;
-}
-
-/// Evaluates the Hamiltonian coupling of determinants A and B, carrying its nuclear derivative when the integrals are dual.
-fn element(comptime T: type, A: []const usize, B: []const usize, h_ms: anytype, g_ms: anytype) if (isDualMatrix(@TypeOf(h_ms))) ScalarDual(T) else T {
-    if (comptime isDualMatrix(@TypeOf(h_ms))) {
-        return ScalarDual(T).init(slater(T, A, B, h_ms.val, g_ms.val), slater(T, A, B, h_ms.der, g_ms.der));
-    }
-
-    return slater(T, A, B, h_ms, g_ms);
 }
 
 /// Evaluates Hamiltonian matrix elements between Slater determinants using the Slater-Condon excitation rules.

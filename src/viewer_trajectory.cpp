@@ -348,16 +348,8 @@ static vec3 findBondOffsetAxis(const std::vector<Geometry::Atom>& atoms, size_t 
 }
 
 /// Appends a single cylindrical bond segment transform with endpoint colors between two 3D points.
-static void appendBondSegment(std::vector<Geometry::Bond>& bonds, const vec3& p0, const vec3& p1, float radius, const mat4& rot, const vec3& color_a, const vec3& color_b) {
-    float half_len = length(p1 - p0) * 0.5f;
-
-    if (half_len < 1e-5f) return;
-
-    mat4 sc = scale(mat4(1.0f), vec3(radius, half_len, radius));
-
-    mat4 tr = translate(mat4(1.0f), (p0 + p1) * 0.5f);
-
-    bonds.push_back({ tr * rot * sc, color_a, color_b });
+static void appendBondSegment(std::vector<Geometry::Bond>& bonds, const vec3& p0, const vec3& p1, float radius, const vec3& color_a, const vec3& color_b) {
+    if (length(p1 - p0) >= 2e-5f) bonds.push_back({ bondModel(p0, p1, radius), color_a, color_b });
 }
 
 /// Parses natoms XYZ atom lines from a stream, returning an empty geometry if any line is missing or malformed.
@@ -636,8 +628,6 @@ void Geometry::rebind(const BondSettings& settings) {
         vec3 pi = atoms[rb.i].position, pj = atoms[rb.j].position;
         vec3 ca = atoms[rb.i].color,    cb = atoms[rb.j].color;
 
-        vec3 v_norm = rb.vec / rb.dist; mat4 rot = computeBondRotation(v_norm);
-
         if (bond_style == BondStyle::Dashed) {
             float step = 1.0f / static_cast<float>(kDashes), dash = step * kDuty, margin = (step - dash) * 0.5f;
 
@@ -646,31 +636,31 @@ void Geometry::rebind(const BondSettings& settings) {
 
                 vec3 c0 = ca + (cb - ca) * u0, c1 = ca + (cb - ca) * u1;
 
-                appendBondSegment(bonds, pi + rb.vec * u0, pi + rb.vec * u1, bond_size * 0.75f, rot, c0, c1);
+                appendBondSegment(bonds, pi + rb.vec * u0, pi + rb.vec * u1, bond_size * 0.75f, c0, c1);
             }
         }
 
         else if (bond_style == BondStyle::Multiple && rb.order > 1) {
-            vec3 off_dir = findBondOffsetAxis(atoms, rb.i, rb.j, v_norm, tolerance);
+            vec3 off_dir = findBondOffsetAxis(atoms, rb.i, rb.j, rb.vec / rb.dist, tolerance);
 
             if (rb.order == 2) {
                 vec3 off = off_dir * (bond_size * 0.75f);
 
-                appendBondSegment(bonds, pi + off, pj + off, bond_size * 0.55f, rot, ca, cb);
-                appendBondSegment(bonds, pi - off, pj - off, bond_size * 0.55f, rot, ca, cb);
+                appendBondSegment(bonds, pi + off, pj + off, bond_size * 0.55f, ca, cb);
+                appendBondSegment(bonds, pi - off, pj - off, bond_size * 0.55f, ca, cb);
             }
 
             else {
                 vec3 off = off_dir * (bond_size * 1.05f);
 
-                appendBondSegment(bonds, pi,       pj,       bond_size * 0.45f, rot, ca, cb);
-                appendBondSegment(bonds, pi + off, pj + off, bond_size * 0.45f, rot, ca, cb);
-                appendBondSegment(bonds, pi - off, pj - off, bond_size * 0.45f, rot, ca, cb);
+                appendBondSegment(bonds, pi,       pj,       bond_size * 0.45f, ca, cb);
+                appendBondSegment(bonds, pi + off, pj + off, bond_size * 0.45f, ca, cb);
+                appendBondSegment(bonds, pi - off, pj - off, bond_size * 0.45f, ca, cb);
             }
         }
 
         else {
-            appendBondSegment(bonds, pi, pj, bond_size, rot, ca, cb);
+            appendBondSegment(bonds, pi, pj, bond_size, ca, cb);
         }
     }
 }

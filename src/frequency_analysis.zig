@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 
 const Matrix = @import("tensor.zig").Matrix;
 const MolecularSystem = @import("molecular_system.zig").MolecularSystem;
+const PrincipalAxes = @import("rigid_body.zig").PrincipalAxes;
 const Vector = @import("tensor.zig").Vector;
 
 const centerOfMass = @import("rigid_body.zig").centerOfMass;
@@ -107,35 +108,6 @@ fn MassInertia(comptime T: type) type {
         /// Returns the position of atom a relative to the center of mass.
         fn relative(self: @This(), sys: MolecularSystem(T), a: usize) [3]T {
             return .{ sys.coors[3 * a] - self.com[0], sys.coors[3 * a + 1] - self.com[1], sys.coors[3 * a + 2] - self.com[2] };
-        }
-    };
-}
-
-/// Principal moments of inertia in ascending order and the principal axes as the columns of a row-major 3x3 matrix.
-fn PrincipalAxes(comptime T: type) type {
-    return struct {
-        moments: [3]T,
-
-        axes: [9]T,
-
-        /// Diagonalizes the inertia tensor about the center of mass.
-        fn init(inertia: [9]T) !@This() {
-            var self: @This() = undefined;
-
-            var I_copy = inertia;
-
-            var moments, var axes = .{ Vector(T).fromSlice(&self.moments), Matrix(T).fromSlice(3, 3, &self.axes) };
-
-            try syevd(T, &moments, &axes, Matrix(T).fromSlice(3, 3, &I_copy));
-
-            return self;
-        }
-
-        /// Returns the velocity e_k x r of the point r under a unit angular velocity about principal axis k.
-        fn rotation(self: @This(), k: usize, r: [3]T) [3]T {
-            const e = [3]T{ self.axes[k], self.axes[3 + k], self.axes[6 + k] };
-
-            return .{ e[1] * r[2] - e[2] * r[1], e[2] * r[0] - e[0] * r[2], e[0] * r[1] - e[1] * r[0] };
         }
     };
 }

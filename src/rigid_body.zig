@@ -1,7 +1,44 @@
 //! Rigid-body properties of atomic point masses: total mass, center of mass, inertia tensor, angular momentum, and vector products.
 
+const Matrix = @import("tensor.zig").Matrix;
+const Vector = @import("tensor.zig").Vector;
+
+const syevd = @import("linear_algebra.zig").syevd;
+
 /// Principal moment, relative to the largest, below which an axis carries no rotation, so I_min < INERTIA_RTOL I_max is linear.
 pub const INERTIA_RTOL = 1e-4;
+
+/// Principal moments of inertia in ascending order and the principal axes as the columns of a row-major 3x3 matrix.
+pub fn PrincipalAxes(comptime T: type) type {
+    return struct {
+        moments: [3]T,
+
+        axes: [9]T,
+
+        /// Diagonalizes the inertia tensor about the center of mass.
+        pub fn init(inertia: [9]T) !@This() {
+            var self: @This() = undefined;
+
+            var I_copy = inertia;
+
+            var moments, var axes = .{ Vector(T).fromSlice(&self.moments), Matrix(T).fromSlice(3, 3, &self.axes) };
+
+            try syevd(T, &moments, &axes, Matrix(T).fromSlice(3, 3, &I_copy));
+
+            return self;
+        }
+
+        /// Returns the unit vector e_k along principal axis k.
+        pub fn axis(self: @This(), k: usize) [3]T {
+            return .{ self.axes[k], self.axes[3 + k], self.axes[6 + k] };
+        }
+
+        /// Returns the velocity e_k x r of the point r under a unit angular velocity about principal axis k.
+        pub fn rotation(self: @This(), k: usize, r: [3]T) [3]T {
+            return cross(T, self.axis(k), r);
+        }
+    };
+}
 
 /// Returns the total mass of point masses whose mass of atom k is stored at m[k * stride].
 pub fn totalMass(comptime T: type, m: []const T, natom: usize, stride: usize) T {

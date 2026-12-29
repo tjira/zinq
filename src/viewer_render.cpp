@@ -568,7 +568,7 @@ vec3 viewPos(ivec2 p, int s) {
 }
 )";
 
-/// Darkens anti-aliased depth-discontinuity contours, fading them with depth cueing, and covers the background behind the edges they darken.
+/// Darkens anti-aliased depth-discontinuity contours, fading them with depth cueing, and covers the background behind them.
 static const char* const kContourFragment = R"(
 uniform int        u_samples;
 uniform int        u_edge_px;
@@ -1542,11 +1542,7 @@ void Renderer::drawSelectionOutlines(const ViewerState& state, int view_w, int v
 
         const mat4 m = translate(mat4(1.0f), atoms[idx].position); const float r = state.getAtomRenderRadius(atoms[idx]);
 
-        const vec3 color = state.background.selection;
-
-        const InstanceData mask = { scale(m, vec3(r * 1.01f)), vec3(1.0f), vec3(1.0f) };
-
-        const InstanceData outline = { scale(m, vec3(r * 1.08f)), color, color };
+        const InstanceData mask = { scale(m, vec3(r * 1.01f)), {}, {} }, outline = { scale(m, vec3(r * 1.08f)), {}, {} };
 
         items.push_back({ dot(atoms[idx].position - eye, f), mask, outline });
     }

@@ -147,18 +147,16 @@ pub fn Hamiltonian(comptime T: type) type {
         }
 
         /// Computes or retrieves eigenvalues and eigenvectors at grid index i.
-        pub fn getTriple(self: @This(), grid: Grid(T), pot: Potential(T), t: T, i: usize) !struct { []const T, []const T, []const T } {
-            if (self.U) |U| {
-                return .{ self.W.?.rowSlice(i), U.rowSlice(i), self.V.?.rowSlice(i) };
-            }
+        pub fn getEigensystem(self: @This(), grid: Grid(T), pot: Potential(T), t: T, i: usize) !struct { []const T, []const T } {
+            if (self.U) |U| return .{ self.W.?.rowSlice(i), U.rowSlice(i) };
 
             _ = try self.getV(grid, pot, t, i);
 
-            var w, var u, const v = .{ self.w_buf.?, self.u_buf.?, self.v_buf.? };
+            var w, var u = .{ self.w_buf.?, self.u_buf.? };
 
-            try syevd(T, &w, &u, v);
+            try syevd(T, &w, &u, self.v_buf.?);
 
-            return .{ w.data, u.data, v.data };
+            return .{ w.data, u.data };
         }
 
         /// Computes or retrieves potential energy matrix elements at grid coordinate index i.
@@ -221,7 +219,7 @@ pub fn Hamiltonian(comptime T: type) type {
             };
         }
 
-        /// Adds the cylindrical effective potential and the centrifugal J(J+1)/(2 m r^2) terms and scales the Coriolis couplings at grid point i.
+        /// Adds the cylindrical effective potential and centrifugal J(J+1)/(2 m r^2) terms and scales the Coriolis couplings at point i.
         fn addEffectivePotential(self: @This(), V: []T, grid: Grid(T), nstate: usize, i: usize) void {
             var shift = self.axialPotentialAt(i);
 
@@ -436,7 +434,7 @@ pub fn Wavefunction(comptime T: type) type {
             errdefer value.deinit(gpa);
 
             for (0..self.W.ncol()) |j| {
-                _, const u, _ = try ham.getTriple(grid, pot, t, j);
+                _, const u = try ham.getEigensystem(grid, pot, t, j);
 
                 self.accumulateAdiabaticDensity(u, j, 1, value.data);
             }
@@ -536,12 +534,12 @@ pub fn Wavefunction(comptime T: type) type {
             const u_ref = try gpa.alloc(T, nstate * nstate);
             defer gpa.free(u_ref);
 
-            if (ref) |r| @memcpy(u_ref, (try ham.getTriple(grid, pot, t, r))[1]);
+            if (ref) |r| @memcpy(u_ref, (try ham.getEigensystem(grid, pot, t, r))[1]);
 
             for (0..self.W.ncol()) |j| {
                 for (0..nstate) |i| temp[i] = self.W.at(i, j);
 
-                _, const u, _ = try ham.getTriple(grid, pot, t, j);
+                _, const u = try ham.getEigensystem(grid, pot, t, j);
 
                 columnSigns(T, signs, u, if (ref != null) u_ref else null);
 
@@ -562,7 +560,7 @@ pub fn Wavefunction(comptime T: type) type {
     };
 }
 
-/// Tabulates the potential -1/(8 m r^2) of the cylindrical radius, matched to the grid so that the lowest free state in the cylinder is exact.
+/// Tabulates the potential -1/(8 m r^2) of the cylindrical radius, matched to the grid so that the lowest free state is exact.
 fn axialPotential(comptime T: type, grid: Grid(T), mass: T, gpa: Allocator) !Vector(T) {
     const n, const axis = .{ grid.npoint, grid.ncol() - 1 };
 

@@ -67,9 +67,7 @@ pub fn spinSquaredFromDensity(comptime T: type, P: Matrix(T), S: Matrix(T), gpa:
     var S_spatial = try Matrix(T).init(nbf, nbf, gpa);
     defer S_spatial.deinit(gpa);
 
-    for (0..nbf) |mu| for (0..nbf) |nu| {
-        S_spatial.ptr(mu, nu).* = S.at(mu, nu);
-    };
+    copyBlock(&S_spatial, S, 0, 0);
 
     var AS = try Matrix(T).init(nbf, nbf, gpa);
     defer AS.deinit(gpa);

@@ -1,4 +1,4 @@
-/// Declares the Universal Force Field clean-up that relaxes bond lengths, angles, torsions, inversions, and vdW contacts of viewer molecules.
+/// Declares the Universal Force Field clean-up that relaxes bond lengths, angles, torsions, inversions, and vdW contacts of molecules.
 #pragma once
 
 #include "viewer_trajectory.hpp"

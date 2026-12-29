@@ -431,25 +431,24 @@ fn accumulateNacv(comptime T: type, couplings: []T, S_MS: Matrix(T), C_ci: [2]Ma
     var M = try Matrix(T).init(nel, nel, gpa);
     defer M.deinit(gpa);
 
+    const diffs = try gpa.alloc(T, pairs.len);
+    defer gpa.free(diffs);
+
     @memset(couplings, 0);
 
     for (0..dets.len) |a| for (0..dets.len) |b| {
-        var any_active = false;
+        var largest: T = 0;
 
-        for (pairs) |pair| {
+        for (pairs, diffs) |pair, *diff| {
             const C_0011 = C_ci[0].at(a, pair[0]) * C_ci[1].at(b, pair[1]);
             const C_0110 = C_ci[0].at(a, pair[1]) * C_ci[1].at(b, pair[0]);
 
-            const diff = C_0011 - C_0110;
+            diff.* = C_0011 - C_0110;
 
-            if (@abs(diff) >= 1e-15) {
-                any_active = true;
-
-                break;
-            }
+            largest = @max(largest, @abs(diff.*));
         }
 
-        if (!any_active) continue;
+        if (largest < 1e-15) continue;
 
         for (0..nel) |r| for (0..nel) |c| {
             M.ptr(r, c).* = S_MS.at(dets[a][r], dets[b][c]);
@@ -457,14 +456,7 @@ fn accumulateNacv(comptime T: type, couplings: []T, S_MS: Matrix(T), C_ci: [2]Ma
 
         const d = det(T, &M);
 
-        for (pairs, 0..) |pair, p_idx| {
-            const C_0011 = C_ci[0].at(a, pair[0]) * C_ci[1].at(b, pair[1]);
-            const C_0110 = C_ci[0].at(a, pair[1]) * C_ci[1].at(b, pair[0]);
-
-            const diff = C_0011 - C_0110;
-
-            couplings[p_idx] += diff * d;
-        }
+        for (couplings, diffs) |*coupling, diff| coupling.* += diff * d;
     };
 }
 

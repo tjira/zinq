@@ -19,6 +19,7 @@ const CouplingOptions = @import("electronic_propagation.zig").CouplingOptions;
 const System = @import("molecular_system.zig").System;
 
 const getAtomicNumber = @import("constants.zig").getAtomicNumber;
+const getNacvPairs = @import("electronic_structure.zig").getNacvPairs;
 
 /// Dispatches configuration validation to target-specific physical constraint checkers based on option types.
 pub fn checkInvalidInput(opt: anytype) !void {
@@ -272,7 +273,7 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
         const lambda = penalty orelse 0;
 
-        if (!std.math.isFinite(lambda) or lambda <= 0) return fail("FINITE POSITIVE SPIN PENALTY IS MANDATORY FOR AB INITIO NAMD");
+        if (!isPositive(lambda)) return fail("FINITE POSITIVE SPIN PENALTY IS MANDATORY FOR AB INITIO NAMD");
 
         if (nstate < 2) return fail("AT LEAST 2 STATES ARE REQUIRED FOR AB INITIO NONADIABATIC DYNAMICS");
 
@@ -438,7 +439,7 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
             if (ex.multiplicity != null and ex.spin_penalty == null) return fail("CI TARGET MULTIPLICITY REQUIRES A SPIN PENALTY");
 
             if (ex.spin_penalty) |pen| {
-                if (pen < 0 or !std.math.isFinite(pen)) return fail("CI SPIN PENALTY MUST BE FINITE AND NON-NEGATIVE");
+                if (!isNonNegative(pen)) return fail("CI SPIN PENALTY MUST BE FINITE AND NON-NEGATIVE");
 
                 const ghf = opt.hartree_fock.generalized != null;
 
@@ -456,9 +457,9 @@ fn checkConfigurationInteraction(opt: configuration_interaction.Options) !void {
 
         if (d.subspace < 2) return fail("DAVIDSON SUBSPACE SIZE PER ROOT MUST BE AT LEAST 2");
 
-        if (!(d.threshold > 0) or !std.math.isFinite(d.threshold)) return fail("DAVIDSON THRESHOLD MUST BE FINITE AND POSITIVE");
+        if (!isPositive(d.threshold)) return fail("DAVIDSON THRESHOLD MUST BE FINITE AND POSITIVE");
 
-        if (!(d.coupling > 0) or !std.math.isFinite(d.coupling)) return fail("DAVIDSON BLOCK COUPLING MUST BE FINITE AND POSITIVE");
+        if (!isPositive(d.coupling)) return fail("DAVIDSON BLOCK COUPLING MUST BE FINITE AND POSITIVE");
     }
 
     if (opt.hartree_fock.generalized != null and opt.nacv != null) {
@@ -662,12 +663,10 @@ fn checkMultiState(comptime method_name: []const u8, opt: anytype) !void {
         for (states) |s| if (s >= opt.nstate) return fail("HESSIAN STATE MUST BE LESS THAN NUMBER OF STATES");
     }
 
-    if (opt.nacv) |nacvopt| {
+    if (opt.nacv != null) {
         if (opt.nstate < 2) return fail("AT LEAST 2 STATES ARE REQUIRED FOR NACV CALCULATION");
 
-        const pairs = switch (nacvopt) {
-            inline else => |n| n.pairs orelse &[_][2]u32{.{ 0, 1 }},
-        };
+        const pairs = getNacvPairs(opt);
 
         if (pairs.len == 0) return fail(method_name ++ " NACV PAIRS LIST MUST NOT BE EMPTY");
 
@@ -906,9 +905,9 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
 
     if (opt.potential == .ab_initio) return fail("AB INITIO POTENTIAL IS NOT SUPPORTED FOR QUANTUM DYNAMICS");
 
-    if (!(opt.time_step > 0) or !std.math.isFinite(opt.time_step)) return fail("TIME STEP MUST BE FINITE AND GREATER THAN 0");
+    if (!isPositive(opt.time_step)) return fail("TIME STEP MUST BE FINITE AND GREATER THAN 0");
 
-    for (opt.mass) |m| if (!std.math.isFinite(m) or !(m > 0)) return fail("MASS MUST BE FINITE AND GREATER THAN 0");
+    for (opt.mass) |m| if (!isPositive(m)) return fail("MASS MUST BE FINITE AND GREATER THAN 0");
 
     if (opt.mass.len != opt.initial_conditions.position.len) return fail("MASS VECTOR MUST HAVE THE SAME LENGTH AS POSITION VECTOR");
 
@@ -936,7 +935,7 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
         return fail("INITIAL GAMMA VECTOR MUST HAVE THE SAME LENGTH AS POSITION VECTOR");
     }
 
-    for (opt.initial_conditions.gamma) |g| if (!std.math.isFinite(g) or !(g > 0)) {
+    for (opt.initial_conditions.gamma) |g| if (!isPositive(g)) {
         return fail("INITIAL GAMMA VALUES MUST BE FINITE AND GREATER THAN 0");
     };
 
@@ -961,9 +960,9 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
             if (!ok) return fail("ABSORBING POTENTIAL BOUNDS MUST LIE WITHIN GRID BOUNDS AND CB[0] < CB[1]");
         }
 
-        if (!std.math.isFinite(cap.exponent) or !(cap.exponent > 0)) return fail("ABSORBING POTENTIAL EXPONENT MUST BE GREATER THAN 0");
+        if (!isPositive(cap.exponent)) return fail("ABSORBING POTENTIAL EXPONENT MUST BE GREATER THAN 0");
 
-        if (cap.stop_norm) |sn| if (!std.math.isFinite(sn) or !(sn > 0 and sn < 1)) {
+        if (cap.stop_norm) |sn| if (!(sn > 0 and sn < 1)) {
             return fail("ABSORBING POTENTIAL STOP_NORM MUST BE BETWEEN 0 AND 1");
         };
     }
@@ -971,7 +970,7 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
     if (opt.imaginary) |imag| {
         if (imag.nstate == 0 or opt.iterations == 0) return fail("ITP STATE AND ITERATION COUNTS MUST BE GREATER THAN 0");
 
-        if (!(imag.tolerance > 0) or !std.math.isFinite(imag.tolerance)) return fail("ITP TOLERANCE MUST BE FINITE AND POSITIVE");
+        if (!isPositive(imag.tolerance)) return fail("ITP TOLERANCE MUST BE FINITE AND POSITIVE");
 
         if (isTimeDependent(opt.potential)) return fail("ITP EIGENSTATE SEARCH REQUIRES A TIME-INDEPENDENT POTENTIAL");
 
@@ -980,7 +979,7 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
         if (opt.flux_analysis != null or opt.spectrum != null) return fail("FLUX AND SPECTRUM ANALYSIS REQUIRE REAL-TIME PROPAGATION");
     }
 
-    if (opt.spectrum) |spec| if (!std.math.isFinite(spec.threshold) or !(spec.threshold > 0 and spec.threshold < 1)) {
+    if (opt.spectrum) |spec| if (!(spec.threshold > 0 and spec.threshold < 1)) {
         return fail("SPECTRUM THRESHOLD MUST BE BETWEEN 0 AND 1");
     };
 
@@ -1003,7 +1002,7 @@ fn checkQuantumDynamics(opt: quantum_dynamics.Options) !void {
             if (!ok) return fail("FLUX BOUNDS MUST LIE WITHIN GRID BOUNDS EXCLUDING THE LAST GRID POINT AND FB[0] < FB[1]");
         }
 
-        if (!std.math.isFinite(flux.e_min) or !(flux.e_min >= 0)) return fail("FLUX ANALYSIS E_MIN MUST BE NON-NEGATIVE");
+        if (!isNonNegative(flux.e_min)) return fail("FLUX ANALYSIS E_MIN MUST BE NON-NEGATIVE");
 
         if (!std.math.isFinite(flux.e_max) or !(flux.e_max > flux.e_min)) return fail("FLUX ANALYSIS E_MAX MUST BE GREATER THAN E_MIN");
 
@@ -1098,11 +1097,11 @@ fn checkCubeWrite(cube: anytype) !void {
 
 /// Requires a finite positive temperature and pressure for the ideal gas partition functions and a nonzero rotational symmetry number.
 fn checkThermochemistry(freq: anytype) !void {
-    if (!std.math.isFinite(freq.temperature) or !(freq.temperature > 0)) {
+    if (!isPositive(freq.temperature)) {
         return fail("THERMOCHEMISTRY TEMPERATURE MUST BE FINITE AND GREATER THAN 0");
     }
 
-    if (!std.math.isFinite(freq.pressure) or !(freq.pressure > 0)) {
+    if (!isPositive(freq.pressure)) {
         return fail("THERMOCHEMISTRY PRESSURE MUST BE FINITE AND GREATER THAN 0");
     }
 
@@ -1153,7 +1152,7 @@ fn checkActiveSpace(comptime label: []const u8, cas: anytype) !void {
 
     const pen = cas.spin_penalty orelse 0;
 
-    if (pen < 0 or !std.math.isFinite(pen)) return fail(label ++ " SPIN PENALTY MUST BE FINITE AND NON-NEGATIVE");
+    if (!isNonNegative(pen)) return fail(label ++ " SPIN PENALTY MUST BE FINITE AND NON-NEGATIVE");
 }
 
 /// Requires the restricted closed-shell singlet Hartree-Fock reference that CASSCF and CASCI build their active space on.

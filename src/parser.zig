@@ -1084,13 +1084,7 @@ pub const Parser = struct {
 
     /// Classifies the command line into input files (input.json by default), a help request, or a subcommand with its arguments.
     fn parse(args: []const []const u8, allocator: Allocator) !Action {
-        if (args.len <= 1) {
-            const default_files = try allocator.alloc([]const u8, 1);
-
-            default_files[0] = "input.json";
-
-            return .{ .files = default_files };
-        }
+        if (args.len <= 1) return .{ .files = try allocator.dupe([]const u8, &.{"input.json"}) };
 
         if (std.meta.stringToEnum(Subcommand, args[1])) |name| {
             return .{ .subcommand = .{ .name = name, .args = args[2..] } };
@@ -1104,14 +1098,7 @@ pub const Parser = struct {
             return .{ .unknown_option = arg };
         };
 
-        var files: std.ArrayList([]const u8) = .empty;
-        errdefer files.deinit(allocator);
-
-        for (args[1..]) |arg| {
-            try files.append(allocator, arg);
-        }
-
-        return .{ .files = try files.toOwnedSlice(allocator) };
+        return .{ .files = try allocator.dupe([]const u8, args[1..]) };
     }
 
     /// Splits subcommand arguments into positional values, options with values, and flags, rejecting any not in the allowed lists.
@@ -1124,35 +1111,13 @@ pub const Parser = struct {
             const arg = args[i];
 
             if (std.mem.startsWith(u8, arg, "-")) {
-                if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
+                if (isListed(arg, &.{ "-h", "--help" }) or isListed(arg, flags_allowed)) {
                     try options.put(arg, "");
 
                     continue;
                 }
 
-                var is_flag = false;
-
-                inline for (flags_allowed) |opt| if (std.mem.eql(u8, arg, opt)) {
-                    is_flag = true;
-
-                    break;
-                };
-
-                if (is_flag) {
-                    try options.put(arg, "");
-
-                    continue;
-                }
-
-                var is_option = false;
-
-                inline for (options_allowed) |opt| if (std.mem.eql(u8, arg, opt)) {
-                    is_option = true;
-
-                    break;
-                };
-
-                if (!is_option) {
+                if (!isListed(arg, options_allowed)) {
                     std.log.err("UNKNOWN '{s}' OPTION", .{arg});
 
                     return error.UnknownOption;
@@ -1184,6 +1149,13 @@ pub const Parser = struct {
         const colon = std.mem.lastIndexOfScalar(u8, arg, ':') orelse return null;
 
         return if (ListKind.columns.accepts(arg[colon + 1 ..])) colon else null;
+    }
+
+    /// Returns whether an argument is one of the listed names.
+    fn isListed(arg: []const u8, names: []const []const u8) bool {
+        for (names) |name| if (std.mem.eql(u8, arg, name)) return true;
+
+        return false;
     }
 
     /// Joins list elements separated by spaces after a list option or the columns of a file by commas, since PowerShell also splits lists.

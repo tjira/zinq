@@ -123,7 +123,7 @@ pub fn SplitOperator(comptime T: type) type {
         fn buildR(self: @This(), out: []Complex(T), grid: Grid(T), ham: Hamiltonian(T), pot: Potential(T), t: T, decay: T, i: usize) !void {
             const nstate = pot.nstate();
 
-            const w, const u, _ = try ham.getTriple(grid, pot, t, i);
+            const w, const u = try ham.getEigensystem(grid, pot, t, i);
 
             for (self.phases, w) |*phase, energy| {
                 phase.* = std.math.complex.exp(Complex(T).init(0, -0.5 * energy).mul(self.dt));
@@ -187,7 +187,7 @@ pub fn SplitOperator(comptime T: type) type {
 
         /// Computes adiabatic absorbed boundary population contributions for a grid point.
         fn accumulateAbsorbedAdiabatic(comptime U: type, sim: anytype, sums: []U, w: U, t: U, j: usize) !void {
-            _, const u, _ = try sim.hams.getTriple(sim.wfn_kpgrids, sim.epoten, t, j);
+            _, const u = try sim.hams.getEigensystem(sim.wfn_kpgrids, sim.epoten, t, j);
 
             sim.wfn.accumulateAdiabaticDensity(u, j, w, sums);
         }

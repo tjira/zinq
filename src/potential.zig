@@ -31,11 +31,11 @@ const EV2AU = @import("constants.zig").EV2AU;
 const SYMMETRY_RTOL = 1e-10;
 const SYMMETRY_ATOL = 1e-14;
 
-/// Relative asymmetry allowed between custom potential derivatives from ExprTk's finite-difference step of 1e-8.
-const DERIVATIVE_RTOL = 1e-7;
+/// Relative asymmetry allowed between custom potential derivatives from ExprTk's finite-difference step of 1e-4.
+const DERIVATIVE_RTOL = 1e-9;
 
 /// Roundoff of ExprTk's finite-difference derivative relative to the potential value per unit dual seed.
-const DERIVATIVE_VALUE_RTOL = 2e-7;
+const DERIVATIVE_VALUE_RTOL = 2e-10;
 
 /// Relative deviation allowed between a tabulated coordinate and the coordinate of its grid index on the same axis.
 const GRID_RTOL = 1e-12;

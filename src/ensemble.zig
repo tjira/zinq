@@ -5,14 +5,16 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const Matrix = @import("tensor.zig").Matrix;
+const PrincipalAxes = @import("rigid_body.zig").PrincipalAxes;
 const Vector = @import("tensor.zig").Vector;
 
 const angularMomentum = @import("rigid_body.zig").angularMomentum;
 const centerOfMass = @import("rigid_body.zig").centerOfMass;
+const cross = @import("rigid_body.zig").cross;
+const dot = @import("rigid_body.zig").dot;
 const inertiaTensor = @import("rigid_body.zig").inertiaTensor;
 const isRotationalAxis = @import("rigid_body.zig").isRotationalAxis;
 const seededPrng = @import("random.zig").seededPrng;
-const syevd = @import("linear_algebra.zig").syevd;
 const totalMass = @import("rigid_body.zig").totalMass;
 
 const AU2K = @import("constants.zig").AU2K;
@@ -168,28 +170,16 @@ pub fn Ensemble(comptime T: type) type {
 
         /// Diagonalizes the inertia tensor and projects angular momentum to obtain angular velocity.
         fn computeAngularVelocity(comptime U: type, L: [3]U, I_tensor: [9]U) struct { omega: [3]U, axes_removed: usize } {
-            var ev: [3]U, var evec: [9]U = .{ undefined, undefined };
-
-            var I_copy = I_tensor;
-
-            var ev_vec = Vector(U).fromSlice(&ev);
-
-            var evec_mat = Matrix(U).fromSlice(3, 3, &evec);
-
-            syevd(U, &ev_vec, &evec_mat, Matrix(U).fromSlice(3, 3, &I_copy)) catch {
-                return .{ .omega = .{ 0, 0, 0 }, .axes_removed = 0 };
-            };
+            const pa = PrincipalAxes(U).init(I_tensor) catch return .{ .omega = .{ 0, 0, 0 }, .axes_removed = 0 };
 
             var omega, var cur_axes: usize = .{ [3]U{ 0, 0, 0 }, 0 };
 
-            for (0..3) |axis| if (isRotationalAxis(U, ev, axis)) {
+            for (0..3) |k| if (isRotationalAxis(U, pa.moments, k)) {
                 cur_axes += 1;
 
-                const l_proj = evec[axis] * L[0] + evec[3 + axis] * L[1] + evec[6 + axis] * L[2];
+                const e = pa.axis(k);
 
-                for (0..3) |c| {
-                    omega[c] += (l_proj / ev[axis]) * evec[c * 3 + axis];
-                }
+                for (0..3) |c| omega[c] += dot(U, e, L) / pa.moments[k] * e[c];
             };
 
             return .{ .omega = omega, .axes_removed = cur_axes };
@@ -200,15 +190,9 @@ pub fn Ensemble(comptime T: type) type {
             const natom = m.len / 3;
 
             for (0..natom) |k| {
-                const mk = m[k * 3];
+                const v = cross(U, omega, .{ r[3 * k] - r_cm[0], r[3 * k + 1] - r_cm[1], r[3 * k + 2] - r_cm[2] });
 
-                const rx = r[k * 3 + 0] - r_cm[0];
-                const ry = r[k * 3 + 1] - r_cm[1];
-                const rz = r[k * 3 + 2] - r_cm[2];
-
-                p[k * 3 + 0] -= mk * (omega[1] * rz - omega[2] * ry);
-                p[k * 3 + 1] -= mk * (omega[2] * rx - omega[0] * rz);
-                p[k * 3 + 2] -= mk * (omega[0] * ry - omega[1] * rx);
+                for (0..3) |c| p[3 * k + c] -= m[3 * k] * v[c];
             }
         }
 

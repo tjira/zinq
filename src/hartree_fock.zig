@@ -748,10 +748,10 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
     var S_cross = try ints.sys.overlapBetween(sys_min, false, resolveThreads(opt.nthreads), gpa);
     defer S_cross.deinit(gpa);
 
-    var S_owned = if (opt.generalized != null) try ints.sys.oneElectron(.overlap, false, resolveThreads(opt.nthreads), gpa) else null;
-    defer if (S_owned) |*S| S.deinit(gpa);
+    var S_spatial = try Matrix(T).init(ints.sys.nbf, ints.sys.nbf, gpa);
+    defer S_spatial.deinit(gpa);
 
-    const S_spatial = S_owned orelse ints.S.?;
+    copyBlock(&S_spatial, ints.S.?, 0, 0);
 
     var S_copy = try S_spatial.clone(gpa);
     defer S_copy.deinit(gpa);
@@ -813,18 +813,8 @@ fn buildSadGuess(comptime T: type, io: std.Io, P: *Matrix(T), C: *Matrix(T), e: 
 
         var col: usize = 0;
 
-        for ([2]struct { usize, usize }{ .{ 0, counts[0] }, .{ 1, counts[1] } }) |blk| {
-            for (0..blk[1]) |j| {
-                for (0..n) |mu| C.ptr(blk[0] * n + mu, col).* = C_sp.at(mu, j);
-
-                e.ptr(col).* = e_sp.at(j);
-
-                col += 1;
-            }
-        }
-
-        for ([2]struct { usize, usize }{ .{ 0, counts[0] }, .{ 1, counts[1] } }) |blk| {
-            for (blk[1]..n) |j| {
+        for ([4][3]usize{ .{ 0, 0, counts[0] }, .{ 1, 0, counts[1] }, .{ 0, counts[0], n }, .{ 1, counts[1], n } }) |blk| {
+            for (blk[1]..blk[2]) |j| {
                 for (0..n) |mu| C.ptr(blk[0] * n + mu, col).* = C_sp.at(mu, j);
 
                 e.ptr(col).* = e_sp.at(j);

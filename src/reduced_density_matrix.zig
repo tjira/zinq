@@ -72,7 +72,7 @@ fn accumulateActRdm(comptime T: type, dets: anytype, C: Matrix(T), states: [2]us
         const sA = signOfExcitations(dets[i], diff.a[0..diff.len]);
         const sB = signOfExcitations(dets[j], diff.b[0..diff.len]);
 
-        const phase: T = if (diff.len > 0) @as(T, @floatFromInt(sA * sB)) else 1;
+        const phase: T = @floatFromInt(sA * sB);
 
         switch (diff.len) {
             0 => accumulateRdmDiagonal(T, &D_act, &d_act, dets[i], c_prod, ncore, nact),

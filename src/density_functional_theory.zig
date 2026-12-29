@@ -203,10 +203,6 @@ pub fn DftPotential(comptime T: type) type {
             };
 
             if (f.tau) |tau| {
-                Y.zero();
-
-                for (0..X.nrow()) |g| tau[g * ns + s] = 0;
-
                 for (b.gradients()) |dphi| {
                     gemm(T, Y, dphi, Ps, 1, 0, false, false);
 

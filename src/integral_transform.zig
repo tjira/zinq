@@ -287,11 +287,9 @@ pub fn transformIntsRi(comptime T: type, mo: anytype, H: anytype, B: anytype, gp
     var C_b = try MatType.init(nbf, nsp, gpa);
     defer C_b.deinit(gpa);
 
-    for (0..nbf) |mu| for (0..nsp) |p| {
-        C_a.set(mu, p, C.at(mu, p));
+    copyBlock(&C_a, C, 0, 0);
 
-        C_b.set(mu, p, C.at(nbf + mu, p));
-    };
+    copyBlock(&C_b, C, nbf, 0);
 
     var B_a = try Ten3Type.initZero(.{ nsp, nsp, naux }, gpa);
     defer B_a.deinit(gpa);

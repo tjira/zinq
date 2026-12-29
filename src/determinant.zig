@@ -8,7 +8,6 @@ const Matrix = @import("tensor.zig").Matrix;
 
 const alignColumnSign = @import("linear_algebra.zig").alignColumnSign;
 const spinSquaredFromDensity = @import("spin_analysis.zig").spinSquaredFromDensity;
-const mo2msCoef = @import("integral_transform.zig").mo2msCoef;
 const printf = @import("read_write.zig").printf;
 
 /// Smallest weight |C|^2 of a determinant printed among the leading contributions of a CI state.
@@ -358,15 +357,6 @@ pub fn generateDets(nel: usize, nsp: usize, excitations: []const u32, gpa: Alloc
 pub fn printDeterminants(comptime T: type, io: std.Io, C_ci: Matrix(T), C_mo: Matrix(T), S_ao: Matrix(T), dets: []const []const usize, opt: PrintOptions, gpa: Allocator) !void {
     const nstates, const ncore, const norbs, const gen = .{ opt.nstates, opt.ncore, opt.norbs, opt.gen };
 
-    const nsp = if (gen) C_mo.shape[0] else 2 * C_mo.shape[0];
-
-    var C_ms = if (gen) C_mo else try Matrix(T).initZero(nsp, nsp, gpa);
-    defer if (!gen) C_ms.deinit(gpa);
-
-    if (!gen) {
-        mo2msCoef(T, &C_ms, C_mo);
-    }
-
     for (0..nstates) |s| {
         var list = std.ArrayList(DetContrib).empty;
         defer list.deinit(gpa);
@@ -420,7 +410,9 @@ pub fn printDeterminants(comptime T: type, io: std.Io, C_ci: Matrix(T), C_mo: Ma
 
             const wght = item.weight * 100.0;
 
-            const s_val = try determinantSpinSquaredFromOrbitals(T, dets[item.d_idx], C_ms, S_ao, gpa);
+            const det = dets[item.d_idx];
+
+            const s_val = if (gen) try determinantSpinSquaredFromOrbitals(T, det, C_mo, S_ao, gpa) else determinantSpinSquared(det);
 
             const row_fmt = "{[0]d:6} {[1]s:[2]} {[3]d:14.6} {[4]d:12.2} % {[5]d:8.2}\n";
 

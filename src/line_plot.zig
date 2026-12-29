@@ -386,7 +386,7 @@ fn describePlot(plot: viewer.ViewerPlot, arena: Allocator) !PlotOptions {
 
         try files.append(arena, std.mem.span(line.path));
         try columns.append(arena, selected[start..end]);
-        try steps.append(arena, @as(usize, @intCast(line.frame_stride)) / @sizeOf(f64));
+        try steps.append(arena, @intCast(line.frame_stride));
 
         start = end;
     }
@@ -445,9 +445,9 @@ fn checkLogarithmic(lines: []const viewer.ViewerLine, axis: enum { x, y }) !void
     if (lines.len == 0) return;
 
     for (lines) |line| if (!line.hidden) for (0..@intCast(line.count)) |i| for (0..if (axis == .x) 1 else @intCast(line.nframe)) |frame| {
-        const row = i * @as(usize, @intCast(line.stride)) / @sizeOf(f64);
+        const row = i * @as(usize, @intCast(line.stride));
 
-        const column = frame * @as(usize, @intCast(line.frame_stride)) / @sizeOf(f64);
+        const column = frame * @as(usize, @intCast(line.frame_stride));
 
         const x = if (line.x == null) @as(f64, @floatFromInt(i)) else line.x[row];
 

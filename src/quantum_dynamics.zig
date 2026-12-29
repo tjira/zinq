@@ -518,7 +518,7 @@ fn adiabaticRotation(comptime T: type, grid: Grid(T), ham: Hamiltonian(T), pot: 
     errdefer U.deinit(gpa);
 
     for (0..grid.nrow()) |j| {
-        _, const u, _ = try ham.getTriple(grid, pot, 0, j);
+        _, const u = try ham.getEigensystem(grid, pot, 0, j);
 
         @memcpy(U.rowSlice(j), u);
     }

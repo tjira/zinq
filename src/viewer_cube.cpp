@@ -278,10 +278,8 @@ CubeData CubeData::load(const std::string& filepath) {
 
     cube.fields.resize(nfields); int single_mo = -1;
 
-    if (!multi_mo) std::sscanf(title.c_str(), "MO %d", &single_mo);
-
     if (!multi_mo) {
-        std::string description = title;
+        std::string description = title; std::sscanf(title.c_str(), "MO %d", &single_mo);
 
         std::transform(description.begin(), description.end(), description.begin(), [](unsigned char c) { return std::tolower(c); });
 

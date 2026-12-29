@@ -118,8 +118,8 @@ static constexpr BasisHint kRecommendedBases[] = {
     { "sto-3g",    "minimal, fastest"     },
     { "3-21g",     "split valence, small" },
     { "6-31gs",    "6-31G*, polarized"    },
-    { "def2-svp",  "balanced, compact"    },
-    { "cc-pvdz",   "default, correlated"  },
+    { "def2-svp",  "default, compact"     },
+    { "cc-pvdz",   "correlated methods"   },
     { "def2-tzvp", "accurate, slower"     },
 };
 

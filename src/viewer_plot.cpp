@@ -1089,14 +1089,18 @@ struct FigureState {
     ViewerFigure figure; std::vector<ViewerPlot> plots; std::vector<PlotLabels> labels; FigureView view; std::string content;
 
     /// Copies the state without the plotted numbers.
-    FigureState(const EditableFigure& editable, const FigureView& shown) : figure(editable.figure), plots(editable.plots), labels(editable.labels), view(shown), content(describe(editable, shown)) {}
+    FigureState(const EditableFigure& editable, const FigureView& shown) : figure(editable.figure), plots(editable.plots), labels(editable.labels), view(shown) {
+        content = describe(editable, shown);
+    }
 
     /// Lists all properties that are changed by the menus.
     static std::string describe(const EditableFigure& editable, const FigureView& view) {
         std::ostringstream text; text.precision(17);
 
         for (size_t i = 0; i < editable.plots.size(); ++i) {
-            const PlotLabels& labels = editable.labels[i]; const PlotView& shown = view.plots[i]; const ViewerPlot& plot = editable.plots[i];
+            const PlotLabels& labels = editable.labels[i]; const ViewerPlot& plot = editable.plots[i];
+
+            const PlotView& shown = view.plots[i];
 
             text << labels.title << '\n' << labels.xlabel << '\n' << labels.ylabel << '\n' << plot.xlog << ' ' << plot.ylog << ' ';
 

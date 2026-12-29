@@ -141,6 +141,15 @@ pub fn getMethodKind(comptime OptType: type) MethodKind {
     };
 }
 
+/// Extracts electronic state index pairs targeted for nonadiabatic coupling evaluation.
+pub fn getNacvPairs(opt: anytype) []const [2]u32 {
+    if (!@hasField(@TypeOf(opt), "nacv") or opt.nacv == null) return &.{};
+
+    return switch (opt.nacv.?) {
+        inline else => |n| n.pairs orelse &[_][2]u32{.{ 0, 1 }},
+    };
+}
+
 /// Extracts molecular orbital coefficient matrices from converged electronic structure results.
 pub fn getOrbitals(comptime T: type, result: anytype) Matrix(T) {
     const ResType = Deref(@TypeOf(result));
@@ -553,15 +562,6 @@ fn getMethod(comptime OptType: type) type {
         .configuration_interaction => configuration_interaction,
         .hartree_fock => hartree_fock,
         .moller_plesset => moller_plesset,
-    };
-}
-
-/// Extracts electronic state index pairs targeted for nonadiabatic coupling evaluation.
-fn getNacvPairs(opt: anytype) []const [2]u32 {
-    if (!@hasField(@TypeOf(opt), "nacv") or opt.nacv == null) return &.{};
-
-    return switch (opt.nacv.?) {
-        inline else => |n| n.pairs orelse &[_][2]u32{.{ 0, 1 }},
     };
 }
 

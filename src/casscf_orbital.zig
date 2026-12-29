@@ -388,7 +388,7 @@ fn AugmentedHessian(comptime T: type) type {
 
             gemm(T, &dh, kappa, self.h, 1, 0, true, false);
 
-            addTransposed(T, dh.data, nmo, 1);
+            addTransposed(T, &dh);
 
             switch (self.two_e) {
                 .ri => |B| {
@@ -1083,11 +1083,12 @@ fn accumulateRdmAux(comptime T: type, Q: *Tensor(T, 3), B: Tensor(T, 3), d_act: 
     };
 }
 
-/// Adds to an (n, n, inner) tensor its transpose in the two orbital indices, turning kappa^T X into kappa^T X + X kappa for symmetric X.
-fn addTransposed(comptime T: type, data: []T, n: usize, inner: usize) void {
-    for (0..n) |p| for (p..n) |q| for (0..inner) |P| {
-        const sum = data[(p * n + q) * inner + P] + data[(q * n + p) * inner + P];
+/// Adds to a square matrix its transpose, turning kappa^T X into kappa^T X + X kappa for symmetric X.
+fn addTransposed(comptime T: type, A: *Matrix(T)) void {
+    for (0..A.nrow()) |p| for (p..A.ncol()) |q| {
+        const sum = A.at(p, q) + A.at(q, p);
 
-        data[(p * n + q) * inner + P], data[(q * n + p) * inner + P] = .{ sum, sum };
+        A.set(p, q, sum);
+        A.set(q, p, sum);
     };
 }

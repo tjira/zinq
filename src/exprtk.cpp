@@ -4,6 +4,9 @@
 #include <cstdlib>
 #include <memory>
 
+/// Step of the five-point derivative stencil that balances its O(h^4) truncation error against the roundoff of the values divided by h.
+static constexpr double DERIVATIVE_STEP = 1e-4;
+
 struct Expression {
     exprtk::expression<double> expression;
     exprtk::symbol_table<double>  symbols;
@@ -74,10 +77,10 @@ extern "C" {
         expr->time = time;
 
         if (idx == expr->vars.size()) {
-            return exprtk::derivative(expr->expression, expr->time);
+            return exprtk::derivative(expr->expression, expr->time, DERIVATIVE_STEP);
         }
 
-        return exprtk::derivative(expr->expression, expr->vars[idx]);
+        return exprtk::derivative(expr->expression, expr->vars[idx], DERIVATIVE_STEP);
     } catch (...) { abort_on_exception(__func__); }
 
     /// Returns the number of coordinate variables bound to the expression.
