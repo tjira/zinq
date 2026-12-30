@@ -920,13 +920,13 @@ struct ViewerState {
         geom->moveAtoms(group, offset); geom->rebind(bonds);
     }
 
-    /// Records undo history, resolves the dragged atom group (selection, or its whole fragment), and freezes the bond topology.
+    /// Pauses playback, records undo history, resolves the dragged atoms (selection or its whole fragment), and freezes the bonds.
     void beginAtomDrag() {
         Geometry* geom = trajectory.currentGeometry();
 
         if (!geom) return;
 
-        pushUndoState();
+        trajectory.setPaused(true); pushUndoState();
 
         if (!isAtomSelected(mouse.drag_pick)) selected_atoms = { mouse.drag_pick };
 
@@ -1125,11 +1125,11 @@ struct ViewerState {
         }
     }
 
-    /// Translates the selected atoms by a 0.05 A step along screen-aligned axes, recording undo only on the first key press.
+    /// Pauses playback and moves the selected atoms by 0.05 A along screen-aligned axes, recording undo only on the first key press.
     void nudgeSelection(float right, float up, bool repeat) {
         if (selected_atoms.empty() || !trajectory.currentGeometry()) return;
 
-        if (!repeat) pushUndoState();
+        trajectory.setPaused(true); if (!repeat) pushUndoState();
 
         moveAtomGroup(selected_atoms, (camera.getRight() * right + camera.getUp() * up) * 0.05f);
     }
@@ -1643,9 +1643,11 @@ struct ViewerState {
         for (size_t i = 0; i < atoms.size(); ++i) if (atoms[i].symbol == symbol) selected_atoms.push_back(static_cast<int>(i));
     }
 
-    /// Enters or leaves the edit mode, discarding a partially typed element symbol on leaving.
+    /// Enters the edit mode with paused playback, or leaves it and discards a partially typed element symbol.
     void setEditMode(bool enabled) {
-        add_mode = enabled; if (!enabled) element_prefix = 0;
+        add_mode = enabled;
+
+        if (enabled) trajectory.setPaused(true); else element_prefix = 0;
     }
 
     /// Restores illumination intensities, shading parameters, and light direction offset to default presets.

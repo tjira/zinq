@@ -291,7 +291,7 @@ fn Observables(comptime T: type) type {
         temp: ?T = null,
 
         /// Computes the ensemble-averaged observables needed for logging or writing from the current simulation state.
-        pub fn init(sim: SimulationState(T), write: Write, log: bool, has_thermo: bool, gpa: Allocator) !@This() {
+        pub fn init(sim: SimulationState(T), write: Write, has_thermo: bool, gpa: Allocator) !@This() {
             var obs = @This(){};
             errdefer obs.deinit(gpa);
 
@@ -301,10 +301,9 @@ fn Observables(comptime T: type) type {
                 const name = comptime q.field();
 
                 const needed = switch (q) {
-                    .temperature => (log and has_thermo) or write.temperature != null,
-                    .state_coefficient => (log or write.state_coefficient != null) and sim.propag.coefs() != null,
-                    .state_potential_energy => log or write.state_potential_energy != null,
-                    else => log or @field(write, @tagName(q)) != null,
+                    .temperature => has_thermo or write.temperature != null,
+                    .state_coefficient => sim.propag.coefs() != null,
+                    else => true,
                 };
 
                 if (needed) {
@@ -768,7 +767,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Ob
         hist.append(ctx.sim.*);
 
         if (ctx.log and ((i % ctx.opt.log_interval == 0) or (i == ctx.opt.iterations))) {
-            var obs = try Observables(T).init(ctx.sim.*, .{}, true, has_thermo, gpa);
+            var obs = try Observables(T).init(ctx.sim.*, .{}, has_thermo, gpa);
             defer obs.deinit(gpa);
 
             try printIteration(T, io, obs, i, has_thermo, &timer);
@@ -777,7 +776,7 @@ fn solve(comptime T: type, io: std.Io, ctx: SolveContext(T), gpa: Allocator) !Ob
 
     try hist.writeFiles(io, atoms, ctx.opt.time_step, ctx.opt.write);
 
-    return try Observables(T).init(ctx.sim.*, ctx.opt.write, true, has_thermo, gpa);
+    return try Observables(T).init(ctx.sim.*, ctx.opt.write, has_thermo, gpa);
 }
 
 /// Averages the per-trajectory values of an observable over the ensemble.

@@ -21,6 +21,9 @@ const System = @import("molecular_system.zig").System;
 const getAtomicNumber = @import("constants.zig").getAtomicNumber;
 const getNacvPairs = @import("electronic_structure.zig").getNacvPairs;
 
+/// Error message of couplings from NACVs along the trajectory, which miss the partial time derivative of the Hamiltonian.
+const NACV_MESSAGE = "NACV TDC MISSES THE EXPLICIT TIME DEPENDENCE OF THE POTENTIAL, USE 'hst' OR 'npi' COUPLING";
+
 /// Dispatches configuration validation to target-specific physical constraint checkers based on option types.
 pub fn checkInvalidInput(opt: anytype) !void {
     return switch (@TypeOf(opt)) {
@@ -305,9 +308,7 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
                     return fail("TIME-DERIVATIVE COUPLING IS NOT SUPPORTED FOR DIABATIC SIMULATIONS");
                 }
 
-                const nacv_message = "NACV TDC MISSES THE EXPLICIT TIME DEPENDENCE OF THE POTENTIAL, USE 'hst' OR 'npi' COUPLING";
-
-                if (fs.coupling) |c| if (c == .nacv and isTimeDependent(opt.potential)) return fail(nacv_message);
+                if (fs.coupling) |c| if (c == .nacv and isTimeDependent(opt.potential)) return fail(NACV_MESSAGE);
 
                 if (fs.reflect_frustrated and (fs.coupling == null or fs.coupling.? != .nacv)) {
                     return fail("FRUSTRATED HOP REFLECTION REQUIRES NACV TIME-DERIVATIVE COUPLING");
@@ -332,9 +333,7 @@ fn checkClassicalDynamics(opt: classical_dynamics.Options) !void {
 
             if (!opt.adiabatic and eh.coupling != null) return fail("TIME-DERIVATIVE COUPLING IS NOT SUPPORTED FOR DIABATIC SIMULATIONS");
 
-            const nacv_message = "NACV TDC MISSES THE EXPLICIT TIME DEPENDENCE OF THE POTENTIAL, USE 'hst' OR 'npi' COUPLING";
-
-            if (eh.coupling) |c| if (c == .nacv and isTimeDependent(opt.potential)) return fail(nacv_message);
+            if (eh.coupling) |c| if (c == .nacv and isTimeDependent(opt.potential)) return fail(NACV_MESSAGE);
 
             if (eh.nstep == 0) return fail("ELECTRONIC SUBSTEP COUNT MUST BE GREATER THAN 0");
 

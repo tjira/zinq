@@ -10,6 +10,5 @@ struct StrokeStyle {
     ImU32 color = 0; float width = 1.0f; int dash = 0, marker = 0; float radius = 0.0f;
 };
 
-/// Draws a line through points in pixels with its markers, clipped to a rectangle and interrupted at points that are not finite.
-/// A translucent line covers every pixel only once if the framebuffer has several samples and a stencil buffer.
+/// Draws a clipped line with its markers in pixels, broken at non-finite points and covering every pixel once when translucent.
 void drawStroke(ImDrawList& list, const std::vector<ImVec2>& points, const StrokeStyle& style, const ImVec4& clip, bool has_stencil);

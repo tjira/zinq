@@ -360,7 +360,9 @@ std::string ViewerGui::renderPlotOverlays(FileDialogKind& kind) {
         if (!dialog.Display(kDialogs[static_cast<int>(shown)].key, ImGuiWindowFlags_NoCollapse, size)) continue;
 
         if (dialog.IsOk()) {
-            path = dialog.GetFilePathName(IGFD_ResultMode_AddIfNoFileExt); kind = shown;
+            const bool open = shown == FileDialogKind::OpenPlotFile;
+
+            path = dialog.GetFilePathName(open ? IGFD_ResultMode_KeepInputFile : IGFD_ResultMode_AddIfNoFileExt); kind = shown;
         }
 
         closeDialog();
@@ -1116,10 +1118,6 @@ void ViewerGui::renderPlaybackButtons(ViewerState& state) {
 /// Constructs the Trajectory Playback tab inside the controls panel.
 void ViewerGui::renderTrajectoryTab(ViewerState& state) {
     int total = state.trajectory.frameCount(), cur = state.trajectory.currentFrame();
-
-    if (total <= 1) {
-        ImGui::TextDisabled("Static Structure (1 Frame)"); return;
-    }
 
     int slider_frame = cur + 1; float wait_ms = state.trajectory.getWaitMs();
 

@@ -553,7 +553,9 @@ static void writeDerivatives(JsonWriter& w, const CalcSettings& s) {
     if (s.gradient) writeDerivativeKind(w, "gradient", s.numeric_derivatives);
 
     if (s.frequency) {
-        w.open("hessian"); w.empty("numeric"); w.close();
+        const bool energies = s.numeric_derivatives || (s.method == CalcMethod::HartreeFock && s.dft);
+
+        w.open("hessian"); w.empty(energies ? "numeric" : "seminumeric"); w.close();
 
         w.open("frequency");
 
@@ -1705,11 +1707,11 @@ void CalculationPanel::renderPropertiesSection() {
 
     ImGui::SameLine(); ImGui::Checkbox("Numerical Derivatives", &settings.numeric_derivatives);
 
-    hint("Use central finite differences instead of analytic gradients, also inside the geometry optimizer.");
+    hint("Use central finite differences of energies instead of analytic gradients, also for the Hessian and the geometry optimizer.");
 
     ImGui::Checkbox("Harmonic Frequencies", &settings.frequency);
 
-    hint("Numerical Hessian, normal modes, and RRHO thermochemistry.");
+    hint("Finite-difference Hessian, normal modes, and RRHO thermochemistry.");
 
     if (settings.frequency) {
         ImGui::InputFloat("Temperature (K)", &settings.temperature, 0.0f, 0.0f, "%.2f");

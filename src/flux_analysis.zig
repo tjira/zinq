@@ -94,8 +94,6 @@ pub fn FluxAnalysis(comptime T: type) type {
 
         /// Computes the collision energy for the given index.
         pub fn getCollisionEnergy(opt: anytype, i: usize) T {
-            if (opt.npoint <= 1) return @floatCast(opt.e_min);
-
             const fi = @as(T, @floatFromInt(i));
 
             const fn_minus_1 = @as(T, @floatFromInt(opt.npoint - 1));

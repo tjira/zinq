@@ -216,7 +216,7 @@ fn parseContraction(comptime spec: []const u8) ContractionPlan(spec) {
     };
 }
 
-/// Permutes multi-dimensional tensor data in-place or out-of-place according to specified axis ordering.
+/// Copies multi-dimensional tensor data into a separate slice permuted according to specified axis ordering.
 fn permuteSlice(comptime T: type, comptime N: usize, dst: []T, src: []const T, shape: [N]usize, comptime order: [N]usize) void {
     if (comptime N == 0 or isIdentity(order)) {
         @memcpy(dst, src);
