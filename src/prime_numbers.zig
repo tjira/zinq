@@ -68,7 +68,7 @@ pub const GenerateOptions = struct {
     write: GenerateWrite = .{},
 };
 
-/// Options for the sequence of all primes not smaller than the starting integer.
+/// Options for the sequence of all primes or smaller members of twin prime pairs not smaller than the starting integer.
 const AllSequenceOptions = struct {
     start: []const u8 = "2",
 };
@@ -158,6 +158,7 @@ pub const Result = union(enum) {
 pub const Sequence = union(enum) {
     all: AllSequenceOptions,
     mersenne: MersenneSequenceOptions,
+    twin: AllSequenceOptions,
 };
 
 /// Outcome of a primality test, separating proven primes from integers that only passed a probabilistic test.
@@ -394,7 +395,7 @@ fn runGenerate(io: std.Io, opt: GenerateOptions, log: bool, gpa: Allocator) !Gen
     var prng = primalityPrng(io, algorithm);
 
     var number = switch (opt.sequence) {
-        .all => |all| try parseInteger(all.start, gpa),
+        .all, .twin => |sequence| try parseInteger(sequence.start, gpa),
         .mersenne => |mersenne| try Managed.initSet(gpa, mersenne.start),
     };
 
@@ -405,7 +406,11 @@ fn runGenerate(io: std.Io, opt: GenerateOptions, log: bool, gpa: Allocator) !Gen
 
     if (log) try printf(io, "\nGENERATE PRIME NUMBERS USING {s}\n", .{algorithmLabel(algorithm)});
 
-    const label = if (opt.sequence == .all) "PRIME NUMBER" else "MERSENNE EXPONENT";
+    const label = switch (opt.sequence) {
+        .all => "PRIME NUMBER",
+        .mersenne => "MERSENNE EXPONENT",
+        .twin => "SMALLER TWIN PRIME",
+    };
 
     if (log) try printf(io, "\n{s:10} {s:14} {s}\n", .{ "INDEX", "TIME", label });
 
@@ -698,10 +703,17 @@ fn nextFactorOfNumber(number: *Managed, from: u64, gpa: Allocator) !?Factor {
     return factor;
 }
 
-/// Advances number to the smallest member of the sequence not below it, a prime or the exponent of a Mersenne prime.
+/// Advances number to the smallest member of the sequence not below it, a prime, a Mersenne exponent, or a smaller twin prime.
 fn nextInSequence(sequence: Sequence, number: *Managed, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
-    if (sequence == .mersenne) return try nextMersenneExponent(number, algorithm, random, gpa);
+    return switch (sequence) {
+        .all => try nextPrimeOfNumber(number, algorithm, random, gpa),
+        .mersenne => try nextMersenneExponent(number, algorithm, random, gpa),
+        .twin => try nextTwinPrime(number, algorithm, random, gpa),
+    };
+}
 
+/// Advances number to the smallest prime not below it, using 64-bit arithmetic whenever the prime fits.
+fn nextPrimeOfNumber(number: *Managed, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
     if (number.toInt(u64) catch null) |value| {
         var small = value;
 
@@ -738,6 +750,21 @@ fn nextMersenneExponent(number: *Managed, algorithm: PrimalityAlgorithm, random:
     std.log.err("MERSENNE PRIME SEARCH EXCEEDED THE 32-BIT EXPONENT LIMIT", .{});
 
     return error.InvalidInput;
+}
+
+/// Advances number to the smallest prime p not below it for which p+2 is also prime, where the verdict holds for both.
+fn nextTwinPrime(number: *Managed, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
+    while (true) : (try number.addScalar(number, 1)) {
+        const verdict = try nextPrimeOfNumber(number, algorithm, random, gpa);
+
+        try number.addScalar(number, 2);
+
+        const twin_verdict = try testNumber(number, algorithm, random, gpa);
+
+        try number.addScalar(number, -2);
+
+        if (twin_verdict != .composite) return if (verdict == .prime) twin_verdict else verdict;
+    }
 }
 
 /// Checks the Miller-Rabin condition b^d=1 or b^(2^r*d)=-1 mod n for some r<s with n-1=2^s*d and odd d.

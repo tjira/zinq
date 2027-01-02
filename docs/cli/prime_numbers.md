@@ -47,11 +47,12 @@ zinq factor 59 --mersenne
 
 ## Prime Generation
 
-The `primes` subcommand generates the given number of consecutive primes. With `--mersenne`, it generates Mersenne primes, which are printed and written as their exponents.
+The `primes` subcommand generates the given number of consecutive primes. With `--mersenne`, it generates Mersenne primes, which are printed and written as their exponents. With `--twin`, it generates twin primes, where every pair $(p,p+2)$ is counted once and represented by its smaller member $p$. The two flags cannot be combined.
 
 ```bash
 zinq primes 1000 -o primes.mat
 zinq primes 10 --mersenne
+zinq primes 10 --twin
 zinq primes 2500000 -s 1000 -l 100000 -o primes.mat -i 1000000
 ```
 
@@ -63,5 +64,6 @@ zinq primes 2500000 -s 1000 -l 100000 -o primes.mat -i 1000000
 | `-o`, `--output` | Output file of the primes |
 | `-s`, `--start` | Smallest integer, or smallest exponent with `--mersenne`, considered in the search, 2 by default |
 | `--mersenne` | Generate the exponents of Mersenne primes |
+| `--twin` | Generate the smaller members of twin prime pairs |
 
 With `-i`, every file is written as soon as it is complete, and the range of prime indices is inserted before the file extension, as in `primes_1-1000000.mat`.

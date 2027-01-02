@@ -294,6 +294,7 @@ pub const Parser = struct {
         \\  -o, --output          OUTPUT FILE PATH TO SAVE PRIMES OR MERSENNE EXPONENTS
         \\  -s, --start           SMALLEST INTEGER OR MERSENNE EXPONENT TO CONSIDER (DEFAULT: 2)
         \\  --mersenne            GENERATE EXPONENTS OF MERSENNE PRIMES
+        \\  --twin                GENERATE SMALLER MEMBERS p OF TWIN PRIME PAIRS (p, p+2)
         \\  -h, --help            PRINT THIS HELP MESSAGE AND EXIT
         \\
         \\ARGUMENTS:
@@ -893,7 +894,7 @@ pub const Parser = struct {
         try line_plot.run(io, opt, gpa);
     }
 
-    /// Runs the primes subcommand, generating consecutive primes or the exponents of Mersenne primes.
+    /// Runs the primes subcommand, generating consecutive primes, exponents of Mersenne primes, or twin primes.
     pub fn runPrimes(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
         const allowed_options = &.{
             "-a",
@@ -910,6 +911,7 @@ pub const Parser = struct {
 
         const allowed_flags = &.{
             "--mersenne",
+            "--twin",
         };
 
         const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
@@ -926,8 +928,16 @@ pub const Parser = struct {
 
         const has_interval = try optionValue(parsed, Flag.interval) != null;
 
+        if (parsed.options.contains("--mersenne") and parsed.options.contains("--twin")) {
+            std.log.err("OPTIONS '--mersenne' AND '--twin' CANNOT BE COMBINED", .{});
+
+            return error.InvalidOptionValue;
+        }
+
         const sequence: prime_numbers.Sequence = if (parsed.options.contains("--mersenne"))
             .{ .mersenne = .{ .start = try optionInt(parsed, u32, Flag.start, 2, 0) } }
+        else if (parsed.options.contains("--twin"))
+            .{ .twin = .{ .start = try optionValue(parsed, Flag.start) orelse "2" } }
         else
             .{ .all = .{ .start = try optionValue(parsed, Flag.start) orelse "2" } };
 
