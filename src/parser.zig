@@ -289,12 +289,12 @@ pub const Parser = struct {
         \\
         \\OPTIONS:
         \\  -a, --algorithm       'miller-rabin', 'trial-division', OR 'lucas-lehmer' (DEFAULT: miller-rabin, lucas-lehmer WITH --mersenne)
+        \\  -g, --gap             EVEN GAP g SELECTING ONLY PRIMES p FOR WHICH p+g IS ALSO PRIME (DEFAULT: 0, ALL PRIMES)
         \\  -i, --interval        NUMBER OF PRIMES PER OUTPUT FILE (DEFAULT: SINGLE FILE)
         \\  -l, --log-interval    NUMBER OF PRIMES BETWEEN PRINTED LINES (DEFAULT: 1)
         \\  -o, --output          OUTPUT FILE PATH TO SAVE PRIMES OR MERSENNE EXPONENTS
         \\  -s, --start           SMALLEST INTEGER OR MERSENNE EXPONENT TO CONSIDER (DEFAULT: 2)
         \\  --mersenne            GENERATE EXPONENTS OF MERSENNE PRIMES
-        \\  --twin                GENERATE SMALLER MEMBERS p OF TWIN PRIME PAIRS (p, p+2)
         \\  -h, --help            PRINT THIS HELP MESSAGE AND EXIT
         \\
         \\ARGUMENTS:
@@ -894,11 +894,13 @@ pub const Parser = struct {
         try line_plot.run(io, opt, gpa);
     }
 
-    /// Runs the primes subcommand, generating consecutive primes, exponents of Mersenne primes, or twin primes.
+    /// Runs the primes subcommand, generating consecutive primes, primes with a given gap, or the exponents of Mersenne primes.
     pub fn runPrimes(io: std.Io, gpa: Allocator, arena: Allocator, sub: SubcommandAction) !void {
         const allowed_options = &.{
             "-a",
             "--algorithm",
+            "-g",
+            "--gap",
             "-i",
             "--interval",
             "-l",
@@ -911,7 +913,6 @@ pub const Parser = struct {
 
         const allowed_flags = &.{
             "--mersenne",
-            "--twin",
         };
 
         const parsed = try parseArgs(sub.args, arena, allowed_options, allowed_flags);
@@ -928,18 +929,18 @@ pub const Parser = struct {
 
         const has_interval = try optionValue(parsed, Flag.interval) != null;
 
-        if (parsed.options.contains("--mersenne") and parsed.options.contains("--twin")) {
-            std.log.err("OPTIONS '--mersenne' AND '--twin' CANNOT BE COMBINED", .{});
+        const gap = try optionInt(parsed, u32, Flag.gap, 0, 0);
+
+        if (parsed.options.contains("--mersenne") and gap != 0) {
+            std.log.err("OPTIONS '--mersenne' AND '--gap' CANNOT BE COMBINED", .{});
 
             return error.InvalidOptionValue;
         }
 
         const sequence: prime_numbers.Sequence = if (parsed.options.contains("--mersenne"))
             .{ .mersenne = .{ .start = try optionInt(parsed, u32, Flag.start, 2, 0) } }
-        else if (parsed.options.contains("--twin"))
-            .{ .twin = .{ .start = try optionValue(parsed, Flag.start) orelse "2" } }
         else
-            .{ .all = .{ .start = try optionValue(parsed, Flag.start) orelse "2" } };
+            .{ .all = .{ .gap = gap, .start = try optionValue(parsed, Flag.start) orelse "2" } };
 
         const opt = prime_numbers.GenerateOptions{
             .algorithm = try optionAlgorithm(prime_numbers.PrimalityAlgorithm, parsed),
@@ -1612,6 +1613,7 @@ const Flag = struct {
     const eigenvalues: Flag = .{ .short = "-e", .long = "--eigenvalues", .label = "EIGENVALUES" };
     const eigenvectors: Flag = .{ .short = "-v", .long = "--eigenvectors", .label = "EIGENVECTORS" };
     const fps: Flag = .{ .long = "--fps", .label = "FPS" };
+    const gap: Flag = .{ .short = "-g", .long = "--gap", .label = "GAP" };
     const interval: Flag = .{ .short = "-i", .long = "--interval", .label = "INTERVAL" };
     const layout: Flag = .{ .long = "--layout", .label = "LAYOUT" };
     const legends: Flag = .{ .short = "-l", .long = "--legends", .label = "LEGENDS" };

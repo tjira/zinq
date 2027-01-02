@@ -249,7 +249,7 @@ The `prime_numbers` target holds a single key `operation`, which selects one of 
 | `factorize` | `algorithm` | trial division | `{"trial_division" : {}}` |
 | `factorize` | `write` | none | `factors`, the prime factors and their multiplicities in two columns |
 | `generate` | `count` | required | Number of generated primes |
-| `generate` | `sequence` | all primes | `{"all" : {"start" : "2"}}`, `{"twin" : {"start" : "2"}}` for the smaller members of twin prime pairs, or `{"mersenne" : {"start" : 2}}`, which starts from an exponent |
+| `generate` | `sequence` | all primes | `{"all" : {"start" : "2", "gap" : 0}}`, where a nonzero even `gap` selects only primes $p$ for which $p$ plus the gap is also prime, or `{"mersenne" : {"start" : 2}}`, which starts from an exponent |
 | `generate` | `log_interval` | 1 | Primes between printed lines |
 | `generate` | `write` | none | `primes`, the path of the output file, and `interval`, the number of primes per file |
 

@@ -865,7 +865,7 @@ fn checkPrimeCheck(opt: prime_numbers.CheckOptions) !void {
     try checkMillerRabin(algorithm);
 }
 
-/// Validates the prime count, logging and export intervals, and the primality test of a prime number sequence.
+/// Validates the prime count, logging and export intervals, the prime gap, and the primality test of a prime number sequence.
 fn checkPrimeGenerate(opt: prime_numbers.GenerateOptions) !void {
     if (opt.count == 0) return fail("PRIME NUMBER COUNT MUST BE GREATER THAN 0");
 
@@ -876,6 +876,8 @@ fn checkPrimeGenerate(opt: prime_numbers.GenerateOptions) !void {
 
         if (opt.write.primes == null) return fail("PRIME NUMBER WRITE INTERVAL REQUIRES AN OUTPUT PATH");
     }
+
+    if (opt.sequence == .all and opt.sequence.all.gap % 2 != 0) return fail("PRIME NUMBER GAP MUST BE EVEN");
 
     const algorithm = opt.algorithm orelse return;
 
