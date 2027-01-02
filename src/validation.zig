@@ -877,7 +877,9 @@ fn checkPrimeGenerate(opt: prime_numbers.GenerateOptions) !void {
         if (opt.write.primes == null) return fail("PRIME NUMBER WRITE INTERVAL REQUIRES AN OUTPUT PATH");
     }
 
-    if (opt.sequence == .all and opt.sequence.all.gap % 2 != 0) return fail("PRIME NUMBER GAP MUST BE EVEN");
+    if (opt.sequence == .all) if (opt.sequence.all.filter) |filter| {
+        if (filter == .gap and (filter.gap == 0 or filter.gap % 2 != 0)) return fail("PRIME NUMBER GAP MUST BE EVEN AND GREATER THAN 0");
+    };
 
     const algorithm = opt.algorithm orelse return;
 

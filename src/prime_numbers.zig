@@ -68,9 +68,9 @@ pub const GenerateOptions = struct {
     write: GenerateWrite = .{},
 };
 
-/// Options for the sequence of all primes p not smaller than the starting integer for which p+gap is also prime.
+/// Options for the sequence of all primes p from the starting integer on, optionally only those passing a filter.
 const AllSequenceOptions = struct {
-    gap: u32 = 0,
+    filter: ?Filter = null,
     start: []const u8 = "2",
 };
 
@@ -107,6 +107,12 @@ const FactorizeWrite = struct {
 const GenerateWrite = struct {
     interval: ?u32 = null,
     primes: ?[]const u8 = null,
+};
+
+/// Partner of a prime p that must also be prime, p+gap for a given gap or 2p+1 for Sophie Germain primes.
+pub const Filter = union(enum) {
+    gap: u32,
+    sophie,
 };
 
 /// Integer specified by its decimal digits or as the Mersenne number 2^p-1 of exponent p.
@@ -702,7 +708,7 @@ fn nextFactorOfNumber(number: *Managed, from: u64, gpa: Allocator) !?Factor {
 /// Advances number to the smallest member of the sequence not below it, a prime or the exponent of a Mersenne prime.
 fn nextInSequence(sequence: Sequence, number: *Managed, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
     return switch (sequence) {
-        .all => |all| try nextPrimeWithGap(number, all.gap, algorithm, random, gpa),
+        .all => |all| try nextPrimeWithPartner(number, all.filter, algorithm, random, gpa),
         .mersenne => try nextMersenneExponent(number, algorithm, random, gpa),
     };
 }
@@ -747,20 +753,26 @@ fn nextMersenneExponent(number: *Managed, algorithm: PrimalityAlgorithm, random:
     return error.InvalidInput;
 }
 
-/// Advances number to the smallest prime p not below it for which p+gap is also prime, where the verdict holds for both.
-fn nextPrimeWithGap(number: *Managed, gap: u32, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
+/// Advances number to the smallest prime p not below it whose partner given by the filter, if any, is also prime, with a verdict for both.
+fn nextPrimeWithPartner(number: *Managed, filter: ?Filter, algorithm: PrimalityAlgorithm, random: std.Random, gpa: Allocator) !Verdict {
+    var partner = try Managed.init(gpa);
+    defer partner.deinit();
+
     while (true) : (try number.addScalar(number, 1)) {
         const verdict = try nextPrimeOfNumber(number, algorithm, random, gpa);
 
-        if (gap == 0) return verdict;
+        switch (filter orelse return verdict) {
+            .gap => |gap| try partner.addScalar(number, gap),
+            .sophie => {
+                try partner.add(number, number);
 
-        try number.addScalar(number, gap);
+                try partner.addScalar(&partner, 1);
+            },
+        }
 
-        const gap_verdict = try testNumber(number, algorithm, random, gpa);
+        const partner_verdict = try testNumber(&partner, algorithm, random, gpa);
 
-        try number.addScalar(number, -@as(i64, gap));
-
-        if (gap_verdict != .composite) return if (verdict == .prime) gap_verdict else verdict;
+        if (partner_verdict != .composite) return if (verdict == .prime) partner_verdict else verdict;
     }
 }
 
